@@ -528,7 +528,17 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
           for (int bi = 0; bi < eobrun_bits; bi++) {
             int b = jpeg_bitstream_read_bit(bs);
             if (b < 0) {
-              return GIMG_ERR_CORRUPT;
+              // The last-block tolerance, as in the AC-initial decoder: in
+              // the scan's last block the run's length covers no further
+              // block, so the missing bits change nothing.  This used to
+              // refuse the scan, the one shortfall in the last block that
+              // did.
+              if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
+                b = 0;
+              }
+              else {
+                return GIMG_ERR_CORRUPT;
+              }
             }
             eobrun_extra = (eobrun_extra << 1) | (unsigned int)(b & 1);
           }

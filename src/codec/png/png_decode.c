@@ -224,7 +224,25 @@ static bool gimg_png_fill_color_info_from_ancillary(
             fail);
         return false;
       }
-      return gcol_cicp_to_color_info(primaries, transfer, out_info);
+      // H.273 code point 2 is "unspecified": the file saying nothing, not
+      // a value to report.  Any other code the colour library has no
+      // mapping for (it names three gamuts and the common transfers) leaves
+      // that half of the description unsaid, which used to happen without
+      // a word - and with both halves unmapped, an untagged image.
+      const bool said = gcol_cicp_to_color_info(primaries, transfer, out_info);
+      const bool primaries_lost = primaries != 2u && !out_info->primaries_stated;
+      const bool transfer_lost =
+          transfer != 2u && out_info->transfer == GCOL_TRANSFER_UNKNOWN;
+      if ((primaries_lost || transfer_lost) &&
+          !png_color_recovered(options, item_index,
+              &state->ancillary[first_cicp],
+              "cICP names colour primaries or a transfer function this "
+              "library has no description for; that part of the image's "
+              "colour description is left unsaid",
+              fail)) {
+        return false;
+      }
+      return said;
     }
   }
 
@@ -274,6 +292,13 @@ static bool gimg_png_fill_color_info_from_ancillary(
                                        : GIMG_METADATA_SIZE_DEFAULT;
         void * decoded = gimg_malloc(alloc, max_out);
         if (!decoded) {
+          // The image goes on untagged, as for a profile that does not
+          // inflate; it used to without a word.
+          (void)png_color_recovered(options, item_index,
+              &state->ancillary[first_iccp],
+              "no memory to inflate the iCCP profile into; the image is left "
+              "without a colour description",
+              fail);
           return false;
         }
         size_t out_len = 0;

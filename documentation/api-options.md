@@ -53,7 +53,7 @@ T.81 describes none. WebP write is VP8L by default and VP8 when asked; a lossy p
 | Field        | Description |
 |-------------|-------------|
 | `limits`    | Pointer to **GIMG_Limits**; `NULL` = the library's defaults, which are finite. Enforced during load and decode (chunk size, decoded pixels, frame count). |
-| `strictness`| **GIMG_Strictness** — how to handle recoverable issues (see below). |
+| `strict` | `0` (default): recover from the load-time damage listed in @ref api_options_decode_diagnostics and succeed, appending a warning for each to the diagnostics passed to `gimg_doc_load()`. `1`: refuse the load with `GIMG_ERR_CORRUPT` and no document, leaving one `GIMG_DIAG_ERROR` that names the first recovery. Any other value is `GIMG_ERR_INVALID`. The same values and refusal as `GIMG_Decode_Options.strict`, and independent of it (see below). |
 | `jpeg_tables` | For JPEG: tables to install before reading an abbreviated stream (T.81 B.4). Ignored by other codecs. |
 | `bmp_rgb32_alpha` | For BMP: what the undefined fourth byte of a 32-bit `BI_RGB` pixel means. `GIMG_BMP_RGB32_ALPHA_IGNORE` (0, default) decodes such an image opaque; `GIMG_BMP_RGB32_ALPHA_HEURISTIC` reads the byte as alpha when any pixel sets it. A file that *declares* its alpha is unaffected either way. Ignored by other codecs. |
 | `icc_resolver` | Called when a file names an ICC profile rather than carrying one - BMP's `PROFILE_LINKED` is the case. The library never opens the path itself; it hands the path over and takes bytes back, so the decision sits with the code that knows where the image came from. Return `GIMG_OK` with the bytes to attach them, or anything else to leave the image untagged, which is not an error. The bytes are copied before the call returns. Unset (the default) means no profile is resolved and the path is reported as `GCOL_Color_Info.icc_linked_path`. |
@@ -254,7 +254,7 @@ as WebP writes one `ICCP` chunk.
 | `jpeg_chroma_upsampling` | JPEG only: chroma upsampling for 4:2:0/4:2:2. **GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT** (0) = FANCY; **GIMG_JPEG_CHROMA_UPSAMPLE_FANCY** (1) = triangle filter; **GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE** (2) = box/replicate. SIMPLE deliberately does not live at zero, so that a zero-initialized struct and a NULL pointer select the same filter. Ignored for non-JPEG. |
 | `jpeg_precision` | JPEG decode-to precision: `0` = use file precision (8→GRAY8/RGBA8; 12→GRAY16/RGB16, left-justified); `8`, `12`, or `16` = decode to that bit depth (library conversion when different from file). A *file* precision of 16 does not exist in T.81 and is rejected on load; this option is about the output raster. Ignored for non-JPEG. |
 | `gif_background` | GIF only: what goes where no frame has drawn. **GIMG_GIF_BACKGROUND_TRANSPARENT** (0, default) leaves the logical screen empty and clears disposal method 2 to transparent, which is what browsers do; **GIMG_GIF_BACKGROUND_PAINT** paints the colour the Background Color Index names, which is what GIF89a 18 and 23 say. No effect on a file with no Global Color Table, where 89a 18 says the index is to be ignored. The colour is reported by `gimg_doc_background_color()` under either setting. See \ref format_gif "GIF" for why the default is the first, and for why the second still does not reproduce ImageMagick or Pillow. Ignored for non-GIF. |
-| `strict` | `0` (default): recover from the damage listed in @ref api_options_decode_diagnostics and succeed, reporting each recovery as a warning when `diagnostics` is set. `1`: refuse each of those with `GIMG_ERR_CORRUPT` and no raster, appending one `GIMG_DIAG_ERROR` that names the recovery it would have made. Overrides `jpeg_zero_fill_truncated_scans`. Has no effect on a load. Any other value is `GIMG_ERR_INVALID`. |
+| `strict` | `0` (default): recover from the damage listed in @ref api_options_decode_diagnostics and succeed, reporting each recovery as a warning when `diagnostics` is set. `1`: refuse each of those with `GIMG_ERR_CORRUPT` and no raster, appending one `GIMG_DIAG_ERROR` that names the recovery it would have made. Overrides `jpeg_zero_fill_truncated_scans`. A load's recoveries are `GIMG_Load_Options.strict`'s. Any other value is `GIMG_ERR_INVALID`. |
 | `jpeg_zero_fill_truncated_scans` | JPEG only: `1` decodes a progressive or multi-scan frame's scan whose entropy-coded data runs out as though it went on with zero bits, and a bit pattern no Huffman code matches as symbol 0, for the rest of that scan - libjpeg's "premature end of data segment". `0` (default) refuses such a scan unless it runs out inside its last block. Each filled scan is reported as a warning. Not read by single-scan sequential frames, lossless frames or arithmetic scans. Any value other than 0 or 1 is `GIMG_ERR_INVALID`. This was the environment variable `GIMG_JPEG_RECOVER_STUFF_ZERO`, which is no longer read. |
 | `_reserved` | Reserved; set to zero. |
 | `diagnostics` | Pointer to a caller-initialized **GIMG_Diagnostics**, or `NULL`. The decode appends one `GIMG_DIAG_WARNING` per recovery (or, under `strict`, the `GIMG_DIAG_ERROR` of the one refused) and keeps what the list already holds. Asking for it changes no pixel. If the list cannot grow the decode fails with `GIMG_ERR_OOM` and returns no raster. |
@@ -264,11 +264,20 @@ struct decodes exactly as `NULL` does. When `gimg_doc_save()` decodes an item
 that holds no raster, it does so with no options, so that decode recovers and
 reports nothing.
 
-@subsection api_options_decode_diagnostics What a decode recovers from
+@subsection api_options_decode_diagnostics What a decode or a load recovers from
 
 A decoder that meets damage it has a defined way round recovers, and the decode
 succeeds; with `GIMG_Decode_Options.diagnostics` set, each recovery appends one
-**GIMG_Diagnostic**:
+**GIMG_Diagnostic**. A load does the same with the diagnostics passed to
+`gimg_doc_load()`. One rule covers both: a recovery is a `GIMG_DIAG_WARNING`
+and the call succeeds, and under `strict` (`GIMG_Decode_Options.strict` for a
+decode, `GIMG_Load_Options.strict` for a load) it is the one `GIMG_DIAG_ERROR`
+and the call returns `GIMG_ERR_CORRUPT` with no raster or document. The two
+options are independent: a document loaded under strict is decoded under
+strict only when the decode asks, and a strict decode does not revisit what
+the load recovered. A strict load reads the file to its end and then refuses
+it at its first recovery, so the work it does (and an `icc_resolver` it calls)
+is what a lenient load does. The entry:
 
 | Field | Value |
 |---|---|
@@ -284,11 +293,11 @@ The recoveries, by codec (each format page has the full table):
 
 | Codec | Decode recoveries |
 |---|---|
-| JPEG | Entropy-coded data that ends inside a scan's last block (the rest is zero); a scan filled with zeros under `jpeg_zero_fill_truncated_scans`; a restart marker missing or out of turn; an AC Huffman table no DHT defined (Annex K's used); a component no scan codes. See \ref format_jpeg "JPEG". |
+| JPEG | Entropy-coded data that ends inside a scan's last block (the rest is zero), in every kind of scan including a refinement scan's EOB-run length; Huffman-coded data left over after a scan's last block (not decoded); a scan filled with zeros under `jpeg_zero_fill_truncated_scans`; a restart marker missing or out of turn; an AC Huffman table no DHT defined (Annex K's used); a component no scan codes. See \ref format_jpeg "JPEG". |
 | TIFF | A strip or tile that holds fewer rows than its geometry (stored, LZW, Deflate, PackBits, CCITT, ThunderScan, LogLuv, YCbCr: the rows that arrived are kept, the rest are zero); a sparse block with no data; a JPEG strip that decodes smaller than its block; old-style JPEG whose JPEGInterchangeFormat names nothing in the file (the strips are read instead); and what the JPEG inside a strip recovers from. See \ref format_tiff "TIFF". |
-| PNG, APNG | A palette index past the PLTE entries (opaque black); colour chunks that cannot be used and are set aside: cICP with a matrix or range the decoder does not apply, sRGB intent past 3, an iCCP that is malformed or does not inflate, gAMA of zero. See \ref format_png "PNG". |
+| PNG, APNG | A palette index past the PLTE entries (opaque black); colour chunks that cannot be used and are set aside: cICP with a matrix or range the decoder does not apply, cICP primaries or a transfer the colour library has no description for (that half is left unsaid), sRGB intent past 3, an iCCP that is malformed, does not inflate or finds no memory to inflate into, gAMA of zero. See \ref format_png "PNG". |
 | GIF | A colour index past the colour table (the pixel is not drawn), a frame with no colour table at all, LZW data that goes wrong after the frame is full, a background index past the table when painting it. See \ref format_gif "GIF". |
-| WebP | A VP8 partition that runs dry (its missing bytes are read as zeros, within the two the decoder tolerates). See \ref format_webp "WebP". |
+| WebP | A VP8 partition that runs dry (its missing bytes are read as zeros, within the two the decoder tolerates; a partition shorter than the two bytes the decoder loads first counts those it lacks). See \ref format_webp "WebP". |
 | BMP | Run-length data that ends without an end-of-bitmap marker (the rest is transparent). A run past the edge of its row is what encoders write and is clipped without a report. See \ref format_bmp "BMP". |
 | ICO | A DIB entry with no AND mask (opaque), a 32-bit entry whose alpha is all zero and whose mask is missing or short (made opaque), and what the entry's PNG or DIB payload recovers from. See \ref format_ico "ICO". |
 
@@ -300,10 +309,9 @@ decode left behind.
 
 What a decoder refuses whatever `strict` says - data missing where no recovery
 is defined, a checksum that does not match - is refused either way and reported
-through the result code. A load reports its own recoveries (a damaged later
-TIFF directory, a chunk set aside, a value out of range replaced) as
-`GIMG_DIAG_WARNING` to the diagnostics passed to `gimg_doc_load()`, with the
-same fields; `strict` does not apply to a load.
+through the result code. A load's own recoveries (a damaged later TIFF
+directory, a chunk set aside, a value out of range replaced; each format page
+lists them) have the same fields.
 
 ## Limits (GIMG_Limits)
 
@@ -469,33 +477,21 @@ writing a file whose staging passes that (a 4.7 GB TIFF, say) passes limits with
 frame, metadata and chunk caps bound what a file can make a reader allocate, and
 a writer is handed a raster that already exists, so they are ignored.
 
-## Strictness (GIMG_Strictness)
+## Strict loads and decodes
 
-**GIMG_Strictness** (see `ghoti.io/image/core.h`) controls how recoverable format issues are handled:
-
-| Value           | Behavior |
-|-----------------|----------|
-| **GIMG_STRICT** | Warnings treated as errors. |
-| **GIMG_NORMAL** | Safe recoveries allowed; report warnings. |
-| **GIMG_PERMISSIVE** | More heuristics; report warnings. |
-
-> **Not honoured.** No codec reads `strictness`. The table above describes what
-> the levels are *for*, not what setting one does today - which is nothing.
-> Every codec behaves as GIMG_NORMAL describes whatever is set. Do not rely on
-> GIMG_STRICT to reject a file: use the result code and, on a load,
-> **GIMG_Diagnostics**. Note that the enum's zero value is
-> GIMG_STRICT, so zero-initialized options already ask for the strictest
-> setting and would change behaviour the day this is implemented.
+`GIMG_Load_Options.strict` and `GIMG_Decode_Options.strict` decide whether the
+recoveries a load or a decode makes are failures; see
+@ref api_options_decode_diagnostics. They replaced `GIMG_Strictness`, an
+enumeration of three levels that no codec read, whose zero value asked for the
+strictest and whose third level ("more heuristics") had no defined meaning.
 
 > **Where diagnostics come from.** `gimg_doc_load()` takes a
 > `GIMG_Diagnostics *` and every refusal in every codec appends at least one
 > item saying which rule was broken - checked over the fuzz corpus by
 > `tests/unit/test_refusal_reasons.cpp`, which asserts it for every refused
 > file rather than for a sample - and every recovery a load makes appends a
-> warning. A decode reports its recoveries, and refuses them under
-> `GIMG_Decode_Options.strict`, through `GIMG_Decode_Options.diagnostics`
-> (see @ref api_options_decode_diagnostics); `strict` is the decode's
-> counterpart of what `strictness` was declared for.
+> warning. A decode reports its recoveries through
+> `GIMG_Decode_Options.diagnostics`.
 
 ## Save report
 
@@ -504,7 +500,7 @@ a writer is handed a raster that already exists, so they are ignored.
 ## Result and diagnostics
 
 - **GIMG_Result** — Result codes (e.g. `GIMG_OK`, `GIMG_ERR_FORMAT`, `GIMG_ERR_LIMIT`, `GIMG_ERR_CORRUPT`). See `ghoti.io/image/core.h`.
-- **GIMG_Diagnostics** — List of **GIMG_Diagnostic** items (codec name, offset, chunk/tag id, severity, recommended action, and the item and part concerned - `item_index`, `part_index`, `GIMG_DIAG_NO_INDEX` where they do not apply). Filled by `gimg_doc_load()` (the rules a refused file broke, and the recoveries it made), by `gimg_item_decode()` through `GIMG_Decode_Options.diagnostics` (the recoveries a decode made, see @ref api_options_decode_diagnostics) and by `gimg_doc_save()` through `GIMG_Save_Report.diagnostics` (the metadata a save could not carry). See the note under Strictness. **Lifecycle:** Call `gimg_diagnostics_init(d, allocator)` to set an optional allocator (NULL = default). Append uses this allocator for realloc. When done, call `gimg_diagnostics_clear(d)` to free the list and reset count/capacity, or `gimg_diagnostics_destroy(d)` to free and zero the whole struct. Callers must call clear or destroy to avoid leaks; the same allocator is used for growth and for release.
+- **GIMG_Diagnostics** — List of **GIMG_Diagnostic** items (codec name, offset, chunk/tag id, severity, recommended action, and the item and part concerned - `item_index`, `part_index`, `GIMG_DIAG_NO_INDEX` where they do not apply). Filled by `gimg_doc_load()` (the rules a refused file broke, and the recoveries it made), by `gimg_item_decode()` through `GIMG_Decode_Options.diagnostics` (the recoveries a decode made, see @ref api_options_decode_diagnostics) and by `gimg_doc_save()` through `GIMG_Save_Report.diagnostics` (the metadata a save could not carry). See @ref api_options_decode_diagnostics. **Lifecycle:** Call `gimg_diagnostics_init(d, allocator)` to set an optional allocator (NULL = default). Append uses this allocator for realloc. When done, call `gimg_diagnostics_clear(d)` to free the list and reset count/capacity, or `gimg_diagnostics_destroy(d)` to free and zero the whole struct. Callers must call clear or destroy to avoid leaks; the same allocator is used for growth and for release.
 
 @subsection api_options_diagnostics_functions Diagnostics API (lifecycle)
 
@@ -537,7 +533,7 @@ Guideline: Prefer the most specific code that fits (e.g. GIMG_ERR_CORRUPT for ba
 ### Diagnostics
 
 - **When to append:** Append a diagnostic when the failure is recoverable or informative and the caller passed a non-NULL diagnostics pointer (e.g. chunk CRC error, limit exceeded, unsupported feature encountered). Load/save/decode may append zero or more items before returning an error.
-- **Severity:** Use GIMG_DIAG_ERROR for conditions that cause the function to return an error; use GIMG_DIAG_WARNING for recoverable or advisory conditions when the function still returns GIMG_OK (e.g. under strictness NORMAL/PERMISSIVE).
+- **Severity:** Use GIMG_DIAG_ERROR for conditions that cause the function to return an error; use GIMG_DIAG_WARNING for a recovery when the function still returns GIMG_OK, which is what it does unless `strict` is set.
 - **recommended_action:** Optional string (e.g. "increase max_chunk_size") to suggest a remedy; stored by reference, may be NULL.
 
 ### Output parameters on error

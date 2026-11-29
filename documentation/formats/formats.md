@@ -48,7 +48,7 @@ of the specification is knowingly absent from it.
   discovered.
 
 Format-independent options - `GIMG_Load_Options`, `GIMG_Save_Options`,
-`GIMG_Meta_Policy`, `GIMG_Limits`, `GIMG_Strictness` - are described in
+`GIMG_Meta_Policy`, `GIMG_Limits` - are described in
 \ref api_options "API Options and Types"; the pages here cover only what a
 given format does with them.
 

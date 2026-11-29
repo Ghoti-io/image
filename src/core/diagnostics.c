@@ -46,6 +46,28 @@ GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d,
   d->allocator = allocator;
 }
 
+GIMG_Result gimg_diag_reserve(GIMG_Diagnostics * diagnostics, size_t n) {
+  if (!diagnostics) {
+    return GIMG_ERR_INTERNAL;
+  }
+  if (n <= diagnostics->capacity - diagnostics->count) {
+    return GIMG_OK;
+  }
+  if (n > ((size_t)-1) / sizeof(GIMG_Diagnostic) - diagnostics->count) {
+    return GIMG_ERR_OOM;
+  }
+  const size_t new_cap = diagnostics->count + n;
+  GIMG_Diagnostic * new_items = (GIMG_Diagnostic *)gimg_realloc(
+      diag_alloc(diagnostics), diagnostics->items,
+      new_cap * sizeof(GIMG_Diagnostic));
+  if (!new_items) {
+    return GIMG_ERR_OOM;
+  }
+  diagnostics->items = new_items;
+  diagnostics->capacity = new_cap;
+  return GIMG_OK;
+}
+
 GIMG_Result gimg_diag_append_located(GIMG_Diagnostics * diagnostics,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,

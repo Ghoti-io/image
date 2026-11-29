@@ -275,6 +275,9 @@ GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     return GIMG_ERR_INTERNAL;
   }
   *out_doc = NULL;
+  if (options && options->strict > 1u) {
+    return GIMG_ERR_INVALID;
+  }
 
   // A seekable stream is read from its start, both to identify the format
   // and to decode it, so that the two cannot disagree about where the
@@ -322,9 +325,30 @@ GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
   }
   resolved.limits = &limits;
 
+  // A codec reports each load-time recovery as a warning and goes on.  Under
+  // strict the load still runs to its end, and is then refused at the first
+  // of them (gimg_recoveries_refused()), so the codecs need not know: they
+  // only ever report.  That needs the warnings to be seen, so a strict load
+  // without a list of its own gets one here, and room for one more entry is
+  // made in either list first: the first recovery is then recorded whatever
+  // the allocator does later, and it is the only one strict looks at.
+  const bool strict = options && options->strict != 0u;
+  GIMG_Diagnostics own;
+  memset(&own, 0, sizeof(own));
+  GIMG_Diagnostics * d = diagnostics;
+  if (strict && !d) {
+    gimg_diagnostics_init(&own, NULL);
+    d = &own;
+  }
+  const size_t mark = d ? d->count : 0u;
+  if (strict && gimg_diag_reserve(d, 1u) != GIMG_OK) {
+    gimg_diagnostics_destroy(&own);
+    return GIMG_ERR_OOM;
+  }
+
   gimg_budget_scope_t scope;
   gimg_budget_enter(&scope, limits.max_memory);
-  r = codec->load_cb(codec, stream, &resolved, diagnostics, out_doc);
+  r = codec->load_cb(codec, stream, &resolved, d, out_doc);
   const bool over_cap = gimg_budget_leave(&scope);
   if (over_cap && r != GIMG_OK) {
     // Whatever the codec made of the refused allocation, the cause is the cap.
@@ -335,6 +359,12 @@ GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     }
     r = GIMG_ERR_LIMIT;
   }
+  if (r == GIMG_OK && strict && gimg_recoveries_refused(d, mark) != GIMG_OK) {
+    gimg_doc_destroy(*out_doc);
+    *out_doc = NULL;
+    r = GIMG_ERR_CORRUPT;
+  }
+  gimg_diagnostics_destroy(&own);
   // Remember the limits on the document.  A load only parses headers; the
   // pixels are decoded later, so without this the limits would apply to
   // nothing that actually allocates.  Copied by value: the caller owns the
@@ -539,15 +569,11 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
   return r;
 }
 
-GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
+GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, const char * what) {
-  if (!options) {
-    return GIMG_OK;
-  }
-  const int strict = options->strict != 0;
-  if (options->diagnostics) {
-    GIMG_Result a = gimg_diag_append_located(options->diagnostics, codec_name,
+  if (diagnostics) {
+    GIMG_Result a = gimg_diag_append_located(diagnostics, codec_name,
         item_index, part_index, offset, chunk_or_tag_id,
         strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING, what);
     if (a != GIMG_OK) {
@@ -555,6 +581,32 @@ GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
     }
   }
   return strict ? GIMG_ERR_CORRUPT : GIMG_OK;
+}
+
+GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what) {
+  if (!options) {
+    return GIMG_OK;
+  }
+  return gimg_recovered(options->diagnostics, options->strict != 0,
+      codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
+}
+
+GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark) {
+  if (!d) {
+    return GIMG_OK;
+  }
+  for (size_t i = mark; i < d->count; i++) {
+    if (d->items[i].severity == GIMG_DIAG_WARNING) {
+      // What gimg_recovered() appends under strict: this recovery as the one
+      // error, and nothing after it, because a strict call ends there.
+      d->items[i].severity = GIMG_DIAG_ERROR;
+      d->count = i + 1u;
+      return GIMG_ERR_CORRUPT;
+    }
+  }
+  return GIMG_OK;
 }
 
 void gimg_diag_rebase(GIMG_Diagnostics * d, size_t mark, size_t base_offset,

@@ -186,7 +186,15 @@ typedef struct {
   int used;
 } vp8_bool;
 
-/** Bytes past the end of the partition the decoder was given. */
+/**
+ * Bytes past the end of the partition the decoder was given: the zeros read
+ * past its end, and the zeros the warm-up supplied when the partition is
+ * shorter than the two bytes it loads, once anything was read.  Both are the
+ * same thing - the register asking for a byte the partition does not hold -
+ * so both count toward the allowance below.  The warm-up's used to be
+ * reported but not counted, so an empty partition that rows read from could
+ * take four zero bytes before it was refused, where any other takes two.
+ */
 static uint32_t vp8_bool_dry(const vp8_bool * d) {
   return (uint32_t)d->over + (d->used ? (uint32_t)d->warm : 0u);
 }
@@ -2561,7 +2569,7 @@ GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
       /* A partition past its end only ever gets further past it, so the
        * verdict reached after the last macroblock is reached here, as soon
        * as it is certain. */
-      if (hdr.over > VP8_BOOL_OVERRUN_ALLOWED) {
+      if (vp8_bool_dry(&hdr) > VP8_BOOL_OVERRUN_ALLOWED) {
         r = GIMG_ERR_CORRUPT;
         break;
       }
@@ -2663,7 +2671,7 @@ GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
   }
   gimg_free(alloc, above_b);
   above_b = NULL;
-  if (r == GIMG_OK && hdr.over > VP8_BOOL_OVERRUN_ALLOWED) {
+  if (r == GIMG_OK && vp8_bool_dry(&hdr) > VP8_BOOL_OVERRUN_ALLOWED) {
     r = GIMG_ERR_CORRUPT;
   }
   if (r != GIMG_OK) {
@@ -2949,7 +2957,7 @@ GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
     /* As for the first partition: once this row's partition has run past its
      * end, the verdict below cannot change, so the rows after it are not
      * decoded. */
-    if (row_tok->over > VP8_BOOL_OVERRUN_ALLOWED) {
+    if (vp8_bool_dry(row_tok) > VP8_BOOL_OVERRUN_ALLOWED) {
       r = GIMG_ERR_CORRUPT;
       goto Done;
     }
@@ -2959,12 +2967,12 @@ GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
    * plausible picture from a stream that was cut short or lies about its
    * partition sizes.  libwebp refuses both the first partition and a token
    * partition in that state, and so does this. */
-  if (hdr.over > VP8_BOOL_OVERRUN_ALLOWED) {
+  if (vp8_bool_dry(&hdr) > VP8_BOOL_OVERRUN_ALLOWED) {
     r = GIMG_ERR_CORRUPT;
     goto Done;
   }
   for (p = 0; p < npart; ++p) {
-    if (part_dec[p].over > VP8_BOOL_OVERRUN_ALLOWED) {
+    if (vp8_bool_dry(&part_dec[p]) > VP8_BOOL_OVERRUN_ALLOWED) {
       r = GIMG_ERR_CORRUPT;
       goto Done;
     }

@@ -64,7 +64,9 @@ A `SubIFDs` entry that cannot be read, including one naming a directory already
 read, drops only that level. Limits (`max_frame_count`, the directory and
 retained-metadata caps) and allocation failures still refuse the whole file.
 
-**What a load goes on without.** Each of these appends a `GIMG_DIAG_WARNING`
+**What a load goes on without.** Each of these (and each damaged directory
+above) is refused under `GIMG_Load_Options.strict`, which fails the load at
+the first, and otherwise appends a `GIMG_DIAG_WARNING`
 to the load's diagnostics, with `item_index` the page, `offset` the
 directory entry's and `chunk_or_tag_id` the tag, and the load carries on: an
 entry of a type this codec cannot size or whose values lie outside the file
@@ -72,6 +74,8 @@ entry of a type this codec cannot size or whose values lie outside the file
 refused), an entry with no values, a tag repeated in one directory (the first
 is used), metadata larger than any real one (ImageDescription, the ASCII
 information tags, ICCProfile, JPEGTables, XMP; dropped), a RATIONAL with a
+pixel aspect ratio under ResolutionUnit 1 whose lowest terms pass 32 bits
+(ignored), a RATIONAL with a
 zero denominator or a value of the wrong type or count where a resolution,
 StoNits, WhitePoint, PrimaryChromaticities or YCbCrSubSampling is read
 (ignored), YCbCrCoefficients or ReferenceBlackWhite out of range (their
@@ -198,7 +202,7 @@ is refused with `GIMG_ERR_CORRUPT`. The recoveries are:
 A method that complains only after writing every byte the block needs (an LZW
 strip with no EOI code, bytes after the last row) has lost nothing the
 picture uses and is not reported. The JPEG inside a compression 6 or 7 strip
-is decoded with the caller's strictness, diagnostics, chroma upsampling and
+is decoded with the caller's strict setting, diagnostics, chroma upsampling and
 `jpeg_zero_fill_truncated_scans`, and what that JPEG's load and decode
 recover from is reported as theirs (codec `jpeg`, the JPEG's own
 `part_index`) but about this page, with the offset restated in the TIFF: the

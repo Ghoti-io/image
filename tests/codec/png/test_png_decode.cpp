@@ -597,7 +597,6 @@ TEST(PngDecode, ApngMaxFrameCountLimitEnforced) {
   limits.max_frame_count = 1;
   GIMG_Load_Options opts = {};
   opts.limits = &limits;
-  opts.strictness = GIMG_NORMAL;
 
   GIMG_Doc * doc = nullptr;
   r = gimg_doc_load(s, &opts, nullptr, &doc);
@@ -619,7 +618,6 @@ TEST(PngDecode, ApngMaxChunkSizeLimitEnforced) {
   limits.max_chunk_size = 8;  // IHDR payload is 13 bytes
   GIMG_Load_Options opts = {};
   opts.limits = &limits;
-  opts.strictness = GIMG_NORMAL;
 
   GIMG_Doc * doc = nullptr;
   r = gimg_doc_load(s, &opts, nullptr, &doc);
@@ -721,7 +719,6 @@ TEST(PngDecode, LimitEnforcedMaxFrameCountFillsDiagnostics) {
   limits.max_frame_count = 1;
   GIMG_Load_Options opts = {};
   opts.limits = &limits;
-  opts.strictness = GIMG_NORMAL;
 
   GIMG_Diagnostics diag = {nullptr, 0, 0, nullptr};
   gimg_diagnostics_init(&diag, nullptr);

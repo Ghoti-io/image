@@ -62,7 +62,8 @@ none was set).
 - PNG payloads, loaded through the nested PNG codec (by name, not by probe).
 - Directory dimensions and bpp are advisory: the payload is trusted, and a
   `GIMG_DIAG_WARNING` is recorded at load when they disagree, naming the
-  entry in `item_index` and the payload's offset.
+  entry in `item_index` and the payload's offset (`GIMG_Load_Options.strict`
+  refuses the load instead).
 
 ### Recoveries
 

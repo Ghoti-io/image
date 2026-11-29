@@ -213,24 +213,33 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
 #define GIMG_BMP_RGB32_ALPHA_HEURISTIC 1
 
 /**
- * @brief Load options (limits, strictness, etc.).
+ * @brief Load options (limits, strict, etc.).
  * @see api_options
  */
 typedef struct {
   const GIMG_Limits * limits; ///< NULL = use defaults.
-  /**
-   * @warning **Not honoured.** No codec reads this field. It is declared so
-   * the shape of the struct is settled, and every codec currently behaves as
-   * GIMG_NORMAL describes whatever is set here. Setting GIMG_STRICT does not
-   * make anything stricter, so do not rely on it to reject a file - use the
-   * result code and, on a load, GIMG_Diagnostics, which every refusal fills.
+  /** Whether the load's recoveries are failures.
    *
-   * Its zero value is GIMG_STRICT, so the usual zero-initialized options ask
-   * for the strictest setting today and would change behaviour the day this
-   * is implemented. That is worth knowing before writing code that depends on
-   * either answer.
-   */
-  GIMG_Strictness strictness;
+   * 0 (default): where the file breaks a rule the loader has a defined
+   * recovery for - bytes before a JPEG marker, a TIFF tag it cannot read, a
+   * PNG chunk that does not fit the image, and the rest of the load list in
+   * \ref api_options_decode_diagnostics - it recovers as described there and
+   * the load succeeds, appending one GIMG_DIAG_WARNING for each to the
+   * diagnostics passed to gimg_doc_load().
+   *
+   * 1: every one of those recoveries is a failure instead.  The load returns
+   * GIMG_ERR_CORRUPT and no document, and, when diagnostics were passed,
+   * leaves one GIMG_DIAG_ERROR naming the first recovery it made in place of
+   * the warnings.  The load still reads the file to its end before refusing
+   * it, so the work done (and the ICC resolver called) is the same as at 0.
+   * Any other value is refused with GIMG_ERR_INVALID.
+   *
+   * This is GIMG_Decode_Options.strict for the load: the same values, the
+   * same refusal and the same diagnostic, and the two are independent.  A
+   * document loaded under strict is decoded under strict only when the decode
+   * asks for it, and a strict decode does not revisit what the load
+   * recovered. */
+  uint8_t strict;
   /** Tables to install before reading the stream (T.81 B.4).
    *
    * Needed only for the abbreviated format for compressed image data - a frame
@@ -1052,8 +1061,8 @@ typedef struct {
    *
    * What a decoder refuses whatever this says is refused either way; this
    * only decides the cases it would otherwise have recovered.  It has no
-   * effect on gimg_doc_load(), whose own recoveries are reported to the
-   * diagnostics passed there. */
+   * effect on gimg_doc_load(), whose own recoveries GIMG_Load_Options.strict
+   * decides, with the same values and the same refusal. */
   uint8_t strict;
   /** JPEG: decode a scan whose entropy-coded data runs out as though it went
    * on with zero bits.

@@ -423,7 +423,7 @@ GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
  * Decode one strip or tile of a compression-7 (or 6) file, through this
  * library's own JPEG codec. In tiff_jpeg.c.
  *
- * @p options are the page decode's: their limits, strictness, diagnostics,
+ * @p options are the page decode's: their limits, strict setting, diagnostics,
  * chroma upsampling and zero-fill reach the JPEG decode.  What the strip's
  * JPEG load and decode recover from is reported as of page @p page, with
  * offsets in the TIFF file (a strip assembled from compression 6 tags has no

@@ -242,7 +242,8 @@ goes on, and says so: a decode appends a `GIMG_DIAG_WARNING` to
 `GIMG_Decode_Options.diagnostics` for each recovery, and under
 `GIMG_Decode_Options.strict` refuses it with `GIMG_ERR_CORRUPT` and one
 `GIMG_DIAG_ERROR` instead; a load appends its warnings to the diagnostics
-passed to `gimg_doc_load()` (see @ref api_options_decode_diagnostics). The
+passed to `gimg_doc_load()`, and under `GIMG_Load_Options.strict` is refused
+the same way at its first (see @ref api_options_decode_diagnostics). The
 pixels are the same whether diagnostics are asked for or not. `codec_name` is
 `"jpeg"`, `item_index` is 0 for the image and 1 for its thumbnail, and
 `part_index` is the scan, numbered from 0 in the order the file's SOS segments
@@ -251,7 +252,8 @@ marker's second byte.
 
 | Recovery | When | Marker | Offset |
 |---|---|---|---|
-| The entropy-coded data of a scan ends inside the scan's last block; the rest of that block is zero (sequential and progressive Huffman scans) | decode | `0xDA` | the marker that ends the scan's data |
+| The entropy-coded data of a scan ends inside the scan's last block; the rest of that block is zero (sequential and progressive Huffman scans, including the length of an EOB run in a refinement scan, which used to refuse the scan) | decode | `0xDA` | the marker that ends the scan's data |
+| Huffman-coded data is left after a scan's last block, past the padding of its last byte (B.1.1.5); it is not decoded (sequential, progressive, lossless and hierarchical scans; an arithmetic decoder reads ahead, so its scans are not checked) | decode | `0xDA` | where the data left over starts |
 | With `jpeg_zero_fill_truncated_scans`, a scan's data runs out, or holds a bit pattern no code matches, and is decoded as zero bits (one warning per scan) | decode | `0xDA` | the marker that ends the scan's data, or where the pattern is |
 | A restart marker is missing where a restart interval ends; decoding goes on, and a later one is taken where it turns up | decode | `0xD0` | where the marker should have been |
 | A restart marker is out of turn (B.2.1 numbers them 0 to 7 in order); it is taken as the next interval's | decode | `0xD0` | the marker |
@@ -270,8 +272,8 @@ Not recoveries, and not reported: the zero bytes an arithmetic decoder reads
 once a scan's data ends (T.81 D.2.9 makes that part of decoding, and a real
 encoder's output relies on it; an arithmetic scan cut short is therefore
 indistinguishable from a complete one), an arithmetic decoder's search for the
-next restart marker, entropy-coded data left over after a scan's last block,
-and a TEM marker, which B.1.1.3 leaves for private use.
+next restart marker, data left over after an arithmetic-coded scan's last
+block, and a TEM marker, which B.1.1.3 leaves for private use.
 
 Refused rather than recovered: a scan that runs out anywhere but inside its
 last block (unless `jpeg_zero_fill_truncated_scans` is set), a scan with no

@@ -30,7 +30,10 @@
  *
  * `make check-symbols` fails if an exported symbol is missing from this list.
  *
- * See CONVENTIONS.md section 4.
+ * The renaming is what lets two versions of this library be loaded into one
+ * process: each version's symbols carry its own prefix (GHOTIIO_IMAGE_NAME in
+ * libver.h), so the dynamic linker cannot bind a call made against one
+ * version to the other's definition.
  */
 
 #ifndef GHOTI_IO_GIMG_NAMESPACE_H
@@ -84,7 +87,6 @@
 #define GIMG_Save_Options GHOTIIO_IMAGE(GIMG_Save_Options)
 #define GIMG_Save_Report GHOTIIO_IMAGE(GIMG_Save_Report)
 #define GIMG_Stream GHOTIIO_IMAGE(GIMG_Stream)
-#define GIMG_Strictness GHOTIIO_IMAGE(GIMG_Strictness)
 #define gimg_allocator_default GHOTIIO_IMAGE(gimg_allocator_default)
 #define gimg_alpha_premultiply GHOTIIO_IMAGE(gimg_alpha_premultiply)
 #define gimg_alpha_unpremultiply GHOTIIO_IMAGE(gimg_alpha_unpremultiply)

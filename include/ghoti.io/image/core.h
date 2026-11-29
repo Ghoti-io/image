@@ -104,16 +104,6 @@ typedef struct {
 } GIMG_Diagnostics;
 
 /**
- * @brief Strictness level (spec §7.4).
- */
-typedef enum {
-  GIMG_STRICT = 0, ///< Warnings as errors.
-  GIMG_NORMAL,     ///< Safe recoveries + warnings.
-  GIMG_PERMISSIVE, ///< More heuristics + warnings.
-  GIMG_STRICTNESS_COUNT
-} GIMG_Strictness;
-
-/**
  * @brief Initialize diagnostics with an optional allocator.
  * @param d Diagnostics to initialize (may be zero-initialized).
  * @param allocator Allocator for list growth and for clear/destroy; NULL = default.

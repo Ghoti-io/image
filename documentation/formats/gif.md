@@ -485,7 +485,8 @@ no table of their own.
 
 Each of these is reported, when the caller supplies diagnostics, as one
 `GIMG_DIAG_WARNING` with codec `"gif"`, and each fails a decode with
-`GIMG_ERR_CORRUPT` under `GIMG_Decode_Options.strict` (see
+`GIMG_ERR_CORRUPT` under `GIMG_Decode_Options.strict`, or a load under
+`GIMG_Load_Options.strict` (see
 @ref api_options_decode_diagnostics). `chunk_or_tag_id` names the block:
 `0x2C` an image, `0x21F9` a Graphic Control Extension, `0x21FE` a Comment
 Extension, `0x3B` the trailer, `0` the logical screen. `offset` is where that

@@ -47,6 +47,7 @@
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <map>
 #include <string>
 #include <vector>
 #include <ghoti.io/color/color.h>
@@ -752,7 +753,17 @@ TEST(DecodeDiagJpeg, ALosslessScanCutInsideItsLastSampleIsRefused) {
 // suite treats as sound reports nothing at load or at decode.  The few that
 // are damaged on purpose are named, each with the recovery it makes.
 TEST(DecodeDiagJpeg, TheFixturesSayNothingUnlessDamaged) {
+  // The fixtures made damaged, and what each must say.  The hierarchical
+  // sequence is a fuzzer's: its one frame names 9x5 pixels, one MCU, and its
+  // scan carries 132 bytes - a DHT payload among them - of which that MCU
+  // needs a few; it is reported as data left after the scan's last block.
+  const std::map<std::string, std::string> damaged = {
+      {"hier_truncated_sequence.jpg",
+          " decode:entropy-coded data is left after the scan's last block; it "
+          "was not decoded"},
+  };
   int decoded = 0;
+  size_t seen_damaged = 0;
   for (const std::string & name : jpeg_diag::fixture_names()) {
     Bytes f;
     if (!jpeg_diag::read_fixture(name, f)) {
@@ -772,8 +783,14 @@ TEST(DecodeDiagJpeg, TheFixturesSayNothingUnlessDamaged) {
       said += std::string(" decode:") +
           (e.recommended_action ? e.recommended_action : "?");
     }
-    EXPECT_TRUE(said.empty()) << name << ":" << said;
+    const auto it = damaged.find(name);
+    if (it != damaged.end()) {
+      seen_damaged++;
+    }
+    EXPECT_EQ(said, it == damaged.end() ? std::string() : it->second)
+        << name;
   }
+  EXPECT_EQ(seen_damaged, damaged.size()) << "a damaged fixture went undecoded";
   EXPECT_GT(decoded, 100) << "the sweep must reach the corpus to mean anything";
 }
 

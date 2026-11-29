@@ -183,6 +183,28 @@ GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, const char * what);
 
+/**
+ * The one definition of what a recovery is, for a decode and a load alike: a
+ * GIMG_DIAG_WARNING in @p diagnostics (when there is a list) and GIMG_OK, or
+ * under @p strict the same entry as the one GIMG_DIAG_ERROR and
+ * GIMG_ERR_CORRUPT; GIMG_ERR_OOM when the list cannot grow.
+ * gimg_decode_recovered() is this with a decode's options.
+ */
+GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what);
+
+/**
+ * A strict load, after the fact.  The codecs' loaders report each load-time
+ * recovery as a warning and carry on; gimg_doc_load() then passes what they
+ * appended (@p d from @p mark on) through this.  The first warning becomes
+ * what gimg_recovered() would have appended under strict - the one
+ * GIMG_DIAG_ERROR, with nothing after it - and the result is
+ * GIMG_ERR_CORRUPT; with no warning the result is GIMG_OK and @p d is
+ * untouched.  NULL @p d is GIMG_OK.
+ */
+GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark);
+
 /** True when @p options asks for recoveries to be refused. */
 static inline int gimg_decode_is_strict(const GIMG_Decode_Options * options) {
   return options && options->strict;

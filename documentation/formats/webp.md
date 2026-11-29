@@ -372,12 +372,13 @@ recovery appends one `GIMG_DIAG_WARNING` to `GIMG_Decode_Options.diagnostics`
 when it is set, and `GIMG_Decode_Options.strict` turns it into
 `GIMG_ERR_CORRUPT` with no raster (and a `GIMG_DIAG_ERROR`); the pixels are
 the same either way. At load each is a `GIMG_DIAG_WARNING` in the diagnostics
-passed to `gimg_doc_load()`. All carry codec `webp`; `chunk_or_tag_id` is the
+passed to `gimg_doc_load()`, and `GIMG_Load_Options.strict` refuses the load
+at the first. All carry codec `webp`; `chunk_or_tag_id` is the
 chunk's four letters read as a big-endian number (`'ANMF'` is `0x414E4D46`).
 
 | When | What | Item, part | Offset | What the codec does |
 |---|---|---|---|---|
-| Decode | A VP8 partition the bool decoder runs past, by no more than the two bytes it allows | The frame; 0 for the first partition, 1 + *n* for token partition *n* | Where the partition ends | The missing bytes are read as zeros |
+| Decode | A VP8 partition the bool decoder runs past, by no more than the two bytes it allows (counting the warm-up's bytes a partition under two bytes lacks) | The frame; 0 for the first partition, 1 + *n* for token partition *n* | Where the partition ends | The missing bytes are read as zeros |
 | Load | An ANMF duration above 65535 ms | The frame | The ANMF chunk | Clamped to 65535 ms |
 | Load | `ALPH` beside `VP8L`, in a still image or a frame | The image or frame | The ALPH chunk | Set aside |
 | Load | A second `VP8 `, `VP8L` or `ALPH` chunk in a still image | 0 | That chunk | Only the first is used |
@@ -388,9 +389,12 @@ lossy file in `tests/data/webp`, from libwebp and from this library's writer,
 decodes with the allowance set to zero, which the decode-diagnostics test
 `DecodeDiagWebp.NoFixtureRunsDry` measures again on every run. Past the allowance
 the frame is refused, as libwebp does. A partition shorter than the two bytes
-Section 7.3 warms the decoder with is reported for the bytes it lacked once
-anything is read from it; the allowance that refuses a frame is still
-measured without them.
+Section 7.3 warms the decoder with lacks those bytes as surely as one read
+past its end, so once anything is read from it they count toward the
+allowance as well as the report: an empty partition the rows read from has
+no allowance left for bytes past its end. (They used to be reported but not
+counted, which let such a partition run two bytes further than any other
+before the frame was refused.)
 
 Decoding frame *i* of an animation composites frames `0…i`, so a recovery in
 an earlier frame is reported under that frame's item, whether the frames are

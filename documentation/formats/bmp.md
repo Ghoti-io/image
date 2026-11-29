@@ -179,7 +179,8 @@ recovery appends one `GIMG_DIAG_WARNING` to `GIMG_Decode_Options.diagnostics`
 when it is set, and `GIMG_Decode_Options.strict` turns it into
 `GIMG_ERR_CORRUPT` with no raster (and a `GIMG_DIAG_ERROR`); the pixels are
 the same either way. At load, each is a `GIMG_DIAG_WARNING` in the
-diagnostics passed to `gimg_doc_load()`. All carry codec `bmp`, `item_index`
+diagnostics passed to `gimg_doc_load()`, and `GIMG_Load_Options.strict`
+refuses the load at the first. All carry codec `bmp`, `item_index`
 0 (the entry's index in a bitmap array) and no part.
 
 | When | What | Offset | What the codec does |

@@ -63,12 +63,29 @@ GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
   // before a marker, so the sum is exact up to those.
   const size_t base = scan->file_offset;
   const size_t end = scan->file_end;
+  // Data left after the scan's last block.  The reader stops at the last bit
+  // that block needed; what is left of that byte is the padding B.1.1.5
+  // fills with 1 bits (with its 0x00 stuffing byte, if the padded byte came
+  // out 0xFF), and anything past that is data no block claims - an encoder
+  // that wrote more than its MCUs, or a scan header that understates them.
+  // Fill bytes before the marker are not in the buffer.  A reader that ran
+  // short or was zero-filled has used everything.
+  size_t used = bs->byte_off;
+  if (bs->bit_off > 0 && used < bs->size) {
+    used++;
+    if (bs->data[used - 1] == 0xFFu && used < bs->size &&
+        bs->data[used] == 0x00u) {
+      used++;
+    }
+  }
+  const int left_over =
+      !bs->ran_short && !bs->zero_filled && used < bs->size;
   struct {
     int happened;
     size_t at;
     uint32_t marker;
     const char * what;
-  } seen[4] = {
+  } seen[5] = {
       {bs->rst_missing, bs->rst_missing_at, 0xD0u,
           "a restart marker is missing where a restart interval ends; "
           "decoding went on without it"},
@@ -82,6 +99,9 @@ GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
           "the scan's entropy-coded data ran out, or held a code no table "
           "matches; jpeg_zero_fill_truncated_scans decoded the rest as zero "
           "bits"},
+      {left_over, used, 0xDAu,
+          "entropy-coded data is left after the scan's last block; it was "
+          "not decoded"},
   };
   for (size_t i = 0; i < sizeof(seen) / sizeof(seen[0]); i++) {
     if (!seen[i].happened) {
@@ -431,7 +451,7 @@ static GIMG_Result jpeg_decode_baseline_extended(
 
   gimg_jpeg_work_add(block_counter);
 
-  GIMG_Result r = jpeg_report_scan(options, scan0, &bs);
+  GIMG_Result r = jpeg_report_scan(options, scan0, state->is_arithmetic ? NULL : &bs);
   if (r == GIMG_OK) {
     r = jpeg_report_uncoded(options, sof, state->scans, state->num_scans);
   }
@@ -1093,7 +1113,7 @@ GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
   }
 
   gimg_jpeg_work_add(block_counter_8);
-  r = jpeg_report_scan(options, scan0, &bs);
+  r = jpeg_report_scan(options, scan0, state->is_arithmetic ? NULL : &bs);
   if (r == GIMG_OK) {
     r = jpeg_report_uncoded(options, sof, state->scans, state->num_scans);
   }
@@ -1598,7 +1618,7 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
     }
     gimg_jpeg_work_add(block_counter_prog);
     {
-      GIMG_Result rep = jpeg_report_scan(options, scan, &bs);
+      GIMG_Result rep = jpeg_report_scan(options, scan, is_arithmetic ? NULL : &bs);
       if (rep != GIMG_OK) {
         return rep;
       }
