@@ -49,6 +49,7 @@
 
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../../meta/meta_loss.h"
 #include "jpeg_internal.h"
 
 /** A component plane of signed samples at one level of the pyramid. */
@@ -578,6 +579,10 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_hierarchical(const GIMG_Allocator * 
   // that cannot be approximated; a lossless pyramid is built at 8 bits because
   // that is the precision the color step below produces.
   if (fmt->bits_per_channel[0] != 8) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "jpeg_hierarchical_levels builds its pyramid at 8 bits, and the "
+        "raster is not 8-bit: convert it with gimg_ops_convert_bit_depth, "
+        "or write a single frame");
     return GIMG_ERR_UNSUPPORTED;
   }
   // T.81 B.2.2 counts a sequence's components as it counts any frame's.  Three
@@ -613,6 +618,10 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_hierarchical(const GIMG_Allocator * 
   // Four components and fewer are checked against the reference codec, so that
   // is what is offered.
   if (num_components > (int)GIMG_JPEG_MAX_SCAN_COMPONENTS) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "jpeg_hierarchical_levels writes at most four components, and the "
+        "raster has more: write it as a single frame, which splits a wide "
+        "frame into one scan per component");
     return GIMG_ERR_UNSUPPORTED;
   }
   *out_num_components = num_components;
@@ -621,18 +630,8 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_hierarchical(const GIMG_Allocator * 
     *out_precision = precision;
   }
 
-  // Every frame of the pyramid must still be at least one block, or the
-  // smallest one has nothing in it.
-  {
-    uint32_t w = width, h = height;
-    for (int i = 0; i < levels; i++) {
-      w = (w + 1u) / 2u;
-      h = (h + 1u) / 2u;
-    }
-    if (w == 0 || h == 0) {
-      return GIMG_ERR_UNSUPPORTED;
-    }
-  }
+  // Every frame of the pyramid has at least one sample a side: a side of at
+  // least 1, checked above, halves rounding up and so never reaches 0.
 
   GIMG_Result r = GIMG_OK;
   // pyramid[k] holds the source at level k; level `levels` is full size.

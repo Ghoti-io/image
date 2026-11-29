@@ -2676,9 +2676,15 @@ GIMG_NODISCARD static GIMG_Result jpeg_validate_progressive_config(
     return GIMG_OK;
   }
   if (config->scan_count > GIMG_JPEG_MAX_SCANS) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "jpeg_progressive_config has a scan_count above 1024, more scans "
+        "than the JPEG writer writes in one frame");
     return GIMG_ERR_UNSUPPORTED;
   }
   if (!config->scans) {
+    gimg_save_refuse(GIMG_ERR_FORMAT,
+        "jpeg_progressive_config has a scan_count and no scans: point scans "
+        "at the script, or set scan_count 0 for the default one");
     return GIMG_ERR_FORMAT;
   }
   for (unsigned i = 0; i < config->scan_count; i++) {
@@ -2687,9 +2693,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_validate_progressive_config(
     uint8_t Ah = config->scans[i].Ah;
     uint8_t Al = config->scans[i].Al;
     if (Ss > 63 || Se > 63 || Ss > Se) {
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          "a scan in jpeg_progressive_config has an Ss or Se above 63, or an "
+          "Ss above its Se: a spectral band runs from Ss to Se within the 64 "
+          "coefficients of a block (T.81 G.1.1.1.1)");
       return GIMG_ERR_UNSUPPORTED;
     }
     if (Ah > 15 || Al > 15) {
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          "a scan in jpeg_progressive_config has an Ah or Al above 15, which "
+          "the four bits each has in a scan header cannot hold (T.81 B.2.3)");
       return GIMG_ERR_UNSUPPORTED;
     }
   }
@@ -2719,16 +2732,28 @@ GIMG_NODISCARD static GIMG_Result jpeg_validate_progressive_config(
     const int Ah = (int)config->scans[i].Ah;
     const int Al = (int)config->scans[i].Al;
     if (Ah != 0 && Al != Ah - 1) {
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          "a refinement scan in jpeg_progressive_config (Ah above 0) has an "
+          "Al other than its Ah minus one: successive approximation refines "
+          "one bit a scan (T.81 G.1.1.1.2)");
       return GIMG_ERR_UNSUPPORTED;
     }
     for (unsigned k = Ss; k <= Se && k < 64u; k++) {
       if (Ah == 0) {
         if (sent[k] != -1) {
-          return GIMG_ERR_UNSUPPORTED; // sent twice for the first time
+          gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+              "jpeg_progressive_config sends a coefficient in two first "
+              "scans (Ah 0): after its first scan a coefficient is only "
+              "refined (T.81 G.1.1.1.2)");
+          return GIMG_ERR_UNSUPPORTED;
         }
       }
       else if (sent[k] != Ah) {
-        return GIMG_ERR_UNSUPPORTED; // refining a bit nothing held back
+        gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+            "a refinement scan in jpeg_progressive_config refines a bit no "
+            "earlier scan held back: its Ah is not the Al of the scan that "
+            "last sent those coefficients (T.81 G.1.1.1.2)");
+        return GIMG_ERR_UNSUPPORTED;
       }
       sent[k] = Al;
     }
@@ -3484,6 +3509,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     if (raster_owned) {
       gimg_raster_destroy(raster);
     }
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "jpeg_hierarchical_levels builds every frame at 8 bits, so it cannot "
+        "be combined with a jpeg_precision other than 0 or 8");
     return GIMG_ERR_UNSUPPORTED;
   }
   // T.81 A.2.3: one non-interleaved scan per component instead of one
@@ -3500,6 +3528,19 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     if (raster_owned) {
       gimg_raster_destroy(raster);
     }
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        lossless_psv != 0
+            ? "jpeg_non_interleaved cannot be combined with "
+              "jpeg_lossless_predictor: a lossless frame's scans are "
+              "arranged by the Annex H writer, which splits them itself"
+        : hier_levels != 0
+            ? "jpeg_non_interleaved cannot be combined with "
+              "jpeg_hierarchical_levels: a hierarchical sequence arranges "
+              "its frames' scans itself"
+            : "jpeg_non_interleaved cannot be combined with "
+              "jpeg_progressive: a progressive frame follows its own scan "
+              "script, whose AC scans are non-interleaved already (T.81 "
+              "G.1.2.2)");
     return GIMG_ERR_UNSUPPORTED;
   }
   // B.2.3 Table B.3 caps Ns at 4 however wide the frame is, so a frame of more
@@ -3519,16 +3560,23 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
       non_interleaved = 1;
     }
   }
-  if (hier_levels < 0 || hier_levels + 1 > (int)GIMG_JPEG_MAX_FRAMES) {
+  if (hier_levels + 1 > (int)GIMG_JPEG_MAX_FRAMES) {
     if (raster_owned) {
       gimg_raster_destroy(raster);
     }
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "jpeg_hierarchical_levels is above 31: the JPEG writer builds a "
+        "sequence of at most 32 frames");
     return GIMG_ERR_UNSUPPORTED;
   }
   if (options && options->jpeg_precision == 16 && lossless_psv == 0) {
     if (raster_owned) {
       gimg_raster_destroy(raster);
     }
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "jpeg_precision 16 exists only in a lossless frame (T.81 Table B.2 "
+        "gives a DCT-based frame 8 or 12 bits): set jpeg_lossless_predictor, "
+        "or ask for 12");
     return GIMG_ERR_UNSUPPORTED;
   }
 
@@ -3656,6 +3704,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     if (raster_owned) {
       gimg_raster_destroy(raster);
     }
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "jpeg_cmyk_transform is neither 0 (CMYK) nor 2 (YCCK), the two Adobe "
+        "APP14 transforms a four-component frame can state");
     return GIMG_ERR_UNSUPPORTED;
   }
   // T.81 B.4: the abbreviated formats.  Refused where they cannot mean
@@ -3669,6 +3720,19 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     if (raster_owned) {
       gimg_raster_destroy(raster);
     }
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        abbreviated > 2u
+            ? "jpeg_abbreviated is above 2: T.81 B.4 has two abbreviated "
+              "formats, 1 (the image without its tables) and 2 (the tables "
+              "alone)"
+        : hier_levels != 0
+            ? "jpeg_abbreviated cannot be combined with "
+              "jpeg_hierarchical_levels: the frames of a hierarchical "
+              "sequence carry their own tables (T.81 B.3.1)"
+            : "jpeg_abbreviated cannot be combined with "
+              "jpeg_lossless_predictor: a lossless frame's Huffman table is "
+              "made from the differences it codes, so it cannot be written "
+              "apart from them");
     return GIMG_ERR_UNSUPPORTED;
   }
   bool progressive = (options && options->jpeg_progressive) ? true : false;
@@ -3679,7 +3743,10 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
       if (raster_owned) {
         gimg_raster_destroy(raster);
       }
-      return GIMG_ERR_UNSUPPORTED; // T.81 Table H.1 defines 1..7
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          "jpeg_lossless_predictor is above 7: T.81 Table H.1 defines "
+          "predictors 1 to 7");
+      return GIMG_ERR_UNSUPPORTED;
     }
     if (progressive) {
       // T.81 puts progression in the DCT-based processes only: there is no
@@ -3688,6 +3755,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
       if (raster_owned) {
         gimg_raster_destroy(raster);
       }
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          "jpeg_progressive cannot be combined with jpeg_lossless_predictor: "
+          "T.81 has progression in the DCT-based processes only");
       return GIMG_ERR_UNSUPPORTED;
     }
   }

@@ -351,6 +351,33 @@ those counts carry by convention, with the samples unchanged (see
 | BMP wrapping JPEG (`bmp_wrapper` `GIMG_BMP_WRAPPER_JPEG`) | A CMYK or `GIMG_CHANNEL_UNKNOWN` raster | `BI_JPEG` is a JPEG image as JFIF specifies it ([MS-WMF] 2.1.1.7), and JFIF has one gray or three YCbCr components only; the JPEG writer would store these as components JFIF does not describe. Convert a CMYK raster to RGBA, or save either as JPEG or TIFF as above. |
 | TIFF | A `GIMG_CHANNEL_UNKNOWN` raster that states no `cmyk_polarity` | A separated page says its samples are inks; such a raster claims nothing, and TIFF has no photometric interpretation for channels without a meaning. State the polarity (each channel an ink's coverage) to write it as an InkSet 2 page. |
 
+A writer that refuses the value of a save option, or two options it will not
+combine, does the same: it writes nothing and appends one `GIMG_DIAG_ERROR`
+whose sentence names the option and the value or the pair, beside the result
+it returns - `GIMG_ERR_UNSUPPORTED`, except where the table says otherwise.
+The ICO and WebP writers refuse no option value. Those refusals:
+
+| Writer | Refused | Result, and why |
+|--------|---------|-----------------|
+| TIFF | `tiff_compression` above 3 | The writer has no other method. |
+| TIFF | `tiff_predictor` above 2 | It applies no predictor or horizontal differencing, and writes no floating-point samples for Predictor 3. |
+| TIFF | `tiff_predictor` 2 with `tiff_compression` NONE or PACKBITS | Readers undo it under LZW and Deflate only, so the file would read back as its differences. |
+| TIFF | `tiff_bigtiff` above 2 | It writes AUTO, FORCE and CLASSIC only. |
+| TIFF | `tiff_bigtiff` CLASSIC for a file with an offset or a strip length past 4 GiB | `GIMG_ERR_LIMIT`: classic TIFF's fields are 32 bits. AUTO or FORCE writes BigTIFF. |
+| PNG | `png_filter` above 5 | Filter method 0 has five filter types. |
+| PNG | `png_palette` KEEP for an image that holds a color the palette it arrived with does not | KEEP treats the palette as a constraint. AUTO builds one that fits; NEVER writes truecolor. |
+| BMP | `bmp_top_down` with `bmp_rle` AUTO | A BMP's run-length rows run bottom-up only. |
+| GIF | `gif_alpha_threshold` 0 (the default) for a raster with pixels neither fully opaque nor fully transparent | GIF has one transparent index; the threshold says which way to round them. |
+| JPEG | `jpeg_arith_dc_l` or `jpeg_arith_dc_u` above 15, `jpeg_arith_dc_l` above `jpeg_arith_dc_u`, `jpeg_arith_ac_k` above 63 | The ranges T.81 B.2.4.3 gives the arithmetic coder's conditioning. |
+| JPEG | `jpeg_precision` 16 without `jpeg_lossless_predictor` | T.81 Table B.2 gives a DCT-based frame 8 or 12 bits. |
+| JPEG | `jpeg_lossless_predictor` above 7 | Table H.1 defines predictors 1 to 7. |
+| JPEG | `jpeg_lossless_predictor` with `jpeg_progressive` | T.81 has progression in the DCT-based processes only. |
+| JPEG | `jpeg_hierarchical_levels` above 31; with a `jpeg_precision` other than 0 or 8; of a raster that is not 8-bit; of a raster of more than four components | The writer builds a sequence of at most 32 frames, each at 8 bits, of at most four components. |
+| JPEG | `jpeg_non_interleaved` with `jpeg_lossless_predictor`, `jpeg_hierarchical_levels` or `jpeg_progressive` | Each of those arranges its own scans. |
+| JPEG | `jpeg_cmyk_transform` other than 0 and 2 | The two Adobe APP14 transforms a four-component frame can state. |
+| JPEG | `jpeg_abbreviated` above 2; with `jpeg_hierarchical_levels`; with `jpeg_lossless_predictor` | T.81 B.4 has two abbreviated formats; a hierarchical sequence's frames carry their own tables, and a lossless frame's Huffman table is made from what it codes. |
+| JPEG | A `jpeg_progressive_config` of more than 1024 scans, a scan with Ss or Se above 63 or Ss above Se, Ah or Al above 15, a refinement whose Al is not its Ah minus one, a coefficient sent in two first scans, or a refinement of a bit no earlier scan held back; or a `scan_count` with no `scans` (`GIMG_ERR_FORMAT`) | T.81 G.1.1.1: a script no decoder can read is refused here rather than found out from a decoder. |
+
 ## Decode options
 
 **GIMG_Decode_Options** (see `ghoti.io/image/codec.h`):

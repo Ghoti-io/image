@@ -1981,6 +1981,10 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   unsigned int filter_choice =
       options ? (unsigned int)options->png_filter : GIMG_PNG_FILTER_ADAPTIVE;
   if (filter_choice > GIMG_PNG_FILTER_PAETH) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "png_filter is above 5 (GIMG_PNG_FILTER_PAETH): PNG filter method 0 "
+        "has five filter types, pinned with GIMG_PNG_FILTER_NONE, SUB, UP, "
+        "AVERAGE or PAETH, or chosen per row with GIMG_PNG_FILTER_ADAPTIVE");
     return GIMG_ERR_UNSUPPORTED;
   }
   if (gimg_doc_item_count(doc) == 0) {
@@ -2085,6 +2089,11 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   // truecolor. Neither fallback loses anything: both are exact.
   if (use_palette && !gimg_png_doc_fits_palette(doc, raster, state)) {
     if (options && options->png_palette == GIMG_PNG_PALETTE_KEEP) {
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          "png_palette is GIMG_PNG_PALETTE_KEEP, and the image holds a color "
+          "the palette it arrived with does not: save it with "
+          "GIMG_PNG_PALETTE_AUTO, which builds a palette that fits, or "
+          "GIMG_PNG_PALETTE_NEVER for truecolor");
       if (raster_owned) {
         gimg_raster_destroy(raster);
       }

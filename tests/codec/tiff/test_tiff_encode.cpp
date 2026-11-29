@@ -399,7 +399,21 @@ TEST(TiffEncode, AnOffsetPastFourGigabytesIsWrittenAsBigTiff) {
   classic.tiff_rows_per_strip = rows;
   classic.tiff_bigtiff = GIMG_TIFF_BIG_CLASSIC;
   classic.limits = &no_cap;
-  EXPECT_EQ(save(doc, &classic, nullptr), GIMG_ERR_LIMIT);
+  {
+    // Refused before a byte is written, with one error that names the option
+    // and says what to choose instead.
+    const Saved refused = save_reporting(doc, classic);
+    EXPECT_EQ(refused.result, GIMG_ERR_LIMIT);
+    EXPECT_TRUE(refused.file.empty());
+    ASSERT_EQ(refused.diags.size(), 1u);
+    EXPECT_EQ(refused.diags[0].severity, GIMG_DIAG_ERROR);
+    EXPECT_STREQ(refused.diags[0].codec_name, "tiff");
+    EXPECT_NE(refused.texts[0].find("tiff_bigtiff is GIMG_TIFF_BIG_CLASSIC"),
+        std::string::npos)
+        << refused.texts[0];
+    EXPECT_NE(refused.texts[0].find("past 4 GiB"), std::string::npos)
+        << refused.texts[0];
+  }
 
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.tiff_rows_per_strip = rows;

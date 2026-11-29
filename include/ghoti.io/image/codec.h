@@ -970,10 +970,11 @@ typedef struct {
    * frame blending; @ref api_options_save_loss has the table of what each
    * writer carries, and which limits of a format are reported in the
    * writer's own words. A save that fails appends no warning; a save a
-   * writer refuses because the format has no form for what it was given
-   * (the cases \ref api_options_save_refusals lists) appends one
-   * GIMG_DIAG_ERROR saying what, with the writer's codec name, beside the
-   * GIMG_ERR_UNSUPPORTED it returns.
+   * writer refuses because the format has no form for what it was given, or
+   * for an option value or a pair of options it does not write (the cases
+   * \ref api_options_save_refusals lists), appends one GIMG_DIAG_ERROR
+   * saying what, with the writer's codec name, beside the result it returns
+   * (GIMG_ERR_UNSUPPORTED for all but the few that section names).
    *
    * A load fills a GIMG_Diagnostics passed to gimg_doc_load() with the rules
    * it found broken and the recoveries it made, and a decode fills

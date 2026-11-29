@@ -525,7 +525,10 @@ inline in BigTIFF and out in the pool in classic TIFF, and the two layouts
 do not share offsets. A small image saved this way comes back as version 42
 with 12-byte entries. Forcing BigTIFF writes version 43 of that same
 picture. Forcing classic when an offset does not fit returns
-`GIMG_ERR_LIMIT` and writes nothing.
+`GIMG_ERR_LIMIT` and writes nothing, with an error in the save report saying
+so. So does every option value the writer refuses: a `tiff_compression`
+above 3, a `tiff_predictor` above 2, Predictor 2 with none or PackBits, and a
+`tiff_bigtiff` above 2 (see @ref api_options_save_refusals).
 
 The file is laid out in one pass over a plan rather than written and patched.
 Everything in a TIFF is found by absolute offset, so a writer either computes
@@ -544,7 +547,7 @@ back is not available, because an output stream here is append-only.
 | ThunderScan | Compression 32809, four-bit greyscale | Any other depth or sample count &rarr; `GIMG_ERR_CORRUPT`, named |
 | FillOrder | 1 and 2, read by the CCITT decoder | Ignored for every other compression, which is defined on whole bytes; libtiff does the same |
 | T4Options / T6Options | Two-dimensional coding, end-of-line codes present or absent, fill bits | Uncompressed mode (bit 1 of either) &rarr; `GIMG_ERR_UNSUPPORTED`, named |
-| Compression (write) | none, PackBits, LZW, Deflate; Predictor 2 with LZW and Deflate | Predictor 2 with none or PackBits &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report: readers undo it under LZW and Deflate only (see the table of differences from libtiff) |
+| Compression (write) | none, PackBits, LZW, Deflate; Predictor 2 with LZW and Deflate | Predictor 2 with none or PackBits &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report: readers undo it under LZW and Deflate only (see the table of differences from libtiff). A `tiff_compression` above 3 or a `tiff_predictor` above 2 &rarr; the same, with its own error |
 | Predictor | Under LZW (5) and Deflate (8, 32946): 1, and 2 (horizontal differencing) at every depth the decoder reads: section 14 defines it for any depth, its worked case being four-bit samples, and the sum wraps at the sample width; under YCbCr at 1x1, where a data unit is one pixel. Under every other compression any value is ignored, with a load warning (tag 317, at its entry), and the samples are read as stored, as libtiff reads them | Under LZW and Deflate: 3 (floating point) and any other value &rarr; `GIMG_ERR_UNSUPPORTED`; 2 under subsampled YCbCr &rarr; `GIMG_ERR_UNSUPPORTED`, named, because section 14 differences rows of pixels and section 21's data units are not that (see the table of differences from libtiff). Under any other compression, a strict load refuses a Predictor other than 1 |
 | Photometric | 0, 1, 2, 3, 5 (separated: CMYK8/16 for InkSet 1, a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink for InkSet 2), 6 (YCbCr, any subsampling up to 4x4), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth other than 8 or 16, and Lab at a depth other than 8 or 16, are each refused by name |

@@ -55,6 +55,7 @@
 #include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/image/stream.h>
+#include <assert.h>
 #include <string.h>
 
 #include "../../container/doc_internal.h"
@@ -310,9 +311,16 @@ static uint16_t tiff_save_compression_tag(uint8_t compression) {
   }
 }
 
-/** Horizontal differencing, the inverse of what the decoder undoes. */
+/**
+ * Horizontal differencing, the inverse of what the decoder undoes.
+ *
+ * At 8 and 16 bits only, the two depths tiff_describe_raster() lets a page
+ * have; a page of any other depth is refused before its strips are built, so
+ * no other value can arrive here.
+ */
 static void tiff_apply_predictor(unsigned char * data, size_t size,
     size_t row_bytes, size_t channels, unsigned bits, bool be) {
+  assert(bits == 8u || bits == 16u);
   if (row_bytes == 0u) {
     return;
   }
@@ -1039,10 +1047,18 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
   }
   const uint8_t compression = options ? options->tiff_compression : 0u;
   if (compression > GIMG_TIFF_COMPRESS_DEFLATE) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "tiff_compression is above 3 (GIMG_TIFF_COMPRESS_DEFLATE), and the "
+        "TIFF writer has no method by any other number: choose "
+        "GIMG_TIFF_COMPRESS_NONE, PACKBITS, LZW or DEFLATE");
     return GIMG_ERR_UNSUPPORTED;
   }
   const uint8_t predictor = options ? options->tiff_predictor : 0u;
   if (predictor > 2u) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "tiff_predictor is above 2: the TIFF writer applies no predictor (0 "
+        "or 1) or horizontal differencing (2), and writes no floating-point "
+        "samples for Predictor 3 to difference");
     return GIMG_ERR_UNSUPPORTED;
   }
   if (predictor == 2u &&
@@ -1062,6 +1078,10 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
   }
   const uint8_t big_mode = options ? options->tiff_bigtiff : GIMG_TIFF_BIG_AUTO;
   if (big_mode > GIMG_TIFF_BIG_CLASSIC) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "tiff_bigtiff is above 2 (GIMG_TIFF_BIG_CLASSIC): the TIFF writer "
+        "writes GIMG_TIFF_BIG_AUTO, GIMG_TIFF_BIG_FORCE or "
+        "GIMG_TIFF_BIG_CLASSIC only");
     return GIMG_ERR_UNSUPPORTED;
   }
 
@@ -1120,10 +1140,6 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
           "page says its samples are inks, and this raster does not; state "
           "its cmyk_polarity to write its channels as the inks of an InkSet "
           "2 page");
-      r = GIMG_ERR_UNSUPPORTED;
-      break;
-    }
-    if (predictor == 2u && page->bits != 8u && page->bits != 16u) {
       r = GIMG_ERR_UNSUPPORTED;
       break;
     }
@@ -1320,6 +1336,15 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     }
     if (r == GIMG_OK) {
       r = tiff_lay_out(plan, pages, false, directory_at);
+      if (r == GIMG_ERR_LIMIT && big_mode == GIMG_TIFF_BIG_CLASSIC) {
+        // Every limit the classic layout meets is an offset or a length past
+        // what 32 bits hold, which is the one thing BigTIFF changes.
+        gimg_save_refuse(GIMG_ERR_LIMIT,
+            "tiff_bigtiff is GIMG_TIFF_BIG_CLASSIC, and the file needs an "
+            "offset or a strip length past 4 GiB, which classic TIFF's "
+            "32-bit fields cannot hold: use GIMG_TIFF_BIG_AUTO or "
+            "GIMG_TIFF_BIG_FORCE to write BigTIFF");
+      }
     }
     if (r == GIMG_ERR_LIMIT && big_mode == GIMG_TIFF_BIG_AUTO) {
       for (size_t i = 0; i < pages; i++) {

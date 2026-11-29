@@ -36,6 +36,7 @@
 #include <string.h>
 
 #include <ghoti.io/image/macros.h>
+#include "../../meta/meta_loss.h"
 #include "jpeg_internal.h"
 
 /**
@@ -381,8 +382,23 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_cond_from_options(
       options->jpeg_arith_ac_k != 0 ? options->jpeg_arith_ac_k : 5u;
   // B.2.4.3: 0 <= L <= U <= 15, and 1 <= Kx <= 63.  Refused rather than
   // clamped - a clamp writes a file the caller did not ask for, and the caller
-  // would find out from someone else's decoder.
-  if (l > 15u || u > 15u || l > u || k < 1u || k > 63u) {
+  // would find out from someone else's decoder.  Kx cannot be below 1: a zero
+  // is the default, 5.
+  const char * why = l > 15u
+      ? "jpeg_arith_dc_l is above 15, the largest DC conditioning bound L "
+        "T.81 B.2.4.3 allows"
+      : u > 15u
+      ? "jpeg_arith_dc_u is above 15, the largest DC conditioning bound U "
+        "T.81 B.2.4.3 allows"
+      : l > u
+      ? "jpeg_arith_dc_l is above jpeg_arith_dc_u (whose 0 means 1): T.81 "
+        "B.2.4.3 requires L to be no larger than U"
+      : k > 63u
+      ? "jpeg_arith_ac_k is above 63: T.81 B.2.4.3 bounds the AC "
+        "conditioning Kx by the 63 AC coefficients of a block"
+      : NULL;
+  if (why) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED, why);
     return GIMG_ERR_UNSUPPORTED;
   }
   for (int i = 0; i < GIMG_JPEG_ARITH_TABLES; i++) {

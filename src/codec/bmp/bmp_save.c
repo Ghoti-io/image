@@ -745,6 +745,10 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
     // The format does not allow the pair: an RLE stream's end-of-line walks
     // one way only, so a top-down RLE bitmap does not say which way it walks.
     // The loader here refuses one, and so do GdkPixbuf and netpbm.
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "bmp_top_down cannot be combined with bmp_rle GIMG_BMP_RLE_AUTO: a "
+        "BMP's run-length rows run bottom-up only, so a top-down RLE bitmap "
+        "is not in the format; drop one of the two");
     return GIMG_ERR_UNSUPPORTED;
   }
 

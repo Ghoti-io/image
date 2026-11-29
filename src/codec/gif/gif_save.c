@@ -197,6 +197,19 @@ static bool gif_pixel_transparent(
 }
 
 /**
+ * The refusal of a partly transparent pixel that gif_pixel_transparent()
+ * reported, said once for the save, from whichever pass met it first.
+ */
+static GIMG_Result gif_refuse_partial_alpha(void) {
+  gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+      "gif_alpha_threshold is 0, and the raster has pixels neither fully "
+      "opaque nor fully transparent, which GIF's one transparent index "
+      "cannot hold: set gif_alpha_threshold from 1 to 255 (128 is usual) to "
+      "say which way to round them");
+  return GIMG_ERR_UNSUPPORTED;
+}
+
+/**
  * Whether the encoder would store the same thing for both pixels.
  *
  * The equivalence every comparison in this file uses.  Both transparent is the
@@ -464,7 +477,7 @@ GIMG_NODISCARD static GIMG_Result gif_plan_frame_once(const uint8_t * pixels, si
       if (refused) {
         gimg_free(alloc, plan->indices);
         plan->indices = NULL;
-        return GIMG_ERR_UNSUPPORTED;
+        return gif_refuse_partial_alpha();
       }
       if (ref && gif_pixel_same(px, ref + (size_t)x * 4u, alpha_threshold)) {
         needs_transparent = true;
@@ -504,7 +517,7 @@ GIMG_NODISCARD static GIMG_Result gif_plan_frame_once(const uint8_t * pixels, si
       if (refused) {
         gimg_free(alloc, plan->indices);
         plan->indices = NULL;
-        return GIMG_ERR_UNSUPPORTED;
+        return gif_refuse_partial_alpha();
       }
       if (!transparent && ref &&
           gif_pixel_same(px, ref + (size_t)x * 4u, alpha_threshold)) {
@@ -775,7 +788,7 @@ GIMG_NODISCARD static GIMG_Result gif_plan_frame_global(const uint8_t * pixels, 
       if (refused) {
         gimg_free(alloc, plan->indices);
         plan->indices = NULL;
-        return GIMG_ERR_UNSUPPORTED;
+        return gif_refuse_partial_alpha();
       }
       if (!clear && ref &&
           gif_pixel_same(px, ref + (size_t)x * 4u, alpha_threshold)) {
