@@ -86,6 +86,7 @@
  * - **Horizontal differencing (section 14) at every depth from 1 to 32**,
  *   gray and RGB, chunky and planar, both byte orders, under Compression 8
  *   in stored blocks.
+ * - **SampleFormat 4**, "undefined", read as unsigned as section 19 advises.
  * - **What is refused at 17 to 32 bits**, each by name: a palette, YCbCr,
  *   separated, CIELab and ICCLab; and depths past 32, and SampleFormat 2
  *   and 3.
@@ -919,6 +920,21 @@ TEST(TiffPhotometricSpec, RgbWithAnUnassociatedAlphaAboveSixteenBits) {
         expect_samples(decode(build(e, strips, be)), want, w, h, 4, 16);
       }
     }
+  }
+}
+
+TEST(TiffPhotometricSpec, SampleFormatUndefinedIsReadAsUnsigned) {
+  // Section 19: "A reader would typically treat an image with 'undefined'
+  // data as if the field were not present (i.e. as unsigned integer data)."
+  for (unsigned bits : {8u, 12u, 24u, 32u}) {
+    SCOPED_TRACE(std::to_string(bits) + " bits");
+    const uint32_t w = 6, h = 2;
+    const std::vector<uint32_t> s = deep_samples(w * h, bits, bits);
+    std::vector<Ent> e = page(w, h, {bits}, 1);
+    e.push_back(shorts(339, {4}));
+    std::vector<uint32_t> want;
+    for (uint32_t v : s) { want.push_back(sample_out(v, bits)); }
+    expect_samples(decode(build(e, {pack(s, bits, w)})), want, w, h, 1, out_depth(bits));
   }
 }
 

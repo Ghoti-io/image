@@ -1728,7 +1728,10 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
         "PlanarConfiguration is neither 1 nor 2 (TIFF 6.0 8)");
     return GIMG_ERR_CORRUPT;
   }
-  if (ifd->sample_format != 1u) {
+  // SampleFormat 4 is "undefined", which section 19 says a reader "would
+  // typically treat ... as if the field were not present (i.e. as unsigned
+  // integer data)": a writer copying samples it could not interpret.
+  if (ifd->sample_format != 1u && ifd->sample_format != 4u) {
     tiff_diag_page(diag, which, (size_t)ifd->at,
         "SampleFormat names something other than an unsigned integer");
     return GIMG_ERR_UNSUPPORTED;

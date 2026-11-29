@@ -548,7 +548,7 @@ back is not available, because an output stream here is append-only.
 | Separated (write) | CMYK (InkSet 1 by default) and pages of 1 to 255 other inks (InkSet 2, NumberOfInks, InkNames from each page's raw metadata), 8 and 16 bits, in TIFF's polarity whatever the raster states; no DotRange (the default range is what the samples mean) | A `GIMG_CHANNEL_UNKNOWN` raster stating no `cmyk_polarity` &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report |
 | Counts and offsets | 64-bit BigTIFF counts and offsets, compared with the file at 64 bits before narrowing; up to 65,536 entries in a BigTIFF directory | More entries than tag numbers &rarr; `GIMG_ERR_CORRUPT`; a block a 32-bit host cannot address &rarr; `GIMG_ERR_LIMIT`, named |
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
-| SampleFormat | 1 (unsigned integer); not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |
+| SampleFormat | 1 (unsigned integer), and 4 ("undefined"), which section 19 says a reader would typically treat as unsigned; not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |
 | Colour tags | ICCProfile (34675) carried opaquely; WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut | TransferFunction (301) is a sampled LUT with no home in `GCOL_Transfer` and is not read; a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
 | Geometry | Strips and tiles | A block list whose length disagrees with the geometry &rarr; `GIMG_ERR_CORRUPT`; a block outside the file &rarr; `GIMG_ERR_CORRUPT` |
 | Source | A stream that knows its length | A non-seekable stream &rarr; `GIMG_ERR_UNSUPPORTED`, named |
@@ -625,6 +625,7 @@ off it, and what is left is in **Not implemented** below.
   the code the narrowing above chooses;
   horizontal differencing at every depth from 1 to 32, gray and RGB, chunky
   and planar, in both byte orders;
+  SampleFormat 4 read as unsigned;
   each photometric interpretation refused above 16 bits (palette, YCbCr,
   separated, both Labs), and depths past 32 and SampleFormats 2 and 3,
   refused by name; a palette at 1, 2, 4 and 8 bits, with ColorMap entries that are
