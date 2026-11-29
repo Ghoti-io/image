@@ -242,10 +242,12 @@ GIMG_Result probe_write(
     void * ctx, const void *, size_t size, size_t * out_written) {
   Probing * p = static_cast<Probing *>(ctx);
   if (p->result->empty()) {
+    // The budget's answer, which is the question, rather than a real block:
+    // a block past the address space is refused by the system whatever the
+    // cap says, so on a 32-bit build every probe above 2 GiB read as held to
+    // the cap even where the cap had been lifted.
     for (size_t n : p->sizes) {
-      void * b = gimg_malloc(nullptr, n);
-      p->result->push_back({n, b != nullptr});
-      gimg_free(nullptr, b);
+      p->result->push_back({n, gimg_budget_allows(n)});
     }
   }
   p->bytes += size;
