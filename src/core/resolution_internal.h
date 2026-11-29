@@ -60,6 +60,23 @@ uint32_t gimg_dpi_to_pixels_per_meter(uint32_t dpi);
  */
 uint32_t gimg_pixels_per_meter_to_dpi(uint32_t ppm);
 
+/**
+ * @brief A resolution in dots per inch stated as a fraction, rounded.
+ * @return @p num / @p den to the nearest integer, 0 when either is 0,
+ *   saturated at UINT32_MAX.
+ */
+uint32_t gimg_rational_to_dpi(uint32_t num, uint32_t den);
+
+/**
+ * @brief Dots per centimetre, as a fraction, to dots per inch, rounded.
+ *
+ * An inch is exactly 2.54 cm.  JFIF units 2 and TIFF ResolutionUnit 3 state
+ * this unit.
+ * @return The resolution in dots per inch, 0 when either term is 0,
+ *   saturated at UINT32_MAX.
+ */
+uint32_t gimg_dots_per_cm_to_dpi(uint32_t num, uint32_t den);
+
 #ifdef __cplusplus
 }
 #endif

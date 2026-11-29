@@ -1034,11 +1034,21 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
   // ratio, which is a statement about the shape of a pixel and not its size,
   // and has no dpi to offer.
   for (size_t i = 0; i < state->ancillary_count; i++) {
-    if (state->ancillary[i].type != GIMG_PNG_pHYs ||
-        state->ancillary[i].payload_size != 9u) {
+    if (state->ancillary[i].type != GIMG_PNG_pHYs) {
       continue;
     }
+    // Nine bytes: a pHYs of any other length was refused when it was read.
     const unsigned char * p = state->ancillary[i].payload;
+    if (p[8] != GIMG_PNG_PHYS_UNIT_METER &&
+        p[8] != GIMG_PNG_PHYS_UNIT_UNKNOWN) {
+      // 11.3.4.3 defines units 0 and 1 only.  A unit past that used to be
+      // read as a ratio.
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+          state->ancillary[i].offset, GIMG_PNG_pHYs,
+          "the pHYs chunk names a unit other than 0 or 1; no resolution or "
+          "pixel aspect ratio is reported");
+      break;
+    }
     if (p[8] != GIMG_PNG_PHYS_UNIT_METER) {
       // Unit 0 means the two numbers are a pixel aspect ratio and nothing
       // more (11.3.4.3).  That is not a density, so it cannot become a DPI;

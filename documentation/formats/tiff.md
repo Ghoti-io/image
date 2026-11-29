@@ -248,9 +248,10 @@ Every float raster operation and encoder rule applies: the raster moves
 through flips, rotations and crops untouched, and every encoder refuses it
 (see `api-options.md`, "Raster formats (float)").
 
-**Resolution.** XResolution and YResolution reach `GIMG_Meta_Common` as DPI
-when ResolutionUnit is 2 (inches). Centimetres are not converted, because
-that field carries dots per inch and nothing else.
+**Resolution.** XResolution and YResolution reach `GIMG_Meta_Common` as DPI,
+rounded to the nearest whole dot, when ResolutionUnit is 2 (inches) or 3
+(centimetres, at 2.54 to the inch). Centimetres used to be dropped and inches
+truncated.
 
 **Pixel aspect ratio.** With ResolutionUnit 1, "no absolute unit" (section 8),
 the two are pixels per some unit across (the ImageWidth direction) and down,

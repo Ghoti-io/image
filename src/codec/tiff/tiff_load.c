@@ -1846,14 +1846,23 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     }
   }
 
-  // Only inches convert to DPI; centimetres say something this field cannot
-  // carry.
-  if (first->resolution_unit == 2u && first->has_x_res && first->has_y_res) {
+  // Inches (2) and centimetres (3) are a resolution, rounded to whole dots
+  // per inch.  Centimetres used to be dropped and inches truncated, so 299.9
+  // dpi came out as 299.
+  if ((first->resolution_unit == 2u || first->resolution_unit == 3u) &&
+      first->has_x_res && first->has_y_res) {
     GIMG_Meta_Common * common = NULL;
     if (gimg_doc_ensure_meta_common(doc, &common) == GIMG_OK && common) {
-      gimg_meta_common_set_dpi(common,
-          first->x_res_num / first->x_res_den,
-          first->y_res_num / first->y_res_den);
+      if (first->resolution_unit == 2u) {
+        gimg_meta_common_set_dpi(common,
+            gimg_rational_to_dpi(first->x_res_num, first->x_res_den),
+            gimg_rational_to_dpi(first->y_res_num, first->y_res_den));
+      }
+      else {
+        gimg_meta_common_set_dpi(common,
+            gimg_dots_per_cm_to_dpi(first->x_res_num, first->x_res_den),
+            gimg_dots_per_cm_to_dpi(first->y_res_num, first->y_res_den));
+      }
     }
   }
   // ResolutionUnit 1, "no absolute unit of measurement" (TIFF 6.0 section

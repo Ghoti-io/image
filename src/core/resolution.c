@@ -42,3 +42,21 @@ uint32_t gimg_pixels_per_meter_to_dpi(uint32_t ppm) {
   }
   return (uint32_t)(((uint64_t)ppm * 127u + 2500u) / 5000u);
 }
+
+uint32_t gimg_rational_to_dpi(uint32_t num, uint32_t den) {
+  if (num == 0 || den == 0) {
+    return 0;
+  }
+  const uint64_t dpi = ((uint64_t)num * 2u + den) / ((uint64_t)den * 2u);
+  return (dpi > UINT32_MAX) ? UINT32_MAX : (uint32_t)dpi;
+}
+
+uint32_t gimg_dots_per_cm_to_dpi(uint32_t num, uint32_t den) {
+  if (num == 0 || den == 0) {
+    return 0;
+  }
+  // 2.54 cm to the inch: num / den * 254 / 100, rounded.
+  const uint64_t dpi =
+      ((uint64_t)num * 254u + (uint64_t)den * 50u) / ((uint64_t)den * 100u);
+  return (dpi > UINT32_MAX) ? UINT32_MAX : (uint32_t)dpi;
+}

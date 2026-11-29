@@ -2361,13 +2361,30 @@ static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
           // is dropped here and re-made below from whatever the document now
           // says, which for a document nobody edited is the same nine bytes.
           //
-          // A pHYs stating unit 1 is a physical resolution and is left alone;
-          // that one belongs to the common metadata's DPI, which has its own
-          // rule about the file's own chunk winning.
+          // A pHYs stating unit 1 is a physical resolution, which the
+          // document owns the same way through its DPI.  It is kept, byte for
+          // byte, only while it still states the document's DPI - which is
+          // the case for a document nobody edited, the loader having read
+          // that DPI from it.  It used to be kept whatever the document said,
+          // so a DPI the caller set or cleared never reached the file.  Any
+          // other pHYs (the wrong size, a unit 11.3.4.3 does not define, a
+          // second one) is not written either.
           const unsigned char * pp =
               (const unsigned char *)state->ancillary[i].payload;
-          if (pp && state->ancillary[i].payload_size == 9u &&
-              pp[8] == GIMG_PNG_PHYS_UNIT_UNKNOWN) {
+          uint32_t doc_x = 0u, doc_y = 0u;
+          if (meta_common) {
+            gimg_meta_common_dpi(meta_common, &doc_x, &doc_y);
+          }
+          if (have_phys_from_ancillary || !pp ||
+              state->ancillary[i].payload_size != 9u ||
+              pp[8] != GIMG_PNG_PHYS_UNIT_METER || doc_x == 0u ||
+              doc_y == 0u ||
+              gimg_pixels_per_meter_to_dpi(((uint32_t)pp[0] << 24) |
+                  ((uint32_t)pp[1] << 16) | ((uint32_t)pp[2] << 8) |
+                  (uint32_t)pp[3]) != doc_x ||
+              gimg_pixels_per_meter_to_dpi(((uint32_t)pp[4] << 24) |
+                  ((uint32_t)pp[5] << 16) | ((uint32_t)pp[6] << 8) |
+                  (uint32_t)pp[7]) != doc_y) {
             continue;
           }
           have_phys_from_ancillary = true;
@@ -2467,10 +2484,9 @@ static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
       }
     }
 
-    // A resolution the document carries but the file did not: pHYs
-    // (11.3.4.3). The chunk the file came with wins, the same way the
-    // description does - it is what was actually there, and this is only a way
-    // of not losing a resolution that arrived from somewhere else, such as a
+    // The document's resolution as pHYs (11.3.4.3), unless the chunk the file
+    // came with was kept above because it states exactly that.  This is also
+    // what carries a resolution that arrived from somewhere else, such as a
     // JPEG's JFIF density.
     if (!have_phys_from_ancillary && meta_common) {
       uint32_t x_dpi = 0, y_dpi = 0;

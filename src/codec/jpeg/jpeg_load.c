@@ -52,6 +52,7 @@
 #include "../../core/alloc_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
+#include "../../core/resolution_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../codec_internal.h"
@@ -2329,6 +2330,15 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
     if (units == 1) {
       if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
         gimg_meta_common_set_dpi(meta_common, xd, yd);
+      }
+    }
+    else if (units == 2) {
+      // Dots per centimetre (JFIF 1.02), converted the way PNG's pixels per
+      // metre are.  It used to be ignored, so the file's resolution never
+      // reached the document (and a writer could not carry it on).
+      if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
+        gimg_meta_common_set_dpi(meta_common, gimg_dots_per_cm_to_dpi(xd, 1u),
+            gimg_dots_per_cm_to_dpi(yd, 1u));
       }
     }
     else if (units == 0 && xd > 0u && yd > 0u && xd != yd) {

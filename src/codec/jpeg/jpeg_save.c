@@ -43,6 +43,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/resolution_internal.h"
 #include <ghoti.io/color/icc.h>
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
@@ -313,88 +314,111 @@ static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
   return r;
 }
 
-/** Build minimal APP0 JFIF (14 bytes), per JFIF 1.01. Lh=16 so segment is
- * 2+16 bytes. If x_dpi and y_dpi are both 0, use units=0 and density 1,1;
- * else units=1 (dots per inch). No thumbnail (Xthumbnail=0, Ythumbnail=0). */
+/** What the JFIF density fields of the file being written say. */
+typedef struct {
+  /** A resolution to state (units 1): both terms nonzero and within 16 bits. */
+  bool dpi;
+  uint32_t x_dpi, y_dpi;
+  /** A non-square pixel to state (units 0) when there is no resolution. */
+  bool ratio;
+  uint32_t par_num, par_den;
+} jpeg_density_t;
+
 /**
- * Put the document's pixel aspect ratio into a JFIF APP0's density fields.
+ * Decide the density fields from the document and the policy - never from the
+ * file the document was loaded from.
  *
- * JFIF 1.02 units 0 means the two density fields are the pixel's aspect ratio
- * and not a resolution, which is what PNG's pHYs unit 0 and GIF's Pixel Aspect
- * Ratio byte also say; all three reach a caller through
- * gimg_doc_pixel_aspect_ratio(), so all three are written from it.
- *
- * This runs over a *preserved* APP0 as well as a freshly built one, because
- * otherwise gimg_doc_set_pixel_aspect_ratio() on a loaded JPEG would be a
- * no-op that reports success: the accessor would give the new value and the
- * file would keep the old one.  A physical resolution wins over a ratio - a
- * size says more - so a document with DPI is left alone here.
- *
- * The density fields are sixteen bits each.  A ratio whose terms do not fit is
- * not written at all rather than rounded to something that does, for the same
- * reason GIF writes a zero for a ratio outside its range: a number the caller
- * did not ask for is worse than no number.
+ * The resolution is common metadata, so it is written unless the policy
+ * removes it (GIMG_META_DROP_ALL and GIMG_META_KEEP_RAW_ONLY, as in the BMP,
+ * PNG and TIFF writers).  The pixel aspect ratio is kept only by the policies
+ * that keep everything, as in PNG and TIFF.  A resolution wins over a ratio:
+ * the two share the fields and a size says more.  A term past the sixteen bits
+ * of a field is not written at all rather than cut to something that fits.
  */
-static void jpeg_apply_aspect_to_app0(unsigned char * buf, size_t len,
-    const GIMG_Doc * doc, uint32_t x_dpi, uint32_t y_dpi) {
-  if (!buf || len < 14u || memcmp(buf, "JFIF\0", 5) != 0) {
-    return;
+static jpeg_density_t jpeg_density_for(
+    const GIMG_Doc * doc, GIMG_Meta_Policy policy) {
+  jpeg_density_t d;
+  memset(&d, 0, sizeof(d));
+  const bool keep_resolution =
+      policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_RAW_ONLY;
+  const bool keep_ratio =
+      keep_resolution && policy != GIMG_META_KEEP_COMMON_ONLY;
+  const GIMG_Meta_Common * common = gimg_doc_meta_common(doc);
+  if (keep_resolution && common) {
+    gimg_meta_common_dpi(common, &d.x_dpi, &d.y_dpi);
+    d.dpi = d.x_dpi > 0u && d.y_dpi > 0u && d.x_dpi <= 0xFFFFu &&
+        d.y_dpi <= 0xFFFFu;
   }
-  if (x_dpi > 0u && y_dpi > 0u) {
-    return;
+  if (keep_ratio && !d.dpi &&
+      gimg_save_loss_nonsquare_aspect(doc, &d.par_num, &d.par_den)) {
+    d.ratio = d.par_num <= 0xFFFFu && d.par_den <= 0xFFFFu;
   }
-  uint32_t par_x = 0u, par_y = 0u;
-  const bool declared =
-      gimg_doc_pixel_aspect_ratio(doc, &par_x, &par_y) != 0 && par_x > 0u &&
-      par_y > 0u;
-  if (declared && par_x <= 0xFFFFu && par_y <= 0xFFFFu) {
-    // A pixel par_x wide and par_y tall is par_y pixels per unit across
-    // (Xdensity) and par_x down (Ydensity), the inverse of the loader.
-    buf[7] = 0u;
-    buf[8] = (unsigned char)(par_y >> 8);
-    buf[9] = (unsigned char)(par_y & 0xFFu);
-    buf[10] = (unsigned char)(par_x >> 8);
-    buf[11] = (unsigned char)(par_x & 0xFFu);
-    return;
-  }
-  // Nothing declared: a unit 0 segment claiming a non-square pixel is saying
-  // something the document no longer says, so it goes back to the 1:1 that
-  // means "square, and no size given".
-  if (buf[7] == 0u) {
-    buf[8] = 0u;
-    buf[9] = 1u;
-    buf[10] = 0u;
-    buf[11] = 1u;
-  }
+  return d;
 }
 
+/**
+ * Write @p d into a JFIF APP0's units and density fields (bytes 7 to 11 of
+ * the payload), leaving the bytes alone when they already say the same thing.
+ *
+ * This runs over a *preserved* APP0 as well as a freshly built one.  The
+ * fields used to be written from the document only for a ratio, so a
+ * preserved APP0 kept its own resolution over one the caller had set, and a
+ * cleared resolution stayed in the file: the accessor said one thing and the
+ * file another, which only a round trip shows.  Now the document decides
+ * every time.  A segment that already states what the document does - which
+ * is every segment of a document nobody edited, because the loader read the
+ * document's values from it - keeps its bytes, so a load and save is byte for
+ * byte, units 2 (dots per centimetre) included.
+ *
+ * With nothing to state the fields say units 0 and 1:1, square pixels and no
+ * size, which is JFIF's "no information" (the format has no way to leave the
+ * fields out).
+ */
+static void jpeg_put_density(unsigned char * buf, const jpeg_density_t * d) {
+  const uint32_t units = buf[7];
+  const uint32_t x = ((uint32_t)buf[8] << 8) | buf[9];
+  const uint32_t y = ((uint32_t)buf[10] << 8) | buf[11];
+  uint32_t want_units = 0u, want_x = 1u, want_y = 1u;
+  if (d->dpi) {
+    if ((units == 1u && x == d->x_dpi && y == d->y_dpi) ||
+        (units == 2u && gimg_dots_per_cm_to_dpi(x, 1u) == d->x_dpi &&
+            gimg_dots_per_cm_to_dpi(y, 1u) == d->y_dpi)) {
+      return;
+    }
+    want_units = 1u;
+    want_x = d->x_dpi;
+    want_y = d->y_dpi;
+  }
+  else if (d->ratio) {
+    // A pixel par_num wide and par_den tall is par_den pixels per unit across
+    // (Xdensity) and par_num down (Ydensity), the inverse of the loader.
+    want_x = d->par_den;
+    want_y = d->par_num;
+  }
+  else if (units == 0u && x == y && x != 0u) {
+    return; // Already square with no size.
+  }
+  buf[7] = (unsigned char)want_units;
+  buf[8] = (unsigned char)(want_x >> 8);
+  buf[9] = (unsigned char)(want_x & 0xFFu);
+  buf[10] = (unsigned char)(want_y >> 8);
+  buf[11] = (unsigned char)(want_y & 0xFFu);
+}
+
+/** A minimal JFIF 1.01 APP0 payload (14 bytes, no thumbnail) stating @p d. */
 static void jpeg_build_minimal_app0(
-    unsigned char * buf, uint32_t x_dpi, uint32_t y_dpi) {
+    unsigned char * buf, const jpeg_density_t * d) {
   memcpy(buf, "JFIF\0", 5);
   buf[5] = 0x01;
   buf[6] = 0x01;
-  if (x_dpi == 0 && y_dpi == 0) {
-    buf[7] = 0; // no units
-    buf[8] = 0;
-    buf[9] = 1;
-    buf[10] = 0;
-    buf[11] = 1;
-  }
-  else {
-    if (x_dpi == 0) {
-      x_dpi = 1;
-    }
-    if (y_dpi == 0) {
-      y_dpi = 1;
-    }
-    buf[7] = 1; // dots per inch
-    buf[8] = (unsigned char)(x_dpi >> 8);
-    buf[9] = (unsigned char)(x_dpi & 0xFFu);
-    buf[10] = (unsigned char)(y_dpi >> 8);
-    buf[11] = (unsigned char)(y_dpi & 0xFFu);
-  }
+  buf[7] = 0u;
+  buf[8] = 0u;
+  buf[9] = 1u;
+  buf[10] = 0u;
+  buf[11] = 1u;
   buf[12] = 0; // Xthumbnail
   buf[13] = 0; // Ythumbnail
+  jpeg_put_density(buf, d);
 }
 
 /**
@@ -3825,10 +3849,14 @@ have_scan:;
     // The density and the aspect ratio live in the JFIF header, so a frame
     // written without one carries neither, and a ratio is not written beside
     // a resolution: the two share the density fields, and a size says more.
+    const jpeg_density_t density = jpeg_density_for(doc, policy);
     {
       uint32_t par_num = 0u, par_den = 0u;
       const bool ratio = gimg_save_loss_nonsquare_aspect(doc, &par_num, &par_den);
       const bool dpi = x_dpi > 0u && y_dpi > 0u;
+      // The resolution takes the fields only when it fits them; one past 16
+      // bits is left out, and then a ratio is written in its place.
+      const bool dpi_fits = dpi && x_dpi <= 0xFFFFu && y_dpi <= 0xFFFFu;
       if (suppress_jfif) {
         if (dpi) {
           gimg_save_loss_note_reason(GIMG_LOSS_RESOLUTION,
@@ -3843,17 +3871,29 @@ have_scan:;
               "JPEG writer states it");
         }
       }
-      else if (ratio && dpi) {
-        gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
-            "Pixel aspect ratio dropped: the JFIF density states the "
-            "resolution, which takes the ratio's place");
-      }
-      else if (ratio && (par_num > 0xFFFFu || par_den > 0xFFFFu)) {
-        gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
-            "Pixel aspect ratio dropped: a term is past the 16 bits of a "
-            "JFIF density field");
+      else {
+        if (dpi && !dpi_fits) {
+          // It used to be written cut to its low sixteen bits, a resolution
+          // nobody stated.
+          gimg_save_loss_note_reason(GIMG_LOSS_RESOLUTION,
+              "Resolution dropped: a term is past the 16 bits of a JFIF "
+              "density field");
+        }
+        if (ratio && dpi_fits) {
+          gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+              "Pixel aspect ratio dropped: the JFIF density states the "
+              "resolution, which takes the ratio's place");
+        }
+        else if (ratio && (par_num > 0xFFFFu || par_den > 0xFFFFu)) {
+          gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+              "Pixel aspect ratio dropped: a term is past the 16 bits of a "
+              "JFIF density field");
+        }
       }
     }
+    // The APP0 the file arrived with is kept by the policies that keep raw
+    // blocks, for what else it holds (its version and thumbnail); its density
+    // fields are the document's either way.
     size_t app0_len = 0;
     bool have_app0 = !suppress_jfif &&
         (policy != GIMG_META_DROP_ALL &&
@@ -3861,27 +3901,32 @@ have_scan:;
         meta_raw &&
         gimg_meta_raw_get(
             meta_raw, "jpeg", GIMG_JPEG_RAW_APP0, NULL, &app0_len) == GIMG_OK &&
-        app0_len > 0;
+        app0_len >= 14u;
     if (have_app0) {
       unsigned char * app0_buf = (unsigned char *)gimg_malloc(alloc, app0_len);
-      if (app0_buf) {
-        r = gimg_meta_raw_get(
-            meta_raw, "jpeg", GIMG_JPEG_RAW_APP0, app0_buf, &app0_len);
-        if (r == GIMG_OK) {
-          jpeg_apply_aspect_to_app0(app0_buf, app0_len, doc, x_dpi, y_dpi);
-          r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP0, app0_buf,
-              app0_len, &report->bytes_written);
-        }
-        gimg_free(alloc, app0_buf);
+      if (!app0_buf) {
+        // This used to write no APP0 at all and succeed.
+        r = GIMG_ERR_OOM;
+        goto done;
       }
+      r = gimg_meta_raw_get(
+          meta_raw, "jpeg", GIMG_JPEG_RAW_APP0, app0_buf, &app0_len);
+      if (r == GIMG_OK && memcmp(app0_buf, "JFIF\0", 5) == 0) {
+        jpeg_put_density(app0_buf, &density);
+        r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP0, app0_buf,
+            app0_len, &report->bytes_written);
+      }
+      else if (r == GIMG_OK) {
+        have_app0 = false;
+      }
+      gimg_free(alloc, app0_buf);
       if (r != GIMG_OK) {
         goto done;
       }
     }
-    else if (!suppress_jfif) {
+    if (!have_app0 && !suppress_jfif) {
       unsigned char app0[14];
-      jpeg_build_minimal_app0(app0, x_dpi, y_dpi);
-      jpeg_apply_aspect_to_app0(app0, sizeof(app0), doc, x_dpi, y_dpi);
+      jpeg_build_minimal_app0(app0, &density);
       r = jpeg_write_app_segment(
           stream, GIMG_JPEG_MARKER_APP0, app0, 14, &report->bytes_written);
       if (r != GIMG_OK) {

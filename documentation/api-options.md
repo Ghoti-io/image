@@ -225,7 +225,8 @@ it, and its removal under `GIMG_META_STRIP_GPS` is the policy's.
 **Limits of the format itself** are reported under the kind they cost, with the
 writer's own sentence: a JPEG written without a JFIF header (CMYK, YCCK,
 lossless RGB and non-color hierarchical frames) loses its density and aspect
-ratio; a description longer than the 65,533 bytes of one JPEG comment segment
+ratio; a JPEG resolution with a term past the 16 bits of a JFIF density field
+is left out (it used to be written cut to 16 bits); a description longer than the 65,533 bytes of one JPEG comment segment
 is left out (it is not split, because a reader takes the first comment as the
 description); a profile past the 255 APP2 segments a JPEG can split one across,
 or past the 4 MiB the BMP writer embeds, is left out; a comment block (JPEG or
