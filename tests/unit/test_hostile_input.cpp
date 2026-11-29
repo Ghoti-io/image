@@ -31,7 +31,15 @@
 #include <gtest/gtest.h>
 #include <string>
 #include <vector>
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <pthread.h>
 #endif
 #include "../../src/codec/codec_internal.h"
@@ -1224,7 +1232,6 @@ TEST(HostileInput, YCbCrAtSixteenBitsDoesNotOverflowItsProducts) {
   EXPECT_NEAR(g, 64678, 3);
 }
 
-#ifndef _WIN32
 /** A JPEG whose JFXX thumbnail is @p inner. */
 Bytes jfxx_wrap(const Bytes & inner) {
   Bytes j = {0xFF, 0xD8, 0xFF, 0xE0};
@@ -1241,8 +1248,7 @@ struct NestedLoad {
   GIMG_Result result;
 };
 
-void * nested_load_thread(void * arg) {
-  NestedLoad * n = (NestedLoad *)arg;
+void nested_load(NestedLoad * n) {
   GIMG_Stream * s = nullptr;
   gimg_stream_create_memory(n->file->data(), n->file->size(), &s);
   GIMG_Doc * doc = nullptr;
@@ -1251,8 +1257,19 @@ void * nested_load_thread(void * arg) {
     gimg_doc_destroy(doc);
   }
   gimg_stream_destroy(s);
+}
+
+#ifdef _WIN32
+DWORD WINAPI nested_load_thread(LPVOID arg) {
+  nested_load(static_cast<NestedLoad *>(arg));
+  return 0;
+}
+#else
+void * nested_load_thread(void * arg) {
+  nested_load(static_cast<NestedLoad *>(arg));
   return nullptr;
 }
+#endif
 
 TEST(HostileInput, ThumbnailsInsideThumbnailsAreNotFollowed) {
   // Each level costs 27 bytes of file, so one 64 KiB segment nests about
@@ -1270,6 +1287,16 @@ TEST(HostileInput, ThumbnailsInsideThumbnailsAreNotFollowed) {
   ASSERT_GT(depth, 2000u);
 
   NestedLoad n = {&file, GIMG_ERR_INTERNAL};
+#ifdef _WIN32
+  // The same 512 KiB, reserved as the thread's whole stack. This test used
+  // to be compiled out on Windows, where the only thread API it used does
+  // not exist, so the recursion it guards against was never run there.
+  HANDLE t = CreateThread(nullptr, 512u * 1024u, nested_load_thread, &n,
+      STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+  ASSERT_NE(t, nullptr);
+  ASSERT_EQ(WaitForSingleObject(t, INFINITE), WAIT_OBJECT_0);
+  CloseHandle(t);
+#else
   pthread_attr_t attr;
   ASSERT_EQ(pthread_attr_init(&attr), 0);
   ASSERT_EQ(pthread_attr_setstacksize(&attr, 512u * 1024u), 0);
@@ -1277,9 +1304,9 @@ TEST(HostileInput, ThumbnailsInsideThumbnailsAreNotFollowed) {
   ASSERT_EQ(pthread_create(&t, &attr, nested_load_thread, &n), 0);
   ASSERT_EQ(pthread_join(t, nullptr), 0);
   pthread_attr_destroy(&attr);
+#endif
   EXPECT_EQ(n.result, GIMG_OK) << "the outer picture is still a JPEG";
 }
-#endif
 
 TEST(HostileInput, ExifStripsThatOverlapCannotAddUpToMoreThanTheBlob) {
   // Three strips, each of 60 bytes, all at offset 40 of a 160-byte blob: 180
