@@ -1251,6 +1251,9 @@ Written write_split(const std::string & name, size_t total) {
 // APP1 payload, concatenated, as "app1": a JPEG marker reader that is not
 // this library's says where each segment begins and ends, and what it holds.
 TEST(JpegExtendedXmp, ImageMagickReadsTheSegmentsAsWritten) {
+  if (!oracle_gate::reachable("imagemagick")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
   for (size_t total : {size_t(200000), size_t(1000000)}) {
     const Written w =
         write_split("extended_xmp_im_" + std::to_string(total), total);
@@ -1268,6 +1271,9 @@ TEST(JpegExtendedXmp, ImageMagickReadsTheSegmentsAsWritten) {
 // reassembles them, takes the digest with hashlib and parses all three trees
 // with expat, and compares the properties with the source packet's.
 TEST(JpegExtendedXmp, PillowHashlibAndExpatReadWhatWasWritten) {
+  if (!oracle_gate::reachable("pillow")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
   const std::string script =
       std::string(GIMG_TEST_DATA_JPEG) + "/check_extended_xmp.py";
   for (size_t total : {size_t(200000), size_t(1000000)}) {
