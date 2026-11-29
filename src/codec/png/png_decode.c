@@ -161,15 +161,25 @@ static bool png_color_recovered(const GIMG_Decode_Options * options,
   return true;
 }
 
+/*
+ * @p out_no_memory, when not NULL, is set when the profile was left out
+ * because the memory to inflate it was refused and the decode goes on
+ * (lenient).  An animation's decode reads it: the checkpoints its frames
+ * took may be what the profile had no room for, and a transient shortage is
+ * not to be the picture it returns while they can be given back.
+ */
 static bool gimg_png_fill_color_info_from_ancillary(
     const gimg_png_doc_state_t * state, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, GCOL_Color_Info * out_info,
     void ** out_icc_owned, size_t * out_icc_size, bool * out_refused,
-    const GIMG_Decode_Options * options, uint32_t item_index,
-    GIMG_Result * fail) {
+    bool * out_no_memory, const GIMG_Decode_Options * options,
+    uint32_t item_index, GIMG_Result * fail) {
   *fail = GIMG_OK;
   if (out_refused) {
     *out_refused = false;
+  }
+  if (out_no_memory) {
+    *out_no_memory = false;
   }
   gcol_color_info_default(out_info);
   *out_icc_owned = NULL;
@@ -311,6 +321,9 @@ static bool gimg_png_fill_color_info_from_ancillary(
               (uint32_t)state->ancillary[first_iccp].type,
               "no memory to inflate the iCCP profile into; the image is left "
               "without a colour description");
+          if (out_no_memory) {
+            *out_no_memory = *fail == GIMG_OK;
+          }
           return false;
         }
         if (zr != GIMG_OK) {
@@ -787,6 +800,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
       gimg_anim_view_t view;
       memset(&view, 0, sizeof(view));
       size_t frames_recovered = 0;
+      bool icc_no_memory = false;
       GIMG_Result ar;
       // One attempt is everything that can fail: the frames, the raster and
       // its colour description (an iCCP is inflated for it).  The checkpoints
@@ -801,6 +815,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
           gimg_decode_options_default(&lopt);
         }
         lopt.diagnostics = &local;
+        icc_no_memory = false;
         canvas = (unsigned char *)gimg_malloc(a, canvas_bytes);
         // prev_rect: for DISPOSE_PREVIOUS the frame rect is saved before
         // drawing.
@@ -831,8 +846,8 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
             GIMG_Result cr = GIMG_OK;
             if (gimg_png_fill_color_info_from_ancillary(state, a,
                     options ? options->limits : NULL, &color_info, &icc_owned,
-                    &icc_size, &icc_refused, &lopt, (uint32_t)item->index,
-                    &cr)) {
+                    &icc_size, &icc_refused, &icc_no_memory, &lopt,
+                    (uint32_t)item->index, &cr)) {
               // As for a still image: a canvas whose description could not
               // be attached (the profile's copy refused) is not returned
               // without it.
@@ -855,7 +870,21 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
             }
           }
         }
-        if (ar == GIMG_OK || !gimg_anim_pass_retry(&pass, ar)) {
+        // A profile a lenient decode left out for want of memory is an
+        // attempt that ran out of memory like any other: while the
+        // checkpoints it took can be given back, it is made again without
+        // them, rather than returning the canvas untagged (with a warning
+        // about memory the cache was holding) as it used to.
+        bool again = false;
+        if (ar != GIMG_OK) {
+          again = gimg_anim_pass_retry(&pass, ar);
+        }
+        else if (icc_no_memory && gimg_anim_pass_retry(&pass, GIMG_ERR_OOM)) {
+          gimg_raster_destroy(*out_raster);
+          *out_raster = NULL;
+          again = true;
+        }
+        if (!again) {
           break;
         }
         // The checkpoints this attempt took may be what it ran out of
@@ -973,8 +1002,8 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
     bool icc_refused = false;
     GIMG_Result cr = GIMG_OK;
     if (gimg_png_fill_color_info_from_ancillary(state, alloc, limits,
-            &color_info, &icc_owned, &icc_size, &icc_refused, options, 0u,
-            &cr)) {
+            &color_info, &icc_owned, &icc_size, &icc_refused, NULL, options,
+            0u, &cr)) {
       r = gimg_raster_set_color_info(*out_raster, &color_info);
       if (icc_owned) {
         gimg_free(alloc, icc_owned);

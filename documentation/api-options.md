@@ -497,8 +497,12 @@ room for it, the checkpoints together never hold more than a quarter of the
 `max_memory` of the decode that takes the latest one, and a decode that runs
 out of memory after taking some gives them back and is made again without
 them (as is the turn to an Exif orientation that `gimg_item_decode()` makes
-after the codec, in the same call), so they never change whether a decode
-succeeds under a given cap. What
+after the codec, in the same call, and the copy of a WebP's ICC profile onto
+the raster). An APNG frame whose iCCP profile a lenient decode would leave
+out for want of memory counts as such a decode, so it is drawn again without
+the checkpoints rather than returned untagged while the cache holds them. So
+they never change whether a decode succeeds under a given cap, or what it
+returns. What
 each format holds, at most, is in \ref format_gif "GIF", \ref format_png "PNG"
 and \ref format_webp "WebP".
 

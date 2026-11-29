@@ -418,6 +418,246 @@ TEST(OutOfMemory, TheLzwDictionaryComesFromTheCallersAllocator) {
   }
 }
 
+namespace {
+
+/** The Adobe RGB profile a PNG fixture carries. */
+std::vector<uint8_t> adobe_rgb_profile() {
+  std::vector<uint8_t> file;
+  EXPECT_TRUE(read_file(
+      std::string(GIMG_TEST_DATA_PNG) + "/png_icc_adobergb.png", file));
+  std::vector<uint8_t> icc;
+  GIMG_Stream * in = nullptr;
+  GIMG_Doc * doc = nullptr;
+  GIMG_Raster * ras = nullptr;
+  if (gimg_stream_create_memory(file.data(), file.size(), &in) == GIMG_OK &&
+      gimg_doc_load(in, nullptr, nullptr, &doc) == GIMG_OK &&
+      gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &ras) == GIMG_OK) {
+    const GCOL_Color_Info * ci = gimg_raster_color_info_const(ras);
+    const uint8_t * p = (const uint8_t *)ci->icc_bytes;
+    icc.assign(p, p + ci->icc_size);
+  }
+  gimg_raster_destroy(ras);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(in);
+  EXPECT_FALSE(icc.empty());
+  return icc;
+}
+
+/**
+ * A @p frames-frame 8x8 animation, every frame tagged with @p icc, written by
+ * @p codec.  Each frame is the first with its rows turned by its index, so
+ * none is the one before it.
+ */
+std::vector<uint8_t> tagged_animation(const char * codec, size_t frames,
+    const std::vector<uint8_t> & icc) {
+  std::vector<uint8_t> out;
+  GIMG_Raster * first = nullptr;
+  EXPECT_EQ(gimg_raster_create(8u, 8u, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,
+                nullptr, 0u, &first),
+      GIMG_OK);
+  if (!first) { return out; }
+  unsigned char * px = (unsigned char *)gimg_raster_pixels(first);
+  const size_t stride = gimg_raster_stride_bytes(first);
+  for (uint32_t y = 0; y < 8u; y++) {
+    for (uint32_t x = 0; x < 8u; x++) {
+      unsigned char * q = px + (size_t)y * stride + (size_t)x * 4u;
+      q[0] = (unsigned char)(x * 32u);
+      q[1] = (unsigned char)(y * 32u);
+      q[2] = (unsigned char)((x ^ y) * 16u);
+      q[3] = 255u;
+    }
+  }
+  GCOL_Color_Info info;
+  gcol_color_info_default(&info);
+  info.icc_bytes = icc.data();
+  info.icc_size = icc.size();
+  EXPECT_EQ(gimg_raster_set_color_info(first, &info), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(gimg_doc_from_raster(first, &doc), GIMG_OK);
+  gimg_raster_destroy(first);
+  if (!doc) { return out; }
+  EXPECT_EQ(gimg_doc_set_item_count(doc, frames), GIMG_OK);
+  GIMG_Item * item0 = gimg_doc_item(doc, 0);
+  gimg_item_set_frame_delay(item0, 10u, 100u);
+  for (size_t i = 1; i < frames; i++) {
+    GIMG_Item * item = gimg_doc_item(doc, i);
+    EXPECT_EQ(gimg_item_copy(item0, item), GIMG_OK);
+    GIMG_Raster * r = gimg_item_raster(item);
+    unsigned char * p = (unsigned char *)gimg_raster_pixels(r);
+    std::vector<unsigned char> row(stride);
+    for (uint32_t y = 0; y < 8u; y++) {
+      unsigned char * dst = p + (size_t)y * stride;
+      std::memcpy(row.data(), dst, stride);
+      for (uint32_t x = 0; x < 8u; x++) {
+        std::memcpy(dst + (size_t)x * 4u,
+            row.data() + (size_t)((x + i) % 8u) * 4u, 4u);
+      }
+    }
+  }
+  GIMG_Stream * os = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
+  GIMG_Save_Options so;
+  gimg_save_options_default(&so);
+  so.webp_lossless = 1;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  EXPECT_EQ(gimg_doc_save(doc, os, codec, &so, &report), GIMG_OK) << codec;
+  const void * bytes = nullptr;
+  size_t n = 0;
+  gimg_stream_output_buffer(os, &bytes, &n);
+  out.assign((const uint8_t *)bytes, (const uint8_t *)bytes + n);
+  gimg_stream_destroy(os);
+  gimg_doc_destroy(doc);
+  return out;
+}
+
+/** Fails the first block of exactly `size` bytes asked for once armed. */
+struct FailOneSize {
+  Failing f;
+  size_t size = 0;
+  bool armed = false;
+  long refused = 0;
+};
+void * s_malloc(void * ctx, size_t size) {
+  FailOneSize * s = (FailOneSize *)ctx;
+  if (s->armed && size == s->size && s->refused == 0) {
+    s->refused++;
+    return nullptr;
+  }
+  return gimg_test::f_malloc(&s->f, size);
+}
+void * s_calloc(void * ctx, size_t n, size_t size) {
+  return gimg_test::f_calloc(&((FailOneSize *)ctx)->f, n, size);
+}
+void * s_realloc(void * ctx, void * p, size_t size) {
+  return gimg_test::f_realloc(&((FailOneSize *)ctx)->f, p, size);
+}
+void s_free(void * ctx, void * p) {
+  gimg_test::f_free(&((FailOneSize *)ctx)->f, p);
+}
+
+/** Decode the last frame of @p bytes on @p a, every codec's allocator
+ * swapped; the profile's size on the raster and the pixels' hash. */
+GIMG_Result decode_last(const std::vector<uint8_t> & bytes, Failing & a,
+    size_t * icc_size, uint64_t * hash, std::vector<std::string> * said,
+    void (*arm)(Failing &) = nullptr) {
+  SwapAll swap(a);
+  *icc_size = 0;
+  *hash = 0;
+  GIMG_Stream * in = nullptr;
+  GIMG_Result r = gimg_stream_create_memory(bytes.data(), bytes.size(), &in);
+  GIMG_Doc * doc = nullptr;
+  if (r == GIMG_OK) { r = gimg_doc_load(in, nullptr, nullptr, &doc); }
+  if (r == GIMG_OK) {
+    if (arm) { arm(a); }
+    GIMG_Diagnostics d;
+    gimg_diagnostics_default(&d);
+    GIMG_Decode_Options o;
+    gimg_decode_options_default(&o);
+    o.diagnostics = &d;
+    GIMG_Raster * ras = nullptr;
+    r = gimg_item_decode(
+        gimg_doc_item(doc, gimg_doc_item_count(doc) - 1u), &o, &ras);
+    if (ras) {
+      *icc_size = gimg_raster_color_info_const(ras)->icc_size;
+      *hash = gimg_test::pixel_hash(ras);
+    }
+    gimg_raster_destroy(ras);
+    for (size_t i = 0; said && i < d.count; i++) {
+      said->push_back(d.items[i].recommended_action
+              ? d.items[i].recommended_action : "");
+    }
+    gimg_diagnostics_destroy(&d);
+  }
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(in);
+  return r;
+}
+
+} // namespace
+
+/**
+ * An APNG frame's profile is not left out for memory the cache was holding.
+ *
+ * Decoding the last of nine frames from nothing draws every frame and keeps
+ * canvases at the checkpoints on the way (frames 3 and 6), then inflates the
+ * iCCP profile for the raster.  A lenient decode whose inflate is refused
+ * goes on without the profile and says so - but the checkpoints are optional
+ * and may be what took the memory, and gimg_anim_pass_retry() gives them back
+ * and draws again only for an attempt that failed.  The attempt with the
+ * profile left out returned GIMG_OK, so the decode came back untagged with a
+ * warning about memory while the cache kept what had crowded the profile out.
+ * Now that is an attempt that ran out of memory too: whatever single
+ * allocation is refused, the frame comes back with its profile and the same
+ * pixels, or the decode is GIMG_ERR_OOM (a refusal before any checkpoint was
+ * taken leaves nothing to give back).
+ */
+TEST(OutOfMemory, AnApngFrameKeepsItsProfileWhenTheCheckpointsCrowdItOut) {
+  const std::vector<uint8_t> icc = adobe_rgb_profile();
+  const std::vector<uint8_t> file = tagged_animation("png", 9u, icc);
+  ASSERT_FALSE(file.empty());
+  Failing probe;
+  init(probe);
+  size_t icc_size = 0;
+  uint64_t hash = 0;
+  ASSERT_EQ(decode_last(file, probe, &icc_size, &hash, nullptr), GIMG_OK);
+  ASSERT_EQ(icc_size, icc.size()) << "the clean decode carries the profile";
+  long tagged = 0, oom = 0;
+  for (long n = 1; n <= probe.attempts; n++) {
+    Failing f;
+    init(f);
+    f.fail_at = n;
+    size_t got_icc = 0;
+    uint64_t got_hash = 0;
+    std::vector<std::string> said;
+    const GIMG_Result r = decode_last(file, f, &got_icc, &got_hash, &said);
+    if (r == GIMG_ERR_OOM) {
+      oom++;
+      continue;
+    }
+    ASSERT_EQ(r, GIMG_OK) << "allocation " << n << " of " << probe.attempts;
+    EXPECT_EQ(got_hash, hash) << "allocation " << n;
+    EXPECT_EQ(got_icc, icc.size())
+        << "allocation " << n << " of " << probe.attempts
+        << " was refused and the frame came back without its profile"
+        << (said.empty() ? "" : ": ") << (said.empty() ? "" : said[0]);
+    if (got_icc == icc.size()) { tagged++; }
+    EXPECT_EQ(f.outstanding, 0) << "allocation " << n;
+  }
+  std::printf("  %ld refusals: %ld GIMG_ERR_OOM, %ld tagged\n",
+      probe.attempts, oom, tagged);
+  EXPECT_GT(tagged, 0);
+}
+
+/**
+ * The same for an animated WebP, whose profile is copied onto the raster
+ * after the decode has stored its head in the cache: a refused copy failed the
+ * decode with GIMG_ERR_OOM while the cache kept its canvases.  It is made
+ * again with the cache cleared (as gimg_item_decode() does for an
+ * orientation).  The block refused is the profile's copy, once.
+ */
+TEST(OutOfMemory, AnAnimatedWebpFrameKeepsItsProfileWhenTheCacheCrowdsItOut) {
+  const std::vector<uint8_t> icc = adobe_rgb_profile();
+  const std::vector<uint8_t> file = tagged_animation("webp", 9u, icc);
+  ASSERT_FALSE(file.empty());
+  FailOneSize s;
+  init(s.f);
+  s.f.a.ctx = &s;
+  s.f.a.malloc_fn = s_malloc;
+  s.f.a.calloc_fn = s_calloc;
+  s.f.a.realloc_fn = s_realloc;
+  s.f.a.free_fn = s_free;
+  s.size = icc.size();
+  size_t got_icc = 0;
+  uint64_t hash = 0;
+  const GIMG_Result r = decode_last(file, s.f, &got_icc, &hash, nullptr,
+      [](Failing & f) { ((FailOneSize *)f.a.ctx)->armed = true; });
+  EXPECT_EQ(s.refused, 1) << "the profile's copy was not the block refused";
+  EXPECT_EQ(r, GIMG_OK)
+      << "the copy was refused once, with the cache holding canvases";
+  EXPECT_EQ(got_icc, icc.size());
+  EXPECT_EQ(s.f.outstanding, 0);
+}
+
 TEST(OutOfMemory, ALenientLoadAndDecodeSayOomOrMemoryNeverDamage) {
   sweep(false);
 }

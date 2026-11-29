@@ -705,8 +705,23 @@ GIMG_NODISCARD GIMG_Result gimg_webp_decode(GIMG_Codec * codec, const GIMG_Item 
       webp_decode_picture_or_frame(codec, item, options, out_raster);
   if (r == GIMG_OK && out_raster && item && item->doc &&
       item->doc->codec_private) {
-    r = webp_attach_profile(
-        (const gimg_webp_doc_state_t *)item->doc->codec_private, *out_raster);
+    gimg_webp_doc_state_t * st =
+        (gimg_webp_doc_state_t *)item->doc->codec_private;
+    const bool refused_before = gimg_budget_refused();
+    r = webp_attach_profile(st, *out_raster);
+    // An animation's decode has just kept canvases in its cache, inside this
+    // call's cap, and the profile is copied after it.  They are optional, and
+    // a copy they left no room for is made again without them, as
+    // gimg_item_decode() does for an orientation: the cache must never
+    // decide whether a decode succeeds.  This failed the decode with
+    // GIMG_ERR_OOM while the cache kept what had crowded it out.  A failed
+    // copy leaves the raster as it was.
+    if (r != GIMG_OK && st->frame_count > 0u &&
+        (r == GIMG_ERR_OOM || (gimg_budget_refused() && !refused_before)) &&
+        gimg_anim_cache_clear(&st->cache)) {
+      gimg_budget_set_refused(refused_before);
+      r = webp_attach_profile(st, *out_raster);
+    }
     if (r != GIMG_OK) {
       gimg_raster_destroy(*out_raster);
       *out_raster = NULL;
