@@ -101,8 +101,9 @@ static void tiff_block_rect(
     index %= ifd->blocks_per_plane;
   }
   if (ifd->tiled) {
-    const size_t across =
-        ((size_t)ifd->width + ifd->tile_width - 1u) / ifd->tile_width;
+    // At 64 bits, as the load counted the tiles (tiff_load.c).
+    const uint64_t across =
+        ((uint64_t)ifd->width + ifd->tile_width - 1u) / ifd->tile_width;
     out->x = (uint32_t)((index % across) * ifd->tile_width);
     out->y = (uint32_t)((index / across) * ifd->tile_height);
     out->width = ifd->tile_width;

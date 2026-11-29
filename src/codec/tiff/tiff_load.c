@@ -1325,15 +1325,20 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
 static bool tiff_expected_block_count(
     gimg_tiff_ifd_t * ifd, size_t * out_count) {
   size_t per_plane = 0;
+  // Each count is a 32-bit dimension plus a 32-bit block size, rounded up,
+  // so the sums are taken at 64 bits: with a 32-bit size_t a width near 2^32
+  // and a wide tile wrapped to a handful of tiles, or none, and the page was
+  // refused there and read on a 64-bit host.
   if (ifd->tiled) {
     if (ifd->tile_width == 0u || ifd->tile_height == 0u) {
       return false;
     }
-    const size_t across =
-        ((size_t)ifd->width + ifd->tile_width - 1u) / ifd->tile_width;
-    const size_t down =
-        ((size_t)ifd->height + ifd->tile_height - 1u) / ifd->tile_height;
-    if (!gcu_safe_mul_size(across, down, &per_plane)) {
+    const uint64_t across =
+        ((uint64_t)ifd->width + ifd->tile_width - 1u) / ifd->tile_width;
+    const uint64_t down =
+        ((uint64_t)ifd->height + ifd->tile_height - 1u) / ifd->tile_height;
+    if (!tiff_fits_size(across) || !tiff_fits_size(down) ||
+        !gcu_safe_mul_size((size_t)across, (size_t)down, &per_plane)) {
       return false;
     }
   }
@@ -1349,7 +1354,7 @@ static bool tiff_expected_block_count(
       ifd->rows_per_strip = ifd->height;
     }
     const uint32_t rows = ifd->rows_per_strip;
-    per_plane = ((size_t)ifd->height + rows - 1u) / rows;
+    per_plane = (size_t)(((uint64_t)ifd->height + rows - 1u) / rows);
   }
   ifd->blocks_per_plane = per_plane;
   if (ifd->planar_config != 2u) {

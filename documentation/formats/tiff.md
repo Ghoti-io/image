@@ -58,7 +58,9 @@ inside the picture) do not fit in a `size_t` is refused at load with
 `GIMG_ERR_LIMIT`, "a strip or tile is larger than this host can address", and
 a diagnostic that would carry an offset past `SIZE_MAX` (a directory a file
 names past its own end) carries `SIZE_MAX` instead. Nothing a file can say
-reaches that refusal on a 64-bit host. Before this, a row of 2^32 bits or more
+reaches that refusal on a 64-bit host. The number of strips or tiles the
+geometry implies is counted at 64 bits as well, so a page as large as the
+fields allow names the same number of blocks on every host. Before this, a row of 2^32 bits or more
 wrapped on such a host, and the row converter read a whole row's samples out
 of the few bytes the wrapped size had asked the strip for.
 
@@ -523,7 +525,8 @@ off it, and what is left is in **Not implemented** below.
   bytes inside a 4 GiB file read through a stream that holds none of it
   (dropped as implausible, and refused under `max_metadata_size`), a block
   table the retained budget refuses before it is allocated, a row of more
-  than 2^32 bits, and a block a 32-bit host cannot address. The ones that
+  than 2^32 bits, a block a 32-bit host cannot address, and the strip and
+  tile counts of the largest dimensions the fields hold. The ones that
   need a stream past 4 GiB skip where a `size_t` is 32 bits; the cases run in
   its place there are named in the skip.
 - **BigTIFF**, in the same file and in `test_tiff_encode.cpp`. The gray ramp

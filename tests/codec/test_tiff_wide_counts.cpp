@@ -589,6 +589,69 @@ TEST(TiffWideCounts, ABlockLargerThanTheHostAddressesIsRefusedAtLoad) {
   EXPECT_EQ(l.diags.back().offset, ifd_at);
 }
 
+TEST(TiffWideCounts, BlocksAreCountedWithoutAWrappedSum) {
+  // How many strips or tiles a page has is a dimension plus a block size,
+  // rounded up. With a 32-bit size_t that sum wrapped for the largest
+  // dimensions: a page one pixel wide and 2^32 - 1 tall in one strip counted
+  // no strips, and a page 2^32 - 16 wide in two tiles of 2^31 counted no
+  // tiles, so each was refused there as naming the wrong number of blocks
+  // and loaded on a 64-bit host. Both load everywhere now; neither is
+  // decoded (the raster would be 4 GiB).
+  GIMG_Limits lim;
+  gimg_limits_default(&lim);
+  lim.max_decoded_pixels = GIMG_LIMIT_NONE;
+  {
+    SCOPED_TRACE("one strip of 2^32 - 1 rows");
+    const Bytes file = classic_page(
+        {{256, 4, 1}, {257, 4, 0xFFFFFFFFu}, {258, 3, 8}, {262, 3, 1}},
+        Bytes(2, 0));
+    Loaded l;
+    load_bytes(file, &lim, l);
+    EXPECT_EQ(l.r, GIMG_OK) << diag_text(l.diags);
+    EXPECT_TRUE(l.diags.empty()) << diag_text(l.diags);
+  }
+  {
+    SCOPED_TRACE("two tiles of 2^31 across 2^32 - 16");
+    Bytes b = {'I', 'I', 42, 0};
+    put32(b, 8);
+    const uint32_t pool = 8u + 2u + (8u * 12u) + 4u;
+    put16(b, 8);
+    auto entry = [&](uint16_t tag, uint16_t type, uint32_t count,
+                     uint32_t value) {
+      put16(b, tag);
+      put16(b, type);
+      put32(b, count);
+      if (type == 3) {
+        put16(b, value);
+        put16(b, 0);
+      }
+      else {
+        put32(b, value);
+      }
+    };
+    entry(256, 4, 1, 0xFFFFFFF0u);
+    entry(257, 4, 1, 1);
+    entry(258, 3, 1, 8);
+    entry(262, 3, 1, 1);
+    entry(322, 4, 1, 0x80000000u);
+    entry(323, 4, 1, 1);
+    entry(324, 4, 2, pool);
+    entry(325, 4, 2, pool + 8u);
+    put32(b, 0);
+    ASSERT_EQ(b.size(), pool);
+    put32(b, pool + 16u); // the two tiles' offsets
+    put32(b, pool + 17u);
+    put32(b, 1);          // and their byte counts
+    put32(b, 1);
+    b.push_back(0);
+    b.push_back(0);
+    Loaded l;
+    load_bytes(b, &lim, l);
+    EXPECT_EQ(l.r, GIMG_OK) << diag_text(l.diags);
+    EXPECT_TRUE(l.diags.empty()) << diag_text(l.diags);
+  }
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
