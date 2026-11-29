@@ -186,8 +186,12 @@ the deviations table.
 **Colour.** Grayscale (photometric 0 and 1) comes back as GRAY8 or GRAY16.
 WhiteIsZero is complemented on the way out. RGB and a palette come back as
 RGBA8 or RGBA16, which is what the BMP and GIF decoders also hand back at
-eight bits. A ColorMap is expanded with the rounding PNG 13.12 states, which
-is what this library uses for every other depth conversion. A separated image
+eight bits. A ColorMap is narrowed to eight bits by its high byte, as libtiff
+narrows it, and not with the rounding PNG 13.12 states that this library uses
+for every other depth conversion: measured over libtiff's
+`depth/flower-palette-08.tif`, the high byte agrees with libtiff on all 3,139
+pixels and the rounded rescale on 2,709. A map whose every entry is under 256
+is read as eight-bit values (the deviations table). A separated image
 is described in its own paragraph below. YCbCr and Lab are ways of storing
 colour rather than rasters this library carries; both are described below and
 both come back as RGBA8.
@@ -587,6 +591,19 @@ off it, and what is left is in **Not implemented** below.
   four, inks not CMYK) reported once and refused by a strict decode while the
   ends themselves and the default range report nothing, the refusals by name,
   and a save reporting the InkNames it drops.
+- **Photometric interpretations no second reader decodes**, in
+  `tests/codec/test_tiff_photometric_spec.cpp`, on files built byte by byte
+  from samples the test chooses, the expected pixels worked out from TIFF 6.0:
+  grayscale at every depth from 1 to 16, BlackIsZero and WhiteIsZero; RGB at
+  every depth from 1 to 16, chunky and planar, and with an unassociated alpha
+  in planes; a palette at 1, 2, 4 and 8 bits, with ColorMap entries that are
+  multiples of 257 so that no choice of narrowing changes the answer; a
+  separated page in four planes at 8 and 16 bits; and YCbCr at every
+  subsampling section 21 allows, at sizes that are and are not whole units,
+  with the default coefficients and with BT.709's, against section 21's
+  formula in double precision (one sample may be one away, where the 16-bit
+  multipliers' error meets a half, and no more than 1% may: 3 of 27,000 are).
+  Each was seen to fail on a planted decoder defect.
 - **Counts and sizes past 32 bits**, in `tests/codec/test_tiff_wide_counts.cpp`:
   a BigTIFF directory of all 65,536 tag numbers, directories claiming 65,537,
   2^32 + 1 and 2^64 - 1 entries, a value count of 2^32 + 4 whose low 32 bits
