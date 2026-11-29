@@ -1425,6 +1425,31 @@ ifeq ($(OS_NAME), Linux)
 		printf "would not notice; a consumer gets an undefined reference.\n" >&2; \
 		exit 1; \
 	fi
+	@types=$$(find include -name '*.h' ! -name namespace.h -exec cat {} + \
+		| sed -nE -e 's/^\} *(GIMG_[A-Za-z0-9_]+);.*/\1/p' \
+			-e 's/^typedef [^;(]*[ *](GIMG_[A-Za-z0-9_]+);.*/\1/p' \
+			-e 's/^typedef [^;(]*\(\*(GIMG_[A-Za-z0-9_]+)\).*/\1/p' \
+		| sort -u); \
+	if [ -z "$$types" ]; then \
+		printf "\033[0;31m\n### check-symbols found no public type names ###\033[0m\n" >&2; \
+		printf "The patterns read no typedef from include/, so the type check below\n" >&2; \
+		printf "would pass having looked at nothing.\n" >&2; \
+		exit 1; \
+	fi; \
+	untyped=$$(for t in $$types; do \
+		grep -q "^#define $$t GHOTIIO_IMAGE($$t)$$" include/ghoti.io/image/namespace.h || echo "$$t"; \
+	done); \
+	if [ -n "$$untyped" ]; then \
+		printf "\033[0;31m\n### Public types missing the version namespace ###\033[0m\n" >&2; \
+		printf "%s\n" "$$untyped" >&2; \
+		printf "\nA type leaves no symbol for the check above to see, so it is checked\n" >&2; \
+		printf "here. Each needs a '#define <name> GHOTIIO_IMAGE(<name>)' line in\n" >&2; \
+		printf "namespace.h, so that two versions whose structs differ in layout\n" >&2; \
+		printf "cannot be taken for one type (C++ mangles the type's name into\n" >&2; \
+		printf "every function that takes it).\n" >&2; \
+		exit 1; \
+	fi; \
+	printf "  %s public types, each in the namespace\n" "$$(printf '%s\n' $$types | wc -l)"
 	@split=$$(nm -D --undefined-only $(APP_DIR)/$(TARGET) \
 		| awk '{print $$2}' | grep '^$(LIBVER_SYMBOL)_' || true); \
 	if [ -n "$$split" ]; then \

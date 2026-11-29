@@ -28,7 +28,8 @@
  * before any struct tag that uses the name, and an internal header may define
  * such a tag without including the public header that declares the typedef.
  *
- * `make check-symbols` fails if an exported symbol is missing from this list.
+ * `make check-symbols` fails if an exported symbol, or a type a public header
+ * declares, is missing from this list.
  *
  * The renaming is what lets two versions of this library be loaded into one
  * process: each version's symbols carry its own prefix (GHOTIIO_IMAGE_NAME in
@@ -42,6 +43,18 @@
 #include <ghoti.io/image/libver.h>
 
 /// @cond HIDDEN_SYMBOLS
+#define GIMG_Allocator GHOTIIO_IMAGE(GIMG_Allocator)
+#define GIMG_Color_Transform_Options GHOTIIO_IMAGE(GIMG_Color_Transform_Options)
+#define GIMG_Composite_Op GHOTIIO_IMAGE(GIMG_Composite_Op)
+#define GIMG_Dither GHOTIIO_IMAGE(GIMG_Dither)
+#define GIMG_ICC_Resolver_Fn GHOTIIO_IMAGE(GIMG_ICC_Resolver_Fn)
+#define GIMG_Palette GHOTIIO_IMAGE(GIMG_Palette)
+#define GIMG_Quantize_Method GHOTIIO_IMAGE(GIMG_Quantize_Method)
+#define GIMG_Quantize_Options GHOTIIO_IMAGE(GIMG_Quantize_Options)
+#define GIMG_Resample_Filter GHOTIIO_IMAGE(GIMG_Resample_Filter)
+#define GIMG_Resample_Space GHOTIIO_IMAGE(GIMG_Resample_Space)
+#define GIMG_Resize_Options GHOTIIO_IMAGE(GIMG_Resize_Options)
+#define GIMG_Stream_Callbacks GHOTIIO_IMAGE(GIMG_Stream_Callbacks)
 #define GIMG_Blend_Op GHOTIIO_IMAGE(GIMG_Blend_Op)
 #define GIMG_Channel_Model GHOTIIO_IMAGE(GIMG_Channel_Model)
 #define GIMG_Channel_Type GHOTIIO_IMAGE(GIMG_Channel_Type)
