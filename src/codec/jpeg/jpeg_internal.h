@@ -603,6 +603,26 @@ void gimg_jpeg_fdct_islow(int32_t * data);
 void gimg_jpeg_fdct_ref(int32_t * data);
 /** @} */
 
+/**
+ * Whether entropy-coded data is left in @p d's segment after the scan's last
+ * decision, past what any encoder following T.81 D.1 could have written: true,
+ * and @p *out_at the offset in the segment where the unread data starts.
+ *
+ * The encoder emits its k-th byte after 8k + 3 renormalization shifts (D.1.6,
+ * CT starts at 11) and FLUSH (D.1.8) adds two more; the decoder reads its
+ * (2 + j)-th byte on shift 8(j - 1) + 1 (D.2.7, two bytes primed), and
+ * renormalizes before a decision, not after, so at the end it is short by the
+ * last decision's shifts, at most 15 (the smallest Qe is 1). Worked through,
+ * that leaves at most one byte the encoder wrote and the decoder never read.
+ * So one unread byte (with its stuffed 0x00) is not evidence of anything, and
+ * zero bytes are not either: the decoder is fed zeros past the end of the
+ * segment (D.2.9), so trailing zeros say nothing a missing byte does not. A
+ * nonzero byte after the first unread one is data no decision claims.
+ *
+ * False once the decoder has reached a marker or the end of the segment.
+ */
+bool jpeg_arith_left_over(const jpeg_arith_decoder_t * d, size_t * out_at);
+
 /** Start decoding an entropy-coded segment (INITDEC, T.81 D.2.8). */
 void jpeg_arith_decoder_init(jpeg_arith_decoder_t * d,
     const unsigned char * data, size_t size);
@@ -1516,11 +1536,14 @@ void jpeg_idct_8x8_islow(const int32_t * in, int32_t * out, int pass1_bits);
 /** Start a restart interval: expect a restart marker at the next byte
  * boundary and consume it, noting rst_missing when it is not there. */
 void jpeg_bitstream_restart(gimg_jpeg_bitstream_t * bs);
-/** Report what @p bs recovered from while decoding @p scan (frame item 0):
- * see gimg_decode_recovered().  @p bs may be NULL (an arithmetic scan).
+/** Report what the scan's reader recovered from while decoding @p scan
+ * (frame item 0): see gimg_decode_recovered().  One of @p bs (a Huffman scan)
+ * and @p ad (an arithmetic one, after its last decision) is given, the other
+ * NULL.
  * @return GIMG_OK, or the code the decode must fail with. */
 GIMG_NODISCARD GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
-    const gimg_jpeg_scan_t * scan, const gimg_jpeg_bitstream_t * bs);
+    const gimg_jpeg_scan_t * scan, const gimg_jpeg_bitstream_t * bs,
+    const jpeg_arith_decoder_t * ad);
 /** Report a component of @p sof that none of @p scans codes (item 0).
  * @return GIMG_OK, or the code the decode must fail with. */
 GIMG_NODISCARD GIMG_Result jpeg_report_uncoded(const GIMG_Decode_Options * options,

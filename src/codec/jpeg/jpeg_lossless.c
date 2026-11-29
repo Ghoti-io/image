@@ -491,7 +491,8 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t
         restart_now = 0;
       }
     }
-    r = jpeg_report_scan(options, scan, is_arith ? NULL : &bs);
+    r = jpeg_report_scan(
+        options, scan, is_arith ? NULL : &bs, is_arith ? &ad : NULL);
     if (r != GIMG_OK) {
       goto fail;
     }

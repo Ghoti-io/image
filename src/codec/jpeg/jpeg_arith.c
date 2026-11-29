@@ -231,6 +231,39 @@ static int jpeg_arith_bytein(jpeg_arith_decoder_t * d) {
   return 0;
 }
 
+bool jpeg_arith_left_over(const jpeg_arith_decoder_t * d, size_t * out_at) {
+  if (!d || d->marker || d->pos >= d->size) {
+    return false;
+  }
+  // Walk what is left as the decoder would have read it: a stuffed 0xFF 0x00
+  // is one byte, and a marker inside the remainder (a restart the scan has
+  // no interval for) is data as much as anything else is.
+  size_t p = d->pos;
+  size_t unread = 0;
+  while (p < d->size) {
+    const size_t at = p;
+    unsigned b = d->data[p++];
+    if (b == 0xFFu) {
+      while (p < d->size && d->data[p] == 0xFFu) {
+        p++;
+      }
+      if (p < d->size && d->data[p] == 0x00u) {
+        p++;
+      }
+      else if (p < d->size) {
+        b = 0x100u | d->data[p++]; // a marker: never zero
+      }
+    }
+    if (++unread >= 2u && b != 0u) {
+      if (out_at) {
+        *out_at = at;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * DECODE (T.81 D.2.4, Figure D.15), with MPS_EXCHANGE (Figure D.16),
  * LPS_EXCHANGE (Figure D.17) and RENORMD (Figure D.18).

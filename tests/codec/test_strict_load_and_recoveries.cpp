@@ -461,7 +461,7 @@ TEST(JpegRefineEobRun, AnEobRunCutShortInTheLastBlockIsRecovered) {
     GIMG_Decode_Options o;
     gimg_decode_options_default(&o);
     o.diagnostics = &d;
-    EXPECT_EQ(jpeg_report_scan(&o, &scan, &bs), GIMG_OK);
+    EXPECT_EQ(jpeg_report_scan(&o, &scan, &bs, nullptr), GIMG_OK);
     ASSERT_EQ(d.count, 1u);
     EXPECT_EQ(d.items[0].severity, GIMG_DIAG_WARNING);
     EXPECT_EQ(d.items[0].part_index, 2u);
@@ -470,7 +470,7 @@ TEST(JpegRefineEobRun, AnEobRunCutShortInTheLastBlockIsRecovered) {
         "the scan's entropy-coded data ends inside its last block; the rest "
         "of that block was decoded as zero");
     o.strict = 1;
-    EXPECT_EQ(jpeg_report_scan(&o, &scan, &bs), GIMG_ERR_CORRUPT);
+    EXPECT_EQ(jpeg_report_scan(&o, &scan, &bs, nullptr), GIMG_ERR_CORRUPT);
     gimg_diagnostics_destroy(&d);
   }
 }

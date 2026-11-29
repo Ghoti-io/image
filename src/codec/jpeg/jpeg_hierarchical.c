@@ -463,7 +463,8 @@ GIMG_NODISCARD static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_stat
     }
   }
   gimg_jpeg_work_add(work_blocks);
-  r = jpeg_report_scan(options, scan, f->is_arithmetic ? NULL : &bs);
+  r = jpeg_report_scan(options, scan, f->is_arithmetic ? NULL : &bs,
+      f->is_arithmetic ? &ad : NULL);
   if (r != GIMG_OK) {
     goto fail;
   }
@@ -763,7 +764,8 @@ GIMG_NODISCARD static GIMG_Result hier_decode_lossless_frame(
         restart_now = 0;
       }
     }
-    r = jpeg_report_scan(options, scan, f->is_arithmetic ? NULL : &bs);
+    r = jpeg_report_scan(options, scan, f->is_arithmetic ? NULL : &bs,
+      f->is_arithmetic ? &ad : NULL);
     if (r != GIMG_OK) {
       goto fail;
     }

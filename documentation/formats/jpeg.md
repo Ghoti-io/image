@@ -253,7 +253,8 @@ marker's second byte.
 | Recovery | When | Marker | Offset |
 |---|---|---|---|
 | The entropy-coded data of a scan ends inside the scan's last block; the rest of that block is zero (sequential and progressive Huffman scans, including the length of an EOB run in a refinement scan, which used to refuse the scan) | decode | `0xDA` | the marker that ends the scan's data |
-| Huffman-coded data is left after a scan's last block, past the padding of its last byte (B.1.1.5); it is not decoded (sequential, progressive, lossless and hierarchical scans; an arithmetic decoder reads ahead, so its scans are not checked) | decode | `0xDA` | where the data left over starts |
+| Huffman-coded data is left after a scan's last block, past the padding of its last byte (B.1.1.5); it is not decoded (sequential, progressive, lossless and hierarchical scans) | decode | `0xDA` | where the data left over starts |
+| Arithmetic-coded data is left after a scan's last decision: a nonzero byte, or a marker, after the first byte the decoder never read (all four kinds of scan; see below for why the first is not counted) | decode | `0xDA` | where the unread data starts |
 | With `jpeg_zero_fill_truncated_scans`, a scan's data runs out, or holds a bit pattern no code matches, and is decoded as zero bits (one warning per scan) | decode | `0xDA` | the marker that ends the scan's data, or where the pattern is |
 | A restart marker is missing where a restart interval ends; decoding goes on, and a later one is taken where it turns up | decode | `0xD0` | where the marker should have been |
 | A restart marker is out of turn (B.2.1 numbers them 0 to 7 in order); it is taken as the next interval's | decode | `0xD0` | the marker |
@@ -272,8 +273,36 @@ Not recoveries, and not reported: the zero bytes an arithmetic decoder reads
 once a scan's data ends (T.81 D.2.9 makes that part of decoding, and a real
 encoder's output relies on it; an arithmetic scan cut short is therefore
 indistinguishable from a complete one), an arithmetic decoder's search for the
-next restart marker, data left over after an arithmetic-coded scan's last
-block, and a TEM marker, which B.1.1.3 leaves for private use.
+next restart marker, the first byte and any zero bytes left after an
+arithmetic-coded scan's last decision (below), and a TEM marker, which B.1.1.3
+leaves for private use.
+
+**What an arithmetic scan's leftovers can and cannot say.** The decoder reads
+ahead of its decisions and, past the end of the segment, is fed zero bytes
+(D.2.9), so "the decoder stopped before the end" is not on its own evidence of
+anything. How far behind the encoder it can be is fixed by Annex D, though.
+The encoder emits its k-th byte after 8k + 3 renormalization shifts (D.1.6:
+CT starts at 11) and FLUSH (D.1.8) writes two more, the bytes of the final C
+register; the decoder primes two bytes (D.2.7) and reads its (2 + j)-th on
+shift 8(j - 1) + 1. Both make the same shifts, except that the decoder
+renormalizes at the head of a decision and the encoder at its tail, so after
+the scan's last decision the decoder is short by that decision's shifts, at
+most 15 (A falls no lower than the smallest Qe, 1). Over every phase of the
+shift counters that leaves the decoder at most one byte behind what the
+encoder wrote. So: one unread byte is not reported, because it may be the
+encoder's last; zero bytes are not reported, because a zero the encoder never
+wrote decodes the same as the zero the decoder would have been fed; and a
+nonzero byte, or a marker, after the first unread byte is data no decision
+claims, which is reported. What this cannot see: a single stray byte (it is
+indistinguishable from FLUSH's last), and stray data the decoder read into its
+lookahead in place of the zeros it would have been fed (it changes the last
+decisions' arithmetic rather than being left over). Every arithmetic fixture
+here, from libjpeg, Thomas Richter's codec and this library, and every
+arithmetic configuration this library writes, reports nothing; the one that
+reports data left over is `lossless_arith_subsampled.jpg`, a subsampled
+lossless frame its own encoder's decoder does not read back, whose MCUs as
+A.2.2 and H.1.1 define them use less data than was written
+(`tests/codec/test_arith_leftover.cpp`).
 
 Refused rather than recovered: a scan that runs out anywhere but inside its
 last block (unless `jpeg_zero_fill_truncated_scans` is set), a scan with no

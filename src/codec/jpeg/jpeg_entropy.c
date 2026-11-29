@@ -53,8 +53,25 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
     GIMG_Raster ** out_raster);
 
 GIMG_NODISCARD GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
-    const gimg_jpeg_scan_t * scan, const gimg_jpeg_bitstream_t * bs) {
-  if (!bs || !scan) {
+    const gimg_jpeg_scan_t * scan, const gimg_jpeg_bitstream_t * bs,
+    const jpeg_arith_decoder_t * ad) {
+  if (!scan) {
+    return GIMG_OK;
+  }
+  if (ad) {
+    // An arithmetic scan: nothing to recover from but data left over, which
+    // is decidable past the one byte FLUSH may leave unread (see
+    // jpeg_arith_left_over()).
+    size_t at = 0;
+    if (!jpeg_arith_left_over(ad, &at)) {
+      return GIMG_OK;
+    }
+    return gimg_decode_recovered(options, "jpeg", 0u, scan->file_index,
+        scan->file_offset != 0u ? scan->file_offset + at : 0u, 0xDAu,
+        "entropy-coded data is left after the scan's last decision; it was "
+        "not decoded");
+  }
+  if (!bs) {
     return GIMG_OK;
   }
   // Where in the file: the scan's own position plus the reader's, or the
@@ -451,7 +468,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_baseline_extended(
 
   gimg_jpeg_work_add(block_counter);
 
-  GIMG_Result r = jpeg_report_scan(options, scan0, state->is_arithmetic ? NULL : &bs);
+  GIMG_Result r = jpeg_report_scan(options, scan0,
+      state->is_arithmetic ? NULL : &bs, state->is_arithmetic ? &ad : NULL);
   if (r == GIMG_OK) {
     r = jpeg_report_uncoded(options, sof, state->scans, state->num_scans);
   }
@@ -1119,7 +1137,8 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t
   }
 
   gimg_jpeg_work_add(block_counter_8);
-  r = jpeg_report_scan(options, scan0, state->is_arithmetic ? NULL : &bs);
+  r = jpeg_report_scan(options, scan0,
+      state->is_arithmetic ? NULL : &bs, state->is_arithmetic ? &ad : NULL);
   if (r == GIMG_OK) {
     r = jpeg_report_uncoded(options, sof, state->scans, state->num_scans);
   }
@@ -1629,7 +1648,8 @@ GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_sta
     }
     gimg_jpeg_work_add(block_counter_prog);
     {
-      GIMG_Result rep = jpeg_report_scan(options, scan, is_arithmetic ? NULL : &bs);
+      GIMG_Result rep = jpeg_report_scan(options, scan,
+          is_arithmetic ? NULL : &bs, is_arithmetic ? &ad : NULL);
       if (rep != GIMG_OK) {
         return rep;
       }

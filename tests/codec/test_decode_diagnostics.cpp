@@ -761,6 +761,13 @@ TEST(DecodeDiagJpeg, TheFixturesSayNothingUnlessDamaged) {
       {"hier_truncated_sequence.jpg",
           " decode:entropy-coded data is left after the scan's last block; it "
           "was not decoded"},
+      // Not a correct file: the reference codec that wrote it does not read
+      // it back (tests/data/jpeg/README.md, "Lossless frames with sampling
+      // factors above one"), and the MCUs A.2.2 and H.1.1 give it use less
+      // data than its encoder wrote.
+      {"lossless_arith_subsampled.jpg",
+          " decode:entropy-coded data is left after the scan's last decision; "
+          "it was not decoded"},
   };
   int decoded = 0;
   size_t seen_damaged = 0;
