@@ -961,27 +961,22 @@ static bool carries_presentation(writer_t w, gimg_loss_kind_t kind, size_t n) {
 // ---------------------------------------------------------------------------
 
 /** Whether the JPEG writer stores the second item as the Exif thumbnail. */
-static bool jpeg_thumbnail_slot_applies(
-    const GIMG_Doc * doc, const GIMG_Save_Options * options) {
+static bool jpeg_thumbnail_slot_applies(const GIMG_Doc * doc) {
   if (doc->loaded_by_codec != NULL &&
       (doc->loaded_by_codec->name == NULL ||
           strcmp(doc->loaded_by_codec->name, "jpeg") != 0)) {
     return false; // In another format's document it is frame two.
   }
-  const unsigned fmt = options ? options->exif_thumbnail_format
-                               : (unsigned)GIMG_EXIF_THUMB_FORMAT_DEFAULT;
-  return fmt == GIMG_EXIF_THUMB_FORMAT_DEFAULT ||
-      fmt == GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED ||
-      fmt == GIMG_EXIF_THUMB_FORMAT_JPEG ||
-      fmt == GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG;
+  // Every exif_thumbnail_format a save reaches the writer with (0, 1, 6 or
+  // 7) has the slot: any other was refused first (gimg_save_options_refusal).
+  return true;
 }
 
 /**
  * The item kinds: items with no place in the file, and roles that become
  * something else.  Sets bits in @p out.
  */
-static uint32_t item_losses(const GIMG_Doc * doc, writer_t w, int p,
-    const GIMG_Save_Options * options) {
+static uint32_t item_losses(const GIMG_Doc * doc, writer_t w, int p) {
   const size_t n = doc->item_count;
   uint32_t out = 0u;
   switch (w) {
@@ -997,7 +992,7 @@ static uint32_t item_losses(const GIMG_Doc * doc, writer_t w, int p,
     // Item 1 is the thumbnail in a JPEG's own document or one built by hand,
     // and is written only where the Exif is (the policies that drop APP1 drop
     // it, which is the caller's request).  Anything past it has no place.
-    const bool slot = jpeg_thumbnail_slot_applies(doc, options);
+    const bool slot = jpeg_thumbnail_slot_applies(doc);
     const bool slot_written = slot && p != P_DROP && p != P_COMMON;
     if (!slot) {
       out |= K(GIMG_LOSS_ITEMS);
@@ -1151,7 +1146,7 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
   if ((inv.present & K(GIMG_LOSS_HOTSPOT)) && w != W_ICO) {
     lost |= K(GIMG_LOSS_HOTSPOT);
   }
-  lost |= item_losses(doc, w, p, options);
+  lost |= item_losses(doc, w, p);
   if (w != W_TIFF && items_own_meta_kept(doc, p)) {
     lost |= K(GIMG_LOSS_ITEM_METADATA);
   }

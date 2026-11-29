@@ -118,21 +118,26 @@ TEST(TiffEncode, EveryOptionThatCannotBeHonouredIsRefused) {
     const char * name;
     uint8_t compression;
     uint8_t predictor;
+    GIMG_Result expect;
   };
+  // A number the option does not define is GIMG_ERR_INVALID, before the
+  // writer runs; defined values it cannot honour together are the writer's.
   const Bad bad[] = {
-      {"a compression number this writer has no method for", 9u, 0u},
-      {"a predictor the format does not define", 0u, 7u},
+      {"a compression number this writer has no method for", 9u, 0u,
+          GIMG_ERR_INVALID},
+      {"a predictor the format does not define", 0u, 7u, GIMG_ERR_INVALID},
       // Readers undo a predictor under LZW and Deflate only, so these two
       // would be read back as their differences (TiffEncode below).
-      {"horizontal differencing with no compressor behind it", 0u, 2u},
-      {"horizontal differencing under PackBits", 1u, 2u},
+      {"horizontal differencing with no compressor behind it", 0u, 2u,
+          GIMG_ERR_UNSUPPORTED},
+      {"horizontal differencing under PackBits", 1u, 2u, GIMG_ERR_UNSUPPORTED},
   };
   for (const Bad & b : bad) {
     SCOPED_TRACE(b.name);
     GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.tiff_compression = b.compression;
     opts.tiff_predictor = b.predictor;
-    EXPECT_EQ(save(doc, &opts, nullptr), GIMG_ERR_UNSUPPORTED);
+    EXPECT_EQ(save(doc, &opts, nullptr), b.expect);
   }
 
   // And the one that is allowed, so the refusals above are not simply "this
@@ -144,7 +149,7 @@ TEST(TiffEncode, EveryOptionThatCannotBeHonouredIsRefused) {
 
   GIMG_Save_Options odd = GIMG_SAVE_OPTIONS_INIT;
   odd.tiff_bigtiff = 9u;
-  EXPECT_EQ(save(doc, &odd, nullptr), GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(save(doc, &odd, nullptr), GIMG_ERR_INVALID);
   gimg_doc_destroy(doc);
 }
 

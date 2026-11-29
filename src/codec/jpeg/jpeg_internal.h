@@ -596,15 +596,24 @@ void jpeg_arith_cond_defaults(jpeg_arith_cond_t * cond);
  * Conditioning for a save, from the caller's options (T.81 B.2.4.3).
  *
  * Fills @p cond with B.2.4.3's defaults and then applies whatever
- * GIMG_Save_Options states, validating as it goes: L must not exceed U, and
- * each value must be inside the range its clause gives.  Returns
- * GIMG_ERR_UNSUPPORTED rather than clamping, because a clamp would write a
- * file the caller did not ask for.
+ * GIMG_Save_Options states, a 0 in U or Kx meaning its default. The values
+ * are in range: gimg_doc_save() refuses options whose L, U or Kx are outside
+ * B.2.4.3's ranges, or whose L exceeds U, before a writer runs (see
+ * gimg_save_options_refusal()).
  *
  * @p options may be NULL, which is the defaults.
  */
-GIMG_NODISCARD GIMG_Result gimg_jpeg_cond_from_options(
+void gimg_jpeg_cond_from_options(
     const GIMG_Save_Options * options, jpeg_arith_cond_t * cond);
+
+/**
+ * Why a progressive scan script is not one T.81 G.1.1.1 allows, or NULL when
+ * it is (NULL, and a scan_count of 0, are the default script). The sentence
+ * is a string literal that names jpeg_progressive_config; gimg_doc_save()
+ * refuses such a script with GIMG_ERR_INVALID before a writer runs.
+ */
+const char * gimg_jpeg_script_refusal(
+    const GIMG_JPEG_Progressive_Config * config);
 
 /**
  * Build a DAC segment's payload (T.81 B.2.4.3).

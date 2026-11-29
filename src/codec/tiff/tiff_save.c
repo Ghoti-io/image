@@ -1045,22 +1045,10 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
   if (pages == 0u) {
     return GIMG_ERR_FORMAT;
   }
+  // Each option holds a value it defines; any other was refused before the
+  // writer ran (gimg_save_options_refusal).
   const uint8_t compression = options ? options->tiff_compression : 0u;
-  if (compression > GIMG_TIFF_COMPRESS_DEFLATE) {
-    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-        "tiff_compression is above 3 (GIMG_TIFF_COMPRESS_DEFLATE), and the "
-        "TIFF writer has no method by any other number: choose "
-        "GIMG_TIFF_COMPRESS_NONE, PACKBITS, LZW or DEFLATE");
-    return GIMG_ERR_UNSUPPORTED;
-  }
   const uint8_t predictor = options ? options->tiff_predictor : 0u;
-  if (predictor > 2u) {
-    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-        "tiff_predictor is above 2: the TIFF writer applies no predictor (0 "
-        "or 1) or horizontal differencing (2), and writes no floating-point "
-        "samples for Predictor 3 to difference");
-    return GIMG_ERR_UNSUPPORTED;
-  }
   if (predictor == 2u &&
       !gimg_tiff_predictor_applies(tiff_save_compression_tag(compression))) {
     // Readers undo a Predictor under LZW and Deflate only: section 14 ties
@@ -1077,13 +1065,6 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     return GIMG_ERR_UNSUPPORTED;
   }
   const uint8_t big_mode = options ? options->tiff_bigtiff : GIMG_TIFF_BIG_AUTO;
-  if (big_mode > GIMG_TIFF_BIG_CLASSIC) {
-    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-        "tiff_bigtiff is above 2 (GIMG_TIFF_BIG_CLASSIC): the TIFF writer "
-        "writes GIMG_TIFF_BIG_AUTO, GIMG_TIFF_BIG_FORCE or "
-        "GIMG_TIFF_BIG_CLASSIC only");
-    return GIMG_ERR_UNSUPPORTED;
-  }
 
   tiff_page_t * plan =
       (tiff_page_t *)gimg_calloc(alloc, pages, sizeof(tiff_page_t));

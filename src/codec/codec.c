@@ -305,7 +305,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
       !gimg_diagnostics_valid(diagnostics)) {
     return GIMG_ERR_INVALID;
   }
-  if (options && options->strict > 1u) {
+  if (!gimg_load_options_in_range(options)) {
     return GIMG_ERR_INVALID;
   }
 
@@ -602,6 +602,22 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
     return GIMG_ERR_OOM;
   }
 
+  // Every option holds a value its field defines, or the save is refused
+  // here, whatever the format, before a writer runs or a byte is written:
+  // GIMG_ERR_INVALID and one GIMG_DIAG_ERROR naming the field, in the room
+  // just kept for a refusal. A writer reads none of them past its range, and
+  // none is clamped (option_values.c).
+  {
+    const char * why = gimg_save_options_refusal(options);
+    if (why) {
+      if (report->diagnostics) {
+        gimg_diag_add(report->diagnostics, codec->name, GIMG_DIAG_NO_INDEX,
+            GIMG_DIAG_NO_INDEX, 0u, 0u, GIMG_DIAG_ERROR, why);
+      }
+      return GIMG_ERR_INVALID;
+    }
+  }
+
   // The save is held to a cumulative memory cap, the one scope a load and a
   // decode use, so everything the writer takes - its working buffers, the
   // staged file, the straight copies of premultiplied rasters, an item it has
@@ -811,8 +827,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
           !gimg_diagnostics_valid(options->diagnostics))) {
     return GIMG_ERR_INVALID;
   }
-  if (options &&
-      (options->strict > 1u || options->jpeg_zero_fill_truncated_scans > 1u)) {
+  if (!gimg_decode_options_in_range(options)) {
     return GIMG_ERR_INVALID;
   }
 

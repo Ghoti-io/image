@@ -265,7 +265,9 @@ typedef struct {
    *
    * A file that declares its alpha - BI_BITFIELDS or BI_ALPHABITFIELDS with
    * an alpha mask, or a V3 or later header - is not affected by this: its
-   * mask is honored as written either way.  Ignored for non-BMP. */
+   * mask is honored as written either way.  Any other value is refused with
+   * GIMG_ERR_INVALID before anything is read, whatever the format.  Ignored
+   * for non-BMP. */
   uint8_t bmp_rgb32_alpha;
   uint8_t _reserved[7]; ///< Zero; room to grow.
   /** Called when a file names an ICC profile rather than carrying one.
@@ -333,7 +335,8 @@ GIMG_API void gimg_load_options_init(
  *
  * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, when @p options
  *   or its `limits` was not made by its initialiser (see
- *   \ref GIMG_STRUCT_HEADER_INIT) or `strict` is out of range;
+ *   \ref GIMG_STRUCT_HEADER_INIT) or `strict` or `bmp_rgb32_alpha` holds a
+ *   value its field does not define;
  *   GIMG_ERR_UNSUPPORTED when no registered codec claims the bytes;
  *   GIMG_ERR_OOM when @p diagnostics could not take a diagnostic; otherwise
  *   the codec's result.
@@ -381,6 +384,11 @@ typedef struct {
  * - If NULL or scan_count==0: encoder uses default progression (e.g. DC + AC bands).
  * - If non-NULL and scan_count>0: encoder uses this sequence of scans.
  * Caller keeps the array valid for the duration of gimg_doc_save().
+ * A script that is not one T.81 G.1.1.1 allows, or that the writer cannot
+ * hold - more than 1024 scans, a scan_count with no scans, Ss or Se above 63 or Ss above Se, Ah or Al above 15, a
+ * refinement whose Al is not its Ah minus one, a coefficient sent in two first
+ * scans, a refinement of a bit no earlier scan held back - is refused with
+ * GIMG_ERR_INVALID whenever jpeg_progressive is 1, whatever the format.
  */
 typedef struct {
   unsigned int scan_count;                    ///< Number of entries in @a scans.
@@ -404,6 +412,18 @@ typedef struct {
  *
  * A field that more than one codec reads has no prefix - `metadata_policy`,
  * and the `exif_thumbnail_*` pair, which JPEG and PNG both honour.
+ *
+ * **Every field holds one of the values its comment gives, or the save is
+ * refused.** A value outside a field's defined set or documented range -
+ * `png_interlaced` 2, `jpeg_quality` 101, `webp_effort` 10, a flag of 2 - is
+ * GIMG_ERR_INVALID, with one GIMG_DIAG_ERROR in GIMG_Save_Report.diagnostics
+ * that names the field, before any writer runs and with nothing written,
+ * whatever format the save is to. Nothing is clamped and nothing is read as
+ * its nearest valid value. "Ignored for non-PNG" below means that a valid
+ * value does not change another format's file, not that the field goes
+ * unread. Values a field defines but a writer cannot honour for this raster
+ * or together with another option stay that writer's refusal, as each field
+ * says.
  *
  * @see api_options
  */
@@ -464,7 +484,9 @@ typedef struct {
    * frame, so 16 returns GIMG_ERR_UNSUPPORTED and a 16-bit raster is written
    * at 12 when this is 0.  When raster depth differs from the chosen
    * precision, the encoder uses library bit-depth conversion
-   * (gimg_ops_convert_bit_depth or gimg_bitdepth_*). Ignored for non-JPEG. */
+   * (gimg_ops_convert_bit_depth or gimg_bitdepth_*).  16 is for a lossless
+   * frame (`jpeg_lossless_predictor`); a value other than 0, 8, 12 and 16 is
+   * GIMG_ERR_INVALID.  Ignored for non-JPEG. */
   uint8_t jpeg_precision;
   /** Write the frame with arithmetic entropy coding (T.81 Annex D) rather than
    * Huffman (Annex F): SOF9 for a sequential frame, SOF10 for a progressive
@@ -504,8 +526,8 @@ typedef struct {
    * qualification, which was never true of the lossless case.  Sampling is 4:4:4 throughout -
    * the pyramid is already doing the scaling - so `jpeg_chroma_subsampling` is
    * ignored, and the raster must be 8-bit.  Combines with `jpeg_arithmetic`,
-   * which selects SOF9 and SOF13 in place of SOF1 and SOF5.  Ignored for
-   * non-JPEG. */
+   * which selects SOF9 and SOF13 in place of SOF1 and SOF5.  At most 31: the
+   * writer builds a sequence of at most 32 frames.  Ignored for non-JPEG. */
   uint8_t jpeg_hierarchical_levels;
 
   /** Write a sequential frame as one non-interleaved scan per component
@@ -538,8 +560,10 @@ typedef struct {
    * that came from a CMYK JPEG therefore survives a load and save unchanged.
    * 2 writes YCCK: the first three components become the YCbCr of the
    * complement of C, M and Y, which is more compressible, and K is untouched.
-   * Only 0 and 2 are accepted; anything else returns GIMG_ERR_UNSUPPORTED.
-   * Ignored unless the raster is GIMG_PIXEL_CMYK8, and for non-JPEG.
+   * Only 0 and 2 are defined: any other value is refused with
+   * GIMG_ERR_INVALID whatever the raster and the format, as every field's
+   * value outside its set is.  A defined value has no effect on a raster
+   * that is not GIMG_PIXEL_CMYK8, or on a format other than JPEG.
    *
    * Chroma subsampling applies to a YCCK frame's two chrominance components
    * and to nothing else: a raw CMYK frame has no chrominance, and libjpeg does
@@ -580,7 +604,7 @@ typedef struct {
    * the size of the file.  B.2.4.3's defaults suit photographic data; an image
    * with an unusually flat or unusually busy DC channel does better elsewhere.
    *
-   * L greater than U is refused with GIMG_ERR_UNSUPPORTED, as is any value out
+   * L greater than U is refused with GIMG_ERR_INVALID, as is any value out
    * of the range its clause gives, rather than being clamped: a caller who
    * asked for conditioning a decoder would reject should hear about it here
    * and not from the decoder.
@@ -810,7 +834,7 @@ typedef struct {
    * with GIMG_ERR_UNSUPPORTED and one GIMG_DIAG_ERROR in
    * GIMG_Save_Report.diagnostics saying so: such a file would read back as
    * its differences. Any value above 2 is refused with
-   * GIMG_ERR_UNSUPPORTED. Ignored for non-TIFF. */
+   * GIMG_ERR_INVALID. Ignored for non-TIFF. */
   uint8_t tiff_predictor;
   /** TIFF: write the file big-endian ("MM") rather than little ("II").
    *
@@ -826,11 +850,13 @@ typedef struct {
    * this way comes back as classic TIFF. GIMG_TIFF_BIG_FORCE always writes
    * version 43. GIMG_TIFF_BIG_CLASSIC always writes version 42, and returns
    * GIMG_ERR_LIMIT when an offset does not fit. Any other value is
-   * GIMG_ERR_UNSUPPORTED. Ignored for non-TIFF. */
+   * GIMG_ERR_INVALID. Ignored for non-TIFF. */
   uint8_t tiff_bigtiff;
   /** TIFF: rows in one strip. 0, the default, picks a number that puts about
    * eight kilobytes in each - libtiff's own rule, and for the same reason: a
-   * strip is the unit a reader has to hold at once. Ignored for non-TIFF. */
+   * strip is the unit a reader has to hold at once. Any other value is the
+   * rows wanted, and one at least a page's height writes that page as one
+   * strip. Ignored for non-TIFF. */
   uint32_t tiff_rows_per_strip;
 
   /** How the ICO/CUR writer encodes each entry's payload.
@@ -854,9 +880,9 @@ typedef struct {
    * non-WebP. */
   uint8_t webp_effort;
 
-  /** WebP: non-zero preserves RGB samples under fully transparent pixels
-   * (libwebp `-exact`). Zero (default) clears them, which usually shrinks
-   * the file. Ignored for non-WebP. */
+  /** WebP: 1 preserves RGB samples under fully transparent pixels (libwebp
+   * `-exact`). 0 (default) clears them, which usually shrinks the file.
+   * Ignored for non-WebP. */
   uint8_t webp_exact;
 
   /** Zero; room to grow. */
@@ -1051,7 +1077,10 @@ GIMG_API void gimg_save_report_init(
  *   GIMG_Limits.max_memory at once (see below);
  *   GIMG_ERR_INVALID, with nothing written and @p report untouched, when
  *   @p options, its `limits` or @p report was not made by its initialiser
- *   (see \ref GIMG_STRUCT_HEADER_INIT);
+ *   (see \ref GIMG_STRUCT_HEADER_INIT); GIMG_ERR_INVALID, with nothing
+ *   written and one GIMG_DIAG_ERROR in the report's diagnostics naming the
+ *   field, when a field of @p options holds a value it does not define, for
+ *   every format (see GIMG_Save_Options);
  *   GIMG_ERR_INTERNAL for a null @p doc, @p stream or @p format_name.
  *
  * **Memory.** A save is held to the live total of its own allocations, as a
@@ -1116,7 +1145,8 @@ typedef struct {
    * DEFAULT means FANCY, so passing a default GIMG_Decode_Options and
    * passing NULL select the same filter.  SIMPLE deliberately does not live
    * at zero: when it did, a default struct quietly decoded with a different
-   * filter than passing no options at all. */
+   * filter than passing no options at all.  Any other value is refused with
+   * GIMG_ERR_INVALID before anything is decoded, whatever the format. */
   uint8_t jpeg_chroma_upsampling;
   /** JPEG decode-to precision: the depth the raster comes back at.
    *
@@ -1132,9 +1162,10 @@ typedef struct {
    * constrains what a file may say and not what a caller may ask for, and
    * widening an 8-bit image to 16 is exact.  So all three are accepted here.
    *
-   * Any other value is refused with GIMG_ERR_UNSUPPORTED.  It is not ignored:
-   * ignoring it is what this field did before it was implemented, and a caller
-   * who writes 10 has a misunderstanding that silence does not fix.
+   * Any other value is refused with GIMG_ERR_INVALID, before anything is
+   * decoded and whatever the format.  It is not ignored: ignoring it is what
+   * this field did before it was implemented, and a caller who writes 10 has
+   * a misunderstanding that silence does not fix.
    *
    * Applies to every JPEG process - sequential, progressive, lossless and
    * hierarchical - and to the Exif thumbnail at item 1, so that one document
@@ -1162,7 +1193,9 @@ typedef struct {
    * **Turning it on does not make this decoder match another one.**  Of the
    * decoders measured, ImageMagick honours 89a 18 but not 89a 23 and Pillow
    * the reverse; neither does both, so neither setting reproduces either of
-   * them exactly.  \ref format_gif "GIF" has the table. */
+   * them exactly.  \ref format_gif "GIF" has the table.  Any other value is
+   * refused with GIMG_ERR_INVALID before anything is decoded, whatever the
+   * format. */
   uint8_t gif_background;
   /** Refuse a damaged file rather than recover from it.
    *

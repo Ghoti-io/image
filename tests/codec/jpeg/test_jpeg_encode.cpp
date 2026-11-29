@@ -2038,13 +2038,18 @@ TEST(JpegEncode, AbbreviatedRefusesWhatCannotBeSplit) {
     uint8_t hierarchical;
     uint8_t lossless;
     const char * what;
+    GIMG_Result expect;
   };
+  // A value B.4 does not define is the option's, refused before the writer
+  // runs; the two defined ones are the writer's to refuse with these.
   const Case cases[] = {
-      {1, 1, 0, "abbreviated image of a hierarchical sequence"},
-      {2, 1, 0, "tables of a hierarchical sequence"},
-      {1, 0, 3, "abbreviated image of a lossless frame"},
-      {2, 0, 3, "tables of a lossless frame"},
-      {3, 0, 0, "an abbreviation that is neither of B.4's two"},
+      {1, 1, 0, "abbreviated image of a hierarchical sequence",
+          GIMG_ERR_UNSUPPORTED},
+      {2, 1, 0, "tables of a hierarchical sequence", GIMG_ERR_UNSUPPORTED},
+      {1, 0, 3, "abbreviated image of a lossless frame", GIMG_ERR_UNSUPPORTED},
+      {2, 0, 3, "tables of a lossless frame", GIMG_ERR_UNSUPPORTED},
+      {3, 0, 0, "an abbreviation that is neither of B.4's two",
+          GIMG_ERR_INVALID},
   };
   for (const Case & c : cases) {
     SCOPED_TRACE(c.what);
@@ -2065,7 +2070,7 @@ TEST(JpegEncode, AbbreviatedRefusesWhatCannotBeSplit) {
     so.jpeg_hierarchical_levels = c.hierarchical;
     so.jpeg_lossless_predictor = c.lossless;
     GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
-    EXPECT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_ERR_UNSUPPORTED);
+    EXPECT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), c.expect);
     gimg_stream_destroy(os);
     gimg_doc_destroy(doc);
   }
@@ -2361,7 +2366,8 @@ TEST(JpegEncode, SubsamplingAppliesToYcckChrominanceAndNotToCmykInk) {
 
 // Only 0 and 2 are transforms this encoder can carry out: 1 is the YCbCr of a
 // three-component frame and there is no fourth reading at all.  Naming one of
-// those would produce a file whose marker and whose samples disagree.
+// those would produce a file whose marker and whose samples disagree, so the
+// field defines no other value and any other is GIMG_ERR_INVALID.
 TEST(JpegEncode, CmykTransformRefusesWhatItCannotMean) {
   for (uint8_t bad : {uint8_t(1), uint8_t(3), uint8_t(255)}) {
     SCOPED_TRACE("transform " + std::to_string((int)bad));
@@ -2369,7 +2375,7 @@ TEST(JpegEncode, CmykTransformRefusesWhatItCannotMean) {
     GIMG_Result r = GIMG_OK;
     EXPECT_FALSE(save_cmyk_pattern(
         16, 16, bad, GIMG_JPEG_CHROMA_444, 0, 0, 0, 90, written, &r));
-    EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);
+    EXPECT_EQ(r, GIMG_ERR_INVALID);
   }
 }
 
@@ -3497,7 +3503,7 @@ TEST(JpegEncode, ProgressiveInvalidScriptReturnsError) {
   gimg_doc_destroy(doc);
 
   EXPECT_NE(r, GIMG_OK) << "Ss>Se should be rejected";
-  EXPECT_TRUE(r == GIMG_ERR_UNSUPPORTED || r == GIMG_ERR_FORMAT);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
 }
 
 TEST(JpegEncode, ProgressiveInvalidScriptSsSeOutOfRangeReturnsError) {
@@ -3529,7 +3535,7 @@ TEST(JpegEncode, ProgressiveInvalidScriptSsSeOutOfRangeReturnsError) {
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
   EXPECT_NE(r, GIMG_OK) << "Ss>63 should be rejected";
-  EXPECT_TRUE(r == GIMG_ERR_UNSUPPORTED || r == GIMG_ERR_FORMAT);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
 }
 
 TEST(JpegEncode, ProgressiveInvalidScriptAhAlOutOfRangeReturnsError) {
@@ -3561,7 +3567,7 @@ TEST(JpegEncode, ProgressiveInvalidScriptAhAlOutOfRangeReturnsError) {
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
   EXPECT_NE(r, GIMG_OK) << "Ah>15 should be rejected";
-  EXPECT_TRUE(r == GIMG_ERR_UNSUPPORTED || r == GIMG_ERR_FORMAT);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
 }
 
 /* T.81 Annex G: spectral selection bands must not overlap (successive bands). */
@@ -3599,7 +3605,7 @@ TEST(JpegEncode, ProgressiveInvalidScriptOverlappingSpectralBandsReturnsError) {
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
   EXPECT_NE(r, GIMG_OK) << "Overlapping spectral bands [1,30] and [25,63] should be rejected (T.81 Annex G)";
-  EXPECT_TRUE(r == GIMG_ERR_UNSUPPORTED || r == GIMG_ERR_FORMAT);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
 }
 
 /* Task 2.3.2: progressive encode with all chroma options (4:2:0, 4:2:2, 4:4:4). */
@@ -5983,7 +5989,10 @@ TEST(JpegEncode, Quality100ProducesValidJpeg) {
   gimg_stream_destroy(in_stream);
 }
 
-TEST(JpegEncode, QualityOver100Clamped) {
+// A quality past 100 was clamped to 100 until 2026-11, and so written as a
+// file the caller did not ask for. It is refused now, like every value its
+// field does not define; 100 itself is the finest quality and is written.
+TEST(JpegEncode, QualityOver100IsRefusedAndOneHundredIsWritten) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   GIMG_Raster * raster = nullptr;
@@ -5993,9 +6002,21 @@ TEST(JpegEncode, QualityOver100Clamped) {
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
 
+  for (unsigned q : {101u, 150u, 255u, 1000u}) {
+    SCOPED_TRACE("quality " + std::to_string(q));
+    GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+    save_opts.jpeg_quality = q;
+    GIMG_Stream * out_stream = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+    EXPECT_EQ(gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report),
+        GIMG_ERR_INVALID);
+    EXPECT_EQ(report.bytes_written, 0u);
+    gimg_stream_destroy(out_stream);
+  }
+
   GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
-  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  save_opts.jpeg_quality = 150;
+  save_opts.jpeg_quality = 100;
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
@@ -7759,7 +7780,13 @@ GIMG_Doc * load_undecoded(const char * name, GIMG_Stream ** keep,
  * number of blocks, so a decoded raster left behind shows up as a positive
  * count. Checked rather than assumed - with the destroy removed from the
  * 16-bit refusal, that row alone reported two outstanding blocks and the
- * other eight stayed silent.
+ * other rows stayed silent.
+ *
+ * The values a field does not define (a predictor of 8, an abbreviation of 3,
+ * an Adobe transform of 1, 250 hierarchical levels) were four more rows until
+ * 2026-11. They are refused now before the writer runs, so no raster is
+ * decoded for them and they have nothing here to free; the option refusal
+ * tests (tests/codec/test_save_option_refusals.cpp) have them.
  *
  * The first attempt at it measured nothing, which is worth recording because
  * the failure was invisible: the allocator was swapped in just before
@@ -7790,34 +7817,14 @@ TEST(JpegEncode, ARefusedOptionSetFreesTheRasterItDecoded) {
   }
   {
     GIMG_Save_Options o = base();
-    o.jpeg_hierarchical_levels = 250;
-    refusals.push_back({"more hierarchical frames than the encoder holds", o});
-  }
-  {
-    GIMG_Save_Options o = base();
     o.jpeg_precision = 16;
     refusals.push_back({"16-bit samples in a DCT frame", o});
-  }
-  {
-    GIMG_Save_Options o = base();
-    o.jpeg_cmyk_transform = 1;
-    refusals.push_back({"an Adobe transform that is neither 0 nor 2", o});
-  }
-  {
-    GIMG_Save_Options o = base();
-    o.jpeg_abbreviated = 3;
-    refusals.push_back({"an abbreviated format T.81 B.4 does not define", o});
   }
   {
     GIMG_Save_Options o = base();
     o.jpeg_abbreviated = 1;
     o.jpeg_lossless_predictor = 1;
     refusals.push_back({"abbreviated tables for a lossless frame", o});
-  }
-  {
-    GIMG_Save_Options o = base();
-    o.jpeg_lossless_predictor = 8;
-    refusals.push_back({"a predictor outside T.81 Table H.1", o});
   }
   {
     GIMG_Save_Options o = base();
@@ -8119,13 +8126,13 @@ TEST(JpegEncode, AProgressionThatBreaksTheRefinementChainIsRefused) {
   };
   const std::vector<Script> scripts = {
       {"refines a bit the initial scan did not hold back",
-          {{0, 0, 0, 0}, {1, 63, 0, 0}, {1, 63, 1, 0}}, GIMG_ERR_UNSUPPORTED},
+          {{0, 0, 0, 0}, {1, 63, 0, 0}, {1, 63, 1, 0}}, GIMG_ERR_INVALID},
       {"refines a band no earlier scan sent at all",
-          {{0, 0, 0, 1}, {0, 0, 1, 0}, {1, 63, 1, 0}}, GIMG_ERR_UNSUPPORTED},
+          {{0, 0, 0, 1}, {0, 0, 1, 0}, {1, 63, 1, 0}}, GIMG_ERR_INVALID},
       {"skips a bit: Al two below Ah",
-          {{0, 0, 0, 2}, {1, 63, 0, 2}, {1, 63, 2, 0}}, GIMG_ERR_UNSUPPORTED},
+          {{0, 0, 0, 2}, {1, 63, 0, 2}, {1, 63, 2, 0}}, GIMG_ERR_INVALID},
       {"sends the same coefficients for the first time twice",
-          {{0, 0, 0, 0}, {1, 63, 0, 0}, {1, 63, 0, 0}}, GIMG_ERR_UNSUPPORTED},
+          {{0, 0, 0, 0}, {1, 63, 0, 0}, {1, 63, 0, 0}}, GIMG_ERR_INVALID},
       // The controls: the same shapes, with the chain intact.
       {"holds one bit back and refines it",
           {{0, 0, 0, 1}, {1, 63, 0, 1}, {0, 0, 1, 0}, {1, 63, 1, 0}}, GIMG_OK},
@@ -9520,7 +9527,7 @@ TEST(JpegEncode, ConditioningOutsideItsClauseIsRefusedNotClamped) {
     o.jpeg_arith_dc_u = c.u;
     o.jpeg_arith_ac_k = c.k;
     const Saved got = save_jpeg_with(src, o);
-    EXPECT_EQ(got.result, GIMG_ERR_UNSUPPORTED)
+    EXPECT_EQ(got.result, GIMG_ERR_INVALID)
         << "accepted, which means it was clamped and the file says something "
            "the caller did not ask for";
     EXPECT_EQ(got.bytes.size(), 0u) << "refused before writing";

@@ -1831,11 +1831,10 @@ GIMG_NODISCARD GIMG_Result gimg_webp_vp8l_encode(const uint8_t * rgba, uint32_t 
   *out_bytes = NULL;
   *out_size = 0;
   alloc = gimg_alloc_or_default(alloc);
-  if (effort < 0) {
-    effort = 0;
-  }
-  if (effort > 9) {
-    effort = 9;
+  // GIMG_Save_Options.webp_effort is 0 to 9: gimg_doc_save() refuses any
+  // other value before a writer runs, so one here is this library's bug.
+  if (effort < 0 || effort > 9) {
+    return GIMG_ERR_INTERNAL;
   }
   use_subgreen = 0;
   use_lz77 = (effort >= 2);

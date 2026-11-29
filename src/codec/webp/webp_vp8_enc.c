@@ -2404,11 +2404,10 @@ GIMG_NODISCARD GIMG_Result gimg_webp_vp8_encode(const uint8_t * rgba, uint32_t w
       height > VP8_MAX_DIM) {
     return GIMG_ERR_UNSUPPORTED;
   }
-  if (effort < 0) {
-    effort = 0;
-  }
-  if (effort > 9) {
-    effort = 9;
+  // GIMG_Save_Options.webp_effort is 0 to 9: gimg_doc_save() refuses any
+  // other value before a writer runs, so one here is this library's bug.
+  if (effort < 0 || effort > 9) {
+    return GIMG_ERR_INTERNAL;
   }
   base_q = k_effort_q[effort];
 

@@ -2681,26 +2681,21 @@ static const GIMG_JPEG_Progressive_Scan gimg_jpeg_default_progressive_scans[] =
 };
 static const unsigned gimg_jpeg_default_progressive_scan_count = 2;
 
-/** Validate progressive config: Ss, Se in 0..63, Ss<=Se; Ah, Al in 0..15;
- * scan_count in limit. T.81 Annex G: spectral selection bands are coded in
- * separate scans and bands must not overlap (successive bands). We reject
- * overlapping [Ss,Se] ranges between initial AC scans (Ah=0, Ss>=1). */
-GIMG_NODISCARD static GIMG_Result jpeg_validate_progressive_config(
+/** T.81 G.1.1.1: Ss, Se in 0..63 with Ss <= Se, Ah and Al in 0..15, the
+ * scan count within what the writer writes, and each coefficient sent once
+ * and then refined one bit a scan. See jpeg_internal.h. */
+const char * gimg_jpeg_script_refusal(
     const GIMG_JPEG_Progressive_Config * config) {
   if (!config || config->scan_count == 0) {
-    return GIMG_OK;
+    return NULL;
   }
   if (config->scan_count > GIMG_JPEG_MAX_SCANS) {
-    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-        "jpeg_progressive_config has a scan_count above 1024, more scans "
-        "than the JPEG writer writes in one frame");
-    return GIMG_ERR_UNSUPPORTED;
+    return "jpeg_progressive_config has a scan_count above 1024, more scans "
+        "than the JPEG writer writes in one frame";
   }
   if (!config->scans) {
-    gimg_save_refuse(GIMG_ERR_FORMAT,
-        "jpeg_progressive_config has a scan_count and no scans: point scans "
-        "at the script, or set scan_count 0 for the default one");
-    return GIMG_ERR_FORMAT;
+    return "jpeg_progressive_config has a scan_count and no scans: point scans "
+        "at the script, or set scan_count 0 for the default one";
   }
   for (unsigned i = 0; i < config->scan_count; i++) {
     uint8_t Ss = config->scans[i].Ss;
@@ -2708,17 +2703,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_validate_progressive_config(
     uint8_t Ah = config->scans[i].Ah;
     uint8_t Al = config->scans[i].Al;
     if (Ss > 63 || Se > 63 || Ss > Se) {
-      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-          "a scan in jpeg_progressive_config has an Ss or Se above 63, or an "
+      return "a scan in jpeg_progressive_config has an Ss or Se above 63, or an "
           "Ss above its Se: a spectral band runs from Ss to Se within the 64 "
-          "coefficients of a block (T.81 G.1.1.1.1)");
-      return GIMG_ERR_UNSUPPORTED;
+          "coefficients of a block (T.81 G.1.1.1.1)";
     }
     if (Ah > 15 || Al > 15) {
-      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-          "a scan in jpeg_progressive_config has an Ah or Al above 15, which "
-          "the four bits each has in a scan header cannot hold (T.81 B.2.3)");
-      return GIMG_ERR_UNSUPPORTED;
+      return "a scan in jpeg_progressive_config has an Ah or Al above 15, which "
+          "the four bits each has in a scan header cannot hold (T.81 B.2.3)";
     }
   }
   // T.81 G.1.1.1.2: a coefficient is sent once at some point transform Al and
@@ -2747,33 +2738,27 @@ GIMG_NODISCARD static GIMG_Result jpeg_validate_progressive_config(
     const int Ah = (int)config->scans[i].Ah;
     const int Al = (int)config->scans[i].Al;
     if (Ah != 0 && Al != Ah - 1) {
-      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-          "a refinement scan in jpeg_progressive_config (Ah above 0) has an "
+      return "a refinement scan in jpeg_progressive_config (Ah above 0) has an "
           "Al other than its Ah minus one: successive approximation refines "
-          "one bit a scan (T.81 G.1.1.1.2)");
-      return GIMG_ERR_UNSUPPORTED;
+          "one bit a scan (T.81 G.1.1.1.2)";
     }
     for (unsigned k = Ss; k <= Se && k < 64u; k++) {
       if (Ah == 0) {
         if (sent[k] != -1) {
-          gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-              "jpeg_progressive_config sends a coefficient in two first "
+          return "jpeg_progressive_config sends a coefficient in two first "
               "scans (Ah 0): after its first scan a coefficient is only "
-              "refined (T.81 G.1.1.1.2)");
-          return GIMG_ERR_UNSUPPORTED;
+              "refined (T.81 G.1.1.1.2)";
         }
       }
       else if (sent[k] != Ah) {
-        gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-            "a refinement scan in jpeg_progressive_config refines a bit no "
+        return "a refinement scan in jpeg_progressive_config refines a bit no "
             "earlier scan held back: its Ah is not the Al of the scan that "
-            "last sent those coefficients (T.81 G.1.1.1.2)");
-        return GIMG_ERR_UNSUPPORTED;
+            "last sent those coefficients (T.81 G.1.1.1.2)";
       }
       sent[k] = Al;
     }
   }
-  return GIMG_OK;
+  return NULL;
 }
 
 /**
@@ -3498,18 +3483,11 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
   // handed to every writer and every entropy call below.  It used to be built
   // in nine separate places from the defaults, with four more places spelling
   // the same two bytes into a DAC payload by hand, so nothing a caller said
-  // could reach it.  Validated here, before a byte is written: conditioning a
-  // conforming decoder would reject is refused rather than clamped.
+  // could reach it.  Its ranges were checked before the writer ran
+  // (gimg_save_options_refusal): conditioning a conforming decoder would
+  // reject is refused rather than clamped.
   jpeg_arith_cond_t arith_cond;
-  {
-    GIMG_Result cr = gimg_jpeg_cond_from_options(options, &arith_cond);
-    if (cr != GIMG_OK) {
-      if (raster_owned) {
-        gimg_raster_destroy(raster);
-      }
-      return cr;
-    }
-  }
+  gimg_jpeg_cond_from_options(options, &arith_cond);
 
   int hier_levels = (options && options->jpeg_hierarchical_levels)
       ? (int)options->jpeg_hierarchical_levels
@@ -3574,15 +3552,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
         hier_levels == 0) {
       non_interleaved = 1;
     }
-  }
-  if (hier_levels + 1 > (int)GIMG_JPEG_MAX_FRAMES) {
-    if (raster_owned) {
-      gimg_raster_destroy(raster);
-    }
-    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-        "jpeg_hierarchical_levels is above 31: the JPEG writer builds a "
-        "sequence of at most 32 frames");
-    return GIMG_ERR_UNSUPPORTED;
   }
   if (options && options->jpeg_precision == 16 && lossless_psv == 0) {
     if (raster_owned) {
@@ -3698,49 +3667,31 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     }
   }
 
+  // Every value below is one its field defines: gimg_doc_save() refused the
+  // options before the writer ran otherwise (gimg_save_options_refusal), so
+  // nothing here clamps a value or reads one as its nearest neighbour.
   unsigned quality = GIMG_JPEG_DEFAULT_QUALITY;
   if (options && options->jpeg_quality != 0) {
     quality = options->jpeg_quality;
-    if (quality > 100) {
-      quality = 100;
-    }
   }
 
   unsigned chroma_subsampling =
-      (options && options->jpeg_chroma_subsampling <= 2)
-      ? options->jpeg_chroma_subsampling
-      : (unsigned)CHROMA_420;
+      options ? options->jpeg_chroma_subsampling : (unsigned)CHROMA_420;
   // T.81 puts no color space in a frame; for four components the Adobe APP14
   // marker is the whole of it.  See GIMG_Save_Options.jpeg_cmyk_transform.
-  unsigned cmyk_transform =
-      (options && options->jpeg_cmyk_transform) ? options->jpeg_cmyk_transform
-                                                : 0u;
-  if (cmyk_transform != 0u && cmyk_transform != 2u) {
-    if (raster_owned) {
-      gimg_raster_destroy(raster);
-    }
-    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-        "jpeg_cmyk_transform is neither 0 (CMYK) nor 2 (YCCK), the two Adobe "
-        "APP14 transforms a four-component frame can state");
-    return GIMG_ERR_UNSUPPORTED;
-  }
+  unsigned cmyk_transform = options ? options->jpeg_cmyk_transform : 0u;
   // T.81 B.4: the abbreviated formats.  Refused where they cannot mean
   // anything: a hierarchical sequence's frames carry their own tables (B.3.1),
   // and a lossless frame's Huffman table is generated from the very
   // coefficients it codes, so it cannot be written before them.
   unsigned abbreviated =
       (options && options->jpeg_abbreviated) ? options->jpeg_abbreviated : 0u;
-  if (abbreviated > 2u ||
-      (abbreviated != 0u && (hier_levels != 0 || lossless_psv != 0))) {
+  if (abbreviated != 0u && (hier_levels != 0 || lossless_psv != 0)) {
     if (raster_owned) {
       gimg_raster_destroy(raster);
     }
     gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-        abbreviated > 2u
-            ? "jpeg_abbreviated is above 2: T.81 B.4 has two abbreviated "
-              "formats, 1 (the image without its tables) and 2 (the tables "
-              "alone)"
-        : hier_levels != 0
+        hier_levels != 0
             ? "jpeg_abbreviated cannot be combined with "
               "jpeg_hierarchical_levels: the frames of a hierarchical "
               "sequence carry their own tables (T.81 B.3.1)"
@@ -3754,15 +3705,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
   bool arithmetic = (options && options->jpeg_arithmetic) ? true : false;
   GIMG_Result r;
   if (lossless_psv != 0) {
-    if (lossless_psv > 7) {
-      if (raster_owned) {
-        gimg_raster_destroy(raster);
-      }
-      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-          "jpeg_lossless_predictor is above 7: T.81 Table H.1 defines "
-          "predictors 1 to 7");
-      return GIMG_ERR_UNSUPPORTED;
-    }
     if (progressive) {
       // T.81 puts progression in the DCT-based processes only: there is no
       // progressive lossless frame to write.  Arithmetic is fine - that is
@@ -3776,27 +3718,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
       return GIMG_ERR_UNSUPPORTED;
     }
   }
-  if (progressive) {
-    r = jpeg_validate_progressive_config(
-        options ? options->jpeg_progressive_config : NULL);
-    if (r != GIMG_OK) {
-      if (raster_owned) {
-        gimg_raster_destroy(raster);
-      }
-      return r;
-    }
-  }
   uint16_t restart_interval = (options && options->jpeg_restart_interval != 0)
       ? options->jpeg_restart_interval
       : 0;
   unsigned fdct_method =
-      options && options->jpeg_fdct_method <= GIMG_JPEG_FDCT_REF
-      ? options->jpeg_fdct_method
-      : (unsigned)GIMG_JPEG_FDCT_LOEFFLER;
+      options ? options->jpeg_fdct_method : (unsigned)GIMG_JPEG_FDCT_LOEFFLER;
   unsigned quant_method =
-      options && options->jpeg_quant_method <= GIMG_JPEG_QUANT_DIV
-      ? options->jpeg_quant_method
-      : (unsigned)GIMG_JPEG_QUANT_RECIP;
+      options ? options->jpeg_quant_method : (unsigned)GIMG_JPEG_QUANT_RECIP;
   uint16_t quant_luma[GIMG_JPEG_DQT_ENTRIES];
   uint16_t quant_chroma[GIMG_JPEG_DQT_ENTRIES];
   unsigned char * scan_data = NULL;
@@ -4213,15 +4141,11 @@ have_scan:;
             (options && options->exif_thumbnail_quality != 0)
             ? options->exif_thumbnail_quality
             : GIMG_JPEG_DEFAULT_QUALITY;
-        if (thumb_quality > 100) {
-          thumb_quality = 100;
-        }
 
         bool wrote_exif = false;
-        if ((have_exif_raw || !have_app0_only) && item_count >= 2 &&
-            (thumb_fmt == GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED ||
-                thumb_fmt == GIMG_EXIF_THUMB_FORMAT_JPEG ||
-                thumb_fmt == GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG)) {
+        // thumb_fmt is 1, 6 or 7: any other value was refused before the
+        // writer ran (gimg_save_options_refusal).
+        if ((have_exif_raw || !have_app0_only) && item_count >= 2) {
           // The second item is a thumbnail only in a document this codec
           // loaded - where it came out of IFD1 - or one built by hand for
           // that purpose, which has no loading codec at all.  In a GIF or an

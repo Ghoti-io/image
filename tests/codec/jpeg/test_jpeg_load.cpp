@@ -8541,7 +8541,7 @@ TEST(JpegLoad, TheDecodePrecisionOptionRestatesTheRasterAtTheDepthAsked) {
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.jpeg_precision = bad;
     const Decoded d = decode_described_with(bytes, &o);
-    EXPECT_EQ(d.result, GIMG_ERR_UNSUPPORTED)
+    EXPECT_EQ(d.result, GIMG_ERR_INVALID)
         << "precision " << (int)bad
         << " was accepted, which means it was ignored";
   }

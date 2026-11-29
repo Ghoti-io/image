@@ -69,6 +69,8 @@ void gimg_jpeg_work_add_samples(uint64_t samples) {
  * A value that is none of those is refused rather than ignored.  Ignoring it
  * is what this field did for its whole life before it was implemented, and a
  * caller who writes 10 has misunderstood something that silence will not fix.
+ * gimg_item_decode() refuses it with GIMG_ERR_INVALID before any decoder runs
+ * (gimg_decode_options_in_range), so the value here is 8, 12 or 16.
  */
 GIMG_NODISCARD static GIMG_Result jpeg_apply_decode_precision(
     const GIMG_Decode_Options * options, GIMG_Raster ** raster) {
@@ -76,11 +78,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_apply_decode_precision(
     return GIMG_OK;
   }
   const uint8_t want = options->jpeg_precision;
-  if (want != 8 && want != 12 && want != 16) {
-    gimg_raster_destroy(*raster);
-    *raster = NULL;
-    return GIMG_ERR_UNSUPPORTED;
-  }
   const GIMG_Pixel_Format * fmt = gimg_raster_format(*raster);
   if (fmt && fmt->channel_count > 0 && fmt->bits_per_channel[0] == want) {
     return GIMG_OK; // already there; a conversion would only copy

@@ -115,6 +115,55 @@ refused - and its writer reports `GIMG_ERR_UNSUPPORTED` for a CMYK raster
 rather than reinterpreting four ink channels as colour. JPEG has no palette:
 T.81 describes none. WebP write is VP8L by default and VP8 when asked; a lossy picture with alpha also writes an `ALPH` chunk. A document of several items is written as an animation; each frame is the rectangle that differs from the canvas already showing.
 
+@section api_options_values Every option value is one its field defines
+
+**A value outside a field's defined set or documented range is refused with
+`GIMG_ERR_INVALID`, and no value is clamped.** This holds for every field of
+**GIMG_Load_Options**, **GIMG_Decode_Options** and **GIMG_Save_Options**, for
+every format, and it is checked before the call does anything else:
+
+| Call | What a value out of range does |
+|------|--------------------------------|
+| `gimg_doc_load()` | `GIMG_ERR_INVALID` before a byte is read: no document, nothing appended to the diagnostics. |
+| `gimg_item_decode()`, `gimg_item_ensure_decoded()` | `GIMG_ERR_INVALID` before anything is decoded: no raster, nothing appended to the options' diagnostics. |
+| `gimg_doc_save()` | `GIMG_ERR_INVALID` before any writer runs, with nothing written and one `GIMG_DIAG_ERROR` in `GIMG_Save_Report.diagnostics` whose sentence names the field and says what it holds (see @ref api_options_save_refusals); `codec_name` is the format the save was to. |
+
+**Refuse, not clamp, and why.** A value past a field's range is a caller's
+misunderstanding - a quality on a 0-255 scale, a flag set to a count, an enum
+from a newer header - and the file a clamp writes is not the one the caller
+asked for, with nothing to say so. So the rule is one rule: nothing is clamped
+anywhere, and no field is read as its nearest valid value. Until 2026-11 the
+writers each decided, and they did not agree: TIFF refused a compression above
+3 with `GIMG_ERR_UNSUPPORTED`, PNG wrote an interlace of 2 as Adam7, BMP wrote
+a wrapper of 3 as PNG, GIF read a threshold above 255 as "every partly
+transparent pixel becomes transparent", JPEG clamped a quality of 150 to 100
+and read a chroma subsampling of 3 as 4:2:0, and WebP clamped an effort of 10
+to 9. A header that once said a value was clamped would be the exception to
+name here; none does.
+
+**For every format.** "Ignored for non-PNG" in a field's description means
+that a valid value does not change another format's file, not that the field
+goes unread: `png_interlaced` 2 is refused by a JPEG save too, and
+`jpeg_cmyk_transform` 1 for a gray raster. The same options are then valid or
+not whichever writer they are handed to. A progressive scan script
+(`jpeg_progressive_config`) is checked whenever `jpeg_progressive` is 1.
+
+**What stays the writer's.** A value a field defines that one writer cannot
+honour - for this raster (a CMYK raster as PNG, a 16-bit raster in a
+hierarchical JPEG), or together with another defined value (`bmp_top_down`
+with `GIMG_BMP_RLE_AUTO`) - is that writer's refusal, `GIMG_ERR_UNSUPPORTED`
+unless its field says otherwise, and still writes nothing and says why.
+
+**A flag is 0 or 1.** Every field described as a yes-or-no choice
+(`jpeg_progressive`, `bmp_top_down`, `webp_exact`, `tiff_big_endian`, ...)
+accepts 0 and 1 only; 2 is not a stronger yes.
+
+**Not checked:** the `_reserved` bytes, which no call in the library reads,
+and the fields whose every value is defined - `jpeg_restart_interval`,
+`gif_loop_count`, `tiff_rows_per_strip` (a count at least a page's height
+writes the page as one strip), the pointers and the limits (whose header is
+checked, @ref api_options_struct_header).
+
 ## Load options
 
 **GIMG_Load_Options** (see `ghoti.io/image/codec.h`):
@@ -125,7 +174,7 @@ T.81 describes none. WebP write is VP8L by default and VP8 when asked; a lossy p
 | `limits`    | Pointer to **GIMG_Limits**; `NULL` = the library's defaults, which are finite. Enforced during load and decode (chunk size, decoded pixels, frame count). |
 | `strict` | `0` (default): recover from the load-time damage listed in @ref api_options_decode_diagnostics and succeed, appending a warning for each to the diagnostics passed to `gimg_doc_load()`. `1`: refuse the load with `GIMG_ERR_CORRUPT` and no document, leaving one `GIMG_DIAG_ERROR` that names the first recovery. Any other value is `GIMG_ERR_INVALID`. The same values and refusal as `GIMG_Decode_Options.strict`, and independent of it (see below). |
 | `jpeg_tables` | For JPEG: tables to install before reading an abbreviated stream (T.81 B.4). Ignored by other codecs. |
-| `bmp_rgb32_alpha` | For BMP: what the undefined fourth byte of a 32-bit `BI_RGB` pixel means. `GIMG_BMP_RGB32_ALPHA_IGNORE` (0, default) decodes such an image opaque; `GIMG_BMP_RGB32_ALPHA_HEURISTIC` reads the byte as alpha when any pixel sets it. A file that *declares* its alpha is unaffected either way. Ignored by other codecs. |
+| `bmp_rgb32_alpha` | For BMP: what the undefined fourth byte of a 32-bit `BI_RGB` pixel means. `GIMG_BMP_RGB32_ALPHA_IGNORE` (0, default) decodes such an image opaque; `GIMG_BMP_RGB32_ALPHA_HEURISTIC` (1) reads the byte as alpha when any pixel sets it. A file that *declares* its alpha is unaffected either way. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. |
 | `icc_resolver` | Called when a file names an ICC profile rather than carrying one - BMP's `PROFILE_LINKED` is the case. The library never opens the path itself; it hands the path over and takes bytes back, so the decision sits with the code that knows where the image came from. Return `GIMG_OK` with the bytes to attach them, or anything else to leave the image untagged, which is not an error. The bytes are copied before the call returns. Unset (the default) means no profile is resolved and the path is reported as `GCOL_Color_Info.icc_linked_path`. |
 | `icc_resolver_user` | Passed to `icc_resolver` untouched. |
 | `_reserved` | Reserved; set to zero. |
@@ -136,16 +185,18 @@ Used by `gimg_doc_load()`.
 
 **GIMG_Save_Options** (see `ghoti.io/image/codec.h`):
 
-Every field below is read and honoured. The one-line summaries here are a
-reference; `codec.h` carries the full reasoning for each, and the format pages
-say what a given option costs in a real file.
+Every field below is read and honoured, and holds one of the values given for
+it or the save is refused with `GIMG_ERR_INVALID` for every format (see
+@ref api_options_values). The one-line summaries here are a reference;
+`codec.h` carries the full reasoning for each, and the format pages say what a
+given option costs in a real file.
 
 | Field | Description |
 |-------|-------------|
 | `struct_size`, `struct_magic` | The header; set by `GIMG_SAVE_OPTIONS_INIT` or `gimg_save_options_default()` (see @ref api_options_struct_header). |
 | `metadata_policy` | **GIMG_Meta_Policy** — which metadata to write (see @ref api_options_meta_policy). |
 | `png_interlaced` | For PNG: `0` = non-interlaced (default), `1` = Adam7 interlaced. |
-| `jpeg_quality` | For JPEG: `1`–`100` (100 = finest). `0` = unspecified, codec default (85). Ignored by a lossless frame, which reconstructs exactly. Ignored by other codecs. |
+| `jpeg_quality` | For JPEG: `1`–`100` (100 = finest). `0` = unspecified, codec default (85). 101 and above are `GIMG_ERR_INVALID` (they were clamped to 100 until 2026-11). Ignored by a lossless frame, which reconstructs exactly. Ignored by other codecs. |
 | `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1`, `6`, `7`. |
 | `exif_thumbnail_quality` | Thumbnail JPEG quality `1`–`100` when the format is 6 or 7; `0` = default (85). |
 
@@ -159,12 +210,12 @@ say what a given option costs in a real file.
 | `jpeg_progressive` | `0` = baseline (default), `1` = progressive (Annex G). |
 | `jpeg_progressive_config` | When `jpeg_progressive` is 1: `NULL` or `scan_count` 0 = default progression (DC + AC scan(s)); otherwise a **GIMG_JPEG_Progressive_Config** giving a custom scan script. Ignored for baseline. |
 | `jpeg_restart_interval` | Restart interval in MCUs; `0` = none. Non-zero writes a DRI segment and injects RST0–RST7 every N MCUs. In a non-interleaved scan an MCU is a single block (A.2.3), so that is what N counts. |
-| `jpeg_precision` | Output precision. `0` = derive from the raster; `8` or `12` = write at that precision. Table B.2 allows no other value in a DCT frame, so `16` returns `GIMG_ERR_UNSUPPORTED` and a 16-bit raster is written at 12-bit when this is `0`. A differing raster depth is converted by the library (`gimg_ops_convert_bit_depth`). |
+| `jpeg_precision` | Output precision. `0` = derive from the raster; `8` or `12` = write at that precision; `16` for a lossless frame. Table B.2 allows no other value in a DCT frame, so `16` there returns `GIMG_ERR_UNSUPPORTED` and a 16-bit raster is written at 12-bit when this is `0`. Any value but 0, 8, 12 and 16 is `GIMG_ERR_INVALID`. A differing raster depth is converted by the library (`gimg_ops_convert_bit_depth`). |
 | `jpeg_arithmetic` | `1` writes arithmetic entropy coding (Annex D) — SOF9/SOF10, a DAC segment and no DHT — instead of Huffman. Both are normative; arithmetic is a few per cent smaller and understood by far fewer decoders, so Huffman stays the default. |
 | `jpeg_lossless_predictor` | `0` (default) writes a DCT frame; `1`–`7` write a lossless frame (Annex H, SOF3) with that predictor from Table H.1. Reconstruction is exact, so `jpeg_quality` and `jpeg_chroma_subsampling` have no meaning; colour is stored as RGB because the YCbCr conversion is not reversible. Precision follows the raster (8, 12 or 16). |
-| `jpeg_hierarchical_levels` | `0` (default) writes one frame; *n* writes a hierarchical sequence (Annex J) with *n* resolution doublings. Sampling is 4:4:4 throughout and the raster must be 8-bit. Combines with `jpeg_arithmetic`. |
+| `jpeg_hierarchical_levels` | `0` (default) writes one frame; *n*, up to 31, writes a hierarchical sequence (Annex J) with *n* resolution doublings. Sampling is 4:4:4 throughout and the raster must be 8-bit. Combines with `jpeg_arithmetic`. |
 | `jpeg_non_interleaved` | `1` writes a sequential frame as one non-interleaved scan per component (A.2.3) rather than one interleaved scan (A.2.2). Same blocks, same picture, different order — a decoder wanting only luminance can stop after the first scan. Refused with `jpeg_progressive`, a lossless frame, or `jpeg_hierarchical_levels`. |
-| `jpeg_cmyk_transform` | Adobe APP14 transform for a four-component raster. `0` (default) writes CMYK unchanged, so a CMYK JPEG survives a load and save; `2` writes YCCK. Only 0 and 2 are accepted; anything else returns `GIMG_ERR_UNSUPPORTED`. Ignored unless the raster is `GIMG_PIXEL_CMYK8`. |
+| `jpeg_cmyk_transform` | Adobe APP14 transform for a four-component raster. `0` (default) writes CMYK unchanged, so a CMYK JPEG survives a load and save; `2` writes YCCK. Only 0 and 2 are defined: anything else is `GIMG_ERR_INVALID` whatever the raster and the format. A defined value changes nothing unless the raster is `GIMG_PIXEL_CMYK8` and the format JPEG. Until 2026-11 this said an invalid value was ignored unless the raster was CMYK8, while the writer refused it for every raster (`GIMG_ERR_UNSUPPORTED`). |
 | `jpeg_abbreviated` | `0` (default) writes a complete file. `1` writes the frame with its tables left out (B.4), read back by passing `GIMG_Load_Options.jpeg_tables`. `2` writes the tables alone, with no frame — the raster is read only for its shape. Refused with `jpeg_hierarchical_levels` and with a lossless frame. |
 
 **PNG.** Ignored by other codecs.
@@ -186,20 +237,20 @@ say what a given option costs in a real file.
 | `bmp_wrapper` | For BMP: `GIMG_BMP_WRAPPER_NONE` (0, default) writes pixels. `GIMG_BMP_WRAPPER_JPEG` and `GIMG_BMP_WRAPPER_PNG` write that format's whole stream as the pixel data, with `biCompression` saying which and `biBitCount` zero because the payload states its own depth. The payload is produced by this library's codec for that format at its defaults, so that codec's save options do not reach it. Most readers refuse these files; they were meant for spooling to printers, not interchange. Ignored by other codecs. |
 | `bmp_top_down` | `0` (default) writes rows bottom-up with a positive `biHeight`, the layout every reader handles. `1` writes them top-down with a negative `biHeight`, legal from `BITMAPINFOHEADER` onwards and what a caller wants when something downstream reads the file as a memory-mapped framebuffer. Refused together with `GIMG_BMP_RLE_AUTO`: the format does not allow compression and top-down rows together. |
 | `tiff_compression` | `GIMG_TIFF_COMPRESS_NONE` (`0`, default) stores the strips, which is the format's own default and what a caller who chose TIFF for an uncompressed archive master expects. `PACKBITS` (`1`), `LZW` (`2`) and `DEFLATE` (`3`) are lossless and one option away. PackBits can *expand* photographic data - that is the method, not a defect. |
-| `tiff_predictor` | `0` and `1` both mean no differencing. `2` subtracts each sample from the one a pixel to its left, which usually shrinks a photograph markedly under LZW or Deflate, and is written with `LZW` and `DEFLATE` only: TIFF readers undo it under those two and ignore it under any other compression (TIFF 6.0 section 14 ties it to LZW; libtiff 4.7.0, measured, applies it under LZW and Deflate), so with `NONE` or `PACKBITS` the save is refused with `GIMG_ERR_UNSUPPORTED` and one `GIMG_DIAG_ERROR` in the save report rather than written as a file that reads back as its differences. A value above `2` is `GIMG_ERR_UNSUPPORTED`. |
+| `tiff_predictor` | `0` and `1` both mean no differencing. `2` subtracts each sample from the one a pixel to its left, which usually shrinks a photograph markedly under LZW or Deflate, and is written with `LZW` and `DEFLATE` only: TIFF readers undo it under those two and ignore it under any other compression (TIFF 6.0 section 14 ties it to LZW; libtiff 4.7.0, measured, applies it under LZW and Deflate), so with `NONE` or `PACKBITS` the save is refused with `GIMG_ERR_UNSUPPORTED` and one `GIMG_DIAG_ERROR` in the save report rather than written as a file that reads back as its differences. A value above `2` is `GIMG_ERR_INVALID`. |
 | `tiff_big_endian` | `0` (default) writes `"II"`, `1` writes `"MM"`. Both are the format, equally. |
-| `tiff_rows_per_strip` | `0` (default) puts about eight kilobytes in each strip, which is libtiff's rule and for the same reason: a strip is the unit a reader has to hold at once. |
-| `tiff_bigtiff` | `GIMG_TIFF_BIG_AUTO` (`0`, default) writes version 43 only when an offset does not fit in 32 bits, and version 42 otherwise. A small image saved this way comes back as classic TIFF. `GIMG_TIFF_BIG_FORCE` always writes BigTIFF. `GIMG_TIFF_BIG_CLASSIC` always writes classic TIFF, and returns `GIMG_ERR_LIMIT` when an offset does not fit. Any other value is `GIMG_ERR_UNSUPPORTED`. |
+| `tiff_rows_per_strip` | `0` (default) puts about eight kilobytes in each strip, which is libtiff's rule and for the same reason: a strip is the unit a reader has to hold at once. Any other value is the rows wanted in a strip; one at least a page's height writes that page as one strip. |
+| `tiff_bigtiff` | `GIMG_TIFF_BIG_AUTO` (`0`, default) writes version 43 only when an offset does not fit in 32 bits, and version 42 otherwise. A small image saved this way comes back as classic TIFF. `GIMG_TIFF_BIG_FORCE` always writes BigTIFF. `GIMG_TIFF_BIG_CLASSIC` always writes classic TIFF, and returns `GIMG_ERR_LIMIT` when an offset does not fit. Any other value is `GIMG_ERR_INVALID`. |
 | `gif_interlace` | For GIF: `0` (default) writes rows top to bottom. `1` writes them in the four-pass interlaced order (89a 20), which lets a reader show a coarse version before the whole file arrives. It changes no pixel. Ignored by other codecs. |
 | `gif_alpha_threshold` | For GIF: what to do with a pixel that is neither fully opaque nor fully transparent. GIF has one bit of transparency (89a 23), so an alpha of 128 cannot be stored, only decided about. `0` (default) refuses such a raster with `GIMG_ERR_UNSUPPORTED` rather than choosing silently; `1`–`255` is a threshold, alpha at or above it becoming opaque. Fully opaque and fully transparent pixels are unaffected. Ignored by other codecs. |
 | `gif_loop_count` | For GIF: how many times a written animation repeats, as the NETSCAPE2.0 Application Extension every decoder reads for this. **An override, not the source** - the count normally comes from `gimg_doc_set_loop_count()`, so a loaded animation keeps what it declared. Non-zero wins; `0` (the default) means the caller did not ask and the document answers. Zero cannot mean "forever" here because it cannot also mean "not set"; say that on the document, which has a spelling for both. A document declaring no count gets no block at all, which browsers play once. Ignored by other codecs. |
 | `ico_payload` | For ICO/CUR: how each entry's image is stored. **GIMG_ICO_PAYLOAD_AUTO** (0, default) writes a PNG when either dimension is greater than 128 or the source has non-trivial alpha, and a DIB otherwise. **GIMG_ICO_PAYLOAD_DIB** and **GIMG_ICO_PAYLOAD_PNG** force one kind for every entry. See \ref format_ico "ICO and CUR". Ignored by other codecs. |
 | `webp_lossless` | For WebP: **GIMG_WEBP_COMPRESS_LOSSLESS** (0, default) writes VP8L. **GIMG_WEBP_COMPRESS_LOSSY** writes a VP8 keyframe; a non-opaque picture also writes an `ALPH` chunk, VP8L of the green channel when that is shorter than the raw plane, and the colour stays straight (RGB is zeroed only where alpha is 0). Ignored by other codecs. |
-| `webp_effort` | For WebP: 0–9. Lossless: search budget; effort ≥ 1 applies subtract-green. Lossy: the quantizer ladder, coarser at 0. Effort 4 is index 26, the single-segment index `cwebp` writes at quality 75. When `options` is NULL the codec uses 4; a zero in a present struct means effort 0. Ignored by other codecs. |
-| `webp_exact` | For WebP: non-zero keeps RGB under fully transparent pixels (libwebp `-exact`). Zero clears them. Ignored by other codecs. |
+| `webp_effort` | For WebP: 0–9; 10 and above are `GIMG_ERR_INVALID` (they were clamped to 9 until 2026-11). Lossless: search budget; effort ≥ 1 applies subtract-green. Lossy: the quantizer ladder, coarser at 0. Effort 4 is index 26, the single-segment index `cwebp` writes at quality 75. When `options` is NULL the codec uses 4; a zero in a present struct means effort 0. Ignored by other codecs. |
+| `webp_exact` | For WebP: `1` keeps RGB under fully transparent pixels (libwebp `-exact`). `0` clears them. Until 2026-11 any non-zero value meant 1; now 2 and above are `GIMG_ERR_INVALID`, as for every flag. Ignored by other codecs. |
 | `limits` | Resource limits for this save, or NULL. Only `max_memory` is read. NULL uses the limits the document was loaded with, and a document built in memory the defaults; a struct that is present overrides them whole, a zero field being the default and `GIMG_LIMIT_NONE` lifting the cap. A refusal is `GIMG_ERR_LIMIT` with nothing written. See the Limits section below. |
 
-**GIMG_JPEG_Progressive_Config** holds `scan_count` and `scans` (array of **GIMG_JPEG_Progressive_Scan**). Each scan has `Ss`, `Se` (spectral selection, 0–63), `Ah`, `Al` (successive approximation). Caller keeps the array valid for the duration of `gimg_doc_save()`. **When `jpeg_progressive_config` is NULL or `scan_count` is 0:** the encoder uses the default scan script (one DC scan Ss=0, Se=0 then one AC scan Ss=1..63, Ah=0, Al=0). **Custom script:** non-NULL with `scan_count` > 0 uses the given sequence of scans. Initial AC spectral bands (Ah=0, Ss≥1) must not overlap (T.81 Annex G); overlapping [Ss,Se] ranges are rejected with **GIMG_ERR_UNSUPPORTED**. Refinement passes (Ah>0) are supported: DC refinement (Ss=0, Se=0, Ah>0) and AC refinement (Ah>0 for band Ss..Se) with successive-approximation encoding and optional refinement DHT (Th=2).
+**GIMG_JPEG_Progressive_Config** holds `scan_count` and `scans` (array of **GIMG_JPEG_Progressive_Scan**). Each scan has `Ss`, `Se` (spectral selection, 0–63), `Ah`, `Al` (successive approximation). Caller keeps the array valid for the duration of `gimg_doc_save()`. **When `jpeg_progressive_config` is NULL or `scan_count` is 0:** the encoder uses the default scan script (one DC scan Ss=0, Se=0 then one AC scan Ss=1..63, Ah=0, Al=0). **Custom script:** non-NULL with `scan_count` > 0 uses the given sequence of scans. Initial AC spectral bands (Ah=0, Ss≥1) must not overlap (T.81 Annex G); overlapping [Ss,Se] ranges are rejected with **GIMG_ERR_INVALID**, as is every script the "Why a save was refused" table lists, whenever `jpeg_progressive` is 1 and whatever the format. Refinement passes (Ah>0) are supported: DC refinement (Ss=0, Se=0, Ah>0) and AC refinement (Ah>0 for band Ss..Se) with successive-approximation encoding and optional refinement DHT (Th=2).
 
 Used by `gimg_doc_save()`.
 
@@ -351,32 +402,53 @@ those counts carry by convention, with the samples unchanged (see
 | BMP wrapping JPEG (`bmp_wrapper` `GIMG_BMP_WRAPPER_JPEG`) | A CMYK or `GIMG_CHANNEL_UNKNOWN` raster | `BI_JPEG` is a JPEG image as JFIF specifies it ([MS-WMF] 2.1.1.7), and JFIF has one gray or three YCbCr components only; the JPEG writer would store these as components JFIF does not describe. Convert a CMYK raster to RGBA, or save either as JPEG or TIFF as above. |
 | TIFF | A `GIMG_CHANNEL_UNKNOWN` raster that states no `cmyk_polarity` | A separated page says its samples are inks; such a raster claims nothing, and TIFF has no photometric interpretation for channels without a meaning. State the polarity (each channel an ink's coverage) to write it as an InkSet 2 page. |
 
-A writer that refuses the value of a save option, or two options it will not
-combine, does the same: it writes nothing and appends one `GIMG_DIAG_ERROR`
-whose sentence names the option and the value or the pair, beside the result
-it returns - `GIMG_ERR_UNSUPPORTED`, except where the table says otherwise.
-The ICO and WebP writers refuse no option value. Those refusals:
+A save refused for its options does the same: it writes nothing and appends
+one `GIMG_DIAG_ERROR` whose sentence names the option and the value or the
+pair. There are two kinds (see @ref api_options_values).
+
+**A value its field does not define** is `GIMG_ERR_INVALID`, refused by
+`gimg_doc_save()` before any writer runs, for every format - `codec_name` is
+the format named in the call. Every field with a defined set or range is
+checked: `metadata_policy` past the last `GIMG_Meta_Policy`;
+`exif_thumbnail_format` other than 0, 1, 6 and 7; `exif_thumbnail_quality`
+and `jpeg_quality` above 100; `jpeg_chroma_subsampling`, `png_palette`,
+`bmp_wrapper`, `ico_payload`, `tiff_bigtiff` and `jpeg_abbreviated` above 2;
+`jpeg_fdct_method`, `jpeg_quant_method`, `bmp_palette`, `bmp_rle`,
+`webp_lossless` and every flag (`png_interlaced`, `jpeg_progressive`,
+`jpeg_arithmetic`, `jpeg_non_interleaved`, `bmp_allow_2bit`,
+`bmp_allow_rle24`, `bmp_allow_huffman`, `bmp_top_down`, `gif_interlace`,
+`tiff_big_endian`, `webp_exact`) above 1; `jpeg_precision` other than 0, 8,
+12 and 16; `jpeg_lossless_predictor` above 7; `jpeg_hierarchical_levels`
+above 31; `jpeg_cmyk_transform` other than 0 and 2; `jpeg_arith_dc_l` or
+`jpeg_arith_dc_u` above 15, `jpeg_arith_dc_l` above `jpeg_arith_dc_u` (whose 0
+means 1), `jpeg_arith_ac_k` above 63 (T.81 B.2.4.3's ranges); `png_filter`
+above 5; `gif_alpha_threshold` above 255; `tiff_compression` above 3;
+`tiff_predictor` above 2; `webp_effort` above 9; and, when `jpeg_progressive`
+is 1, a `jpeg_progressive_config` of more than 1024 scans, a `scan_count`
+with no `scans`, a scan with Ss or Se above 63 or Ss above Se, Ah or Al above
+15, a refinement whose Al is not its Ah minus one, a coefficient sent in two
+first scans, or a refinement of a bit no earlier scan held back (T.81
+G.1.1.1: a script no decoder can read is refused here rather than found out
+from a decoder). Until 2026-11 the TIFF, PNG and JPEG writers refused some of
+these themselves, with `GIMG_ERR_UNSUPPORTED` (a script with no scans with
+`GIMG_ERR_FORMAT`), and accepted the rest.
+
+**Defined values a writer cannot honour**, together or for this raster, are
+that writer's refusal - `GIMG_ERR_UNSUPPORTED`, except where the table says
+otherwise. The ICO and WebP writers have none.
 
 | Writer | Refused | Result, and why |
 |--------|---------|-----------------|
-| TIFF | `tiff_compression` above 3 | The writer has no other method. |
-| TIFF | `tiff_predictor` above 2 | It applies no predictor or horizontal differencing, and writes no floating-point samples for Predictor 3. |
 | TIFF | `tiff_predictor` 2 with `tiff_compression` NONE or PACKBITS | Readers undo it under LZW and Deflate only, so the file would read back as its differences. |
-| TIFF | `tiff_bigtiff` above 2 | It writes AUTO, FORCE and CLASSIC only. |
 | TIFF | `tiff_bigtiff` CLASSIC for a file with an offset or a strip length past 4 GiB | `GIMG_ERR_LIMIT`: classic TIFF's fields are 32 bits. AUTO or FORCE writes BigTIFF. |
-| PNG | `png_filter` above 5 | Filter method 0 has five filter types. |
 | PNG | `png_palette` KEEP for an image that holds a color the palette it arrived with does not | KEEP treats the palette as a constraint. AUTO builds one that fits; NEVER writes truecolor. |
 | BMP | `bmp_top_down` with `bmp_rle` AUTO | A BMP's run-length rows run bottom-up only. |
 | GIF | `gif_alpha_threshold` 0 (the default) for a raster with pixels neither fully opaque nor fully transparent | GIF has one transparent index; the threshold says which way to round them. |
-| JPEG | `jpeg_arith_dc_l` or `jpeg_arith_dc_u` above 15, `jpeg_arith_dc_l` above `jpeg_arith_dc_u`, `jpeg_arith_ac_k` above 63 | The ranges T.81 B.2.4.3 gives the arithmetic coder's conditioning. |
 | JPEG | `jpeg_precision` 16 without `jpeg_lossless_predictor` | T.81 Table B.2 gives a DCT-based frame 8 or 12 bits. |
-| JPEG | `jpeg_lossless_predictor` above 7 | Table H.1 defines predictors 1 to 7. |
 | JPEG | `jpeg_lossless_predictor` with `jpeg_progressive` | T.81 has progression in the DCT-based processes only. |
-| JPEG | `jpeg_hierarchical_levels` above 31; with a `jpeg_precision` other than 0 or 8; of a raster that is not 8-bit; of a raster of more than four components | The writer builds a sequence of at most 32 frames, each at 8 bits, of at most four components. |
+| JPEG | `jpeg_hierarchical_levels` with a `jpeg_precision` other than 0 or 8; of a raster that is not 8-bit; of a raster of more than four components | The writer builds each frame of a sequence at 8 bits, of at most four components. |
 | JPEG | `jpeg_non_interleaved` with `jpeg_lossless_predictor`, `jpeg_hierarchical_levels` or `jpeg_progressive` | Each of those arranges its own scans. |
-| JPEG | `jpeg_cmyk_transform` other than 0 and 2 | The two Adobe APP14 transforms a four-component frame can state. |
-| JPEG | `jpeg_abbreviated` above 2; with `jpeg_hierarchical_levels`; with `jpeg_lossless_predictor` | T.81 B.4 has two abbreviated formats; a hierarchical sequence's frames carry their own tables, and a lossless frame's Huffman table is made from what it codes. |
-| JPEG | A `jpeg_progressive_config` of more than 1024 scans, a scan with Ss or Se above 63 or Ss above Se, Ah or Al above 15, a refinement whose Al is not its Ah minus one, a coefficient sent in two first scans, or a refinement of a bit no earlier scan held back; or a `scan_count` with no `scans` (`GIMG_ERR_FORMAT`) | T.81 G.1.1.1: a script no decoder can read is refused here rather than found out from a decoder. |
+| JPEG | `jpeg_abbreviated` with `jpeg_hierarchical_levels`; with `jpeg_lossless_predictor` | A hierarchical sequence's frames carry their own tables, and a lossless frame's Huffman table is made from what it codes. |
 
 ## Decode options
 
@@ -386,9 +458,9 @@ The ICO and WebP writers refuse no option value. Those refusals:
 |-----------|-------------|
 | `struct_size`, `struct_magic` | The header; set by `GIMG_DECODE_OPTIONS_INIT` or `gimg_decode_options_default()` (see @ref api_options_struct_header). |
 | `limits`  | Pointer to **GIMG_Limits**; `NULL` = use defaults. Enforced during decode (e.g. max decoded pixels). |
-| `jpeg_chroma_upsampling` | JPEG only: chroma upsampling for 4:2:0/4:2:2. **GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT** (0) = FANCY; **GIMG_JPEG_CHROMA_UPSAMPLE_FANCY** (1) = triangle filter; **GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE** (2) = box/replicate. SIMPLE deliberately does not live at zero, so that a default struct and a NULL pointer select the same filter. Ignored for non-JPEG. |
-| `jpeg_precision` | JPEG decode-to precision: `0` = use file precision (8→GRAY8/RGBA8; 12→GRAY16/RGB16, left-justified); `8`, `12`, or `16` = decode to that bit depth (library conversion when different from file). A *file* precision of 16 does not exist in T.81 and is rejected on load; this option is about the output raster. Ignored for non-JPEG. |
-| `gif_background` | GIF only: what goes where no frame has drawn. **GIMG_GIF_BACKGROUND_TRANSPARENT** (0, default) leaves the logical screen empty and clears disposal method 2 to transparent, which is what browsers do; **GIMG_GIF_BACKGROUND_PAINT** paints the colour the Background Color Index names, which is what GIF89a 18 and 23 say. No effect on a file with no Global Color Table, where 89a 18 says the index is to be ignored. The colour is reported by `gimg_doc_background_color()` under either setting. See \ref format_gif "GIF" for why the default is the first, and for why the second still does not reproduce ImageMagick or Pillow. Ignored for non-GIF. |
+| `jpeg_chroma_upsampling` | JPEG only: chroma upsampling for 4:2:0/4:2:2. **GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT** (0) = FANCY; **GIMG_JPEG_CHROMA_UPSAMPLE_FANCY** (1) = triangle filter; **GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE** (2) = box/replicate. SIMPLE deliberately does not live at zero, so that a default struct and a NULL pointer select the same filter. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored for non-JPEG. |
+| `jpeg_precision` | JPEG decode-to precision: `0` = use file precision (8→GRAY8/RGBA8; 12→GRAY16/RGB16, left-justified); `8`, `12`, or `16` = decode to that bit depth (library conversion when different from file). A *file* precision of 16 does not exist in T.81 and is rejected on load; this option is about the output raster. Any other value is `GIMG_ERR_INVALID` before anything is decoded, for every format (until 2026-11 the JPEG decoder alone refused it, with `GIMG_ERR_UNSUPPORTED`, after decoding the frame). Ignored for non-JPEG. |
+| `gif_background` | GIF only: what goes where no frame has drawn. **GIMG_GIF_BACKGROUND_TRANSPARENT** (0, default) leaves the logical screen empty and clears disposal method 2 to transparent, which is what browsers do; **GIMG_GIF_BACKGROUND_PAINT** paints the colour the Background Color Index names, which is what GIF89a 18 and 23 say. No effect on a file with no Global Color Table, where 89a 18 says the index is to be ignored. The colour is reported by `gimg_doc_background_color()` under either setting. See \ref format_gif "GIF" for why the default is the first, and for why the second still does not reproduce ImageMagick or Pillow. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored for non-GIF. |
 | `strict` | `0` (default): recover from the damage listed in @ref api_options_decode_diagnostics and succeed, reporting each recovery as a warning when `diagnostics` is set. `1`: refuse each of those with `GIMG_ERR_CORRUPT` and no raster, appending one `GIMG_DIAG_ERROR` that names the recovery it would have made. Overrides `jpeg_zero_fill_truncated_scans`. A load's recoveries are `GIMG_Load_Options.strict`'s. Any other value is `GIMG_ERR_INVALID`. |
 | `jpeg_zero_fill_truncated_scans` | JPEG only: `1` decodes a progressive or multi-scan frame's scan whose entropy-coded data runs out as though it went on with zero bits, and a bit pattern no Huffman code matches as symbol 0, for the rest of that scan - libjpeg's "premature end of data segment". `0` (default) refuses such a scan unless it runs out inside its last block. Each filled scan is reported as a warning. Not read by single-scan sequential frames, lossless frames or arithmetic scans. Any value other than 0 or 1 is `GIMG_ERR_INVALID`. This was the environment variable `GIMG_JPEG_RECOVER_STUFF_ZERO`, which is no longer read. |
 | `_reserved` | Reserved; set to zero. |

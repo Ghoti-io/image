@@ -280,7 +280,7 @@ TEST(PngRefusalUntouched, UnknownFilterChoice) {
   GIMG_Doc * doc = doc_of({make(4, 4, &GIMG_PIXEL_RGBA8, 1, false)});
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.png_filter = 6;
-  expect_refused_untouched(doc, "png", &opts, GIMG_ERR_UNSUPPORTED);
+  expect_refused_untouched(doc, "png", &opts, GIMG_ERR_INVALID);
   gimg_doc_destroy(doc);
 }
 

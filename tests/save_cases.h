@@ -518,12 +518,12 @@ inline std::vector<SaveCase> save_cases(void) {
         nullptr, 0u, 0u});
   }
   {
-    // quality is not range-checked at the API boundary; the writer clamps it,
-    // and that clamp is the only thing between a caller's 200 and a quant
-    // table scaled off the end of its own curve.
+    // The top of the quality range: the finest quant tables the curve makes.
+    // A quality above it is refused at the API boundary (it was clamped to
+    // this until 2026-11), so this is the most a caller can ask for.
     GIMG_Save_Options o = opt();
-    o.jpeg_quality = 200;
-    cases.push_back({"jpeg quality above the top", "jpeg", &GIMG_PIXEL_RGBA8, o,
+    o.jpeg_quality = 100;
+    cases.push_back({"jpeg quality at the top", "jpeg", &GIMG_PIXEL_RGBA8, o,
         0u, nullptr, 0u, 0u});
   }
   {

@@ -2015,16 +2015,10 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   report->bytes_written = 0;
   // PNG 12.8 recommends choosing a filter per row; that is the default. A
   // caller may pin one instead, which is how the tests reach each of the five.
-  // Checked here, before anything is allocated, so a refusal frees nothing.
+  // A value above GIMG_PNG_FILTER_PAETH was refused before the writer ran
+  // (gimg_save_options_refusal).
   unsigned int filter_choice =
       options ? (unsigned int)options->png_filter : GIMG_PNG_FILTER_ADAPTIVE;
-  if (filter_choice > GIMG_PNG_FILTER_PAETH) {
-    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
-        "png_filter is above 5 (GIMG_PNG_FILTER_PAETH): PNG filter method 0 "
-        "has five filter types, pinned with GIMG_PNG_FILTER_NONE, SUB, UP, "
-        "AVERAGE or PAETH, or chosen per row with GIMG_PNG_FILTER_ADAPTIVE");
-    return GIMG_ERR_UNSUPPORTED;
-  }
   if (gimg_doc_item_count(doc) == 0) {
     return GIMG_ERR_FORMAT;
   }

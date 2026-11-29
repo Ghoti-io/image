@@ -2069,7 +2069,7 @@ TEST(PngEncode, ChoosingAFilterPerRowBeatsForcingNoneOnAll) {
 TEST(PngEncode, AnUnknownFilterSettingIsRefused) {
   GIMG_Result r = GIMG_OK;
   (void)SaveWithFilter("png_gradient_64x64_rgb.png", 99, &r);
-  EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
 }
 
 // ---------------------------------------------------------------------------

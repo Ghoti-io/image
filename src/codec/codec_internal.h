@@ -32,6 +32,7 @@
 #include <ghoti.io/image/allocator.h>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/stream.h>
+#include <stdbool.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -176,6 +177,33 @@ void gimg_codec_register_builtin(GIMG_Codec * codec);
  * registered.
  */
 void gimg_codec_discard(GIMG_Codec * codec);
+
+/**
+ * @name Option values (option_values.c)
+ *
+ * Whether every field of an options struct holds a value its documentation
+ * defines. A call refuses one that does not with GIMG_ERR_INVALID before it
+ * does anything else, whatever format it reaches: no field is clamped, and
+ * none is read as its nearest valid value. NULL options are in range.
+ * @{
+ */
+
+/** GIMG_Load_Options: `strict` and `bmp_rgb32_alpha`. */
+bool gimg_load_options_in_range(const GIMG_Load_Options * options);
+
+/** GIMG_Decode_Options: `strict`, `jpeg_zero_fill_truncated_scans`,
+ * `jpeg_chroma_upsampling`, `jpeg_precision` and `gif_background`. */
+bool gimg_decode_options_in_range(const GIMG_Decode_Options * options);
+
+/**
+ * GIMG_Save_Options: NULL when every field is in range, and otherwise the
+ * sentence for the first that is not, which names the field and says what
+ * it holds - a string literal, for the save report's one GIMG_DIAG_ERROR.
+ * Includes a progressive scan script when `jpeg_progressive` is 1.
+ */
+const char * gimg_save_options_refusal(const GIMG_Save_Options * options);
+
+/** @} */
 
 /**
  * A decoder met damage it has a defined recovery for.  Call it at the point
