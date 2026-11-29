@@ -433,6 +433,25 @@ reconstruct one.
   rather than as any `GIMG_Result`. The minimised input is pinned verbatim by
   `BmpDecode.ANestedBitmapArrayIsRefused`.
 
+- **The OS/2 variants no second reader reads**, in
+  `tests/codec/test_bmp_os2_spec.cpp`, on files built in the test from pixel
+  values it chooses: the 1.x `BITMAPCOREHEADER` at 1, 4, 8 and 24 bits and
+  every row padding from 1 to 33 pixels wide; the 2.x `BITMAPCOREHEADER2` at
+  every size from 16 to 64 bytes, at every depth, and with a `cclrUsed` of 20;
+  RLE24 (runs, absolute runs with their padding, from 1 to 300 pixels wide,
+  under 20-, 44- and 64-byte headers); RLE8 and RLE4 under a 2.x header;
+  Huffman 1D at widths across the T.4 code's boundaries (63, 64, 1728, 1792,
+  2560, 2561, 2700, 5200: one makeup, the last of Table 2, the extended ones
+  and more than one); and a `BA` array of three different bitmaps. Every pixel
+  must be the one the test put there. The T.4 tables in the test are typed in
+  and calibrated: they are prefix-free, both colors sum to the Kraft total
+  1 - 15/4096, and they decode bmpsuite's `q/pal1huffmsb.bmp` (written by
+  another encoder) into its uncompressed twin `g/pal1.bmp`, which this codec
+  must read the same. An RLE24 reader written in the test from the syntax
+  consumes bmpsuite's `q/rgb24rle24.bmp` exactly (one end-of-line a row but
+  the last, one end-of-bitmap) and this codec must decode it to the same
+  pixels. Each fixture was seen to fail on a planted decoder defect in its
+  path.
 - **Properties that need no oracle at all.** `bmp_8x2_4bit.bmp` and
   `bmp_8x2_8bit.bmp` encode the same indices through the same palette, so
   their decoded output must be identical - which catches a defect in exactly
