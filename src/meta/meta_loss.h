@@ -108,6 +108,15 @@ void gimg_save_loss_end(gimg_save_loss_t * scope);
 void gimg_save_refuse(GIMG_Result result, const char * reason);
 
 /**
+ * gimg_save_refuse() with GIMG_ERR_UNSUPPORTED and the sentence for a raster
+ * of ink or unnamed channels, for a writer whose format has neither: CMYK
+ * (convert it, or save it as JPEG or TIFF) and GIMG_CHANNEL_UNKNOWN (TIFF
+ * when it states a polarity, JPEG when it does not). Any other model is the
+ * writer's own to explain, and nothing is noted.
+ */
+void gimg_save_refuse_color_model(const GIMG_Pixel_Format * fmt);
+
+/**
  * A writer's report that the document holds @p kind and it was not written.
  * Only for what the writer alone can see (the profile on a decoded raster, a
  * value past what one field of the format holds, a color the palette cannot

@@ -310,12 +310,20 @@ A writer that refuses a raster because its format has no form for it returns
 appends one `GIMG_DIAG_ERROR` whose `recommended_action` says what the format
 cannot hold and what to do instead; `codec_name` is the writer's (a BMP that
 wraps a JPEG or PNG stream reports what that stream's writer said). Room for it
-is kept with the loss warnings', so it cannot be lost. Nothing is written. The
-refusals that say why:
+is kept with the loss warnings', so it cannot be lost. Nothing is written.
+Every writer either keeps what a CMYK or `GIMG_CHANNEL_UNKNOWN` raster's
+samples mean - CMYK comes back CMYK, stating a polarity, as the same picture;
+inks come back as inks - or refuses it with one of these. The one reading a
+save adds is JPEG's for channels that state no meaning at all: one, three and
+four such components come back as gray, RGB and Adobe CMYK, the meanings
+those counts carry by convention, with the samples unchanged (see
+\ref format_jpeg "JPEG"). The refusals that say why:
 
 | Writer | Refused | Why |
 |--------|---------|-----|
 | JPEG | A `GIMG_CHANNEL_UNKNOWN` raster that states a `cmyk_polarity`: inks other than CMYK, of any count | JPEG's only ink statement is the Adobe marker's CMYK; four such inks would read back as Adobe CMYK, one as gray, any other count as components of no meaning. Save them as TIFF (InkSet 2). |
+| PNG, WebP, GIF, BMP, ICO (and a BMP wrapping PNG) | A CMYK raster | None of these formats has ink samples. Convert it to RGBA with `gimg_ops_convert_pixel_format`, which reads its `cmyk_polarity`, or save it as JPEG or TIFF. |
+| PNG, WebP, GIF, BMP, ICO | A `GIMG_CHANNEL_UNKNOWN` raster | None has a form for channels other than gray, color and alpha. Save it as TIFF when it states a `cmyk_polarity` (its channels are inks), or as JPEG when it states none. |
 | TIFF | A `GIMG_CHANNEL_UNKNOWN` raster that states no `cmyk_polarity` | A separated page says its samples are inks; such a raster claims nothing, and TIFF has no photometric interpretation for channels without a meaning. State the polarity (each channel an ink's coverage) to write it as an InkSet 2 page. |
 
 ## Decode options

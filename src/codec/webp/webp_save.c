@@ -338,6 +338,7 @@ GIMG_NODISCARD static GIMG_Result raster_to_rgba8(const GIMG_Raster * raster,
       uint8_t px[4];
       if (!sample_rgba8(raster, x, y, px)) {
         gimg_free(alloc, rgba);
+        gimg_save_refuse_color_model(gimg_raster_format(raster));
         return GIMG_ERR_UNSUPPORTED;
       }
       if (px[3] != 255u) {

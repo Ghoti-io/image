@@ -29,11 +29,15 @@
  *   states a polarity, as a TIFF InkSet 2 page decodes to), whatever the
  *   count and the process, with an error in the save report. Four such inks
  *   used to be written with no ink statement and read back as Adobe CMYK.
- * - JPEG writes three components of no meaning as they are; the DCT paths
- *   used to convert them as though they were RGB.
+ * - Every writer either keeps what a CMYK or UNKNOWN raster's samples mean
+ *   through a save and a reload, or refuses with GIMG_ERR_UNSUPPORTED and an
+ *   error saying why. GIF used to take any four 8-bit channels for RGBA, so a
+ *   CMYK8 raster became a GIF of its ink amounts as colours; the other
+ *   writers refused such rasters without a word.
  */
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/core.h>
@@ -166,7 +170,8 @@ const char * model_name(GIMG_Channel_Model m) {
  * nothing at all.
  */
 GIMG_Raster * make_raster(GIMG_Channel_Model model, uint8_t channels,
-    uint8_t bits, GCOL_CMYK_Polarity p, uint32_t w = 16, uint32_t h = 16) {
+    uint8_t bits, GCOL_CMYK_Polarity p, uint32_t w = 16, uint32_t h = 16,
+    bool last_full = false) {
   GIMG_Pixel_Format f;
   EXPECT_EQ(gimg_pixel_format_multichannel(channels, bits, &f), GIMG_OK);
   f.channel_model = model;
@@ -182,7 +187,9 @@ GIMG_Raster * make_raster(GIMG_Channel_Model model, uint8_t channels,
     for (uint32_t x = 0; x < w; x++) {
       for (uint32_t c = 0; c < channels; c++) {
         // Each channel a different smooth ramp, away from both ends.
-        const uint32_t v8 = 32u + ((x * 6u + y * 3u + c * 37u) % 192u);
+        const uint32_t v8 = last_full && c + 1u == channels
+            ? 255u
+            : 32u + ((x * 6u + y * 3u + c * 37u) % 192u);
         const uint32_t v = bits == 16u ? v8 * 257u : v8;
         const size_t at = (size_t)x * channels + c;
         if (bits == 16u) {
@@ -310,7 +317,7 @@ TEST(WriterInkRasters, JpegStillWritesComponentsOfNoMeaningAndCmyk) {
 }
 
 // ---------------------------------------------------------------------------
-// Components of no meaning
+// Every writer, every ink raster
 // ---------------------------------------------------------------------------
 
 /** Every sample, pixel by pixel, at the raster's depth. */
@@ -335,6 +342,29 @@ std::vector<uint32_t> samples_of(const GIMG_Raster * r) {
     }
   }
   return out;
+}
+
+/** A sample of either depth on an 8-bit scale. */
+uint32_t eight(uint32_t v, unsigned bits) {
+  return bits > 8u ? v >> 8 : v;
+}
+
+/** The picture as RGBA8, through the conversion that reads the polarity. */
+std::vector<uint32_t> picture(const GIMG_Raster * r) {
+  const unsigned bits = gimg_pixel_format_channel_bits(gimg_raster_format(r), 0);
+  GIMG_Raster * rgba = nullptr;
+  const GIMG_Result cr = gimg_ops_convert_pixel_format(
+      r, bits > 8u ? &GIMG_PIXEL_RGBA16 : &GIMG_PIXEL_RGBA8, &rgba);
+  EXPECT_EQ(cr, GIMG_OK);
+  if (cr != GIMG_OK) {
+    return {};
+  }
+  std::vector<uint32_t> v = samples_of(rgba);
+  for (uint32_t & x : v) {
+    x = eight(x, bits);
+  }
+  gimg_raster_destroy(rgba);
+  return v;
 }
 
 /** Mean and largest absolute difference of two equal-length lists. */
@@ -398,6 +428,200 @@ TEST(WriterInkRasters, JpegWritesThreeComponentsOfNoMeaningAsTheyAre) {
   }
   gimg_doc_destroy(doc);
   gimg_raster_destroy(r);
+}
+
+struct Writer {
+  const char * label;
+  const char * format;
+  const char * codec; ///< The codec name a refusal is reported under.
+  bool lossless;
+  void (*set)(GIMG_Save_Options &);
+};
+
+const Writer kWriters[] = {
+    {"png", "png", "png", true, [](GIMG_Save_Options &) {}},
+    {"webp", "webp", "webp", true, [](GIMG_Save_Options &) {}},
+    {"gif", "gif", "gif", true, [](GIMG_Save_Options &) {}},
+    {"bmp", "bmp", "bmp", true, [](GIMG_Save_Options &) {}},
+    {"ico", "ico", "ico", true, [](GIMG_Save_Options &) {}},
+    {"bmp wrapping png", "bmp", "bmp", true,
+        [](GIMG_Save_Options & o) { o.bmp_wrapper = GIMG_BMP_WRAPPER_PNG; }},
+    {"bmp wrapping jpeg", "bmp", "bmp", false,
+        [](GIMG_Save_Options & o) { o.bmp_wrapper = GIMG_BMP_WRAPPER_JPEG; }},
+    {"jpeg lossless", "jpeg", "jpeg", true,
+        [](GIMG_Save_Options & o) {
+          o.jpeg_lossless_predictor = 1;
+          o.jpeg_precision = 0;
+        }},
+    {"jpeg baseline", "jpeg", "jpeg", false, [](GIMG_Save_Options &) {}},
+    {"tiff", "tiff", "tiff", true, [](GIMG_Save_Options &) {}},
+};
+
+struct Kind {
+  GIMG_Channel_Model model;
+  uint8_t channels;
+  uint8_t bits;
+  GCOL_CMYK_Polarity polarity;
+  /** The last channel at full scale everywhere: what an RGBA reader takes
+   * for an opaque alpha, so a writer that reads any four 8-bit channels as
+   * RGBA writes the rest as colours instead of refusing partial alpha. */
+  bool last_full = false;
+};
+
+std::string kind_name(const Kind & k) {
+  return std::string(model_name(k.model)) + std::to_string(k.channels) +
+      "x" + std::to_string(k.bits) + " " +
+      (k.polarity == GCOL_CMYK_POLARITY_INK          ? "INK"
+              : k.polarity == GCOL_CMYK_POLARITY_REFLECTION ? "REFLECTION"
+                                                             : "unstated") +
+      (k.last_full ? ", last channel full" : "");
+}
+
+/** The JPEG reading of components of no meaning: what one, three and four
+ * of them come back as by convention (documentation/formats/jpeg.md). */
+GIMG_Channel_Model jpeg_reading(uint8_t n) {
+  return n == 1u ? GIMG_CHANNEL_GRAY
+      : n == 3u  ? GIMG_CHANNEL_RGBA
+      : n == 4u  ? GIMG_CHANNEL_CMYK
+                 : GIMG_CHANNEL_UNKNOWN;
+}
+
+/** Whether a writer can hold a raster of this kind, and so must write it. */
+bool writes(const Writer & w, const Kind & k) {
+  const std::string f = w.format;
+  const bool jpeg = f == "jpeg" ||
+      (f == "bmp" && std::string(w.label) == "bmp wrapping jpeg");
+  if (k.model == GIMG_CHANNEL_CMYK) {
+    return jpeg || f == "tiff";
+  }
+  // UNKNOWN: inks go to TIFF only; channels of no meaning to JPEG only.
+  if (k.polarity != GCOL_CMYK_POLARITY_UNKNOWN) {
+    return f == "tiff";
+  }
+  return jpeg;
+}
+
+TEST(WriterInkRasters, EveryWriterKeepsWhatTheSamplesMeanOrRefusesSayingWhy) {
+  std::vector<Kind> kinds;
+  for (uint8_t bits : {8u, 16u}) {
+    for (GCOL_CMYK_Polarity p : {GCOL_CMYK_POLARITY_INK,
+             GCOL_CMYK_POLARITY_REFLECTION, GCOL_CMYK_POLARITY_UNKNOWN}) {
+      kinds.push_back({GIMG_CHANNEL_CMYK, 4u, bits, p});
+    }
+  }
+  for (uint8_t n = 1; n <= 5; n++) {
+    for (GCOL_CMYK_Polarity p : {GCOL_CMYK_POLARITY_UNKNOWN,
+             GCOL_CMYK_POLARITY_REFLECTION, GCOL_CMYK_POLARITY_INK}) {
+      kinds.push_back({GIMG_CHANNEL_UNKNOWN, n, 8u, p});
+    }
+  }
+  for (GCOL_CMYK_Polarity p : {GCOL_CMYK_POLARITY_INK,
+           GCOL_CMYK_POLARITY_REFLECTION, GCOL_CMYK_POLARITY_UNKNOWN}) {
+    kinds.push_back({GIMG_CHANNEL_CMYK, 4u, 8u, p, true});
+    kinds.push_back({GIMG_CHANNEL_UNKNOWN, 4u, 8u, p, true});
+  }
+  size_t kept = 0, refused = 0;
+  for (const Kind & k : kinds) {
+    GIMG_Raster * r = make_raster(
+        k.model, k.channels, k.bits, k.polarity, 16, 16, k.last_full);
+    ASSERT_NE(r, nullptr);
+    GIMG_Doc * doc = doc_of(r);
+    for (const Writer & w : kWriters) {
+      SCOPED_TRACE(kind_name(k) + " to " + w.label);
+      GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+      w.set(o);
+      const Saved s = save(doc, w.format, &o);
+      if (!writes(w, k)) {
+        refused++;
+        std::string read_back;
+        if (s.result == GIMG_OK) {
+          Loaded back;
+          load(s.file, back);
+          read_back = back.raster
+              ? model_name(gimg_raster_format(back.raster)->channel_model)
+              : "nothing";
+        }
+        EXPECT_EQ(s.result, GIMG_ERR_UNSUPPORTED)
+            << "written, and read back as " << read_back;
+        EXPECT_TRUE(s.file.empty());
+        const GIMG_Diagnostic * d = the_refusal(s);
+        EXPECT_NE(d, nullptr) << "a refusal that says nothing: " << listed(s);
+        if (d) {
+          EXPECT_STREQ(d->codec_name, w.codec);
+          EXPECT_NE(d->recommended_action, nullptr);
+        }
+        continue;
+      }
+      kept++;
+      ASSERT_EQ(s.result, GIMG_OK) << listed(s);
+      Loaded back;
+      load(s.file, back);
+      ASSERT_EQ(back.load, GIMG_OK);
+      ASSERT_EQ(back.decode, GIMG_OK);
+      const GIMG_Pixel_Format * bf = gimg_raster_format(back.raster);
+      const unsigned bb = gimg_pixel_format_channel_bits(bf, 0);
+      if (k.model == GIMG_CHANNEL_CMYK) {
+        // CMYK: CMYK again, stating a polarity, and the same picture.
+        EXPECT_EQ(bf->channel_model, GIMG_CHANNEL_CMYK);
+        EXPECT_NE(polarity(back.raster), GCOL_CMYK_POLARITY_UNKNOWN);
+        if (k.polarity == GCOL_CMYK_POLARITY_UNKNOWN) {
+          // Written in the destination's convention: the samples as given.
+          std::vector<uint32_t> a = samples_of(r), b = samples_of(back.raster);
+          for (uint32_t & x : a) {
+            x = eight(x, k.bits);
+          }
+          for (uint32_t & x : b) {
+            x = eight(x, bb);
+          }
+          const Diff d = diff(a, b);
+          EXPECT_LE(d.max, w.lossless ? 0u : 48u) << "mean " << d.mean;
+          continue;
+        }
+        const Diff d = diff(picture(r), picture(back.raster));
+        if (w.lossless && bb == k.bits) {
+          EXPECT_EQ(d.max, 0u) << "mean " << d.mean;
+        }
+        else {
+          EXPECT_LE(d.mean, 6.0) << "max " << d.max
+                                 << "; a negative is about 100 off";
+        }
+        continue;
+      }
+      if (k.polarity != GCOL_CMYK_POLARITY_UNKNOWN) {
+        // Inks (TIFF): inks again, as coverage.
+        EXPECT_EQ(bf->channel_model, GIMG_CHANNEL_UNKNOWN);
+        EXPECT_EQ(bf->channel_count, k.channels);
+        EXPECT_EQ(polarity(back.raster), GCOL_CMYK_POLARITY_REFLECTION);
+        std::vector<uint32_t> want = samples_of(r);
+        if (k.polarity == GCOL_CMYK_POLARITY_INK) {
+          for (uint32_t & x : want) {
+            x = 0xFFu - x;
+          }
+        }
+        EXPECT_EQ(samples_of(back.raster), want);
+        continue;
+      }
+      // Components of no meaning (JPEG): the documented reading, with the
+      // samples kept.
+      EXPECT_EQ(bf->channel_model, jpeg_reading(k.channels));
+      const std::vector<uint32_t> src = samples_of(r);
+      const std::vector<uint32_t> got = samples_of(back.raster);
+      const size_t stride_got = bf->channel_count;
+      std::vector<uint32_t> a, b;
+      for (size_t px = 0; px < src.size() / k.channels; px++) {
+        for (size_t c = 0; c < k.channels; c++) {
+          a.push_back(src[px * k.channels + c]);
+          b.push_back(eight(got[px * stride_got + c], bb));
+        }
+      }
+      const Diff d = diff(a, b);
+      EXPECT_LE(d.max, w.lossless ? 0u : 48u) << "mean " << d.mean;
+    }
+    gimg_doc_destroy(doc);
+    gimg_raster_destroy(r);
+  }
+  std::printf("  %zu saves kept their meaning, %zu were refused saying why\n",
+      kept, refused);
 }
 
 } // namespace

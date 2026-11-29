@@ -510,7 +510,7 @@ no table of their own.
 | Trailer | Read; a file that ends without one keeps the frames already read | — |
 | Frame count | `max_frame_count` enforced at load | Exceeded &rarr; `GIMG_ERR_LIMIT` |
 | Sub-block chains | Joined before interpreting | `max_chunk_size` exceeded &rarr; `GIMG_ERR_LIMIT` |
-| Write | 1–256 colours, transparency, interlace, animation with delays and loop, comments, a shared global table where one serves, frames cropped to what changed with unchanged pixels masked out | More than 256 colours (reduce first with `gimg_ops_quantize()`), or partial alpha with no threshold &rarr; `GIMG_ERR_UNSUPPORTED` |
+| Write | 1–256 colours, transparency, interlace, animation with delays and loop, comments, a shared global table where one serves, frames cropped to what changed with unchanged pixels masked out | More than 256 colours (reduce first with `gimg_ops_quantize()`), or partial alpha with no threshold &rarr; `GIMG_ERR_UNSUPPORTED`; any raster but 8-bit RGBA (CMYK, channels of no meaning, gray) &rarr; `GIMG_ERR_UNSUPPORTED`, and for CMYK and UNKNOWN an error in the save report saying what to do instead. Four 8-bit channels of any model used to be taken for RGBA, so a CMYK8 raster was written as its ink amounts read as colours |
 
 ## Where this codec differs from the reference implementations
 

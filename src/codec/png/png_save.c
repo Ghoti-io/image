@@ -2098,6 +2098,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   if (!use_palette &&
       !gimg_png_raster_to_ihdr(raster, state, &color_type, &bit_depth,
           derived_trns, &derived_trns_size)) {
+    gimg_save_refuse_color_model(gimg_raster_format(raster));
     if (raster_owned) {
       gimg_raster_destroy(raster);
     }
@@ -3026,6 +3027,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       if (!gimg_png_raster_to_ihdr(
               frame_raster, state, &ct, &bd, frame_trns, &frame_trns_size) ||
           ct != color_type || bd != bit_depth) {
+        gimg_save_refuse_color_model(gimg_raster_format(frame_raster));
         if (frame_raster_owned) {
           gimg_raster_destroy(frame_raster);
         }

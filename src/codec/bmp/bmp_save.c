@@ -818,6 +818,7 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
 
   const GIMG_Pixel_Format * format = gimg_raster_format(raster);
   if (!bmp_format_supported(format)) {
+    gimg_save_refuse_color_model(format);
     result = GIMG_ERR_UNSUPPORTED;
     goto done;
   }

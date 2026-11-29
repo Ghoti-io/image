@@ -645,6 +645,8 @@ static bool gif_collect_global_palette(const GIMG_Doc * doc,
     }
     const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
     bool ok = fmt && fmt->layout == GIMG_LAYOUT_INTERLEAVED &&
+        fmt->channel_model == GIMG_CHANNEL_RGBA &&
+        fmt->channel_type == GIMG_CHANNEL_UNORM &&
         fmt->channel_count == 4u && fmt->bits_per_channel[0] == 8u &&
         gimg_raster_width(raster) == canvas_w &&
         gimg_raster_height(raster) == canvas_h;
@@ -1426,15 +1428,21 @@ GIMG_NODISCARD static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_D
         owned = true;
       }
       {
-        // Every decode in this library hands back RGBA8; anything else
-        // reaching here is a raster the caller built, and converting it is not
-        // this codec's job.
+        // Every decode in this library hands back RGBA8 to this writer;
+        // anything else reaching here is a raster the caller built, and
+        // converting it is not this codec's job. The model is checked, not
+        // only the width: four 8-bit channels used to be enough, so a CMYK8
+        // raster, or four channels of no meaning, was written as though its
+        // samples were red, green, blue and alpha.
         const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
         const bool usable = fmt && fmt->layout == GIMG_LAYOUT_INTERLEAVED &&
+            fmt->channel_model == GIMG_CHANNEL_RGBA &&
+            fmt->channel_type == GIMG_CHANNEL_UNORM &&
             fmt->channel_count == 4u && fmt->bits_per_channel[0] == 8u &&
             gimg_raster_width(raster) == canvas_w &&
             gimg_raster_height(raster) == canvas_h;
         if (!usable) {
+          gimg_save_refuse_color_model(fmt);
           if (owned) {
             gimg_raster_destroy(raster);
           }

@@ -114,6 +114,25 @@ void gimg_save_loss_note(gimg_loss_kind_t kind) {
   gimg_save_loss_note_reason(kind, NULL);
 }
 
+void gimg_save_refuse_color_model(const GIMG_Pixel_Format * fmt) {
+  if (!fmt) {
+    return;
+  }
+  if (fmt->channel_model == GIMG_CHANNEL_CMYK) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "The format has no CMYK samples: convert the raster to RGBA with "
+        "gimg_ops_convert_pixel_format, which reads its cmyk_polarity, or "
+        "save it as JPEG or TIFF");
+  }
+  else if (fmt->channel_model == GIMG_CHANNEL_UNKNOWN) {
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "The format has no form for channels other than gray, color and "
+        "alpha: save a GIMG_CHANNEL_UNKNOWN raster as TIFF when it states a "
+        "cmyk_polarity (its channels are inks), or as JPEG when it states "
+        "none");
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The matrix
 // ---------------------------------------------------------------------------

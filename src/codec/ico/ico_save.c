@@ -141,6 +141,7 @@ GIMG_NODISCARD static GIMG_Result ico_encode_dib(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, unsigned char ** out_bytes, size_t * out_size) {
   const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
   if (!ico_format_supported(fmt)) {
+    gimg_save_refuse_color_model(fmt);
     return GIMG_ERR_UNSUPPORTED;
   }
   uint32_t w = gimg_raster_width(raster);
