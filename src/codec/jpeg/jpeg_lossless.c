@@ -624,6 +624,16 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t
     }
   }
 
+  // The same statement every other decode path makes (jpeg_color.c): a
+  // four-component frame's samples are ink, and an APP2 profile is attached.
+  // This path made neither, so a CMYK picture saved lossless came back with
+  // nothing saying which way round its samples are. As there, a raster whose
+  // statement could not be attached is not returned without it (fail: below
+  // destroys it).
+  if (r == GIMG_OK && *out_raster) {
+    r = gimg_jpeg_attach_color(state, num_comp, *out_raster);
+  }
+
 fail:
   for (uint8_t i = 0; i < GIMG_JPEG_MAX_COMPONENTS; i++) {
     if (plane[i]) {
