@@ -36,6 +36,9 @@
  *   load refuses): an InkSet the specification does not define, InkSet 1 on
  *   a page without four inks, a NumberOfInks or InkNames that disagrees with
  *   the samples, and a malformed DotRange.
+ * - A sample outside its ink's DotRange, which the map clamps to an end, is
+ *   a decode recovery: one warning for the page at the DotRange entry, and a
+ *   strict decode refuses the page.
  *
  * Before this none of the four tags was read: every separated page was CMYK
  * with its samples as stored, a page of other than four samples was refused,
@@ -228,6 +231,8 @@ struct Decoded {
   GIMG_Result load = GIMG_ERR_INTERNAL;
   GIMG_Result decode = GIMG_ERR_INTERNAL;
   std::vector<GIMG_Diagnostic> load_diags;
+  /** What the decode of page 0 appended to GIMG_Decode_Options.diagnostics. */
+  std::vector<GIMG_Diagnostic> decode_diags;
   GIMG_Doc * doc = nullptr;
   GIMG_Raster * raster = nullptr;
   Bytes keep;
@@ -242,7 +247,8 @@ struct Decoded {
   }
 };
 
-void load_and_decode(const Bytes & file, Decoded & d, bool strict = false) {
+void load_and_decode(const Bytes & file, Decoded & d, bool strict = false,
+    bool decode_strict = false, bool decode_diagnostics = true) {
   d.keep = file;
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(d.keep.data(), d.keep.size(), &s),
@@ -260,7 +266,14 @@ void load_and_decode(const Bytes & file, Decoded & d, bool strict = false) {
     return;
   }
   GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+  o.strict = decode_strict ? 1u : 0u;
+  GIMG_Diagnostics dd = {};
+  o.diagnostics = decode_diagnostics ? &dd : nullptr;
   d.decode = gimg_item_decode(gimg_doc_item(d.doc, 0), &o, &d.raster);
+  for (size_t i = 0; i < dd.count; i++) {
+    d.decode_diags.push_back(dd.items[i]);
+  }
+  gimg_diagnostics_destroy(&dd);
 }
 
 std::string diag_text(const std::vector<GIMG_Diagnostic> & d) {
@@ -746,6 +759,8 @@ TEST(TiffInks, DotRangeReadsSamplesAsCoverage) {
   ASSERT_EQ(d->load, GIMG_OK) << diag_text(d->load_diags);
   ASSERT_EQ(d->decode, GIMG_OK);
   EXPECT_TRUE(d->load_diags.empty()) << diag_text(d->load_diags);
+  // 0, 15, 241 and 255 are clamped, which the decode reports once.
+  EXPECT_EQ(d->decode_diags.size(), 1u) << diag_text(d->decode_diags);
   EXPECT_EQ(polarity(d->raster), GCOL_CMYK_POLARITY_REFLECTION);
   for (size_t i = 0; i < in.size(); i++) {
     for (uint32_t k = 0; k < 4; k++) {
@@ -775,6 +790,7 @@ TEST(TiffInks, AReversedFullDotRangeIsTheComplementExactly) {
   std::unique_ptr<Decoded> d(cmyk_ramp(all, {shorts(336, {255, 0})}));
   ASSERT_EQ(d->decode, GIMG_OK) << diag_text(d->load_diags);
   EXPECT_TRUE(d->load_diags.empty()) << diag_text(d->load_diags);
+  EXPECT_TRUE(d->decode_diags.empty()) << diag_text(d->decode_diags);
   for (uint32_t v = 0; v < 256u; v++) {
     for (uint32_t k = 0; k < 4; k++) {
       ASSERT_EQ(sample(d->raster, v, 0, k), 255u - v) << v << " " << k;
@@ -791,6 +807,9 @@ TEST(TiffInks, ANarrowDotRangeKeepsEveryValueInsideItApart) {
   }
   std::unique_ptr<Decoded> d(cmyk_ramp(inside, {shorts(336, {16, 240})}));
   ASSERT_EQ(d->decode, GIMG_OK) << diag_text(d->load_diags);
+  // Both ends are inside the range, so nothing was clamped and nothing is
+  // reported.
+  EXPECT_TRUE(d->decode_diags.empty()) << diag_text(d->decode_diags);
   for (size_t i = 1; i < inside.size(); i++) {
     ASSERT_LT(sample(d->raster, (uint32_t)(i - 1), 0, 0),
         sample(d->raster, (uint32_t)i, 0, 0))
@@ -873,6 +892,173 @@ TEST(TiffInks, TheDefaultDotRangeStatedChangesNothing) {
   EXPECT_TRUE(d->load_diags.empty()) << diag_text(d->load_diags);
   EXPECT_EQ(sample(d->raster, 2, 0, 0), 128u);
   EXPECT_EQ(sample(d->raster, 4, 0, 3), 255u);
+}
+
+// ---------------------------------------------------------------------------
+// DotRange: a sample outside the range is a recovery
+// ---------------------------------------------------------------------------
+//
+// A sample past the 0% end is read as no ink and one past the 100% end as full
+// ink, which no later reader can undo. That is a recovery like the others a
+// page decode makes: one GIMG_DIAG_WARNING for the page (codec "tiff", the
+// page's item, no part, the DotRange entry's offset, tag 336), and under
+// GIMG_Decode_Options.strict the page is refused with GIMG_ERR_CORRUPT and one
+// GIMG_DIAG_ERROR at the same place. Before this the clamp was silent.
+
+namespace {
+
+/** The decode reported exactly one recovery, the DotRange clamp, at @p b's
+ * DotRange entry, with @p severity. */
+void expect_one_clamp(const Decoded & d, const Built & b,
+    GIMG_Diag_Severity severity) {
+  ASSERT_EQ(d.decode_diags.size(), 1u) << diag_text(d.decode_diags);
+  const GIMG_Diagnostic & w = d.decode_diags[0];
+  EXPECT_EQ(w.severity, severity);
+  EXPECT_STREQ(w.codec_name, "tiff");
+  EXPECT_EQ(w.item_index, 0u);
+  EXPECT_EQ(w.part_index, GIMG_DIAG_NO_INDEX);
+  EXPECT_EQ(w.offset, b.entry_at.at(336));
+  EXPECT_EQ(w.chunk_or_tag_id, 336u);
+  ASSERT_NE(w.recommended_action, nullptr);
+  EXPECT_NE(std::string(w.recommended_action).find("outside its DotRange"),
+      std::string::npos)
+      << w.recommended_action;
+}
+
+/** @p b decodes leniently with exactly the clamp reported and @p want as its
+ * first ink, with the same pixels when no diagnostics are asked for, and a
+ * strict decode refuses it, with diagnostics and without. */
+void expect_clamp_recovery(const Built & b, const std::vector<uint32_t> & want) {
+  Decoded lenient;
+  load_and_decode(b.file, lenient);
+  ASSERT_EQ(lenient.load, GIMG_OK) << diag_text(lenient.load_diags);
+  EXPECT_TRUE(lenient.load_diags.empty()) << diag_text(lenient.load_diags);
+  ASSERT_EQ(lenient.decode, GIMG_OK) << diag_text(lenient.decode_diags);
+  expect_one_clamp(lenient, b, GIMG_DIAG_WARNING);
+  for (size_t i = 0; i < want.size(); i++) {
+    EXPECT_EQ(sample(lenient.raster, (uint32_t)i, 0, 0), want[i]) << "pixel " << i;
+  }
+
+  Decoded quiet;
+  load_and_decode(b.file, quiet, false, false, false);
+  ASSERT_EQ(quiet.decode, GIMG_OK);
+  EXPECT_EQ(samples_of(quiet.raster), samples_of(lenient.raster))
+      << "the pixels depend on whether diagnostics were asked for";
+
+  Decoded strict;
+  load_and_decode(b.file, strict, false, true);
+  ASSERT_EQ(strict.load, GIMG_OK);
+  EXPECT_EQ(strict.decode, GIMG_ERR_CORRUPT);
+  EXPECT_EQ(strict.raster, nullptr);
+  expect_one_clamp(strict, b, GIMG_DIAG_ERROR);
+
+  Decoded strict_quiet;
+  load_and_decode(b.file, strict_quiet, false, true, false);
+  EXPECT_EQ(strict_quiet.decode, GIMG_ERR_CORRUPT);
+  EXPECT_EQ(strict_quiet.raster, nullptr);
+}
+
+/** One 8-bit four-ink page of the samples @p values (each in every ink). */
+Built cmyk_ramp_file(const std::vector<uint32_t> & values, std::vector<Ent> extra) {
+  std::vector<uint32_t> px;
+  for (uint32_t v : values) {
+    for (int k = 0; k < 4; k++) {
+      px.push_back(v);
+    }
+  }
+  return build(separated((uint32_t)values.size(), 1, 4, 8, std::move(extra)),
+      {strip_of(px, 8)});
+}
+
+} // namespace
+
+TEST(TiffInks, ASampleBelowTheZeroDotIsAReportedRecovery) {
+  // 15 is one code of footroom under a 0% dot of 16.
+  expect_clamp_recovery(cmyk_ramp_file({15, 16, 128, 240}, {shorts(336, {16, 240})}),
+      {0, 0, 128, 255});
+}
+
+TEST(TiffInks, ASampleBeyondTheFullDotIsAReportedRecovery) {
+  // 241 is one code of headroom over a 100% dot of 240.
+  expect_clamp_recovery(cmyk_ramp_file({16, 128, 240, 241}, {shorts(336, {16, 240})}),
+      {0, 128, 255, 255});
+}
+
+TEST(TiffInks, ASampleOutsideAReversedRangeIsAReportedRecovery) {
+  // 0% dot 200, 100% dot 50: 201 is past the 0% end, 49 past the 100% end.
+  // 125 is the middle: 75 * 255 / 150 = 127.5, which rounds up.
+  expect_clamp_recovery(cmyk_ramp_file({201, 200, 125, 50}, {shorts(336, {200, 50})}),
+      {0, 0, 128, 255});
+  expect_clamp_recovery(cmyk_ramp_file({200, 125, 50, 49}, {shorts(336, {200, 50})}),
+      {0, 128, 255, 255});
+}
+
+TEST(TiffInks, OneInkOutsideItsOwnPairIsEnoughAndIsReportedOnce) {
+  // Pairs per ink; only black has a sample outside its range (99 under 100),
+  // and two pixels have one: still one report for the page.
+  std::vector<uint32_t> px = {0, 0, 0, 100, 10, 10, 10, 99, 20, 20, 20, 99};
+  const Built b = build(separated(3, 1, 4, 8, {shorts(336, {0, 255, 0, 255, 0, 255, 100, 200})}),
+      {strip_of(px, 8)});
+  Decoded d;
+  load_and_decode(b.file, d);
+  ASSERT_EQ(d.decode, GIMG_OK) << diag_text(d.load_diags);
+  expect_one_clamp(d, b, GIMG_DIAG_WARNING);
+  EXPECT_EQ(sample(d.raster, 1, 0, 3), 0u);
+  EXPECT_EQ(sample(d.raster, 1, 0, 0), 10u);
+  Decoded strict;
+  load_and_decode(b.file, strict, false, true);
+  EXPECT_EQ(strict.decode, GIMG_ERR_CORRUPT);
+  expect_one_clamp(strict, b, GIMG_DIAG_ERROR);
+}
+
+TEST(TiffInks, ASixteenBitSampleOutsideTheRangeIsAReportedRecovery) {
+  const std::vector<uint32_t> in = {4095, 4096, 61440, 61441};
+  std::vector<uint32_t> px;
+  for (uint32_t v : in) {
+    for (int k = 0; k < 4; k++) {
+      px.push_back(v);
+    }
+  }
+  const Built b = build(separated(4, 1, 4, 16, {shorts(336, {4096, 61440})}),
+      {strip_of(px, 16)});
+  expect_clamp_recovery(b, {0, 0, 65535, 65535});
+}
+
+TEST(TiffInks, InksNotCmykOutsideTheirRangeAreAReportedRecovery) {
+  // InkSet 2, two inks, planar: the check reads the finished raster, as the
+  // map does, so it meets the inks however the blocks carried them.
+  const Built b = build(separated(2, 1, 2, 8,
+                            {shorts(332, {2}), shorts(284, {2}),
+                                shorts(336, {10, 200, 10, 200})}),
+      {strip_of({9, 200}, 8), strip_of({10, 100}, 8)});
+  expect_clamp_recovery(b, {0, 255});
+}
+
+TEST(TiffInks, SamplesOnTheEndsOfTheRangeAreNotClamped) {
+  // Exactly the 0% and the 100% dot, and everything between: mapped, not
+  // clamped, and so nothing is reported even under strict.
+  const Built b = cmyk_ramp_file({16, 17, 128, 239, 240}, {shorts(336, {16, 240})});
+  Decoded d;
+  load_and_decode(b.file, d, false, true);
+  ASSERT_EQ(d.decode, GIMG_OK) << diag_text(d.decode_diags);
+  EXPECT_TRUE(d.decode_diags.empty()) << diag_text(d.decode_diags);
+  EXPECT_EQ(samples_of(d.raster).front(), 0u);
+  EXPECT_EQ(sample(d.raster, 4, 0, 0), 255u);
+}
+
+TEST(TiffInks, TheDefaultRangeHasNothingToClamp) {
+  // Stated or not, 0..255 holds every code: no report, strict or not.
+  std::vector<uint32_t> all;
+  for (uint32_t v = 0; v < 256u; v++) {
+    all.push_back(v);
+  }
+  for (const std::vector<Ent> & extra :
+      {std::vector<Ent>{}, std::vector<Ent>{shorts(336, {0, 255})}}) {
+    Decoded d;
+    load_and_decode(cmyk_ramp_file(all, extra).file, d, false, true);
+    ASSERT_EQ(d.decode, GIMG_OK) << diag_text(d.decode_diags);
+    EXPECT_TRUE(d.decode_diags.empty()) << diag_text(d.decode_diags);
+  }
 }
 
 TEST(TiffInks, AMalformedDotRangeIsIgnored) {

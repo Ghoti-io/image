@@ -938,6 +938,40 @@ static uint32_t tiff_dot_map(uint32_t v, uint32_t d0, uint32_t d1,
 }
 
 /**
+ * Whether any sample of the page lies outside its ink's DotRange - past the
+ * 0% end or past the 100% end - which tiff_dot_map() reads as that end. A
+ * sample on either end is mapped exactly and is not counted.
+ */
+static bool tiff_dot_range_clamps(const gimg_tiff_ifd_t * ifd,
+    const tiff_output_t * out, const unsigned char * pixels, size_t stride) {
+  for (size_t k = 0; k < out->channels; k++) {
+    const uint32_t d0 = ifd->dot_range[2u * k];
+    const uint32_t d1 = ifd->dot_range[(2u * k) + 1u];
+    const uint32_t lo = d0 < d1 ? d0 : d1;
+    const uint32_t hi = d0 < d1 ? d1 : d0;
+    for (uint32_t y = 0; y < ifd->height; y++) {
+      const unsigned char * row = pixels + ((size_t)y * stride);
+      for (uint32_t x = 0; x < ifd->width; x++) {
+        const size_t at = ((size_t)x * out->channels) + k;
+        uint32_t v;
+        if (out->wide) {
+          uint16_t w;
+          memcpy(&w, row + (at * 2u), sizeof w);
+          v = w;
+        }
+        else {
+          v = row[at];
+        }
+        if (v < lo || v > hi) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Every ink of a separated page through its DotRange, one pair per channel,
  * after every block has been converted (a planar page's inks arrive in
  * separate blocks, and a JPEG strip is copied in whole). The load left
@@ -988,6 +1022,10 @@ static const char tiff_msg_jpeg_small[] =
 static const char tiff_msg_interchange[] =
     "JPEGInterchangeFormat does not name a datastream inside the file; the "
     "strips were read instead";
+static const char tiff_msg_dot_clamped[] =
+    "a separated page has samples outside its DotRange (headroom or "
+    "footroom, which TIFF 6.0 section 16 leaves undefined); they were read "
+    "as no ink below the 0% dot and as full ink beyond the 100% dot";
 /** @} */
 
 /** Report a recovery in block @p b of page @p page; see
@@ -1388,8 +1426,20 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
   // sample is the 0% dot and which the 100% dot, by default 0 and
   // 2^BitsPerSample - 1; the samples are read through it, so that whatever the
   // file said, the raster's 0 is no ink and its full scale full ink.
+  // A sample past either end has no coverage the format defines, and is read
+  // as that end: a loss a reader cannot undo, so it is a recovery - reported
+  // once for the page, at the DotRange entry, and refused under strict.
   if (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK && ifd->dot_range &&
       ifd->dot_range_count == 2u * out.channels) {
+    if (tiff_dot_range_clamps(ifd, &out, dst_pixels, stride)) {
+      const GIMG_Result dr = gimg_decode_recovered(options, "tiff", page,
+          GIMG_DIAG_NO_INDEX, ifd->dot_range_at, GIMG_TIFF_TAG_DOT_RANGE,
+          tiff_msg_dot_clamped);
+      if (dr != GIMG_OK) {
+        gimg_raster_destroy(raster);
+        return dr;
+      }
+    }
     tiff_apply_dot_range(ifd, &out, dst_pixels, stride);
   }
   // The raster says that 0 is no ink, because the two readings of CMYK

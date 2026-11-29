@@ -240,7 +240,10 @@ bits, one sample per ink.
   range does that a reader cannot undo, and it is why the map, rather than a
   refusal, is the reading: the values it merges have no coverage in the
   format, and a refusal would make every file that keeps that headroom
-  unreadable for the sake of codes the specification does not define.
+  unreadable for the sake of codes the specification does not define. It is
+  not silent: a page with any sample past either end is a decode recovery,
+  reported once for the page and refused under strict (below). A sample on
+  an end is mapped, not clamped, and is not reported.
 - **Recovered from**, each with a load warning naming the tag at its entry's
   offset (or at the directory's, for a tag the file omitted), and refused by a
   strict load: an InkSet other than 1 or 2 (the inks are read as not CMYK),
@@ -295,7 +298,12 @@ is refused with `GIMG_ERR_CORRUPT`. The recoveries are:
 - a JPEG strip or tile whose frame is smaller than its block;
 - a compression-6 page whose JPEGInterchangeFormat (513) does not name a
   datastream inside the file, so the strips are read instead (one warning for
-  the page, `part_index` GIMG_DIAG_NO_INDEX, at that tag's offset).
+  the page, `part_index` GIMG_DIAG_NO_INDEX, at that tag's offset);
+- a separated page with a sample outside its ink's DotRange (336), read as no
+  ink past the 0% dot and as full ink past the 100% dot (one warning for the
+  page, `part_index` GIMG_DIAG_NO_INDEX, at the DotRange entry's offset, tag
+  336). The check reads the finished raster, so the zero samples of a short
+  block's missing rows count when zero is outside the range.
 
 A method that complains only after writing every byte the block needs (an LZW
 strip with no EOI code, bytes after the last row) has lost nothing the
@@ -516,8 +524,11 @@ off it, and what is left is in **Not implemented** below.
   chunky and planar, InkNames kept, dropped and given its missing
   terminator, every DotRange shape (one pair, one per ink, BYTE and SHORT,
   reversed, narrow, the default stated) against coverage worked by hand,
-  each contradiction warned about at its entry and refused under strict, the
-  refusals by name, and a save reporting the InkNames it drops.
+  each contradiction warned about at its entry and refused under strict, a
+  sample past either end of a range (8 and 16 bits, either order, one ink of
+  four, inks not CMYK) reported once and refused by a strict decode while the
+  ends themselves and the default range report nothing, the refusals by name,
+  and a save reporting the InkNames it drops.
 - **Counts and sizes past 32 bits**, in `tests/codec/test_tiff_wide_counts.cpp`:
   a BigTIFF directory of all 65,536 tag numbers, directories claiming 65,537,
   2^32 + 1 and 2^64 - 1 entries, a value count of 2^32 + 4 whose low 32 bits
