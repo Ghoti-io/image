@@ -245,6 +245,16 @@ TEST(TiffEncode, AnOffsetPastFourGigabytesIsWrittenAsBigTiff) {
   const uint32_t height = rows + 1u;
   // Created empty on purpose. Filling every byte would dirty 4 GiB before
   // the file is even written, and the loop that does it is one store a byte.
+  if (SIZE_MAX <= UINT32_MAX) {
+    // With a 32-bit size_t the raster is past the address space, so there is
+    // nothing to write: it has to be refused as a limit, not made short.
+    GIMG_Raster * too_big = nullptr;
+    EXPECT_EQ(gimg_raster_create(width, height, &GIMG_PIXEL_GRAY8,
+                  GIMG_RASTER_OWNED, nullptr, 0, &too_big),
+        GIMG_ERR_LIMIT);
+    EXPECT_EQ(too_big, nullptr);
+    return;
+  }
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   GIMG_Raster * raster = nullptr;

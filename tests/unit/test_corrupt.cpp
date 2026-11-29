@@ -384,8 +384,14 @@ TEST(Corrupt, TheBmpLoaderNamesTheHeaderFieldItRefused) {
     s.width = 0x7FFFFFFF;
     s.height = -0x7FFFFFFF - 1;  // Read back as a top-down height of 2^31.
     s.bpp = 64u;
+    //
+    // With a 32-bit size_t that check is reached first: the width times the
+    // height, 2^62, is past the address space before the stride is looked at,
+    // and the file is refused for that, with the same code.
     cases.push_back({"a stride times a height that overflows",
-        "pixel data size overflows", GIMG_ERR_LIMIT, make_bmp(s)});
+        SIZE_MAX > UINT32_MAX ? "pixel data size overflows"
+                              : "pixel count overflows",
+        GIMG_ERR_LIMIT, make_bmp(s)});
     // Without limits by request: the default pixel cap would answer first,
     // and this case is about the arithmetic behind it.
     cases.back().use_limits = true;
