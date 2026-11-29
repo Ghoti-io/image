@@ -27,7 +27,15 @@ declared transparent is left open.
 
 Codec-owned allocations use `codec->allocator`, as
 `documentation/development.md` requires; the decoded raster and the document
-come from `doc->allocator`.
+come from `doc->allocator`. The LZW decoder's and encoder's own working memory
+(the dictionary, the decoder itself) comes from the codec's allocator too and
+counts against the call's `max_memory`: the compress library is handed a
+registry built on it. A frame whose decoder is refused memory fails the decode
+with `GIMG_ERR_OOM` (`GIMG_ERR_LIMIT` when the cap refused it); an animation's
+decode then gives back the checkpoints it took and runs again, as for any other
+allocation. Until 2026-11-29 the decoder used the compress library's default
+allocator, and a refusal there was `GIMG_ERR_CORRUPT`; the encoder's was
+`GIMG_ERR_INTERNAL`.
 
 ## Parts implemented
 

@@ -48,6 +48,7 @@
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../codec_internal.h"
+#include "../shared/gcomp_alloc_internal.h"
 #include "gif_internal.h"
 
 // ---------------------------------------------------------------------------
@@ -82,15 +83,29 @@ GIMG_NODISCARD GIMG_Result gimg_gif_expand_lzw(const gimg_gif_frame_t * frame,
     return GIMG_ERR_CORRUPT;
   }
 
-  gcomp_options_t * opts = NULL;
-  if (gcomp_options_create(&opts) != GCOMP_OK) {
-    return GIMG_ERR_OOM;
+  // The decoder's own blocks come from this decode's allocator, like the
+  // frame's (gcomp_alloc_internal.h).
+  gimg_gcomp_t lzw;
+  GIMG_Result r = gimg_gcomp_open(&lzw, alloc, "lzw");
+  if (r != GIMG_OK) {
+    return r;
   }
-  if (gcomp_options_set_string(opts, "lzw.format", "gif") != GCOMP_OK ||
-      gcomp_options_set_uint64(
-          opts, "lzw.lit_width", frame->lzw_min_code_size) != GCOMP_OK) {
+  gcomp_options_t * opts = NULL;
+  r = gimg_gcomp_options(&lzw, &opts);
+  if (r != GIMG_OK) {
+    gimg_gcomp_close(&lzw);
+    return r;
+  }
+  // Setting a value copies it into the options, which can be refused too.
+  gcomp_status_t set = gcomp_options_set_string(opts, "lzw.format", "gif");
+  if (set == GCOMP_OK) {
+    set = gcomp_options_set_uint64(
+        opts, "lzw.lit_width", frame->lzw_min_code_size);
+  }
+  if (set != GCOMP_OK) {
     gcomp_options_destroy(opts);
-    return GIMG_ERR_INTERNAL;
+    gimg_gcomp_close(&lzw);
+    return set == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
 
   // The scratch buffer is one byte longer than the pixels asked for, for two
@@ -103,19 +118,30 @@ GIMG_NODISCARD GIMG_Result gimg_gif_expand_lzw(const gimg_gif_frame_t * frame,
   size_t capacity = 0;
   if (!gcu_safe_add_size(pixels, 1u, &capacity)) {
     gcomp_options_destroy(opts);
+    gimg_gcomp_close(&lzw);
     return GIMG_ERR_LIMIT;
   }
   unsigned char * raw = (unsigned char *)gimg_malloc(alloc, capacity);
   if (!raw) {
     gcomp_options_destroy(opts);
+    gimg_gcomp_close(&lzw);
     return GIMG_ERR_OOM;
   }
 
   size_t written = 0;
-  gcomp_status_t gs = gcomp_decode_buffer(gcomp_registry_default(), "lzw",
-      opts, frame->lzw, frame->lzw_size, raw, capacity, &written);
+  gcomp_status_t gs = gcomp_decode_buffer(lzw.registry, "lzw", opts,
+      frame->lzw, frame->lzw_size, raw, capacity, &written);
   gcomp_options_destroy(opts);
+  gimg_gcomp_close(&lzw);
 
+  // A decoder that could not have the memory it needed says nothing about
+  // the file, however much it had written: GIMG_ERR_OOM, which is also what
+  // lets an animation's decode give its checkpoints back and try again
+  // (gimg_anim_pass_retry()).  It used to come out as GIMG_ERR_CORRUPT.
+  if (gs == GCOMP_ERR_MEMORY) {
+    gimg_free(alloc, raw);
+    return GIMG_ERR_OOM;
+  }
   // A stream that runs out early is corrupt.  One that carries more than the
   // image needs is not: writers pad, and every decoder stops at the pixel
   // count the descriptor gave.  Only a shortfall is refused.

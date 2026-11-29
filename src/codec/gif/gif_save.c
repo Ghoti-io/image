@@ -79,6 +79,7 @@
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../codec_internal.h"
+#include "../shared/gcomp_alloc_internal.h"
 #include "gif_internal.h"
 #include "../../meta/meta_loss.h"
 
@@ -1015,34 +1016,54 @@ GIMG_NODISCARD static GIMG_Result gif_compress_indices(const GIMG_Allocator * al
   *out_data = NULL;
   *out_size = 0;
 
+  // The encoder's own blocks come from the save's allocator, like the
+  // output's (gcomp_alloc_internal.h).
+  gimg_gcomp_t lzw;
+  GIMG_Result r = gimg_gcomp_open(&lzw, alloc, "lzw");
+  if (r != GIMG_OK) {
+    return r;
+  }
   gcomp_options_t * opts = NULL;
-  if (gcomp_options_create(&opts) != GCOMP_OK) {
-    return GIMG_ERR_OOM;
+  r = gimg_gcomp_options(&lzw, &opts);
+  if (r != GIMG_OK) {
+    gimg_gcomp_close(&lzw);
+    return r;
   }
-  if (gcomp_options_set_string(opts, "lzw.format", "gif") != GCOMP_OK ||
-      gcomp_options_set_uint64(opts, "lzw.lit_width", min_code_size) !=
-          GCOMP_OK) {
-    gcomp_options_destroy(opts);
-    return GIMG_ERR_INTERNAL;
+  // Setting a value copies it into the options, which can be refused too.
+  gcomp_status_t gs = gcomp_options_set_string(opts, "lzw.format", "gif");
+  if (gs == GCOMP_OK) {
+    gs = gcomp_options_set_uint64(opts, "lzw.lit_width", min_code_size);
   }
-
   size_t bound = 0;
-  if (gcomp_encode_bound(NULL, "lzw", opts, count, &bound) != GCOMP_OK) {
+  if (gs == GCOMP_OK) {
+    gs = gcomp_encode_bound(lzw.registry, "lzw", opts, count, &bound);
+  }
+  if (gs != GCOMP_OK) {
     gcomp_options_destroy(opts);
-    return GIMG_ERR_INTERNAL;
+    gimg_gcomp_close(&lzw);
+    return gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
   unsigned char * buffer = (unsigned char *)gimg_malloc(alloc, bound);
   if (!buffer) {
     gcomp_options_destroy(opts);
+    gimg_gcomp_close(&lzw);
     return GIMG_ERR_OOM;
   }
   size_t written = 0;
-  const gcomp_status_t gs = gcomp_encode_buffer(gcomp_registry_default(),
-      "lzw", opts, indices, count, buffer, bound, &written);
+  gs = gcomp_encode_buffer(
+      lzw.registry, "lzw", opts, indices, count, buffer, bound, &written);
   gcomp_options_destroy(opts);
+  // An encoder that settled for less for want of memory has not written what
+  // this save writes when nothing fails (gimg_gcomp_refused()).
+  if (gs == GCOMP_OK && gimg_gcomp_refused(&lzw, GIMG_OK) != GIMG_OK) {
+    gs = GCOMP_ERR_MEMORY;
+  }
+  gimg_gcomp_close(&lzw);
   if (gs != GCOMP_OK) {
     gimg_free(alloc, buffer);
-    return GIMG_ERR_INTERNAL;
+    // The buffer is the method's own bound, so a refusal is the encoder's
+    // memory (which this used to call a defect) or a defect.
+    return gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
   *out_data = buffer;
   *out_size = written;
