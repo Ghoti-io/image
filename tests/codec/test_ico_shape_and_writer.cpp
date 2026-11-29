@@ -250,7 +250,7 @@ GIMG_Result save_to(const GIMG_Doc * doc, const GIMG_Save_Options * opts,
     return r;
   }
   GIMG_Save_Report report;
-  memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   r = gimg_doc_save(doc, s, "ico", opts, &report);
   if (r == GIMG_OK) {
     const void * data = nullptr;
@@ -289,7 +289,7 @@ GIMG_Doc * doc_of(const GIMG_Pixel_Format * fmt, bool opaque = false) {
 TEST(IcoWriterFormats, FloatRasterIsRefusedNotConverted) {
   GIMG_Doc * doc = doc_of(&GIMG_PIXEL_GRAYF32);
   GIMG_Save_Options opts;
-  memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   opts.ico_payload = GIMG_ICO_PAYLOAD_DIB;
   Bytes out;
   EXPECT_EQ(save_to(doc, &opts, out), GIMG_ERR_UNSUPPORTED);

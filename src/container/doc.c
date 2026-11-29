@@ -509,7 +509,10 @@ GIMG_API GIMG_Result gimg_doc_copy_with_allocator_and_limits(
     return GIMG_ERR_INTERNAL;
   }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    *out_doc = NULL;
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = doc_copy(allocator, guard.active ? &guard : NULL, src, out_doc);
   if (gimg_limits_guard_leave(&guard) && r != GIMG_ERR_LIMIT) {
     // Something was refused and the copy went on without it.
@@ -569,7 +572,10 @@ GIMG_API GIMG_Result gimg_doc_from_raster_with_allocator_and_limits(
     return GIMG_ERR_INTERNAL;
   }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    *out_doc = NULL;
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = doc_from_raster(
       allocator, guard.active ? &guard : NULL, raster, out_doc);
   if (gimg_limits_guard_leave(&guard) && r != GIMG_ERR_LIMIT) {
@@ -653,7 +659,9 @@ GIMG_API GIMG_Result gimg_item_copy_with_limits(const GIMG_Item * src_item,
     return GIMG_ERR_INTERNAL;
   }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   const GIMG_Result r = item_copy(guard.active ? &guard : NULL, src_item, dst_item);
   return gimg_limits_guard_close(&guard, r, NULL);
 }

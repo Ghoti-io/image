@@ -373,10 +373,10 @@ TEST(PngChunk, MaxChunkSizeBoundsAChunkThatFits) {
     SCOPED_TRACE("max_chunk_size=" + std::to_string(limit));
     GIMG_Stream * s = nullptr;
     ASSERT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
-    GIMG_Limits limits = {};
+    GIMG_Limits limits = GIMG_LIMITS_INIT;
     gimg_limits_default(&limits);
     limits.max_chunk_size = limit;
-    GIMG_Load_Options opts = {};
+    GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
     opts.limits = &limits;
     GIMG_Doc * doc = nullptr;
     GIMG_Result r = gimg_doc_load(s, &opts, nullptr, &doc);

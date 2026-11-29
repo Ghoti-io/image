@@ -766,7 +766,7 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
       // caller's list receives the lot at the end.
       GIMG_Diagnostics local;
       GIMG_Decode_Options lopt;
-      memset(&lopt, 0, sizeof(lopt));
+      gimg_decode_options_default(&lopt);
       unsigned char * canvas = NULL;
       unsigned char * prev_rect = NULL;
       // The cache is consulted only for a document with a second frame,
@@ -788,7 +788,7 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
           lopt = *options;
         }
         else {
-          memset(&lopt, 0, sizeof(lopt));
+          gimg_decode_options_default(&lopt);
         }
         lopt.diagnostics = &local;
         canvas = (unsigned char *)gimg_malloc(a, canvas_bytes);

@@ -115,7 +115,7 @@ static void load(const Bytes & file, Loaded & out,
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(out.keep.data(), out.keep.size(), &s),
       GIMG_OK);
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   opts.limits = limits;
   out.r = gimg_doc_load(s, &opts, &out.diag, &out.doc);
   gimg_stream_destroy(s);
@@ -255,7 +255,7 @@ TEST(TiffPyramidWrite, ALevelIsWrittenBackAsALevel) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(l.doc, out, "tiff", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -277,7 +277,7 @@ TEST(TiffPyramidWrite, ThePlainPagesStayPictures) {
   ASSERT_EQ(l.r, GIMG_OK);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(l.doc, out, "tiff", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;

@@ -295,7 +295,7 @@ struct Case {
   Stage stage = AT_LOAD;
   bool no_seek = false;  ///< Read it the way a pipe would be read.
   bool use_limits = false;
-  GIMG_Limits limits{};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
 };
 
 /** Load (and optionally decode) one case and report what it answered. */
@@ -308,7 +308,7 @@ void run_case(const Case & c) {
                             c.bytes.data(), c.bytes.size(), &s),
       GIMG_OK);
 
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   if (c.use_limits) { opts.limits = &c.limits; }
 
   GIMG_Diagnostics diag = {};
@@ -679,9 +679,9 @@ TEST(Corrupt, TheBmpV5ProfileFieldsAreCheckedBeforeTheyAreBelieved) {
     GIMG_Stream * st = nullptr;
     ASSERT_EQ(gimg_stream_create_memory(bytes.data(), bytes.size(), &st),
         GIMG_OK);
-    GIMG_Limits limits = {};
+    GIMG_Limits limits = GIMG_LIMITS_INIT;
     limits.max_memory = 32u;
-    GIMG_Load_Options opts = {};
+    GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
     if (pr.cap_memory) { opts.limits = &limits; }
     GIMG_Doc * doc = nullptr;
     const GIMG_Result r =
@@ -785,7 +785,7 @@ TEST(Corrupt, ABmpResolverCannotHandBackMoreThanTheCodecAccepts) {
   GIMG_Stream * st = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(bytes.data(), bytes.size(), &st),
       GIMG_OK);
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   opts.icc_resolver = oversized_resolver;
   opts.icc_resolver_user = &huge;
   GIMG_Diagnostics diag = {};

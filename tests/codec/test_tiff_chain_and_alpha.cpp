@@ -129,7 +129,7 @@ static void load(const Bytes & file, Loaded & out) {
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(out.keep.data(), out.keep.size(), &s),
       GIMG_OK);
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   out.r = gimg_doc_load(s, &opts, &out.diag, &out.doc);
   gimg_stream_destroy(s);
 }
@@ -302,7 +302,7 @@ TEST(TiffPageDecodeFailure, SavingTheDocumentReportsTheSameResult) {
   ASSERT_EQ(l.r, GIMG_OK);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(l.doc, out, "tiff", nullptr, &report),
       GIMG_ERR_CORRUPT);
   gimg_stream_destroy(out);
@@ -358,7 +358,7 @@ TEST(TiffAlpha, APremultipliedRasterIsSavedAsStraightAndTaggedUnassociated) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), r);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "tiff", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;

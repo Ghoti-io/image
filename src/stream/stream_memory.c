@@ -567,9 +567,3 @@ GIMG_API GIMG_Result gimg_stream_error(const GIMG_Stream * stream) {
   return stream ? stream->error : GIMG_ERR_INTERNAL;
 }
 
-GIMG_API void gimg_limits_default(GIMG_Limits * limits) {
-  if (!limits) {
-    return;
-  }
-  *limits = (GIMG_Limits){0};
-}

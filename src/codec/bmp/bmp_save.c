@@ -640,7 +640,7 @@ static GIMG_Result bmp_save_wrapper(GIMG_Stream * stream,
     return r;
   }
   GIMG_Save_Report inner_report;
-  memset(&inner_report, 0, sizeof(inner_report));
+  gimg_save_report_default(&inner_report);
   r = gimg_doc_save(inner, payload, format_name, NULL, &inner_report);
   if (r != GIMG_OK) {
     gimg_stream_destroy(payload);

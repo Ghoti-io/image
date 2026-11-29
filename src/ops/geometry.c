@@ -124,7 +124,10 @@ GIMG_API GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster * src,
     return GIMG_ERR_INTERNAL;
   }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    *out_raster = NULL;
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = GIMG_ERR_LIMIT;
   if (gimg_limits_guard_pixels_ok(&guard, width, height)) {
     r = ops_crop(src, x, y, width, height, out_raster);

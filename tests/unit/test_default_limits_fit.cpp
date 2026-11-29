@@ -285,14 +285,14 @@ Bytes save(const char * format, uint32_t w, uint32_t h,
   }
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options o = {};
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
   if (opts) {
     o = *opts;
   }
-  GIMG_Limits none = {};
+  GIMG_Limits none = GIMG_LIMITS_INIT;
   none.max_memory = GIMG_LIMIT_NONE;
   o.limits = &none;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result r = gimg_doc_save(doc, out, format, &o, &report);
   EXPECT_EQ(r, GIMG_OK) << format << " " << w << "x" << h;
   const void * b = nullptr;
@@ -569,7 +569,7 @@ Bytes tiff_thunderscan(uint32_t w, uint32_t h) {
 
 /** Compression 7: one strip holding a whole JPEG datastream, tables and all. */
 Bytes tiff_jpeg(uint32_t w, uint32_t h) {
-  GIMG_Save_Options o = {};
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
   o.jpeg_quality = 95;
   o.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
   const Bytes jpeg = save("jpeg", w, h, &GIMG_PIXEL_RGBA8, Content::kNoise, &o);
@@ -581,7 +581,7 @@ Bytes tiff_jpeg(uint32_t w, uint32_t h) {
 // ---------------------------------------------------------------------------
 
 GIMG_Limits memory_cap(size_t cap) {
-  GIMG_Limits l = {};
+  GIMG_Limits l = GIMG_LIMITS_INIT;
   l.max_memory = cap;
   return l;
 }
@@ -644,7 +644,7 @@ GIMG_Result load(const char * codec, const Bytes & file, size_t cap, Track & t,
   GIMG_Stream * in = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
   GIMG_Limits ll = memory_cap(cap);
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = &ll;
   *out_doc = nullptr;
   const GIMG_Result r = gimg_doc_load(in, &lo, nullptr, out_doc);
@@ -680,7 +680,7 @@ Peaks measure(const char * codec, const Bytes & file, GIMG_Orientation turn) {
   auto decode_ok = [&](size_t cap, bool * other) {
     Installed inst(codec, t);
     GIMG_Limits dl = memory_cap(cap);
-    GIMG_Decode_Options dopt = {};
+    GIMG_Decode_Options dopt = GIMG_DECODE_OPTIONS_INIT;
     dopt.limits = &dl;
     GIMG_Raster * raster = nullptr;
     const GIMG_Result dr = gimg_item_decode(item, &dopt, &raster);
@@ -747,7 +747,7 @@ std::function<Bytes(uint32_t, uint32_t)> saver(const char * format,
     const GIMG_Pixel_Format * pf, Content content,
     std::function<void(GIMG_Save_Options &)> set = nullptr, size_t frames = 1) {
   return [=](uint32_t w, uint32_t h) {
-    GIMG_Save_Options o = {};
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
     if (set) {
       set(o);
     }

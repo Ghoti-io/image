@@ -254,9 +254,9 @@ std::vector<uint8_t> save_as_jpeg(GIMG_Doc * doc) {
     return {};
   }
   GIMG_Save_Options opts;
-  memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   GIMG_Save_Report report;
-  memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   std::vector<uint8_t> bytes;
   if (gimg_doc_save(doc, out, "jpeg", &opts, &report) == GIMG_OK) {
     const void * p = nullptr;
@@ -357,10 +357,10 @@ TEST(CrossCodec, WhatTheCallerDecodedFirstDoesNotChangeTheFile) {
         GIMG_Stream * out = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
         GIMG_Save_Options opts;
-        memset(&opts, 0, sizeof(opts));
+        gimg_save_options_default(&opts);
         opts.gif_alpha_threshold = 128;
         GIMG_Save_Report report;
-        memset(&report, 0, sizeof(report));
+        gimg_save_report_default(&report);
         std::vector<uint8_t> bytes;
         if (gimg_doc_save(doc, out, fmt.c_str(), &opts, &report) == GIMG_OK) {
           const void * p = nullptr;
@@ -460,9 +460,9 @@ TEST(SelfRoundTrip, AnAnimationTooBigForOneChunkSurvivesToo) {
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Options opts;
-  memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   GIMG_Save_Report report;
-  memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   ASSERT_EQ(gimg_doc_save(doc, out, "png", &opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -553,12 +553,12 @@ TEST(SelfRoundTrip, EveryFileWeWriteIsOneWeCanRead) {
       GIMG_Stream * out = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
       GIMG_Save_Options opts;
-      memset(&opts, 0, sizeof(opts));
+      gimg_save_options_default(&opts);
       // Without a threshold a partly transparent pixel is refused rather than
       // decided about, which would hide most of the corpus from this test.
       opts.gif_alpha_threshold = 128;
       GIMG_Save_Report report;
-      memset(&report, 0, sizeof(report));
+      gimg_save_report_default(&report);
       const GIMG_Result sr = gimg_doc_save(doc, out, fmt.c_str(), &opts, &report);
       const bool same_format = !own_format.empty() && fmt == own_format;
       if (sr != GIMG_OK) {

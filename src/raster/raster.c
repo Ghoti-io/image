@@ -460,7 +460,9 @@ GIMG_API GIMG_Result gimg_raster_create_with_allocator_and_limits(
     *out_raster = NULL;
   }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = raster_create(allocator, guard.active ? &guard : NULL, width,
       height, format, ownership, buffer, stride_bytes, out_raster);
   return gimg_limits_guard_close(&guard, r, out_raster);
@@ -644,7 +646,9 @@ GIMG_API GIMG_Result gimg_raster_copy_with_allocator_and_limits(
   }
   *out_raster = NULL;
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = GIMG_ERR_LIMIT;
   if (gimg_limits_guard_pixels_ok(
           &guard, gimg_raster_width(src), gimg_raster_height(src))) {

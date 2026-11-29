@@ -128,7 +128,7 @@ const Mode modes[] = {
 
 Bytes save(const GIMG_Doc * doc, const Mode & m) {
   GIMG_Save_Options opts;
-  std::memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   opts.tiff_compression = m.compression;
   opts.tiff_predictor = m.predictor;
   opts.tiff_big_endian = m.big_endian;

@@ -101,7 +101,7 @@ GIMG_Result save_raster(GIMG_Raster * raster, const GIMG_Save_Options * options,
     return GIMG_ERR_OOM;
   }
   GIMG_Save_Report report;
-  memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   const GIMG_Result r = gimg_doc_save(doc, stream, "gif", options, &report);
   if (r == GIMG_OK) {
     const void * data = nullptr;
@@ -146,7 +146,7 @@ GIMG_Result save_frames(const std::vector<GIMG_Raster *> & rasters,
     return GIMG_ERR_OOM;
   }
   GIMG_Save_Report report;
-  memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   const GIMG_Result r = gimg_doc_save(doc, stream, "gif", options, &report);
   if (r == GIMG_OK) {
     const void * data = nullptr;
@@ -308,7 +308,7 @@ TEST(GifEncode, PartialAlphaIsRefusedUnlessAThresholdIsGiven) {
   GIMG_Raster * raster = make_raster(4, 2, half);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.gif_alpha_threshold = 128;
   ASSERT_EQ(save_raster(raster, &options, bytes), GIMG_OK);
 
@@ -323,7 +323,7 @@ TEST(GifEncode, InterlacedOutputHoldsTheSamePixels) {
   GIMG_Raster * raster = make_raster(16, 8, sixteen);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.gif_interlace = 1;
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_raster(raster, &options, bytes), GIMG_OK);
@@ -693,7 +693,7 @@ TEST(GifEncode, SavingALoadedAnimationSurvivesAWarmCanvasCache) {
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report;
-  memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   ASSERT_EQ(gimg_doc_save(source.doc(), out, "gif", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -819,7 +819,7 @@ TEST(GifEncode, AnAnimationCarriesItsDelayAndLoopCount) {
   ASSERT_NE(frames[1], nullptr);
 
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.gif_loop_count = 7;
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_frames(frames, &options, bytes), GIMG_OK);
@@ -868,7 +868,7 @@ TEST(GifEncode, TheSaveOptionOverridesWhatTheDocumentDeclares) {
   ASSERT_NE(frames[1], nullptr);
 
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.gif_loop_count = 7;
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_frames(frames, &options, bytes,
@@ -1155,7 +1155,7 @@ TEST(GifEncode, APixelAspectRatioSurvivesALoadAndSave) {
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report;
-  memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   ASSERT_EQ(gimg_doc_save(source.doc(), out, "gif", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -1260,7 +1260,7 @@ TEST(GifComments, NoDescriptionMeansNoCommentExtension) {
 
 TEST(GifComments, DropAllRemovesIt) {
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.metadata_policy = GIMG_META_DROP_ALL;
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_with(&options, bytes,
@@ -1312,7 +1312,7 @@ TEST(GifComments, KeepRawOnlyWritesNoDescription) {
   };
 
   GIMG_Save_Options preserve;
-  memset(&preserve, 0, sizeof(preserve));
+  gimg_save_options_default(&preserve);
   preserve.metadata_policy = GIMG_META_PRESERVE_ALL;
   std::vector<uint8_t> kept;
   ASSERT_EQ(save_with(&preserve, kept, with_description), GIMG_OK);
@@ -1321,7 +1321,7 @@ TEST(GifComments, KeepRawOnlyWritesNoDescription) {
   EXPECT_EQ(in_kept[0], kText);
 
   GIMG_Save_Options raw_only;
-  memset(&raw_only, 0, sizeof(raw_only));
+  gimg_save_options_default(&raw_only);
   raw_only.metadata_policy = GIMG_META_KEEP_RAW_ONLY;
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_with(&raw_only, bytes, with_description), GIMG_OK);

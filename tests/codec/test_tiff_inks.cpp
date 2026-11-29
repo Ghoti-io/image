@@ -247,7 +247,7 @@ void load_and_decode(const Bytes & file, Decoded & d, bool strict = false) {
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(d.keep.data(), d.keep.size(), &s),
       GIMG_OK);
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.strict = strict ? 1u : 0u;
   GIMG_Diagnostics diag = {};
   d.load = gimg_doc_load(s, &lo, &diag, &d.doc);
@@ -259,7 +259,7 @@ void load_and_decode(const Bytes & file, Decoded & d, bool strict = false) {
   if (d.load != GIMG_OK) {
     return;
   }
-  GIMG_Decode_Options o = {};
+  GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
   d.decode = gimg_item_decode(gimg_doc_item(d.doc, 0), &o, &d.raster);
 }
 
@@ -598,9 +598,9 @@ TEST(TiffInks, CmykInkNamesAreKept) {
   // No writer reads tag 333, so a save that drops it says so rather than
   // losing it in silence.
   GIMG_Save_Options opts;
-  std::memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   GIMG_Diagnostics sd;
   std::memset(&sd, 0, sizeof(sd));
   gimg_diagnostics_init(&sd, nullptr);

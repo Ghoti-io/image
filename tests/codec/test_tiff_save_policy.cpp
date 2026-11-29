@@ -99,7 +99,7 @@ GIMG_Doc * make_doc(uint32_t dpi_x, uint32_t dpi_y, size_t pages = 1) {
 Bytes save(const GIMG_Doc * doc, GIMG_Meta_Policy policy, bool be = false,
     uint8_t bigtiff = 0) {
   GIMG_Save_Options opts;
-  std::memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   opts.metadata_policy = policy;
   opts.tiff_big_endian = be ? 1u : 0u;
   opts.tiff_bigtiff = bigtiff;

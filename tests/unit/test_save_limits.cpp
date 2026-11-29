@@ -217,7 +217,7 @@ const std::vector<Subject> & subjects() {
 }
 
 GIMG_Limits memory_only(size_t cap) {
-  GIMG_Limits l = {};
+  GIMG_Limits l = GIMG_LIMITS_INIT;
   l.max_memory = cap;
   return l;
 }
@@ -302,13 +302,13 @@ SaveRun save_doc(const Subject & s, const GIMG_Limits * limits,
     EXPECT_EQ(
         gimg_stream_create_callbacks_with_allocator(&t.a, &cb, &sink), GIMG_OK);
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   if (s.webp_mode >= 0) {
     opts.webp_lossless = static_cast<uint8_t>(s.webp_mode);
     opts.webp_effort = 4;
   }
   opts.limits = limits;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const size_t base = t.live;
   t.peak = t.live;
   run.result = gimg_doc_save(doc, sink, s.codec, &opts, &report);
@@ -386,7 +386,7 @@ TEST(SaveLimits, LimitNoneLiftsTheCapForAnyDocument) {
 
 TEST(SaveLimits, ALimitsStructInTheOptionsIsTakenWholeSoZeroIsTheDefault) {
   const Subject & s = subject("png");
-  const GIMG_Limits zero = {};
+  const GIMG_Limits zero = GIMG_LIMITS_INIT;
   const GIMG_Limits none = memory_only(GIMG_LIMIT_NONE);
   // The document remembers no cap at all, and a present struct of zeros is
   // the default, as at load: it does not fall through to the remembered one.
@@ -405,7 +405,7 @@ TEST(SaveLimits, NullLimitsFallBackToTheRememberedOnesThenTheDefault) {
   EXPECT_TRUE(granted(r, 32 * kMiB));
   EXPECT_FALSE(granted(r, 128 * kMiB));
   // A remembered cap of zero is itself the default, so is not looser than it.
-  const GIMG_Limits zero = {};
+  const GIMG_Limits zero = GIMG_LIMITS_INIT;
   r = save_doc(s, nullptr, &zero, 1, {GIMG_DEFAULT_MAX_MEMORY + kGiB});
   ASSERT_EQ(r.result, GIMG_OK);
   EXPECT_FALSE(granted(r, GIMG_DEFAULT_MAX_MEMORY + kGiB));
@@ -497,7 +497,7 @@ TEST(SaveLimits, TheOtherFieldsAreIgnoredByASave) {
   // Pixel, frame, metadata and chunk caps bound what a file makes a reader
   // allocate. A writer is handed a raster that exists, so a save under the
   // tightest of them still writes.
-  GIMG_Limits l = {};
+  GIMG_Limits l = GIMG_LIMITS_INIT;
   l.max_decoded_pixels = 1;
   l.max_frame_count = 1;
   l.max_metadata_size = 1;

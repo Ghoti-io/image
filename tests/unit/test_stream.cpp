@@ -112,7 +112,7 @@ TEST(StreamMemory, ANonSeekableStreamDoesNotKnowWhereItsEndIs) {
 }
 
 TEST(StreamMemory, LimitsDefault) {
-  GIMG_Limits lim = {};
+  GIMG_Limits lim = GIMG_LIMITS_INIT;
   gimg_limits_default(&lim);
   EXPECT_EQ(lim.max_decoded_pixels, 0u);
   EXPECT_EQ(lim.max_frame_count, 0u);

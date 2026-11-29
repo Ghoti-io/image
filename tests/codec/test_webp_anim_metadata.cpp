@@ -98,7 +98,7 @@ Bytes lossless_payload(uint32_t seed) {
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
   gimg_item_set_raster(gimg_doc_item(doc, 0), r);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSLESS;
   const Bytes file = save_doc(doc, &opts);
   gimg_doc_destroy(doc);
@@ -257,9 +257,9 @@ TEST(WebpAnimMetadata, ASingleFrameAnimationIsOneImageThatStillCarriesIt) {
   GIMG_Diagnostics diag;
   std::memset(&diag, 0, sizeof(diag));
   gimg_diagnostics_init(&diag, nullptr);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   report.diagnostics = &diag;
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   const Bytes out = save_doc(l.doc, &opts, &report);
   bool loop_warned = false;
   for (size_t i = 0; i < diag.count; ++i) {
@@ -284,7 +284,7 @@ TEST(WebpAnimMetadata, LoadDecodeSaveWritesTheSameAnimChunk) {
     for (size_t i = 0; i < gimg_doc_item_count(l.doc); ++i) {
       ASSERT_EQ(gimg_item_ensure_decoded(gimg_doc_item(l.doc, i), nullptr), GIMG_OK);
     }
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSLESS;
     const Bytes out = save_doc(l.doc, &opts);
     EXPECT_EQ(payload_of(out, "ANIM"), anim) << s.frames << " frames, loop " << s.loop;

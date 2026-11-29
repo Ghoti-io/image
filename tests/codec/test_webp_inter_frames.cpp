@@ -307,7 +307,7 @@ Bytes encode_still(uint32_t w, uint32_t h, const Bytes & px, bool lossy,
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster_of(w, h, px, icc));
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless =
       lossy ? GIMG_WEBP_COMPRESS_LOSSY : GIMG_WEBP_COMPRESS_LOSSLESS;
   opts.webp_effort = 1;
@@ -1051,9 +1051,9 @@ TEST(WebpInterRun, ACapEqualToAColdDecodesPeakStillWalksTheRun) {
     fresh.decode(i);
     worst = std::max(worst, fresh.peak_above_load());
   }
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_memory = worst + worst / 4 + 4096;
-  GIMG_Decode_Options o = {};
+  GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
   o.limits = &limits;
   Walk w(file);
   for (size_t i = 0; i < cold.size(); ++i) {

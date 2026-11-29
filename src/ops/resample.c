@@ -718,17 +718,6 @@ static GIMG_Result gimg_resample_linear_light(const GIMG_Allocator * alloc,
   return GIMG_OK;
 }
 
-GIMG_API void gimg_resize_options_default(GIMG_Resize_Options * options) {
-  if (!options) {
-    return;
-  }
-  // memset first: setting the fields one at a time leaves whatever a later
-  // field is added holding the caller's stack garbage, which is a defect that
-  // appears only once somebody extends the struct.
-  memset(options, 0, sizeof(*options));
-  options->filter = GIMG_FILTER_AUTO;
-  options->space = GIMG_RESAMPLE_SPACE_ENCODED;
-}
 
 /**
  * Resolve AUTO to the filter it names.
@@ -903,8 +892,16 @@ GIMG_API GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
   if (!src || !out_raster) {
     return GIMG_ERR_INTERNAL;
   }
+  if (options && !GIMG_STRUCT_VALID(options, GIMG_Resize_Options,
+                     GIMG_RESIZE_OPTIONS_MAGIC)) {
+    *out_raster = NULL;
+    return GIMG_ERR_INVALID;
+  }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, options ? options->limits : NULL);
+  if (gimg_limits_guard_open(&guard, options ? options->limits : NULL) != GIMG_OK) {
+    *out_raster = NULL;
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = GIMG_ERR_LIMIT;
   if (gimg_limits_guard_pixels_ok(&guard, dst_width, dst_height)) {
     r = ops_resize(src, dst_width, dst_height, options, out_raster);

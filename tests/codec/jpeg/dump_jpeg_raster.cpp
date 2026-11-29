@@ -77,7 +77,7 @@ int main(int argc, char ** argv) {
     fprintf(stderr, "No item\n");
     return 1;
   }
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   if (getenv("GIMG_JPEG_FANCY_UPSAMPLE") && getenv("GIMG_JPEG_FANCY_UPSAMPLE")[0] == '1') {
     opts.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_FANCY;
   }

@@ -217,6 +217,8 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
  * @see api_options
  */
 typedef struct {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_LOAD_OPTIONS_MAGIC.
   const GIMG_Limits * limits; ///< NULL = use defaults.
   /** Whether the load's recoveries are failures.
    *
@@ -288,6 +290,33 @@ typedef struct {
   void * icc_resolver_user;
 } GIMG_Load_Options;
 
+/** GIMG_Load_Options.struct_magic. */
+#define GIMG_LOAD_OPTIONS_MAGIC 0x47494D02u
+
+/**
+ * @brief A GIMG_Load_Options initialiser, for a declaration: the header
+ * set, every other field zero, its default. Set the fields you want
+ * afterwards.
+ */
+#define GIMG_LOAD_OPTIONS_INIT                                                 \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Load_Options, GIMG_LOAD_OPTIONS_MAGIC)
+
+/**
+ * @brief Initialise load options: the header, and every other field zero, its
+ * default. A call handed a GIMG_Load_Options not made by this or by
+ * GIMG_LOAD_OPTIONS_INIT returns GIMG_ERR_INVALID (see
+ * \ref GIMG_STRUCT_HEADER_INIT).
+ * @param options Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *options` as the caller compiled it; the
+ *   gimg_load_options_default() macro passes it.
+ */
+GIMG_API void gimg_load_options_init(
+    GIMG_Load_Options * options, size_t struct_size);
+
+/** @brief gimg_load_options_init() with the caller's `sizeof`. */
+#define gimg_load_options_default(options)                                     \
+  gimg_load_options_init((options), sizeof *(options))
+
 /**
  * @brief Load a document from a stream.
  *
@@ -295,8 +324,11 @@ typedef struct {
  * metadata; pixels are decoded later by gimg_item_decode(), and the limits
  * passed here are remembered on the document and applied there too.
  *
- * @return GIMG_OK; GIMG_ERR_UNSUPPORTED when no registered codec claims the
- *   bytes; otherwise the codec's result.
+ * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, when @p options
+ *   or its `limits` was not made by its initialiser (see
+ *   \ref GIMG_STRUCT_HEADER_INIT) or `strict` is out of range;
+ *   GIMG_ERR_UNSUPPORTED when no registered codec claims the bytes; otherwise
+ *   the codec's result.
  */
 GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
@@ -368,6 +400,8 @@ typedef struct {
  * @see api_options
  */
 typedef struct {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_SAVE_OPTIONS_MAGIC.
   GIMG_Meta_Policy metadata_policy; ///< How metadata is carried into the output; NULL options means GIMG_META_PRESERVE_ALL.
   /** PNG: 0 = non-interlaced (default), 1 = Adam7 (11.2.2). Ignored for
    * non-PNG; GIF's four-pass order is gif_interlace, which is a different
@@ -827,6 +861,33 @@ typedef struct {
   const GIMG_Limits * limits;
 } GIMG_Save_Options;
 
+/** GIMG_Save_Options.struct_magic. */
+#define GIMG_SAVE_OPTIONS_MAGIC 0x47494D04u
+
+/**
+ * @brief A GIMG_Save_Options initialiser, for a declaration: the header
+ * set, every other field zero, its default. Set the fields you want
+ * afterwards.
+ */
+#define GIMG_SAVE_OPTIONS_INIT                                                 \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Save_Options, GIMG_SAVE_OPTIONS_MAGIC)
+
+/**
+ * @brief Initialise save options: the header, and every other field zero, its
+ * default. A call handed a GIMG_Save_Options not made by this or by
+ * GIMG_SAVE_OPTIONS_INIT returns GIMG_ERR_INVALID (see
+ * \ref GIMG_STRUCT_HEADER_INIT).
+ * @param options Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *options` as the caller compiled it; the
+ *   gimg_save_options_default() macro passes it.
+ */
+GIMG_API void gimg_save_options_init(
+    GIMG_Save_Options * options, size_t struct_size);
+
+/** @brief gimg_save_options_init() with the caller's `sizeof`. */
+#define gimg_save_options_default(options)                                     \
+  gimg_save_options_init((options), sizeof *(options))
+
 /** @name WebP compressor choice
  * @{ */
 #define GIMG_WEBP_COMPRESS_LOSSLESS 0u ///< VP8L (default / AUTO).
@@ -846,7 +907,7 @@ typedef struct {
 
 /** @name TIFF container (classic or BigTIFF)
  *
- * Zero is automatic, so a zero-initialized ::GIMG_Save_Options writes classic
+ * Zero is automatic, so a default ::GIMG_Save_Options writes classic
  * TIFF for every file whose offsets fit in 32 bits.
  * @{ */
 #define GIMG_TIFF_BIG_AUTO 0u    ///< Version 43 only when a 32-bit offset does not fit.
@@ -875,14 +936,18 @@ typedef struct {
  * @brief Save report (warnings, bytes written, etc.).
  */
 typedef struct {
-  size_t bytes_written; ///< Bytes the save actually wrote; always filled.
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_SAVE_REPORT_MAGIC.
+  /** Bytes the save actually wrote; filled whenever the report is accepted. */
+  size_t bytes_written;
   /**
    * Where the save reports what it could not carry into the file.  NULL (the
-   * default for a zero-initialized report) asks for nothing; otherwise it must
+   * default the initialisers set) asks for nothing; otherwise it must
    * point to a GIMG_Diagnostics the caller has initialized, and a save that
    * succeeds appends to it one GIMG_DIAG_WARNING for each kind of metadata the
    * document holds, the file does not, and the metadata policy did not ask to
-   * remove.  Zero-initialize the report: an uninitialized pointer here is read.
+   * remove.  A report not made by its initialiser is refused with
+   * GIMG_ERR_INVALID before this pointer is read.
    *
    * The sentence is in `recommended_action` ("XMP dropped: the BMP format has
    * no XMP"), the writer's codec name in `codec_name`, and `offset` and
@@ -902,6 +967,33 @@ typedef struct {
   GIMG_Diagnostics * diagnostics;
   uint8_t _reserved[8]; ///< Zero; room to grow.
 } GIMG_Save_Report;
+
+/** GIMG_Save_Report.struct_magic. */
+#define GIMG_SAVE_REPORT_MAGIC 0x47494D05u
+
+/**
+ * @brief A GIMG_Save_Report initialiser, for a declaration: the header
+ * set, every other field zero, its default. Set the fields you want
+ * afterwards.
+ */
+#define GIMG_SAVE_REPORT_INIT                                                  \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Save_Report, GIMG_SAVE_REPORT_MAGIC)
+
+/**
+ * @brief Initialise a save report: the header, and every other field zero, its
+ * default. A call handed a GIMG_Save_Report not made by this or by
+ * GIMG_SAVE_REPORT_INIT returns GIMG_ERR_INVALID (see
+ * \ref GIMG_STRUCT_HEADER_INIT).
+ * @param report Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *report` as the caller compiled it; the
+ *   gimg_save_report_default() macro passes it.
+ */
+GIMG_API void gimg_save_report_init(
+    GIMG_Save_Report * report, size_t struct_size);
+
+/** @brief gimg_save_report_init() with the caller's `sizeof`. */
+#define gimg_save_report_default(report)                                       \
+  gimg_save_report_init((report), sizeof *(report))
 
 /**
  * @brief Save a document to a stream in the named format.
@@ -925,7 +1017,7 @@ typedef struct {
  *   reports it: "bmp", "gif", "ico", "jpeg", "png", "tiff" or "webp".
  * @param options May be NULL for the defaults; see @ref api_options.
  * @param report May be NULL, which asks for nothing back: every writer then
- *   saves exactly as it would with a zeroed report. Otherwise its
+ *   saves exactly as it would with a default report. Otherwise its
  *   bytes_written is set (the file size on success) and its diagnostics, when
  *   set, receive the metadata-loss warnings described at GIMG_Save_Report.
  * @return GIMG_OK; GIMG_ERR_UNSUPPORTED when the raster's pixel format is one
@@ -935,6 +1027,9 @@ typedef struct {
  *   Exif cannot be parsed - the save reports rather than silently leaving the
  *   policy unapplied; GIMG_ERR_LIMIT when the save would hold more than
  *   GIMG_Limits.max_memory at once (see below);
+ *   GIMG_ERR_INVALID, with nothing written and @p report untouched, when
+ *   @p options, its `limits` or @p report was not made by its initialiser
+ *   (see \ref GIMG_STRUCT_HEADER_INIT);
  *   GIMG_ERR_INTERNAL for a null @p doc, @p stream or @p format_name.
  *
  * **Memory.** A save is held to the live total of its own allocations, as a
@@ -963,7 +1058,7 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
  * @brief JPEG chroma upsampling method (decode only).
  * @see api_options
  */
-/** Codec default, which is FANCY.  Zero so that a zero-initialized
+/** Codec default, which is FANCY.  Zero so that a default
  * GIMG_Decode_Options decodes exactly as a NULL one does - see below. */
 #define GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT 0
 #define GIMG_JPEG_CHROMA_UPSAMPLE_FANCY  1  /**< Triangle filter (smooth). */
@@ -991,13 +1086,15 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
  * @see api_options
  */
 typedef struct {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_DECODE_OPTIONS_MAGIC.
   const GIMG_Limits * limits; ///< Resource limits, or NULL for none.
   /** JPEG: chroma upsampling when decoding 4:2:0/4:2:2.
    * GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT (0), FANCY (1) or SIMPLE (2).
-   * DEFAULT means FANCY, so passing a zero-initialized GIMG_Decode_Options
-   * and passing NULL select the same filter.  SIMPLE deliberately does not
-   * live at zero: when it did, `GIMG_Decode_Options o = {};` quietly decoded
-   * with a different filter than passing no options at all. */
+   * DEFAULT means FANCY, so passing a default GIMG_Decode_Options and
+   * passing NULL select the same filter.  SIMPLE deliberately does not live
+   * at zero: when it did, a default struct quietly decoded with a different
+   * filter than passing no options at all. */
   uint8_t jpeg_chroma_upsampling;
   /** JPEG decode-to precision: the depth the raster comes back at.
    *
@@ -1105,6 +1202,32 @@ typedef struct {
   GIMG_Diagnostics * diagnostics;
 } GIMG_Decode_Options;
 
+/** GIMG_Decode_Options.struct_magic. */
+#define GIMG_DECODE_OPTIONS_MAGIC 0x47494D03u
+
+/**
+ * @brief A GIMG_Decode_Options initialiser, for a declaration: the header
+ * set, every other field zero, its default. Set the fields you want afterwards.
+ */
+#define GIMG_DECODE_OPTIONS_INIT                                               \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Decode_Options, GIMG_DECODE_OPTIONS_MAGIC)
+
+/**
+ * @brief Initialise decode options: the header, and every other field zero, its
+ * default. A call handed a GIMG_Decode_Options not made by this or by
+ * GIMG_DECODE_OPTIONS_INIT returns GIMG_ERR_INVALID (see
+ * \ref GIMG_STRUCT_HEADER_INIT).
+ * @param options Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *options` as the caller compiled it; the
+ *   gimg_decode_options_default() macro passes it.
+ */
+GIMG_API void gimg_decode_options_init(
+    GIMG_Decode_Options * options, size_t struct_size);
+
+/** @brief gimg_decode_options_init() with the caller's `sizeof`. */
+#define gimg_decode_options_default(options)                                   \
+  gimg_decode_options_init((options), sizeof *(options))
+
 /**
  * @brief Decode an item to a raster.
  *
@@ -1116,7 +1239,9 @@ typedef struct {
  *
  * @return GIMG_OK; GIMG_ERR_CORRUPT for damage the decoder does not recover
  *   from, or any recovery under strict; GIMG_ERR_INVALID for an option value
- *   out of range; GIMG_ERR_LIMIT, GIMG_ERR_OOM, GIMG_ERR_UNSUPPORTED as the
+ *   out of range, or for @p options or its `limits` not made by its
+ *   initialiser (see \ref GIMG_STRUCT_HEADER_INIT), before anything is
+ *   decoded; GIMG_ERR_LIMIT, GIMG_ERR_OOM, GIMG_ERR_UNSUPPORTED as the
  *   decode found; GIMG_ERR_INTERNAL for a null argument.  No raster unless
  *   GIMG_OK.
  */

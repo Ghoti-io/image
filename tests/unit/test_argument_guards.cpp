@@ -155,7 +155,7 @@ TEST(ArgumentGuards, TheVoidReturningStreamCallsSurviveANullArgument) {
   EXPECT_EQ(size, 4242u);
   gimg_stream_destroy(out);
 
-  gimg_limits_default(nullptr);
+  gimg_limits_init(nullptr, sizeof(GIMG_Limits));
 }
 
 // ------------------------------------------------------------------ colour
@@ -354,7 +354,7 @@ TEST(ArgumentGuards, ResizeRefusesANullArgumentAndADegenerateSize) {
   EXPECT_EQ(gimg_ops_resize(src, 4, 0, &opts, &out), GIMG_ERR_INTERNAL);
   EXPECT_EQ(out, nullptr) << "a refused resize must hand back nothing";
 
-  gimg_resize_options_default(nullptr);
+  gimg_resize_options_init(nullptr, sizeof(GIMG_Resize_Options));
   gimg_raster_destroy(src);
 }
 

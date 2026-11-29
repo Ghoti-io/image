@@ -90,10 +90,10 @@ std::string save_once(uint32_t seed, const char * format, uint8_t quality) {
     return std::string();
   }
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.jpeg_quality = quality;
   GIMG_Save_Report report;
-  memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   std::string bytes;
   if (gimg_doc_save(doc, out, format, &options, &report) == GIMG_OK) {
     const void * buffer = nullptr;

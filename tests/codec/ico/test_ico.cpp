@@ -263,9 +263,9 @@ TEST(Ico, SaveRoundTrip) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.ico_payload = GIMG_ICO_PAYLOAD_DIB;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
 
@@ -294,7 +294,7 @@ TEST(Ico, SaveRefusesFrames) {
   gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_FRAME, 0);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(doc, out, "ico", nullptr, &report),
       GIMG_ERR_UNSUPPORTED);
   gimg_stream_destroy(out);
@@ -310,9 +310,9 @@ TEST(Ico, SavePublishOpaqueDib) {
   ASSERT_NE(doc, nullptr);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.ico_payload = GIMG_ICO_PAYLOAD_DIB;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -330,9 +330,9 @@ TEST(Ico, SavePublishPng) {
   ASSERT_NE(doc, nullptr);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.ico_payload = GIMG_ICO_PAYLOAD_PNG;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -392,9 +392,9 @@ TEST(Ico, SavePublishMultiDib) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.ico_payload = GIMG_ICO_PAYLOAD_DIB;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -517,9 +517,9 @@ TEST(Ico, ACursorWhoseHotspotIsTheTopLeftPixelIsStillWrittenAsACursor) {
   ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.ico_payload = GIMG_ICO_PAYLOAD_DIB;
-  GIMG_Save_Report rep = {};
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &rep), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -547,9 +547,9 @@ TEST(Ico, ASixteenBitRasterIsNarrowedAndWritten) {
       px[k] = (k % 4u == 3u) ? 65535u : 40000u;
     }
     gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.ico_payload = payload;
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
     EXPECT_EQ(gimg_doc_save(doc, out, "ico", &opts, &rep), GIMG_OK);
@@ -564,8 +564,8 @@ TEST(Ico, TheWriterRefusesASizeADirectoryEntryCannotState) {
     GIMG_Doc * big = doc_from_solid(257, 1, 1, 2, 3, 255);
     ASSERT_NE(ok, nullptr);
     ASSERT_NE(big, nullptr);
-    GIMG_Save_Options opts = {};
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     opts.ico_payload = payload;
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);

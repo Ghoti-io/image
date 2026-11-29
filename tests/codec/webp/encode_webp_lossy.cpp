@@ -25,7 +25,7 @@ namespace {
 
 const GIMG_Limits * limits() {
   static GIMG_Limits lim;
-  std::memset(&lim, 0, sizeof(lim));
+  gimg_limits_default(&lim);
   lim.max_decoded_pixels = 64u * 1024u * 1024u;
   lim.max_memory = 512u * 1024u * 1024u;
   return &lim;
@@ -77,7 +77,7 @@ int main(int argc, char ** argv) {
   }
 
   GIMG_Load_Options load_opts;
-  std::memset(&load_opts, 0, sizeof(load_opts));
+  gimg_load_options_default(&load_opts);
   load_opts.limits = limits();
 
   GIMG_Stream * in = nullptr;
@@ -116,7 +116,7 @@ int main(int argc, char ** argv) {
     return 1;
   }
   GIMG_Save_Options save_opts;
-  std::memset(&save_opts, 0, sizeof(save_opts));
+  gimg_save_options_default(&save_opts);
   save_opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   save_opts.webp_effort = 4;
   if (const char * env = std::getenv("GIMG_WEBP_EFFORT")) {
@@ -127,7 +127,7 @@ int main(int argc, char ** argv) {
     }
   }
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   r = gimg_doc_save(doc, out, "webp", &save_opts, &report);
   if (r != GIMG_OK) {
     gimg_stream_destroy(out);

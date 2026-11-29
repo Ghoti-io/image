@@ -82,13 +82,13 @@ Outcome run_with(const std::vector<uint8_t> & bytes, const GIMG_Limits * limits)
   if (gimg_stream_create_memory(bytes.data(), bytes.size(), &in) != GIMG_OK) {
     return out;
   }
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = limits;
   GIMG_Doc * doc = nullptr;
   out.result = gimg_doc_load(in, &lo, nullptr, &doc);
   if (out.result == GIMG_OK && doc) {
     out.items = gimg_doc_item_count(doc);
-    GIMG_Decode_Options dopt = {};
+    GIMG_Decode_Options dopt = GIMG_DECODE_OPTIONS_INIT;
     dopt.limits = limits;
     for (size_t i = 0; i < out.items && out.result == GIMG_OK; i++) {
       GIMG_Item * item = gimg_doc_item(doc, i);
@@ -537,7 +537,9 @@ TEST(Limits, EveryDeclaredCapHasAReader) {
   // The five that remain, each asserted readable through a codec elsewhere in
   // this file. The sizeof is the guard: a sixth field added here changes it,
   // and whoever adds one has to say which codec reads it.
-  EXPECT_EQ(sizeof(GIMG_Limits), sizeof(size_t) * 5u + sizeof(l._reserved))
+  // The struct header (two uint32_t) is not a cap.
+  EXPECT_EQ(sizeof(GIMG_Limits),
+      2u * sizeof(uint32_t) + sizeof(size_t) * 5u + sizeof(l._reserved))
       << "GIMG_Limits gained or lost a field; name its reader in this file "
          "and in stream.h, or it is a cap that promises nothing";
 }
@@ -564,7 +566,7 @@ TEST(Limits, ACapSetAtLoadTimeSurvivesADecodeThatSaysNothing) {
       ASSERT_EQ(
           gimg_stream_create_memory(f.bytes.data(), f.bytes.size(), &in),
           GIMG_OK);
-      GIMG_Load_Options lo = {};
+      GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
       lo.limits = &under;
       GIMG_Doc * doc = nullptr;
       GIMG_Result r = gimg_doc_load(in, &lo, nullptr, &doc);
@@ -575,7 +577,7 @@ TEST(Limits, ACapSetAtLoadTimeSurvivesADecodeThatSaysNothing) {
         // shape 0: no options at all. shape 1: options that mention no
         // limits, which is the arm that has to copy them before adding the
         // remembered ones.
-        GIMG_Decode_Options empty = {};
+        GIMG_Decode_Options empty = GIMG_DECODE_OPTIONS_INIT;
         for (size_t i = 0; i < n && r == GIMG_OK; i++) {
           GIMG_Item * item = gimg_doc_item(doc, i);
           GIMG_Raster * raster = nullptr;

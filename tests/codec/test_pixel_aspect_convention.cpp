@@ -262,7 +262,7 @@ Bytes save(const GIMG_Doc * doc, const char * format) {
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   EXPECT_EQ(gimg_doc_save(doc, out, format, nullptr, &report), GIMG_OK)
       << format;
   const void * p = nullptr;
@@ -556,7 +556,7 @@ TEST(PixelAspectConvention, WebpCannotCarryARatioAndSaysSo) {
   std::memset(&diag, 0, sizeof(diag));
   gimg_diagnostics_init(&diag, nullptr);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   report.diagnostics = &diag;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", nullptr, &report), GIMG_OK);
   bool said = false;

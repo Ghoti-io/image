@@ -96,9 +96,9 @@ GIMG_Raster * tagged(const std::vector<uint8_t> & profile) {
     gimg_doc_destroy(doc);
     return ::testing::AssertionFailure() << "gimg_stream_create_memory_output";
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, stream, format, &opts, &report);
   if (r == GIMG_OK) {
     const void * bytes = nullptr;
@@ -140,9 +140,9 @@ GIMG_Raster * tagged(const std::vector<uint8_t> & profile) {
     gimg_stream_destroy(in);
     return ::testing::AssertionFailure() << "gimg_stream_create_memory_output";
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, stream, format, &opts, &report);
   if (r == GIMG_OK) {
     const void * written = nullptr;
@@ -237,9 +237,9 @@ TEST(ColorRoundTrip, DropAllCarriesNoProfileAnywhere) {
     gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
     GIMG_Stream * stream = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&stream), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_DROP_ALL;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, stream, format, &opts, &report), GIMG_OK);
     const void * bytes = nullptr;
     size_t size = 0;
@@ -278,9 +278,9 @@ TEST(ColorRoundTrip, EveryCodecPairKeepsTheResolution) {
 
     GIMG_Stream * stream = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&stream), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, stream, from, &opts, &report), GIMG_OK)
         << "writing " << from;
     const void * bytes = nullptr;

@@ -71,7 +71,7 @@ GIMG_Result open_image(const Bytes & file, const GIMG_Limits * limits,
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
   GIMG_Load_Options lo;
-  memset(&lo, 0, sizeof lo);
+  gimg_load_options_default(&lo);
   lo.limits = limits;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, limits ? &lo : nullptr, nullptr, &doc);
@@ -164,7 +164,7 @@ Bytes encode(const char * format) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), r);
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(doc, out, format, nullptr, &report), GIMG_OK)
       << format;
   const void * p = nullptr;
@@ -206,7 +206,7 @@ TEST(DefaultLimits, ALimitGivenAtDecodeIsHeldToo) {
   gimg_limits_default(&lim);
   lim.max_memory = (size_t)64 << 10;
   GIMG_Decode_Options o;
-  memset(&o, 0, sizeof o);
+  gimg_decode_options_default(&o);
   o.limits = &lim;
   GIMG_Raster * raster = nullptr;
   EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &o, &raster),

@@ -334,7 +334,7 @@ TEST(GifScreen, PaintingTheBackgroundIsAvailableAsADecodeOption) {
   // The other reading of 89a 18 and 23, for a caller who wants it.  Same
   // fixture, same two pixels, opposite answers.
   GIMG_Decode_Options opts;
-  memset(&opts, 0, sizeof(opts));
+  gimg_decode_options_default(&opts);
   opts.gif_background = GIMG_GIF_BACKGROUND_PAINT;
 
   Loaded img;
@@ -354,7 +354,7 @@ TEST(GifScreen, TheDefaultOptionsDecodeExactlyAsNoOptionsDo) {
   // struct and a NULL pointer must mean the same thing, so that adding an
   // option never quietly changes what an existing caller gets.
   GIMG_Decode_Options zeroed;
-  memset(&zeroed, 0, sizeof(zeroed));
+  gimg_decode_options_default(&zeroed);
 
   Loaded with_null;
   ASSERT_EQ(with_null.load("gif_12x8_background_index.gif"), GIMG_OK);
@@ -372,7 +372,7 @@ TEST(GifScreen, PaintingHasNoEffectWithoutAGlobalColourTable) {
   // 89a 18 says the index is to be ignored when there is no Global Color
   // Table, so there is no colour to paint and the option has nothing to do.
   GIMG_Decode_Options opts;
-  memset(&opts, 0, sizeof(opts));
+  gimg_decode_options_default(&opts);
   opts.gif_background = GIMG_GIF_BACKGROUND_PAINT;
   Loaded img;
   ASSERT_EQ(img.load("gif_8x4_no_global_table.gif"), GIMG_OK);
@@ -394,7 +394,7 @@ TEST(GifCanvasCache, TheTwoBackgroundSettingsDoNotShareACachedCanvas) {
   // The fixture's frames are patches, so the pixel at (0,0) is never drawn by
   // either of them and answers only to the setting.
   GIMG_Decode_Options paint;
-  memset(&paint, 0, sizeof(paint));
+  gimg_decode_options_default(&paint);
   paint.gif_background = GIMG_GIF_BACKGROUND_PAINT;
 
   // The order matters, and getting it wrong makes this test prove nothing.
@@ -735,7 +735,7 @@ TEST(GifDecode, MoreFramesThanTheLimitAllowsIsRefused) {
   gimg_limits_default(&limits);
   limits.max_frame_count = 1;
   GIMG_Load_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_load_options_default(&options);
   options.limits = &limits;
 
   Loaded img;
@@ -747,7 +747,7 @@ TEST(GifDecode, MoreFramesThanTheLimitAllowsIsRefused) {
   gimg_limits_default(&generous);
   generous.max_frame_count = 1000;
   GIMG_Load_Options ok_options;
-  memset(&ok_options, 0, sizeof(ok_options));
+  gimg_load_options_default(&ok_options);
   ok_options.limits = &generous;
   Loaded fits;
   EXPECT_EQ(fits.load_bytes(bytes, &ok_options), GIMG_OK);

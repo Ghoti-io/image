@@ -37,6 +37,7 @@
 #include "../core/alloc_internal.h"
 #include "../core/budget_internal.h"
 #include "../core/diagnostics_internal.h"
+#include "../core/struct_header_internal.h"
 #include "../meta/meta_loss.h"
 #include "anim_cache_internal.h"
 #include "codec_internal.h"
@@ -276,6 +277,14 @@ GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     return GIMG_ERR_INTERNAL;
   }
   *out_doc = NULL;
+  // The header first: until it is known to be the caller's initialised
+  // struct, no other field of it means anything.
+  if (options &&
+      (!GIMG_STRUCT_VALID(
+           options, GIMG_Load_Options, GIMG_LOAD_OPTIONS_MAGIC) ||
+          !gimg_limits_valid(options->limits))) {
+    return GIMG_ERR_INVALID;
+  }
   if (options && options->strict > 1u) {
     return GIMG_ERR_INVALID;
   }
@@ -321,8 +330,7 @@ GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     resolved = *options;
   }
   else {
-    // Every field of GIMG_Load_Options takes its default at zero.
-    memset(&resolved, 0, sizeof(resolved));
+    gimg_load_options_default(&resolved);
   }
   resolved.limits = &limits;
 
@@ -391,7 +399,7 @@ GIMG_Result gimg_codec_save_staged(GIMG_Codec * codec, gimg_codec_save_fn body,
     return r;
   }
   GIMG_Save_Report staged_report;
-  memset(&staged_report, 0, sizeof(staged_report));
+  gimg_save_report_default(&staged_report);
   r = body(codec, doc, staged, format_name, options, &staged_report);
   if (r == GIMG_OK) {
     const void * buffer = NULL;
@@ -520,6 +528,17 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
   if (!doc || !stream || !format_name) {
     return GIMG_ERR_INTERNAL;
   }
+  // The headers first, and before the report is written to: a report that is
+  // not the caller's initialised struct is not known to be writable.
+  if ((options &&
+          (!GIMG_STRUCT_VALID(
+               options, GIMG_Save_Options, GIMG_SAVE_OPTIONS_MAGIC) ||
+              !gimg_limits_valid(options->limits))) ||
+      (report &&
+          !GIMG_STRUCT_VALID(
+              report, GIMG_Save_Report, GIMG_SAVE_REPORT_MAGIC))) {
+    return GIMG_ERR_INVALID;
+  }
   // The report is optional.  Every writer used to decide that for itself, and
   // they did not agree: ICO and WebP took a NULL one and the other five
   // returned GIMG_ERR_INTERNAL for the same call.  A caller who wants neither
@@ -527,7 +546,7 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
   // the writers can keep requiring one.
   GIMG_Save_Report own_report;
   if (!report) {
-    memset(&own_report, 0, sizeof(own_report));
+    gimg_save_report_default(&own_report);
     report = &own_report;
   }
 
@@ -702,6 +721,12 @@ GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
   }
   *out_raster = NULL;
   if (options &&
+      (!GIMG_STRUCT_VALID(
+           options, GIMG_Decode_Options, GIMG_DECODE_OPTIONS_MAGIC) ||
+          !gimg_limits_valid(options->limits))) {
+    return GIMG_ERR_INVALID;
+  }
+  if (options &&
       (options->strict > 1u || options->jpeg_zero_fill_truncated_scans > 1u)) {
     return GIMG_ERR_INVALID;
   }
@@ -730,11 +755,11 @@ GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
       inherited = *options;
     }
     else {
-      // Safe to substitute a zeroed struct for NULL: every field of
+      // Safe to substitute a default struct for NULL: every field of
       // GIMG_Decode_Options takes its default at zero, so the two are
       // equivalent.  Keep it that way when adding fields - a field whose
       // default is not zero makes this silently decode differently.
-      memset(&inherited, 0, sizeof(inherited));
+      gimg_decode_options_default(&inherited);
     }
     inherited.limits = &doc->load_limits;
     options = &inherited;
@@ -750,7 +775,7 @@ GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
     resolved = *options;
   }
   else {
-    memset(&resolved, 0, sizeof(resolved));
+    gimg_decode_options_default(&resolved);
   }
   resolved.limits = &limits;
 
@@ -804,6 +829,14 @@ GIMG_API GIMG_Result gimg_item_ensure_decoded(
     GIMG_Item * item, const GIMG_Decode_Options * options) {
   if (!item) {
     return GIMG_ERR_INTERNAL;
+  }
+  // Refused whether or not a decode is needed, so that the answer does not
+  // depend on what an earlier call left attached.
+  if (options &&
+      (!GIMG_STRUCT_VALID(
+           options, GIMG_Decode_Options, GIMG_DECODE_OPTIONS_MAGIC) ||
+          !gimg_limits_valid(options->limits))) {
+    return GIMG_ERR_INVALID;
   }
   if (item->raster) {
     return GIMG_OK; // Already decoded.

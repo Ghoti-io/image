@@ -270,7 +270,7 @@ void gimg_limits_resolve(const GIMG_Limits * in, GIMG_Limits * out) {
     *out = *in;
   }
   else {
-    memset(out, 0, sizeof(*out));
+    gimg_limits_default(out);
   }
   if (out->max_decoded_pixels == 0) {
     out->max_decoded_pixels = GIMG_DEFAULT_MAX_DECODED_PIXELS;

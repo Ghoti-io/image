@@ -132,7 +132,7 @@ Bytes encode_still(uint32_t w, uint32_t h, const Bytes & px, bool lossy,
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster_of(w, h, px, icc));
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless =
       lossy ? GIMG_WEBP_COMPRESS_LOSSY : GIMG_WEBP_COMPRESS_LOSSLESS;
   opts.webp_effort = 1;
@@ -242,7 +242,7 @@ Bytes file_for(const Case & c, const Bytes & icc) {
         raster_of(24, 16, picture(24, 16, 11 + static_cast<uint32_t>(i), false), &icc));
     gimg_item_set_frame_delay(gimg_doc_item(doc, i), 40, 1000);
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless =
       c.lossy ? GIMG_WEBP_COMPRESS_LOSSY : GIMG_WEBP_COMPRESS_LOSSLESS;
   opts.webp_effort = 1;
@@ -287,12 +287,12 @@ TEST_P(WebpProfile, SavingAsAnotherFormatCarriesItWithoutAWarning) {
     if (decode_first) {
       l.decode_all();
     }
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;
     GIMG_Diagnostics diag;
     std::memset(&diag, 0, sizeof(diag));
     gimg_diagnostics_init(&diag, nullptr);
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     report.diagnostics = &diag;
     const Bytes out = save_doc(l.doc, targets[t], &opts, &report);
     for (size_t i = 0; i < diag.count; ++i) {
@@ -318,7 +318,7 @@ TEST_P(WebpProfile, SavingAsWebPAgainWritesTheOneChunk) {
   const Bytes file = file_for(c, icc);
   Loaded l(file);
   l.decode_all();
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.webp_lossless =
       c.lossy ? GIMG_WEBP_COMPRESS_LOSSY : GIMG_WEBP_COMPRESS_LOSSLESS;
@@ -326,7 +326,7 @@ TEST_P(WebpProfile, SavingAsWebPAgainWritesTheOneChunk) {
   GIMG_Diagnostics diag;
   std::memset(&diag, 0, sizeof(diag));
   gimg_diagnostics_init(&diag, nullptr);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   report.diagnostics = &diag;
   const Bytes out = save_doc(l.doc, "webp", &opts, &report);
   for (size_t i = 0; i < diag.count; ++i) {

@@ -35,7 +35,7 @@ namespace {
  */
 const GIMG_Limits * sweep_limits() {
   static GIMG_Limits limits;
-  std::memset(&limits, 0, sizeof(limits));
+  gimg_limits_default(&limits);
   limits.max_decoded_pixels = 64u * 1024u * 1024u;
   limits.max_memory = 512u * 1024u * 1024u;
   return &limits;
@@ -81,10 +81,10 @@ int main(int argc, char ** argv) {
     }
 
     GIMG_Load_Options load_options;
-    std::memset(&load_options, 0, sizeof(load_options));
+    gimg_load_options_default(&load_options);
     load_options.limits = sweep_limits();
     GIMG_Decode_Options decode_options;
-    std::memset(&decode_options, 0, sizeof(decode_options));
+    gimg_decode_options_default(&decode_options);
     decode_options.limits = sweep_limits();
 
     GIMG_Stream * stream = nullptr;

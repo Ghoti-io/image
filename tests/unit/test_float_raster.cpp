@@ -272,7 +272,7 @@ TEST(FloatRaster, EveryInterpretingOperationRefuses) {
     EXPECT_EQ(gimg_ops_palette_from_raster(src, 256, &pal),
         GIMG_ERR_UNSUPPORTED);
     GIMG_Quantize_Options qo;
-    std::memset(&qo, 0, sizeof qo);
+    gimg_quantize_options_default(&qo);
     const GIMG_Raster * const list[] = {src};
     EXPECT_EQ(gimg_ops_palette_build(list, 1, &qo, &pal),
         GIMG_ERR_UNSUPPORTED);
@@ -314,7 +314,7 @@ TEST(FloatRaster, EveryEncoderRefuses) {
       GIMG_Stream * out = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
       GIMG_Save_Report report;
-      std::memset(&report, 0, sizeof report);
+      gimg_save_report_default(&report);
       EXPECT_EQ(gimg_doc_save(doc, out, c.name.c_str(), nullptr, &report),
           GIMG_ERR_UNSUPPORTED)
           << c.name << (f == &GIMG_PIXEL_RGBAF32 ? " RGBAF32" : " GRAYF32");

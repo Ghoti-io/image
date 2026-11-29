@@ -106,18 +106,18 @@ Saved save(const GIMG_Doc * doc, const char * format,
     uint8_t png_palette = GIMG_PNG_PALETTE_AUTO) {
   Saved s;
   GIMG_Save_Options opts;
-  std::memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   opts.metadata_policy = policy;
   opts.png_palette = png_palette;
   GIMG_Limits limits;
-  std::memset(&limits, 0, sizeof(limits));
+  gimg_limits_default(&limits);
   limits.max_memory = GIMG_LIMIT_NONE;
   opts.limits = &limits;
   GIMG_Diagnostics diag;
   std::memset(&diag, 0, sizeof(diag));
   gimg_diagnostics_init(&diag, nullptr);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   report.diagnostics = &diag;
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);

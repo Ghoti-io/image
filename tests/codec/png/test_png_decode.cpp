@@ -593,9 +593,9 @@ TEST(PngDecode, ApngMaxFrameCountLimitEnforced) {
   ASSERT_EQ(r, GIMG_OK);
   ASSERT_NE(s, nullptr);
 
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_frame_count = 1;
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   opts.limits = &limits;
 
   GIMG_Doc * doc = nullptr;
@@ -614,9 +614,9 @@ TEST(PngDecode, ApngMaxChunkSizeLimitEnforced) {
   ASSERT_EQ(r, GIMG_OK);
   ASSERT_NE(s, nullptr);
 
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_chunk_size = 8;  // IHDR payload is 13 bytes
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   opts.limits = &limits;
 
   GIMG_Doc * doc = nullptr;
@@ -634,9 +634,9 @@ TEST(PngDecode, LoadLimitsBoundALaterDecodeWithNoOptions) {
   ASSERT_TRUE(png_test::load_png_file("png_2x2_gray.png", buf));
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_decoded_pixels = 1;  // 2x2 = 4 pixels
-  GIMG_Load_Options lopts = {};
+  GIMG_Load_Options lopts = GIMG_LOAD_OPTIONS_INIT;
   lopts.limits = &limits;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, &lopts, nullptr, &doc);
@@ -661,9 +661,9 @@ TEST(PngDecode, SaveHonorsTheLimitsTheDocumentWasLoadedWith) {
   ASSERT_TRUE(png_test::load_png_file("png_2x2_gray.png", buf));
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_decoded_pixels = 1;
-  GIMG_Load_Options lopts = {};
+  GIMG_Load_Options lopts = GIMG_LOAD_OPTIONS_INIT;
   lopts.limits = &limits;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, &lopts, nullptr, &doc);
@@ -672,8 +672,8 @@ TEST(PngDecode, SaveHonorsTheLimitsTheDocumentWasLoadedWith) {
   ASSERT_NE(doc, nullptr);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options sopts = {};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options sopts = GIMG_SAVE_OPTIONS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_NE(gimg_doc_save(doc, out, "png", &sopts, &report), GIMG_OK)
       << "a save must not decode past the limit the document was loaded with";
   gimg_stream_destroy(out);
@@ -695,9 +695,9 @@ TEST(PngDecode, MaxDecodedPixelsLimitEnforced) {
   ASSERT_EQ(r, GIMG_OK);
   ASSERT_NE(doc, nullptr);
 
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_decoded_pixels = 1;  // 2x2 = 4 pixels
-  GIMG_Decode_Options decode_opts = {};
+  GIMG_Decode_Options decode_opts = GIMG_DECODE_OPTIONS_INIT;
   decode_opts.limits = &limits;
   GIMG_Raster * raster = nullptr;
   r = gimg_item_decode(gimg_doc_item(doc, 0), &decode_opts, &raster);
@@ -715,9 +715,9 @@ TEST(PngDecode, LimitEnforcedMaxFrameCountFillsDiagnostics) {
   ASSERT_EQ(r, GIMG_OK);
   ASSERT_NE(s, nullptr);
 
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_frame_count = 1;
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   opts.limits = &limits;
 
   GIMG_Diagnostics diag = {nullptr, 0, 0, nullptr};
@@ -1286,7 +1286,7 @@ TEST(PngDecode, AFlatImageRoundTripsThroughSaveAndLoad) {
   ASSERT_EQ(gimg_doc_from_raster(raster, &doc), GIMG_OK);
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", nullptr, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -1475,9 +1475,9 @@ TEST(PngDecode, ThirdEditionChunksSurviveARoundTrip) {
 
     GIMG_Stream * out_s = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK)
         << c.filename;
     const void * p = nullptr;
@@ -2200,9 +2200,9 @@ TEST(PngPhys, ADpiTheDocumentCarriesIsWrittenOut) {
       {GIMG_META_PRESERVE_ALL, GIMG_META_KEEP_COMMON_ONLY}) {
     GIMG_Stream * out_s = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = policy;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
     const void * p = nullptr;
     size_t n = 0;
@@ -2232,9 +2232,9 @@ TEST(PngPhys, TheChunkTheFileCameWithIsTheOneWrittenBack) {
 
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -2284,9 +2284,9 @@ TEST(PngPhys, AResolutionSurvivesTheTripFromJpeg) {
 
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;

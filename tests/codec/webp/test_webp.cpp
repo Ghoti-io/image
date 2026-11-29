@@ -586,10 +586,10 @@ TEST(Webp, SaveAnimationRoundTrip) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_effort = 4;
   opts.webp_exact = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const auto t0 = std::chrono::steady_clock::now();
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, &report), GIMG_OK);
   const int64_t encode_us =
@@ -687,10 +687,10 @@ TEST(Webp, SaveAnimationWritesTheChangedRectangle) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_effort = 4;
   opts.webp_exact = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const auto t0 = std::chrono::steady_clock::now();
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, &report), GIMG_OK);
   const int64_t encode_us =
@@ -759,10 +759,10 @@ TEST(Webp, SaveAnimationUnchangedFrameKeepsItsDuration) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_effort = 4;
   opts.webp_exact = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const auto t0 = std::chrono::steady_clock::now();
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, &report), GIMG_OK);
   const int64_t encode_us =
@@ -822,7 +822,7 @@ TEST(Webp, SaveAnimationRefusesWhatTheFormatCannotHold) {
   gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_PREVIOUS);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_exact = 1;
   EXPECT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr),
       GIMG_ERR_UNSUPPORTED);
@@ -854,10 +854,10 @@ TEST(Webp, SaveAnimationLossyDecodable) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 4;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const auto t0 = std::chrono::steady_clock::now();
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, &report), GIMG_OK);
   const int64_t encode_us =
@@ -902,10 +902,10 @@ size_t save_webp(GIMG_Doc * doc, int effort, std::vector<uint8_t> * out,
     int64_t * encode_us = nullptr) {
   GIMG_Stream * stream = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&stream), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_effort = static_cast<uint8_t>(effort);
   opts.webp_exact = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const auto t0 = std::chrono::steady_clock::now();
   EXPECT_EQ(gimg_doc_save(doc, stream, "webp", &opts, &report), GIMG_OK);
   const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -988,10 +988,10 @@ TEST(Webp, SaveLosslessRoundTrip) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_effort = 4;
   opts.webp_exact = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const auto t0 = std::chrono::steady_clock::now();
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, &report), GIMG_OK);
   const int64_t encode_us =
@@ -1207,10 +1207,10 @@ TEST(Webp, SaveLossyDecodable) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 4;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
 
@@ -1278,7 +1278,7 @@ TEST(Webp, SaveLossyGradientKeepsDetail) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 4;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -1350,7 +1350,7 @@ TEST(Webp, SaveLossyRampPricesBits) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 0;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -1422,7 +1422,7 @@ TEST(Webp, SaveLossyStepPricesVertical) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 0;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -1496,7 +1496,7 @@ TEST(Webp, SaveLossyCheckerUsesSubblocks) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 4;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -1566,7 +1566,7 @@ TEST(Webp, SaveLossySpikeDropsWeakCoeff) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 2;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -1630,7 +1630,7 @@ TEST(Webp, SaveLossyAlphaKeepsPlane) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 4;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -1746,7 +1746,7 @@ TEST(Webp, SaveLossySegmentsFlatBesideDetail) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 4;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -1835,7 +1835,7 @@ TEST(Webp, SaveLossySkipDropsEmptyTokens) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   opts.webp_effort = 4;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -1933,7 +1933,7 @@ TEST(Webp, SaveLossyFilterLevelFollowsError) {
     gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
     GIMG_Stream * out = nullptr;
     EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
     opts.webp_effort = 4;
     EXPECT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
@@ -2076,7 +2076,7 @@ TEST(WebpAnimation, AnAnimationOfThreeHundredFramesLoadsAgain) {
   }
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", nullptr, &report), GIMG_OK);
   gimg_doc_destroy(doc);
   const void * p = nullptr;

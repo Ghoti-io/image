@@ -9,6 +9,63 @@ that operation. `GIMG_Resize_Options`, `GIMG_Resample_Filter` and
 resizing and compositing", which also says which filter answers which
 question and why the default does not change with the scale.
 
+@section api_options_struct_header Initialising options and limits
+
+Every options or limits struct a caller fills in and hands to the library -
+**GIMG_Limits**, **GIMG_Load_Options**, **GIMG_Decode_Options**,
+**GIMG_Save_Options**, **GIMG_Save_Report**, **GIMG_Resize_Options**,
+**GIMG_Color_Transform_Options** and **GIMG_Quantize_Options** - begins with a
+header of two fields, `struct_size` and `struct_magic`, and only the struct's
+initialiser writes them:
+
+```c
+GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;   /* a declaration, static storage included */
+opts.jpeg_quality = 90;
+
+GIMG_Decode_Options dec;
+gimg_decode_options_default(&dec);                 /* a struct that already exists */
+```
+
+Each type has both forms (`GIMG_LIMITS_INIT` and `gimg_limits_default()`, and
+so on), except **GIMG_Color_Transform_Options**, whose default destination is
+the colour library's and only a call can fill in:
+`gimg_color_transform_options_default()` or
+`gimg_color_transform_options_srgb()`. Every field past the header starts at
+zero, which is each field's default.
+
+**A struct made any other way is refused.** Every call that reads one of these
+structs - `gimg_doc_load()`, `gimg_item_decode()`, `gimg_item_ensure_decoded()`,
+`gimg_doc_save()` (its options and its report), the operations that take
+options, and every `_with_limits` call - checks the header first, and the
+`limits` an options struct points to as well, and returns `GIMG_ERR_INVALID`
+having done nothing else when it is not the header its initialiser writes: no
+other field read, nothing allocated, no stream touched, no output written
+(a refused report keeps what the caller left in it). So a struct left
+uninitialised, zeroed by hand (`= {0}`, `memset`) or filled in field by field
+is refused, rather than having stack garbage read as a pointer, an allocator
+or a policy. Until 2026-11 a zeroed struct was the documented way to ask for
+the defaults, and a struct that was not zeroed was silently misread.
+
+**Why a size and a magic.** The magic, a constant per type, is what makes a
+garbage struct detectable: stack contents that happen to spell it are not
+plausible. The size, the caller's `sizeof` at the time it was compiled, is what
+lets a struct grow without breaking a program built against an older header,
+which is the reason Win32's `cbSize` and the Linux kernel's extensible structs
+carry one. A field is only ever appended. A later library accepts each earlier
+layout's size, reads the fields that layout has and takes the default for the
+rest, so it never reads past the caller's struct; a size larger than any layout
+it knows (a program built against a newer header than the library it runs
+with) is refused. The initialiser functions take the caller's size too - the
+`gimg_..._default()` macros pass `sizeof *(p)` to the exported
+`gimg_..._init(p, size)` - so a library newer than its caller never writes past
+the caller's struct, and given a size it does not know an initialiser zeroes
+only the two header fields, leaving a struct that is refused where it is used.
+Until the library's first release each struct has one layout.
+
+In C the `_INIT` macros are designated initialisers; in C++ they are a constant
+expression (the struct value-initialised, then its header), so that neither
+form leaves a field for `-Wmissing-field-initializers` to report.
+
 ## Probe and codec dispatch
 
 - **GIMG_Probe_Result** — Filled by `gimg_probe()`. Contains `format_name` (e.g. `"png"`) and `confidence` (0–100). Used to select the codec for `gimg_doc_load()` or to report format detection. **Lifetime:** `format_name` is valid only until the next call that mutates the codec registry (e.g. `gimg_codec_register()`). Do not store the pointer long-term; copy the string if you need to keep it.
@@ -52,6 +109,7 @@ T.81 describes none. WebP write is VP8L by default and VP8 when asked; a lossy p
 
 | Field        | Description |
 |-------------|-------------|
+| `struct_size`, `struct_magic` | The header; set by `GIMG_LOAD_OPTIONS_INIT` or `gimg_load_options_default()` (see @ref api_options_struct_header). |
 | `limits`    | Pointer to **GIMG_Limits**; `NULL` = the library's defaults, which are finite. Enforced during load and decode (chunk size, decoded pixels, frame count). |
 | `strict` | `0` (default): recover from the load-time damage listed in @ref api_options_decode_diagnostics and succeed, appending a warning for each to the diagnostics passed to `gimg_doc_load()`. `1`: refuse the load with `GIMG_ERR_CORRUPT` and no document, leaving one `GIMG_DIAG_ERROR` that names the first recovery. Any other value is `GIMG_ERR_INVALID`. The same values and refusal as `GIMG_Decode_Options.strict`, and independent of it (see below). |
 | `jpeg_tables` | For JPEG: tables to install before reading an abbreviated stream (T.81 B.4). Ignored by other codecs. |
@@ -72,6 +130,7 @@ say what a given option costs in a real file.
 
 | Field | Description |
 |-------|-------------|
+| `struct_size`, `struct_magic` | The header; set by `GIMG_SAVE_OPTIONS_INIT` or `gimg_save_options_default()` (see @ref api_options_struct_header). |
 | `metadata_policy` | **GIMG_Meta_Policy** — which metadata to write (see @ref api_options_meta_policy). |
 | `png_interlaced` | For PNG: `0` = non-interlaced (default), `1` = Adam7 interlaced. |
 | `jpeg_quality` | For JPEG: `1`–`100` (100 = finest). `0` = unspecified, codec default (85). Ignored by a lossless frame, which reconstructs exactly. Ignored by other codecs. |
@@ -250,8 +309,9 @@ as WebP writes one `ICCP` chunk.
 
 | Field     | Description |
 |-----------|-------------|
+| `struct_size`, `struct_magic` | The header; set by `GIMG_DECODE_OPTIONS_INIT` or `gimg_decode_options_default()` (see @ref api_options_struct_header). |
 | `limits`  | Pointer to **GIMG_Limits**; `NULL` = use defaults. Enforced during decode (e.g. max decoded pixels). |
-| `jpeg_chroma_upsampling` | JPEG only: chroma upsampling for 4:2:0/4:2:2. **GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT** (0) = FANCY; **GIMG_JPEG_CHROMA_UPSAMPLE_FANCY** (1) = triangle filter; **GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE** (2) = box/replicate. SIMPLE deliberately does not live at zero, so that a zero-initialized struct and a NULL pointer select the same filter. Ignored for non-JPEG. |
+| `jpeg_chroma_upsampling` | JPEG only: chroma upsampling for 4:2:0/4:2:2. **GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT** (0) = FANCY; **GIMG_JPEG_CHROMA_UPSAMPLE_FANCY** (1) = triangle filter; **GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE** (2) = box/replicate. SIMPLE deliberately does not live at zero, so that a default struct and a NULL pointer select the same filter. Ignored for non-JPEG. |
 | `jpeg_precision` | JPEG decode-to precision: `0` = use file precision (8→GRAY8/RGBA8; 12→GRAY16/RGB16, left-justified); `8`, `12`, or `16` = decode to that bit depth (library conversion when different from file). A *file* precision of 16 does not exist in T.81 and is rejected on load; this option is about the output raster. Ignored for non-JPEG. |
 | `gif_background` | GIF only: what goes where no frame has drawn. **GIMG_GIF_BACKGROUND_TRANSPARENT** (0, default) leaves the logical screen empty and clears disposal method 2 to transparent, which is what browsers do; **GIMG_GIF_BACKGROUND_PAINT** paints the colour the Background Color Index names, which is what GIF89a 18 and 23 say. No effect on a file with no Global Color Table, where 89a 18 says the index is to be ignored. The colour is reported by `gimg_doc_background_color()` under either setting. See \ref format_gif "GIF" for why the default is the first, and for why the second still does not reproduce ImageMagick or Pillow. Ignored for non-GIF. |
 | `strict` | `0` (default): recover from the damage listed in @ref api_options_decode_diagnostics and succeed, reporting each recovery as a warning when `diagnostics` is set. `1`: refuse each of those with `GIMG_ERR_CORRUPT` and no raster, appending one `GIMG_DIAG_ERROR` that names the recovery it would have made. Overrides `jpeg_zero_fill_truncated_scans`. A load's recoveries are `GIMG_Load_Options.strict`'s. Any other value is `GIMG_ERR_INVALID`. |
@@ -259,8 +319,8 @@ as WebP writes one `ICCP` chunk.
 | `_reserved` | Reserved; set to zero. |
 | `diagnostics` | Pointer to a caller-initialized **GIMG_Diagnostics**, or `NULL`. The decode appends one `GIMG_DIAG_WARNING` per recovery (or, under `strict`, the `GIMG_DIAG_ERROR` of the one refused) and keeps what the list already holds. Asking for it changes no pixel. If the list cannot grow the decode fails with `GIMG_ERR_OOM` and returns no raster. |
 
-Used by `gimg_item_decode()` and `gimg_item_ensure_decoded()`. A zero-initialized
-struct decodes exactly as `NULL` does. When `gimg_doc_save()` decodes an item
+Used by `gimg_item_decode()` and `gimg_item_ensure_decoded()`. A default struct
+(`GIMG_DECODE_OPTIONS_INIT`) decodes exactly as `NULL` does. When `gimg_doc_save()` decodes an item
 that holds no raster, it does so with no options, so that decode recovers and
 reports nothing.
 
@@ -315,10 +375,11 @@ lists them) have the same fields.
 
 ## Limits (GIMG_Limits)
 
-**GIMG_Limits** (see `ghoti.io/image/stream.h`) is used by load and decode to cap resource use. Initialize with `gimg_limits_default()`. A field set to `0` means the library's default for that field; `GIMG_LIMIT_NONE` means no limit.
+**GIMG_Limits** (see `ghoti.io/image/stream.h`) is used by load and decode to cap resource use. Initialize with `GIMG_LIMITS_INIT` or `gimg_limits_default()` (see @ref api_options_struct_header). A field set to `0` means the library's default for that field; `GIMG_LIMIT_NONE` means no limit.
 
 | Field                  | Read by | Use |
 |------------------------|---------|-----|
+| `struct_size`, `struct_magic` | every call that takes limits | The header. Limits not made by their initialiser are `GIMG_ERR_INVALID` wherever they are passed, directly or through an options struct's `limits`. |
 | `max_decoded_pixels`   | PNG, JPEG, BMP, GIF, TIFF, ICO, WebP | Reject if width×height (or the sum over frames) exceeds this. `0` is `GIMG_DEFAULT_MAX_DECODED_PIXELS`, 2^25 (`GIMG_DEFAULT_MAX_MEMORY / 64`; see below for why the two are set together). ICO applies it per entry; WebP applies it to the VP8X canvas. |
 | `max_memory`           | every codec | The most live memory a load, a decode or a save may hold: the peak sum of the library's own allocations within one `gimg_doc_load()`, `gimg_item_decode()` or `gimg_doc_save()` call. `0` is `GIMG_DEFAULT_MAX_MEMORY`, two gibibytes. Enforced in the library's allocation path, beneath the codecs. |
 | `max_metadata_size`    | PNG, JPEG, BMP, GIF, TIFF, WebP | Cap what is kept that is not pixels, including a *total* across segments. `0` is a four-mebibyte guard, not "no limit". |
@@ -378,7 +439,7 @@ and nothing has been allocated by then. For an operation that works in place
 Operations that make no raster (counting colours, choosing a palette) have only
 the memory cap to meet. A zero field is the default (`GIMG_DEFAULT_MAX_MEMORY`,
 `GIMG_DEFAULT_MAX_DECODED_PIXELS`) and `GIMG_LIMIT_NONE` lifts the cap, so a
-zero-initialised `GIMG_Limits` is a cap of two gibibytes and 2^25 pixels, and
+default `GIMG_Limits` (`GIMG_LIMITS_INIT`) is a cap of two gibibytes and 2^25 pixels, and
 NULL (or an options struct whose `limits` is NULL, which
 `gimg_resize_options_default()` and its two siblings leave it) is no cap at all,
 as these calls have always been. A refusal is `GIMG_ERR_LIMIT`, with nothing
@@ -452,8 +513,8 @@ The compress library’s DEFLATE decoder may use a separate limit (e.g. `limits.
 
 ### The defaults are finite, and lifting one is a decision the caller makes
 
-`gimg_limits_default()` sets every field to zero, a `NULL` `limits` pointer
-means the same thing, and zero means the library's default:
+`gimg_limits_default()` sets every field past the header to zero, a `NULL`
+`limits` pointer means the same thing, and zero means the library's default:
 
 | Field | Default at zero |
 |---|---|
@@ -576,7 +637,7 @@ strictest and whose third level ("more heuristics") had no defined meaning.
 
 ## Save report
 
-**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Contains `bytes_written`, always filled, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss). Zero-initialize the report: an uninitialized `diagnostics` pointer is read.
+**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see @ref api_options_struct_header); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss).
 
 ## Result and diagnostics
 
@@ -608,6 +669,7 @@ When to return which result code, when to append diagnostics, and how output par
 | **GIMG_ERR_CORRUPT** | Data is corrupt or invalid for the format (e.g. CRC mismatch, truncated chunk, invalid DEFLATE, invalid filter). Use when the format is correct but the payload is damaged or inconsistent. |
 | **GIMG_ERR_OOM** | Allocation failed. Use when malloc/realloc or allocator callback fails. |
 | **GIMG_ERR_INTERNAL** | Internal library error (assertion, unexpected state). Use only for bugs; prefer a specific code (e.g. GIMG_ERR_CORRUPT) when the cause is input or limits. |
+| **GIMG_ERR_INVALID** | A caller-supplied argument is wrong: an option value out of its range, or an options or limits struct not made by its initialiser (@ref api_options_struct_header). Returned before the call does anything else. |
 
 Guideline: Prefer the most specific code that fits (e.g. GIMG_ERR_CORRUPT for bad CRC, GIMG_ERR_LIMIT for pixel count overflow) so callers can handle errors appropriately.
 

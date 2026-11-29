@@ -151,7 +151,7 @@ struct Installed {
 };
 
 GIMG_Limits unlimited() {
-  GIMG_Limits l = {};
+  GIMG_Limits l = GIMG_LIMITS_INIT;
   l.max_decoded_pixels = GIMG_LIMIT_NONE;
   l.max_memory = GIMG_LIMIT_NONE;
   l.max_metadata_size = GIMG_LIMIT_NONE;
@@ -185,14 +185,14 @@ Bytes encode(const char * format, uint32_t w, uint32_t h, int lossy) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), r);
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   const bool webp = std::strcmp(format, "webp") == 0;
   if (webp) {
     opts.webp_lossless =
         lossy ? GIMG_WEBP_COMPRESS_LOSSY : GIMG_WEBP_COMPRESS_LOSSLESS;
     opts.webp_effort = 4;
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(doc, out, format, webp ? &opts : nullptr, &report),
       GIMG_OK)
       << format;
@@ -232,7 +232,7 @@ Pair run(const char * format, const Bytes & file, size_t load_cap,
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
   GIMG_Limits lim = unlimited();
   lim.max_memory = load_cap;
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = &lim;
   GIMG_Doc * doc = nullptr;
   size_t base = t.live;
@@ -244,7 +244,7 @@ Pair run(const char * format, const Bytes & file, size_t load_cap,
   if (out.load.result == GIMG_OK) {
     GIMG_Limits dl = unlimited();
     dl.max_memory = decode_cap;
-    GIMG_Decode_Options dopt = {};
+    GIMG_Decode_Options dopt = GIMG_DECODE_OPTIONS_INIT;
     dopt.limits = &dl;
     base = t.live;
     t.peak = t.live;
@@ -380,13 +380,13 @@ TEST(MemorySum, AReturnedRasterDoesNotChargeTheNextCall) {
   ASSERT_EQ(gimg_stream_create_memory(s.file.data(), s.file.size(), &in),
       GIMG_OK);
   GIMG_Limits lim = unlimited();
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = &lim;
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_load(in, &lo, nullptr, &doc), GIMG_OK);
   GIMG_Limits dl = unlimited();
   dl.max_memory = need;
-  GIMG_Decode_Options dopt = {};
+  GIMG_Decode_Options dopt = GIMG_DECODE_OPTIONS_INIT;
   dopt.limits = &dl;
   GIMG_Raster * first = nullptr;
   ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &dopt, &first), GIMG_OK);

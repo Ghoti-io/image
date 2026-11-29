@@ -533,7 +533,7 @@ GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item * item,
       lopt = *options;
     }
     else {
-      memset(&lopt, 0, sizeof(lopt));
+      gimg_decode_options_default(&lopt);
     }
     lopt.diagnostics = &local;
 

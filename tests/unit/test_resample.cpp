@@ -836,9 +836,9 @@ TEST(Resize, TheDefaultsAreZeroedFirst) {
     EXPECT_EQ(o._reserved[i], 0u) << "reserved byte " << i;
   }
   // A zeroed struct and the defaults must mean the same thing, because
-  // `GIMG_Resize_Options o = {0};` is what a caller writes.
+  // `GIMG_Resize_Options o = GIMG_RESIZE_OPTIONS_INIT;` is what a caller writes.
   GIMG_Resize_Options zeroed;
-  memset(&zeroed, 0, sizeof(zeroed));
+  gimg_resize_options_default(&zeroed);
   EXPECT_EQ(memcmp(&o, &zeroed, sizeof(o)), 0);
 }
 

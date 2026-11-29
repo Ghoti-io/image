@@ -170,13 +170,12 @@ int main(int argc, char ** argv) {
     return 1;
   }
 
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_KEEP_COMMON_ONLY,
-      .png_interlaced = 0,
-      .jpeg_chroma_subsampling = 0,
-      .jpeg_progressive = 0,
-  };
-  GIMG_Save_Report report = {0};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_KEEP_COMMON_ONLY;
+  save_opts.png_interlaced = 0;
+  save_opts.jpeg_chroma_subsampling = 0;
+  save_opts.jpeg_progressive = 0;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
 
   r = gimg_doc_save(doc, stream, "png", &save_opts, &report);
   gimg_doc_destroy(doc);

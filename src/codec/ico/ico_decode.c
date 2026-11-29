@@ -106,7 +106,7 @@ static GIMG_Result ico_decode_png(const unsigned char * bytes, size_t size,
   // Nested load must see the same pixel ceiling as the outer decode: a PNG
   // payload can name any canvas in a few header bytes.
   GIMG_Load_Options load_opts;
-  memset(&load_opts, 0, sizeof(load_opts));
+  gimg_load_options_default(&load_opts);
   if (options) {
     load_opts.limits = options->limits;
   }
@@ -209,7 +209,7 @@ static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
   // Forward decode limits into the nested DIB load so max_decoded_pixels
   // refuses a header that names a multi-gigabyte raster before any expand.
   GIMG_Load_Options load_opts;
-  memset(&load_opts, 0, sizeof(load_opts));
+  gimg_load_options_default(&load_opts);
   if (options) {
     load_opts.limits = options->limits;
   }

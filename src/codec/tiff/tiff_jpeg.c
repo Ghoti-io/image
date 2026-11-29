@@ -171,7 +171,7 @@ GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
   }
 
   GIMG_Load_Options opts;
-  memset(&opts, 0, sizeof(opts));
+  gimg_load_options_default(&opts);
   opts.jpeg_tables = tables;
   opts.limits = limits;
 
@@ -205,7 +205,7 @@ GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
     // Precision is not passed: the page is eight-bit by construction, and
     // the converter refuses anything else.
     GIMG_Decode_Options dopts;
-    memset(&dopts, 0, sizeof(dopts));
+    gimg_decode_options_default(&dopts);
     dopts.limits = limits;
     GIMG_Diagnostics * diag = NULL;
     if (options) {

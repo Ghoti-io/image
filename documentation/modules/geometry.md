@@ -75,8 +75,9 @@ about 9. A filter that samples instead leaves it near 74.
 
 ### `GIMG_FILTER_AUTO`
 
-`AUTO` is the zero value, so `GIMG_Resize_Options options = {0};` means "pick
-well for me" rather than selecting a filter by accident. It maps to
+`AUTO` is the zero value, so `GIMG_Resize_Options options =
+GIMG_RESIZE_OPTIONS_INIT;` means "pick well for me" rather than selecting a
+filter by accident. It maps to
 `CATMULL_ROM`.
 
 **It does not switch on scale direction.** The obvious rule - box below 1:1, a

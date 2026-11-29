@@ -1084,7 +1084,7 @@ TEST(JpegLoad, DhtValueBytesMismatchRejected) {
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
   GIMG_Raster * raster = nullptr;
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   r = gimg_item_decode(item, &opts, &raster);
   gimg_doc_destroy(doc);
   gimg_stream_destroy(s);
@@ -1106,9 +1106,9 @@ TEST(JpegLoad, SegmentOverLimitReturnsLimit) {
   }
   GIMG_Stream * s = nullptr;
   gimg_stream_create_memory(buf.data(), buf.size(), &s);
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_chunk_size = 8;
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   opts.limits = &limits;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, &opts, nullptr, &doc);
@@ -1145,7 +1145,7 @@ TEST(JpegLoad, DecodeMinimalJpegReturnsError) {
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
   GIMG_Raster * raster = nullptr;
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   GIMG_Result r = gimg_item_decode(item, &opts, &raster);
   EXPECT_NE(r, GIMG_OK);
   EXPECT_EQ(raster, nullptr);
@@ -1161,9 +1161,9 @@ TEST(JpegLoad, DecodeRespectsMaxDecodedPixels) {
   ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_decoded_pixels = 63;
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   opts.limits = &limits;
   GIMG_Raster * raster = nullptr;
   GIMG_Result r = gimg_item_decode(item, &opts, &raster);
@@ -2079,7 +2079,7 @@ TEST(JpegLoad, JfifThumbnailRoundTrip) {
 
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "jpeg", nullptr, &report);
   const void * out_data = nullptr;
   size_t out_size = 0;
@@ -2224,9 +2224,9 @@ TEST(JpegLoad, UnknownApp13RoundTrip) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options save_opts = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   gimg_stream_destroy(s);
@@ -2347,9 +2347,9 @@ TEST(JpegLoad, App13PhotoshopRoundTrip) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options save_opts = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   ASSERT_EQ(r, GIMG_OK);
@@ -2417,9 +2417,9 @@ TEST(JpegLoad, App14AdobeRoundTrip) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options save_opts = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   ASSERT_EQ(r, GIMG_OK);
@@ -2488,9 +2488,9 @@ TEST(JpegLoad, App13AndApp14BothPresentRoundTrip) {
   EXPECT_EQ(sz14, sizeof(app14_pl));
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options save_opts = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_s, "jpeg", &save_opts, &report), GIMG_OK);
   gimg_doc_destroy(doc);
   const void * out_data = nullptr;
@@ -2529,7 +2529,7 @@ TEST(JpegLoad, ProgressiveLoadAndDecodeAttempt) {
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
   GIMG_Raster * raster = nullptr;
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   r = gimg_item_decode(item, &opts, &raster);
   // Minimal progressive has no real scan data; decode is expected to fail
   EXPECT_NE(r, GIMG_OK);
@@ -2591,9 +2591,9 @@ TEST(JpegLoad, DecodeProgressiveFromNonSeekableStream) {
 
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options save_opts = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.jpeg_progressive = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_s, "jpeg", &save_opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "encode progressive JPEG must succeed";
   const void * out_data = nullptr;
@@ -2792,11 +2792,11 @@ TEST(JpegLoad, FillBytesBeforeARestartMarkerAreSteppedOver) {
 
   GIMG_Stream * os = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-  GIMG_Save_Options so = {};
+  GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
   so.metadata_policy = GIMG_META_DROP_ALL;
   so.jpeg_quality = 90;
   so.jpeg_restart_interval = 2; // several markers in a small image
-  GIMG_Save_Report rep = {};
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_OK);
   const void * bp = nullptr;
   size_t bn = 0;
@@ -2919,7 +2919,7 @@ TEST(JpegLoad, LoadFourComponentCmykStructure) {
   ASSERT_NE(item, nullptr);
   // Decode will fail (no valid scan data); we only verify load accepts 4 comp.
   GIMG_Raster * raster = nullptr;
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   r = gimg_item_decode(item, &opts, &raster);
   EXPECT_NE(r, GIMG_OK);
   EXPECT_EQ(raster, nullptr);
@@ -2942,7 +2942,7 @@ TEST(JpegLoad, DecodeCmykFileWhenPresent) {
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
   GIMG_Raster * raster = nullptr;
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   r = gimg_item_decode(item, &opts, &raster);
   ASSERT_EQ(r, GIMG_OK) << "CMYK JPEG should decode";
   ASSERT_NE(raster, nullptr);
@@ -3491,7 +3491,7 @@ TEST(JpegLoad, DecodeArithmeticSequential) {
     GIMG_Doc * doc = nullptr;
     ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK) << c.name;
     gimg_stream_destroy(s);
-    GIMG_Decode_Options opts = {};
+    GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
     opts.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_FANCY;
     GIMG_Raster * raster = nullptr;
     ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &opts, &raster), GIMG_OK)
@@ -3683,7 +3683,7 @@ TEST(JpegLoad, Decode12Bit422SingleRowMatchesReference) {
   gimg_stream_destroy(s);
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   opts.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_FANCY;
   GIMG_Raster * raster = nullptr;
   ASSERT_EQ(gimg_item_decode(item, &opts, &raster), GIMG_OK);
@@ -3848,7 +3848,7 @@ TEST(JpegLoad, DecodeProgressivePillowOracle) {
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
   GIMG_Raster * raster = nullptr;
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   opts.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_FANCY;
   GIMG_Result dr = gimg_item_decode(item, &opts, &raster);
   ASSERT_EQ(dr, GIMG_OK)
@@ -3879,7 +3879,7 @@ TEST(JpegLoad, GoldenProgressive) {
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
   GIMG_Raster * raster = nullptr;
-  GIMG_Decode_Options opts = {};
+  GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
   opts.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE;
   GIMG_Result dr = gimg_item_decode(item, &opts, &raster);
   ASSERT_EQ(dr, GIMG_OK)
@@ -3895,7 +3895,7 @@ TEST(JpegLoad, GoldenProgressive) {
 
 // Passing no options and passing a zero-initialized GIMG_Decode_Options must
 // decode identically.  They did not: GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE used to
-// be 0, so `GIMG_Decode_Options o = {};` selected the box filter while NULL
+// be 0, so `GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;` selected the box filter while NULL
 // selected the triangle filter, and the natural way to write the struct
 // quietly produced different pixels.  The third decode is what gives this test
 // teeth - it proves the fixture actually distinguishes the two filters, so the
@@ -3922,11 +3922,11 @@ TEST(JpegLoad, ZeroInitializedDecodeOptionsMatchNullOptions) {
   uint64_t null_hash = 0;
   decode_hash(nullptr, &null_hash);
 
-  GIMG_Decode_Options zeroed = {};
+  GIMG_Decode_Options zeroed = GIMG_DECODE_OPTIONS_INIT;
   uint64_t zeroed_hash = 0;
   decode_hash(&zeroed, &zeroed_hash);
 
-  GIMG_Decode_Options simple = {};
+  GIMG_Decode_Options simple = GIMG_DECODE_OPTIONS_INIT;
   simple.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE;
   uint64_t simple_hash = 0;
   decode_hash(&simple, &simple_hash);
@@ -4175,7 +4175,7 @@ TEST(JpegLoad, MultiSegmentIccDecodeAndRoundTrip) {
       << "CHUNKS blob: 2B N + at least two segment payloads";
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_s, "jpeg", nullptr, &report), GIMG_OK);
   const void * out_data = nullptr;
   size_t out_len = 0;
@@ -4606,7 +4606,7 @@ TEST(JpegLoad, AbbreviatedStreamsOfB4) {
   gimg_stream_destroy(ts);
   ASSERT_NE(tables, nullptr);
 
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.jpeg_tables = tables;
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(
@@ -5709,7 +5709,7 @@ TEST(JpegLoad, TheStuffZeroRecoveryOptionDecodesATruncatedScan) {
     GIMG_Diagnostics diags;
     memset(&diags, 0, sizeof(diags));
     GIMG_Decode_Options zero_fill;
-    memset(&zero_fill, 0, sizeof(zero_fill));
+    gimg_decode_options_default(&zero_fill);
     zero_fill.jpeg_zero_fill_truncated_scans = 1;
     zero_fill.diagnostics = &diags;
     const std::vector<CutResult> recovered =
@@ -8169,16 +8169,16 @@ TEST(JpegLoad, AHierarchicalSequenceHonoursTheChromaUpsamplingOption) {
   const uint64_t null_hash = decode_hash_with(jpeg, nullptr, &r);
   ASSERT_EQ(r, GIMG_OK);
 
-  GIMG_Decode_Options zeroed = {};
+  GIMG_Decode_Options zeroed = GIMG_DECODE_OPTIONS_INIT;
   const uint64_t zeroed_hash = decode_hash_with(jpeg, &zeroed, &r);
   ASSERT_EQ(r, GIMG_OK);
 
-  GIMG_Decode_Options fancy = {};
+  GIMG_Decode_Options fancy = GIMG_DECODE_OPTIONS_INIT;
   fancy.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_FANCY;
   const uint64_t fancy_hash = decode_hash_with(jpeg, &fancy, &r);
   ASSERT_EQ(r, GIMG_OK);
 
-  GIMG_Decode_Options simple = {};
+  GIMG_Decode_Options simple = GIMG_DECODE_OPTIONS_INIT;
   simple.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE;
   const uint64_t simple_hash = decode_hash_with(jpeg, &simple, &r);
   ASSERT_EQ(r, GIMG_OK);
@@ -8425,9 +8425,9 @@ TEST(JpegLoad, EveryDecoderHonoursTheChromaUpsamplingOption) {
   closedir(dp);
   std::sort(names.begin(), names.end());
 
-  GIMG_Decode_Options fancy = {};
+  GIMG_Decode_Options fancy = GIMG_DECODE_OPTIONS_INIT;
   fancy.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_FANCY;
-  GIMG_Decode_Options simple = {};
+  GIMG_Decode_Options simple = GIMG_DECODE_OPTIONS_INIT;
   simple.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE;
 
   long decoded = 0, differed = 0;
@@ -8504,7 +8504,7 @@ TEST(JpegLoad, TheDecodePrecisionOptionRestatesTheRasterAtTheDepthAsked) {
 
     // 0 is "the file's own", and must be byte-for-byte what no options gives.
     {
-      GIMG_Decode_Options o = {};
+      GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
       o.jpeg_precision = 0;
       const Decoded d = decode_described_with(bytes, &o);
       EXPECT_EQ(d.result, GIMG_OK);
@@ -8513,7 +8513,7 @@ TEST(JpegLoad, TheDecodePrecisionOptionRestatesTheRasterAtTheDepthAsked) {
     }
 
     for (uint8_t want : {(uint8_t)8, (uint8_t)12, (uint8_t)16}) {
-      GIMG_Decode_Options o = {};
+      GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
       o.jpeg_precision = want;
       const Decoded d = decode_described_with(bytes, &o);
       EXPECT_EQ(d.result, GIMG_OK)
@@ -8542,7 +8542,7 @@ TEST(JpegLoad, TheDecodePrecisionOptionRestatesTheRasterAtTheDepthAsked) {
   ASSERT_TRUE(jpeg_test::load_jpeg_file("baseline_8x8_gray.jpg", bytes));
   for (uint8_t bad : {(uint8_t)1, (uint8_t)7, (uint8_t)10, (uint8_t)13,
            (uint8_t)17, (uint8_t)255}) {
-    GIMG_Decode_Options o = {};
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.jpeg_precision = bad;
     const Decoded d = decode_described_with(bytes, &o);
     EXPECT_EQ(d.result, GIMG_ERR_UNSUPPORTED)
@@ -8556,7 +8556,7 @@ TEST(JpegLoad, TheDecodePrecisionOptionRestatesTheRasterAtTheDepthAsked) {
 TEST(JpegLoad, ADepthRestatedAndRestatedBackIsTheOriginal) {
   std::vector<uint8_t> bytes;
   ASSERT_TRUE(jpeg_test::load_jpeg_file("baseline_16x16_ycbcr.jpg", bytes));
-  GIMG_Decode_Options none = {};
+  GIMG_Decode_Options none = GIMG_DECODE_OPTIONS_INIT;
   const Decoded at8 = decode_described_with(bytes, &none);
   ASSERT_EQ(at8.result, GIMG_OK);
   ASSERT_EQ(at8.bits, 8);
@@ -8564,7 +8564,7 @@ TEST(JpegLoad, ADepthRestatedAndRestatedBackIsTheOriginal) {
   // Decode at 16, convert back to 8 with the public operation, and the hash
   // must be the 8-bit decode's. If the option used a different rounding rule
   // from gimg_ops_convert_bit_depth, this is where it would show.
-  GIMG_Decode_Options wide = {};
+  GIMG_Decode_Options wide = GIMG_DECODE_OPTIONS_INIT;
   wide.jpeg_precision = 16;
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(bytes.data(), bytes.size(), &s), GIMG_OK);
@@ -8674,7 +8674,7 @@ TEST(JpegLoad, TheStuffZeroRecoveryModeIsOptInAndSalvagesAShortScan) {
     }
     {
       GIMG_Decode_Options on;
-      memset(&on, 0, sizeof(on));
+      gimg_decode_options_default(&on);
       on.jpeg_zero_fill_truncated_scans = 1;
       for (const std::vector<uint8_t> & b : cut) {
         const Decoded d = decode_described(b, &on);
@@ -8859,10 +8859,10 @@ TEST(JpegLoad, ConditioningStatedAfterEveryScanGovernsNone) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.jpeg_arithmetic = 1;
   opts.jpeg_progressive = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * saved = nullptr;
   size_t saved_size = 0;

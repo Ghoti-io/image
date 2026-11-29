@@ -90,7 +90,7 @@ std::vector<uint8_t> resave(
     GIMG_Stream * os = nullptr;
     if (gimg_stream_create_memory_output(&os) == GIMG_OK) {
       GIMG_Save_Report report;
-      std::memset(&report, 0, sizeof(report));
+      gimg_save_report_default(&report);
       if (gimg_doc_save(doc, os, format, nullptr, &report) == GIMG_OK) {
         const void * buf = nullptr;
         size_t size = 0;

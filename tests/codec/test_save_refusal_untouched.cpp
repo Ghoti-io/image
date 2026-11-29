@@ -83,7 +83,7 @@ GIMG_Result save_to(const GIMG_Doc * doc, const char * format,
     return GIMG_ERR_INTERNAL;
   }
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   const GIMG_Result r = gimg_doc_save(doc, s, format, opts, &report);
   gimg_stream_destroy(s);
   return r;
@@ -181,7 +181,7 @@ Bytes encode(const GIMG_Doc * doc, const char * format,
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   EXPECT_EQ(gimg_doc_save(doc, out, format, opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -194,7 +194,7 @@ Bytes encode(const GIMG_Doc * doc, const char * format,
 GIMG_Doc * load_bytes(Bytes & keep) {
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(keep.data(), keep.size(), &s), GIMG_OK);
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_load(s, &lo, nullptr, &doc), GIMG_OK);
   gimg_stream_destroy(s);
@@ -278,7 +278,7 @@ TEST(GifRefusalUntouched, ASinkThatFailsIsAnErrorNotSuccess) {
 
 TEST(PngRefusalUntouched, UnknownFilterChoice) {
   GIMG_Doc * doc = doc_of({make(4, 4, &GIMG_PIXEL_RGBA8, 1, false)});
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.png_filter = 6;
   expect_refused_untouched(doc, "png", &opts, GIMG_ERR_UNSUPPORTED);
   gimg_doc_destroy(doc);
@@ -321,7 +321,7 @@ TEST(PngRefusalUntouched, ExifThatCannotBeRewrittenUnderAStrippingPolicy) {
       plain, "eXIf", Bytes{'n', 'o', 't', ' ', 'e', 'x', 'i', 'f', '!', '!'});
   GIMG_Doc * doc = load_bytes(damaged);
   ASSERT_NE(doc, nullptr);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   expect_accepted(doc, "png", &opts);
   opts.metadata_policy = GIMG_META_STRIP_GPS;
@@ -353,7 +353,7 @@ TEST(PngRefusalUntouched, KeptPaletteThatTheImageHasLeft) {
   ASSERT_NE(doc, nullptr);
   GIMG_Raster * edited = make(16, 16, &GIMG_PIXEL_RGBA8, 5, true);
   gimg_item_set_raster(gimg_doc_item(doc, 0), edited);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.png_palette = GIMG_PNG_PALETTE_KEEP;
   expect_refused_untouched(doc, "png", &opts, GIMG_ERR_UNSUPPORTED);
   gimg_doc_destroy(doc);

@@ -339,12 +339,12 @@ std::vector<uint8_t> build_animation(const char * format, size_t frames,
   }
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   if (lossy) {
     opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   }
   opts.webp_effort = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result saved = gimg_doc_save(doc, out, format, &opts, &report);
   EXPECT_EQ(saved, GIMG_OK) << format;
   const void * bytes = nullptr;
@@ -528,9 +528,9 @@ TEST_P(AnimCost, CacheRespectsTheMemoryCap) {
   const std::vector<uint8_t> bytes =
       build_animation(c.format, n, c.previous, c.lossy, c.oriented);
   ASSERT_FALSE(bytes.empty());
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_memory = 4u << 20; // every allocation here fits
-  GIMG_Decode_Options o = {};
+  GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
   o.limits = &limits;
   Walk w(c.format, bytes);
   Walk ref(c.format, bytes);
@@ -633,9 +633,9 @@ TEST_P(AnimCost, ACapAtTheColdDecodesFloorStillDecodesEveryOrder) {
   // it is refused for; the decode must succeed all the same, because a
   // checkpoint may only ever cost speed.
   auto decodes_under = [&](size_t cap, bool checkpoints) {
-    GIMG_Limits limits = {};
+    GIMG_Limits limits = GIMG_LIMITS_INIT;
     limits.max_memory = cap;
-    GIMG_Decode_Options o = {};
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.limits = &limits;
     // A list of the caller's, which a decode fills inside the same cap
     // after the frames are drawn (these fixtures recover from nothing; see
@@ -704,9 +704,9 @@ TEST_P(AnimCost, ACapAtTheColdDecodesFloorStillDecodesEveryOrder) {
   // Each of these decodes needs at most what the cold decode of the last
   // frame does (no more frames, the same canvases), whatever the cache holds.
   for (const size_t cap : { floor, floor + floor / 4, 2 * floor, 8 * floor }) {
-    GIMG_Limits limits = {};
+    GIMG_Limits limits = GIMG_LIMITS_INIT;
     limits.max_memory = cap;
-    GIMG_Decode_Options o = {};
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.limits = &limits;
     for (const char * kind : { "reverse", "backward", "random" }) {
       Walk w(c.format, bytes);
@@ -786,19 +786,19 @@ TEST(AnimRecoveries, EveryOrderReportsWhatAColdDecodeReports) {
   std::vector<std::pair<std::vector<uint8_t>, std::vector<std::string>>> cold;
   for (size_t i = 0; i < n; ++i) {
     Walk fresh("gif", bytes);
-    cold.push_back(decode_reporting(fresh.doc, i, GIMG_Decode_Options{}));
+    cold.push_back(decode_reporting(fresh.doc, i, GIMG_DECODE_OPTIONS_INIT));
     ASSERT_EQ(cold.back().second.size(), i) << i;
   }
   for (const char * kind : { "reverse", "backward", "random", "loop" }) {
     Walk w("gif", bytes);
     for (size_t i : order_of(kind, n)) {
-      EXPECT_EQ(decode_reporting(w.doc, i, GIMG_Decode_Options{}), cold[i])
+      EXPECT_EQ(decode_reporting(w.doc, i, GIMG_DECODE_OPTIONS_INIT), cold[i])
           << kind << " " << i;
     }
   }
   // Under strict, the first recovery under the frame refuses it, from a
   // checkpoint as from nothing.
-  GIMG_Decode_Options strict = {};
+  GIMG_Decode_Options strict = GIMG_DECODE_OPTIONS_INIT;
   strict.strict = 1;
   Walk w("gif", bytes);
   w.decode(n - 1);
@@ -824,9 +824,9 @@ TEST(AnimRecoveries, ACapAtTheFloorStillFillsTheCallersList) {
     cold = fresh.decode(n - 1);
   }
   auto decodes_under = [&](size_t cap, bool cache) {
-    GIMG_Limits limits = {};
+    GIMG_Limits limits = GIMG_LIMITS_INIT;
     limits.max_memory = cap;
-    GIMG_Decode_Options o = {};
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.limits = &limits;
     Walk w("gif", bytes);
     if (!w.doc) {

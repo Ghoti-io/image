@@ -203,23 +203,28 @@ static GIMG_Result gimg_color_endpoint_from_info(
   return GIMG_OK;
 }
 
-GIMG_API void gimg_color_transform_options_default(
-    GIMG_Color_Transform_Options * options) {
-  if (!options) {
+GIMG_API void gimg_color_transform_options_init(
+    GIMG_Color_Transform_Options * options, size_t struct_size) {
+  if (!gimg_struct_init(options, struct_size,
+          sizeof(GIMG_Color_Transform_Options),
+          GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC)) {
     return;
   }
-  memset(options, 0, sizeof(*options));
   gcol_color_info_default(&options->dest);
   options->intent = GCOL_INTENT_RELATIVE_COLORIMETRIC;
   options->flags = 0u;
 }
 
-GIMG_API void gimg_color_transform_options_srgb(
-    GIMG_Color_Transform_Options * options) {
-  gimg_color_transform_options_default(options);
-  if (!options) {
+GIMG_API void gimg_color_transform_options_init_srgb(
+    GIMG_Color_Transform_Options * options, size_t struct_size) {
+  if (!gimg_struct_init(options, struct_size,
+          sizeof(GIMG_Color_Transform_Options),
+          GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC)) {
     return;
   }
+  gcol_color_info_default(&options->dest);
+  options->intent = GCOL_INTENT_RELATIVE_COLORIMETRIC;
+  options->flags = 0u;
   (void)gcol_color_info_set_gamut(&options->dest, GCOL_PRIMARIES_SRGB);
   options->dest.transfer = GCOL_TRANSFER_SRGB;
   (void)gcol_transfer_conventions(GCOL_TRANSFER_SRGB, &options->dest.reference,
@@ -616,8 +621,14 @@ GIMG_API GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,
   if (!src || !options || !out_raster) {
     return GIMG_ERR_INTERNAL;
   }
+  if (!GIMG_STRUCT_VALID(options, GIMG_Color_Transform_Options,
+          GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC)) {
+    return GIMG_ERR_INVALID;
+  }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, options->limits);
+  if (gimg_limits_guard_open(&guard, options->limits) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = GIMG_ERR_LIMIT;
   if (gimg_limits_guard_pixels_ok(
           &guard, gimg_raster_width(src), gimg_raster_height(src))) {

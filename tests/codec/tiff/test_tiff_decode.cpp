@@ -543,8 +543,8 @@ TEST(TiffDecode, MetadataSurvivesALoadAndASave) {
   // Out and back.
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
-  GIMG_Save_Report rep = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(img.doc(), out, "tiff", &opts, &rep), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
@@ -679,9 +679,9 @@ TEST(TiffDecode, InformationalTagsOnABigTiffMatchTheClassicRoundTrip) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.tiff_bigtiff = GIMG_TIFF_BIG_FORCE;
-  GIMG_Save_Report rep = {};
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(img.doc(), out, "tiff", &opts, &rep), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
@@ -874,7 +874,7 @@ TEST(TiffDecode, AStripOffsetPastFourGigabytesIsRead) {
   GIMG_Limits unlimited;
   gimg_limits_default(&unlimited);
   unlimited.max_memory = GIMG_LIMIT_NONE;
-  GIMG_Load_Options big = {};
+  GIMG_Load_Options big = GIMG_LOAD_OPTIONS_INIT;
   big.limits = &unlimited;
   const GIMG_Result loaded = gimg_doc_load(s, &big, &diag, &doc);
   if (loaded != GIMG_OK) {

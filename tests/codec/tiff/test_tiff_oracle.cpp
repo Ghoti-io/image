@@ -1020,12 +1020,12 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
     for (const Mode & m : modes) {
       GIMG_Stream * out = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-      GIMG_Save_Options opts = {};
+      GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
       opts.tiff_compression = m.compression;
       opts.tiff_predictor = m.predictor;
       opts.tiff_big_endian = m.big_endian;
       opts.tiff_bigtiff = m.bigtiff;
-      GIMG_Save_Report rep = {};
+      GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
       const GIMG_Result sr = gimg_doc_save(doc, out, "tiff", &opts, &rep);
       if (sr == GIMG_OK) {
         const void * buf = nullptr;
@@ -1291,7 +1291,7 @@ TEST(TiffOracle, PyramidsWeWriteLibtiffWalksAsPagesAndSubIfds) {
       }
     }
     for (const Mode & m : modes) {
-      GIMG_Save_Options opts = {};
+      GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
       opts.tiff_compression = m.compression;
       opts.tiff_predictor = m.predictor;
       opts.tiff_big_endian = m.big_endian;

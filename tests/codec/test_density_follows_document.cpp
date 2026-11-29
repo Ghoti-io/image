@@ -237,13 +237,13 @@ Saved save(const GIMG_Doc * doc, const char * format,
     GIMG_Meta_Policy policy = GIMG_META_PRESERVE_ALL) {
   Saved s;
   GIMG_Save_Options opts;
-  std::memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   opts.metadata_policy = policy;
   GIMG_Diagnostics diag;
   std::memset(&diag, 0, sizeof(diag));
   gimg_diagnostics_init(&diag, nullptr);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   report.diagnostics = &diag;
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);

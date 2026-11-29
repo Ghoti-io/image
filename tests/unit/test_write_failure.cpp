@@ -67,7 +67,7 @@ GIMG_Result save_into(const char * codec_name, const GIMG_Doc * doc,
   if (!codec) { return GIMG_ERR_UNSUPPORTED; }
   const GIMG_Allocator * saved = codec->allocator;
   codec->allocator = &f.a;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result r = gimg_doc_save(doc, stream, codec_name, options, &report);
   if (out_reported) { *out_reported = report.bytes_written; }
   codec->allocator = saved;
@@ -270,9 +270,9 @@ TEST(WriteFailure, EveryTruncationPointIsReportedWhenRewritingAFile) {
         continue;
       }
 
-      GIMG_Save_Options opts = {};
+      GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
       opts.jpeg_quality = 80;
-      GIMG_Save_Report report = {};
+      GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
       size_t length = 0;
       GIMG_Stream * out = nullptr;
       GIMG_Result first = GIMG_ERR_INTERNAL;
@@ -306,7 +306,7 @@ TEST(WriteFailure, EveryTruncationPointIsReportedWhenRewritingAFile) {
            budget += (budget < dense ? 1u : step)) {
         BudgetStream sink(budget);
         ASSERT_TRUE(sink.usable()) << name << " at budget " << budget;
-        GIMG_Save_Report r2 = {};
+        GIMG_Save_Report r2 = GIMG_SAVE_REPORT_INIT;
         const GIMG_Result r =
             gimg_doc_save(doc, sink.get(), d.codec, &opts, &r2);
         budgets++;

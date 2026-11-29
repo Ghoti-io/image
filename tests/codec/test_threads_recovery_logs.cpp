@@ -344,12 +344,12 @@ Bytes webp_animation() {
     gimg_item_set_frame_delay(gimg_doc_item(doc, i), 100, 1000);
   }
   GIMG_Save_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_save_options_default(&o);
   o.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report rep;
-  std::memset(&rep, 0, sizeof(rep));
+  gimg_save_report_default(&rep);
   EXPECT_EQ(gimg_doc_save(doc, out, "webp", &o, &rep), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -385,7 +385,7 @@ Result decode(const GIMG_Doc * doc, size_t item) {
   std::memset(&d, 0, sizeof(d));
   gimg_diagnostics_init(&d, nullptr);
   GIMG_Decode_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_decode_options_default(&o);
   o.diagnostics = &d;
   GIMG_Raster * r = nullptr;
   out.r = gimg_item_decode(gimg_doc_item(doc, item), &o, &r);

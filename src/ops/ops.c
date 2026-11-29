@@ -229,7 +229,9 @@ GIMG_API GIMG_Result gimg_ops_apply_orientation_with_limits(
     GIMG_Raster * raster, GIMG_Orientation orientation,
     const GIMG_Limits * limits) {
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = GIMG_ERR_LIMIT;
   if (!raster || !ops_orientation_moves_pixels(orientation) ||
       gimg_raster_ownership(raster) != GIMG_RASTER_OWNED ||
@@ -574,7 +576,10 @@ GIMG_API GIMG_Result gimg_ops_convert_pixel_format_with_limits(
     return GIMG_ERR_INTERNAL;
   }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    *out_raster = NULL;
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = GIMG_ERR_LIMIT;
   if (gimg_limits_guard_pixels_ok(
           &guard, gimg_raster_width(src), gimg_raster_height(src))) {
@@ -748,7 +753,10 @@ GIMG_API GIMG_Result gimg_ops_convert_bit_depth_with_limits(
     return GIMG_ERR_INTERNAL;
   }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    *out_raster = NULL;
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = GIMG_ERR_LIMIT;
   if (gimg_limits_guard_pixels_ok(
           &guard, gimg_raster_width(src), gimg_raster_height(src))) {

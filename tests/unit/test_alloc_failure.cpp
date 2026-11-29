@@ -556,7 +556,7 @@ GIMG_Result save_with(const char * codec_name, const GIMG_Doc * doc,
   // allocations, and a stream that failed to exist would not reach them.
   GIMG_Result r = gimg_stream_create_memory_output(&out);
   if (r == GIMG_OK) {
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     r = gimg_doc_save(doc, out, codec_name, options, &report);
     if (out_bytes) { *out_bytes = report.bytes_written; }
     gimg_stream_destroy(out);
@@ -579,7 +579,7 @@ GIMG_Result save_bytes(const char * codec_name, const GIMG_Doc * doc,
   GIMG_Stream * os = nullptr;
   GIMG_Result r = gimg_stream_create_memory_output(&os);
   if (r == GIMG_OK) {
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     r = gimg_doc_save(doc, os, codec_name, options, &report);
     if (r == GIMG_OK && out) {
       const void * p = nullptr;
@@ -887,7 +887,7 @@ GIMG_Result resize_with(GIMG_Raster * src, GIMG_Resample_Filter filter,
 
 GIMG_Result quantize_with(GIMG_Raster * src, uint16_t colors,
     GIMG_Dither dither) {
-  GIMG_Quantize_Options q = {};
+  GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
   q.max_colors = colors;
   q.dither = dither;
   GIMG_Raster * out = nullptr;
@@ -993,7 +993,7 @@ const OpCase kOps[] = {
     {"one palette for two rasters", setup_pair,
         [](GIMG_Raster * s, GIMG_Raster * aux) {
           const GIMG_Raster * pair[2] = {s, aux};
-          GIMG_Quantize_Options q = {};
+          GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
           q.max_colors = 16u;
           GIMG_Palette pal = {};
           return gimg_ops_palette_build(pair, 2u, &q, &pal);
@@ -1132,11 +1132,11 @@ GIMG_Result reload_and_resave(const char * codec_name,
     if (out_after_load) { *out_after_load = f.attempts; }
     if (loaded == GIMG_OK && doc) {
       *out_loaded = true;
-      GIMG_Save_Options opts = {};
+      GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
       opts.jpeg_quality = 80;
       GIMG_Stream * out = nullptr;
       if (gimg_stream_create_memory_output(&out) == GIMG_OK) {
-        GIMG_Save_Report report = {};
+        GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
         r = gimg_doc_save(doc, out, codec_name, &opts, &report);
         gimg_stream_destroy(out);
       }

@@ -55,6 +55,7 @@
 #include <stdint.h>
 
 #include "budget_internal.h"
+#include "struct_header_internal.h"
 
 typedef struct {
   bool active;            ///< false: no limits were given; nothing is held.
@@ -62,14 +63,20 @@ typedef struct {
   gimg_budget_scope_t scope;
 } gimg_limits_guard_t;
 
-/** Open the guard for @p limits (NULL opens nothing). */
-static inline void gimg_limits_guard_open(
+/** Open the guard for @p limits (NULL opens nothing). GIMG_ERR_INVALID,
+ * with nothing opened, when @p limits was not made by its initialiser. */
+static inline GIMG_Result gimg_limits_guard_open(
     gimg_limits_guard_t * g, const GIMG_Limits * limits) {
+  g->active = false;
+  if (!gimg_limits_valid(limits)) {
+    return GIMG_ERR_INVALID;
+  }
   g->active = limits != NULL;
   if (g->active) {
     gimg_limits_resolve(limits, &g->limits);
     gimg_budget_enter(&g->scope, g->limits.max_memory);
   }
+  return GIMG_OK;
 }
 
 /** Whether a raster of @p width by @p height pixels is within the guard. */

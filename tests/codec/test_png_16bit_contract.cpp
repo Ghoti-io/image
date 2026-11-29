@@ -143,7 +143,7 @@ Bytes png_file(uint32_t w, uint32_t h, uint8_t color_type,
 GIMG_Doc * load(Bytes & file) {
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_load(s, &lo, nullptr, &doc), GIMG_OK);
   gimg_stream_destroy(s);
@@ -196,10 +196,10 @@ Bytes encode(GIMG_Raster * raster) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options so = {};
+  GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
   so.png_filter = GIMG_PNG_FILTER_NONE;
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   EXPECT_EQ(gimg_doc_save(doc, out, "png", &so, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -384,10 +384,10 @@ void round_trip(uint8_t color_type, const Samples & file_samples,
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options so = {};
+  GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
   so.png_filter = GIMG_PNG_FILTER_NONE;
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   ASSERT_EQ(gimg_doc_save(doc, out, "png", &so, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -429,7 +429,7 @@ TEST(Png16BitContract, RoundTripGrayKeepsItsKeyInBigEndian) {
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   ASSERT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -451,7 +451,7 @@ TEST(Png16BitContract, RoundTripRgbKeepsItsKeyInBigEndian) {
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   ASSERT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;

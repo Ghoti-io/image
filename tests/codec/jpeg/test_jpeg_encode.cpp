@@ -87,7 +87,7 @@ GIMG_Doc * round_trip(GIMG_Doc * doc, GIMG_Stream ** keep,
   if (gimg_stream_create_memory_output(&out_s) != GIMG_OK) {
     return nullptr;
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   if (gimg_doc_save(doc, out_s, "jpeg", nullptr, &report) != GIMG_OK) {
     gimg_stream_destroy(out_s);
     return nullptr;
@@ -232,8 +232,9 @@ TEST(JpegEncode, SaveGrayscaleThenLoadDecode) {
   ASSERT_EQ(r, GIMG_OK);
   ASSERT_NE(out_stream, nullptr);
 
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   doc = nullptr;
@@ -324,8 +325,9 @@ TEST(JpegEncode, SaveRgbThenLoadDecode) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   ASSERT_EQ(r, GIMG_OK);
@@ -404,11 +406,10 @@ TEST(JpegEncode, SaveRgb1x1ThenLoadDecode) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report),
       GIMG_OK);
   gimg_doc_destroy(doc);
@@ -453,9 +454,10 @@ TEST(JpegEncode, SameInputSameOutputDeterministic) {
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
   gimg_item_set_raster(item, raster);
 
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report1 = {};
-  GIMG_Save_Report report2 = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report1 = GIMG_SAVE_REPORT_INIT;
+  GIMG_Save_Report report2 = GIMG_SAVE_REPORT_INIT;
 
   GIMG_Stream * out1 = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out1), GIMG_OK);
@@ -492,11 +494,12 @@ TEST(JpegEncode, QualityOptionUsedWhenNonZero) {
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
   gimg_item_set_raster(item, raster);
 
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL, .jpeg_quality = 50};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 50;
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   ASSERT_EQ(r, GIMG_OK);
@@ -602,8 +605,9 @@ TEST(JpegEncode, MetadataPreserveAllRoundTrip) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(
       gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report), GIMG_OK);
   gimg_doc_destroy(doc);
@@ -658,8 +662,9 @@ TEST(JpegEncode, SaveGray16WithExifThenLoadMeta) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(
       gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report), GIMG_OK);
   gimg_doc_destroy(doc);
@@ -709,8 +714,9 @@ TEST(JpegEncode, ComRoundTrip) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(
       gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report), GIMG_OK);
   gimg_doc_destroy(doc);
@@ -762,8 +768,9 @@ TEST(JpegEncode, MetaCommonDescriptionWrittenAsCom) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(
       gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report), GIMG_OK);
   gimg_doc_destroy(doc);
@@ -804,8 +811,9 @@ TEST(JpegEncode, MetadataDropAllStripsExif) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_DROP_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_DROP_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(
       gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report), GIMG_OK);
   gimg_doc_destroy(doc);
@@ -842,8 +850,9 @@ TEST(JpegEncode, MetadataKeepCommonOnlyNoExif) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_KEEP_COMMON_ONLY};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_KEEP_COMMON_ONLY;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(
       gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report), GIMG_OK);
   gimg_doc_destroy(doc);
@@ -886,8 +895,9 @@ TEST(JpegEncode, SavedDhtMatchesSharedTableHeader) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   ASSERT_EQ(r, GIMG_OK);
@@ -950,8 +960,9 @@ TEST(JpegEncode, SavedDhtMatchesSharedTableHeader) {
 TEST(JpegEncode, SaveNullDocReturnsError) {
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r =
       gimg_doc_save(nullptr, out_stream, "jpeg", &save_opts, &report);
   EXPECT_NE(r, GIMG_OK);
@@ -964,8 +975,9 @@ TEST(JpegEncode, SaveUnsupportedFormatReturnsError) {
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r =
       gimg_doc_save(doc, out_stream, "nosuchformat", &save_opts, &report);
   gimg_doc_destroy(doc);
@@ -1016,7 +1028,7 @@ static bool save_cmyk_pattern(uint32_t w, uint32_t h, uint8_t transform,
     gimg_doc_destroy(doc);
     return false;
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.jpeg_quality = quality;
   opts.jpeg_cmyk_transform = transform;
@@ -1024,7 +1036,7 @@ static bool save_cmyk_pattern(uint32_t w, uint32_t h, uint8_t transform,
   opts.jpeg_progressive = progressive;
   opts.jpeg_arithmetic = arithmetic;
   opts.jpeg_non_interleaved = non_interleaved;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &opts, &report);
   if (out_result) {
     *out_result = r;
@@ -1198,11 +1210,11 @@ TEST(JpegEncode, FourComponentFrameAlwaysCarriesItsAdobeMarker) {
       gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
       GIMG_Stream * out_stream = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-      GIMG_Save_Options opts = {};
+      GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
       opts.metadata_policy = policy;
       opts.jpeg_quality = 90;
       opts.jpeg_cmyk_transform = transform;
-      GIMG_Save_Report report = {};
+      GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
       ASSERT_EQ(gimg_doc_save(doc, out_stream, "jpeg", &opts, &report),
           GIMG_OK);
       const void * buf = nullptr;
@@ -1314,7 +1326,7 @@ TEST(JpegEncode, SmallRestartIntervalsChangeNothingButWhereTheCoderResets) {
             gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
             GIMG_Stream * os = nullptr;
             ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-            GIMG_Save_Options so = {};
+            GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
             so.metadata_policy = GIMG_META_DROP_ALL;
             so.jpeg_quality = 85;
             so.jpeg_restart_interval = intervals[k];
@@ -1323,7 +1335,7 @@ TEST(JpegEncode, SmallRestartIntervalsChangeNothingButWhereTheCoderResets) {
             so.jpeg_arithmetic = (uint8_t)arithmetic;
             so.jpeg_non_interleaved = (uint8_t)non_interleaved;
             so.jpeg_precision = (uint8_t)precision;
-            GIMG_Save_Report rep = {};
+            GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
             save_result[k] = gimg_doc_save(doc, os, "jpeg", &so, &rep);
             if (save_result[k] != GIMG_OK) {
               // A combination the writer does not offer is a refusal, not a
@@ -1444,13 +1456,13 @@ TEST(JpegEncode, FourComponentHierarchicalSequences) {
           gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
           GIMG_Stream * os = nullptr;
           ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-          GIMG_Save_Options so = {};
+          GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
           so.jpeg_quality = 90;
           so.jpeg_hierarchical_levels = (uint8_t)levels;
           so.jpeg_progressive = (uint8_t)progressive;
           so.jpeg_arithmetic = (uint8_t)arithmetic;
           so.jpeg_lossless_predictor = (uint8_t)psv;
-          GIMG_Save_Report rep = {};
+          GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
           ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_OK)
               << "a four-component sequence is legal in every process";
           const void * buf = nullptr;
@@ -1563,13 +1575,13 @@ TEST(JpegEncode, EveryHierarchicalWidthTheWriterAcceptsIsReadBack) {
 
         GIMG_Stream * os = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-        GIMG_Save_Options so = {};
+        GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
         so.metadata_policy = GIMG_META_DROP_ALL;
         so.jpeg_quality = 95;
         so.jpeg_precision = 8;
         so.jpeg_hierarchical_levels = (uint8_t)levels;
         so.jpeg_lossless_predictor = (uint8_t)(lossless ? 1 : 0);
-        GIMG_Save_Report rep = {};
+        GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
         const GIMG_Result sr = gimg_doc_save(doc, os, "jpeg", &so, &rep);
         const void * buf = nullptr;
         size_t bn = 0;
@@ -1652,10 +1664,10 @@ TEST(JpegEncode, HierarchicalRefusesASequenceWiderThanAScan) {
     gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
     GIMG_Stream * os = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-    GIMG_Save_Options so = {};
+    GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
     so.jpeg_quality = 85;
     so.jpeg_hierarchical_levels = 1;
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     EXPECT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_ERR_UNSUPPORTED);
     gimg_stream_destroy(os);
     gimg_doc_destroy(doc);
@@ -1724,11 +1736,11 @@ TEST(JpegEncode, LosslessFramesOfAnyComponentCountAreExact) {
           gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
           GIMG_Stream * os = nullptr;
           ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-          GIMG_Save_Options so = {};
+          GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
           so.metadata_policy = GIMG_META_PRESERVE_ALL;
           so.jpeg_lossless_predictor = (uint8_t)psv;
           so.jpeg_arithmetic = (uint8_t)arithmetic;
-          GIMG_Save_Report rep = {};
+          GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
           ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_OK)
               << "a lossless frame of " << n << " components is legal";
           const void * buf = nullptr;
@@ -1854,11 +1866,11 @@ TEST(JpegEncode, TwelveBitFramesOfAnyComponentCount) {
       gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
       GIMG_Stream * os = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-      GIMG_Save_Options so = {};
+      GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
       so.jpeg_quality = 100;
       so.jpeg_precision = 12;
       so.jpeg_progressive = (uint8_t)progressive;
-      GIMG_Save_Report rep = {};
+      GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
       ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_OK)
           << "a twelve-bit frame of " << n << " components is legal";
       const void * buf = nullptr;
@@ -1939,13 +1951,13 @@ TEST(JpegEncode, AbbreviatedStreamsOfB4) {
         gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
         GIMG_Stream * os = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-        GIMG_Save_Options so = {};
+        GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
         so.metadata_policy = GIMG_META_DROP_ALL;
         so.jpeg_quality = 88;
         so.jpeg_abbreviated = (uint8_t)mode;
         so.jpeg_progressive = (uint8_t)progressive;
         so.jpeg_arithmetic = (uint8_t)arithmetic;
-        GIMG_Save_Report rep = {};
+        GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
         ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_OK);
         const void * buf = nullptr;
         size_t bn = 0;
@@ -1988,7 +2000,7 @@ TEST(JpegEncode, AbbreviatedStreamsOfB4) {
       ASSERT_EQ(gimg_jpeg_tables_load(ts, &tables), GIMG_OK);
       gimg_stream_destroy(ts);
 
-      GIMG_Load_Options lo = {};
+      GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
       lo.jpeg_tables = tables;
       DocStreamGuard ab;
       ASSERT_EQ(
@@ -2047,12 +2059,12 @@ TEST(JpegEncode, AbbreviatedRefusesWhatCannotBeSplit) {
     gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
     GIMG_Stream * os = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-    GIMG_Save_Options so = {};
+    GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
     so.jpeg_quality = 85;
     so.jpeg_abbreviated = c.abbreviated;
     so.jpeg_hierarchical_levels = c.hierarchical;
     so.jpeg_lossless_predictor = c.lossless;
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     EXPECT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_ERR_UNSUPPORTED);
     gimg_stream_destroy(os);
     gimg_doc_destroy(doc);
@@ -2100,10 +2112,10 @@ TEST(JpegEncode, FramesWiderThanOneScanCanNameAreWritten) {
     gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
     GIMG_Stream * out_stream = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;
     opts.jpeg_quality = 100;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out_stream, "jpeg", &opts, &report), GIMG_OK)
         << "a frame of " << n << " components is legal and must be writable";
     const void * buf = nullptr;
@@ -2224,12 +2236,12 @@ TEST(JpegEncode, WideFramesProgressiveAndArithmetic) {
         gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
         GIMG_Stream * out_stream = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-        GIMG_Save_Options opts = {};
+        GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
         opts.metadata_policy = GIMG_META_PRESERVE_ALL;
         opts.jpeg_quality = 100;
         opts.jpeg_progressive = (uint8_t)progressive;
         opts.jpeg_arithmetic = (uint8_t)arithmetic;
-        GIMG_Save_Report report = {};
+        GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
         ASSERT_EQ(
             gimg_doc_save(doc, out_stream, "jpeg", &opts, &report), GIMG_OK);
         const void * buf = nullptr;
@@ -2384,13 +2396,12 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat6) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_JPEG,
-      .exif_thumbnail_quality = 85,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 85;
+  save_opts.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_JPEG;
+  save_opts.exif_thumbnail_quality = 85;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   doc = nullptr;
@@ -2460,13 +2471,12 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat1) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED,
-      .exif_thumbnail_quality = 85,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 85;
+  save_opts.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED;
+  save_opts.exif_thumbnail_quality = 85;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   doc = nullptr;
@@ -2528,13 +2538,12 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat7) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG,
-      .exif_thumbnail_quality = 85,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 85;
+  save_opts.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG;
+  save_opts.exif_thumbnail_quality = 85;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   doc = nullptr;
@@ -2593,13 +2602,12 @@ TEST(JpegEncode, RoundTripExifThumbnailFormat1) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED,
-      .exif_thumbnail_quality = 0,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 85;
+  save_opts.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED;
+  save_opts.exif_thumbnail_quality = 0;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   ASSERT_EQ(r, GIMG_OK);
   const void * buf1 = nullptr;
@@ -2680,13 +2688,12 @@ TEST(JpegEncode, RoundTripExifThumbnailFormat7) {
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG,
-      .exif_thumbnail_quality = 85,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 85;
+  save_opts.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG;
+  save_opts.exif_thumbnail_quality = 85;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   ASSERT_EQ(r, GIMG_OK);
   const void * buf1 = nullptr;
@@ -2851,10 +2858,10 @@ TEST(JpegEncode, RoundTripExifThumbnailPreserved) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;
     opts.exif_thumbnail_format = arm.format;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * buf = nullptr;
     size_t size = 0;
@@ -2934,15 +2941,14 @@ TEST(JpegEncode, ChromaSubsamplingOption) {
   gimg_item_set_raster(item, raster);
 
   auto save_and_size = [doc](unsigned chroma) {
-    GIMG_Save_Options opts = {
-        .metadata_policy = GIMG_META_PRESERVE_ALL,
-        .jpeg_quality = 85,
-        .jpeg_chroma_subsampling = (uint8_t)chroma,
-    };
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+    opts.jpeg_quality = 85;
+    opts.jpeg_chroma_subsampling = (uint8_t)chroma;
     GIMG_Stream * out = nullptr;
     if (gimg_stream_create_memory_output(&out) != GIMG_OK)
       return (size_t)0;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     GIMG_Result r = gimg_doc_save(doc, out, "jpeg", &opts, &report);
     size_t n = report.bytes_written;
     gimg_stream_destroy(out);
@@ -2960,12 +2966,11 @@ TEST(JpegEncode, ChromaSubsamplingOption) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -3040,12 +3045,11 @@ TEST(JpegEncode, EncodeRestartIntervalThenLoadDecodeAndLibjpegOracle) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_restart_interval = 4,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_restart_interval = 4;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -3127,12 +3131,11 @@ TEST(JpegEncode, Chroma422RoundTripAndLibjpegOracle) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_422,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_422;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -3208,12 +3211,11 @@ TEST(JpegEncode, Chroma444RoundTripAndLibjpegOracle) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -3289,12 +3291,11 @@ TEST(JpegEncode, ProgressiveDefaultConfigDecodeMatchesBaseline) {
 
   GIMG_Stream * out_baseline = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_baseline), GIMG_OK);
-  GIMG_Save_Options opts_baseline = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts_baseline = GIMG_SAVE_OPTIONS_INIT;
+  opts_baseline.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts_baseline.jpeg_quality = 85;
+  opts_baseline.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_baseline, "jpeg", &opts_baseline, &report),
       GIMG_OK);
   const void * baseline_data = nullptr;
@@ -3308,12 +3309,11 @@ TEST(JpegEncode, ProgressiveDefaultConfigDecodeMatchesBaseline) {
 
   GIMG_Stream * out_prog = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_prog), GIMG_OK);
-  GIMG_Save_Options opts_prog = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420,
-      .jpeg_progressive = 1,
-  };
+  GIMG_Save_Options opts_prog = GIMG_SAVE_OPTIONS_INIT;
+  opts_prog.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts_prog.jpeg_quality = 85;
+  opts_prog.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420;
+  opts_prog.jpeg_progressive = 1;
   ASSERT_EQ(gimg_doc_save(doc, out_prog, "jpeg", &opts_prog, &report), GIMG_OK);
   const void * prog_data = nullptr;
   size_t prog_size = 0;
@@ -3426,14 +3426,13 @@ TEST(JpegEncode, ProgressiveCustomScanScriptDecodeMatches) {
   };
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 90,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-      .jpeg_progressive_config = &custom_config,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 90;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts.jpeg_progressive = 1;
+  opts.jpeg_progressive_config = &custom_config;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -3484,16 +3483,15 @@ TEST(JpegEncode, ProgressiveInvalidScriptReturnsError) {
       .scan_count = 1,
       .scans = &bad_scan,
   };
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-      .jpeg_progressive_config = &bad_config,
-  };
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts.jpeg_progressive = 1;
+  opts.jpeg_progressive_config = &bad_config;
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out, "jpeg", &opts, &report);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -3518,16 +3516,15 @@ TEST(JpegEncode, ProgressiveInvalidScriptSsSeOutOfRangeReturnsError) {
       .scan_count = 1,
       .scans = &bad_scan,
   };
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-      .jpeg_progressive_config = &bad_config,
-  };
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts.jpeg_progressive = 1;
+  opts.jpeg_progressive_config = &bad_config;
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out, "jpeg", &opts, &report);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -3551,16 +3548,15 @@ TEST(JpegEncode, ProgressiveInvalidScriptAhAlOutOfRangeReturnsError) {
       .scan_count = 1,
       .scans = &bad_scan,
   };
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-      .jpeg_progressive_config = &bad_config,
-  };
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts.jpeg_progressive = 1;
+  opts.jpeg_progressive_config = &bad_config;
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out, "jpeg", &opts, &report);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -3590,16 +3586,15 @@ TEST(JpegEncode, ProgressiveInvalidScriptOverlappingSpectralBandsReturnsError) {
       .scan_count = (unsigned)sizeof(overlap_scans) / sizeof(overlap_scans[0]),
       .scans = overlap_scans,
   };
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-      .jpeg_progressive_config = &bad_config,
-  };
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts.jpeg_progressive = 1;
+  opts.jpeg_progressive_config = &bad_config;
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out, "jpeg", &opts, &report);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -3635,13 +3630,12 @@ TEST(JpegEncode, ProgressiveChromaSubsampling420_422_444) {
                           GIMG_JPEG_CHROMA_444}) {
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {
-        .metadata_policy = GIMG_META_PRESERVE_ALL,
-        .jpeg_quality = 85,
-        .jpeg_chroma_subsampling = chroma,
-        .jpeg_progressive = 1,
-    };
-    GIMG_Save_Report report = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+    opts.jpeg_quality = 85;
+    opts.jpeg_chroma_subsampling = chroma;
+    opts.jpeg_progressive = 1;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK)
         << "progressive save chroma " << (int)chroma;
     const void * data = nullptr;
@@ -3682,14 +3676,13 @@ TEST(JpegEncode, ProgressiveWithRestartIntervalRoundTrip) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-      .jpeg_restart_interval = 8,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts.jpeg_progressive = 1;
+  opts.jpeg_restart_interval = 8;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -3731,13 +3724,12 @@ TEST(JpegEncode, ProgressiveMinimalDimensions8x8And16x16) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {
-        .metadata_policy = GIMG_META_PRESERVE_ALL,
-        .jpeg_quality = 85,
-        .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-        .jpeg_progressive = 1,
-    };
-    GIMG_Save_Report report = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+    opts.jpeg_quality = 85;
+    opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+    opts.jpeg_progressive = 1;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK)
         << "progressive save " << w << "x" << h;
     const void * data = nullptr;
@@ -3793,12 +3785,11 @@ TEST(JpegEncode, ProgressiveWithRefinementScanDecodeMatchesBaseline) {
 
   GIMG_Stream * out_baseline = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_baseline), GIMG_OK);
-  GIMG_Save_Options opts_baseline = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts_baseline = GIMG_SAVE_OPTIONS_INIT;
+  opts_baseline.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts_baseline.jpeg_quality = 85;
+  opts_baseline.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_baseline, "jpeg", &opts_baseline, &report),
       GIMG_OK);
   const void * baseline_data = nullptr;
@@ -3820,13 +3811,12 @@ TEST(JpegEncode, ProgressiveWithRefinementScanDecodeMatchesBaseline) {
   };
   GIMG_Stream * out_refine = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_refine), GIMG_OK);
-  GIMG_Save_Options opts_refine = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-      .jpeg_progressive_config = &refine_config,
-  };
+  GIMG_Save_Options opts_refine = GIMG_SAVE_OPTIONS_INIT;
+  opts_refine.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts_refine.jpeg_quality = 85;
+  opts_refine.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts_refine.jpeg_progressive = 1;
+  opts_refine.jpeg_progressive_config = &refine_config;
   ASSERT_EQ(
       gimg_doc_save(doc, out_refine, "jpeg", &opts_refine, &report), GIMG_OK);
   const void * refine_data = nullptr;
@@ -3910,11 +3900,10 @@ TEST(JpegEncode, SaveGray16ThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
@@ -3981,12 +3970,11 @@ TEST(JpegEncode, SaveRgb16ThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 90,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 90;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
@@ -4053,13 +4041,12 @@ TEST(JpegEncode, SaveRgb16ProgressiveThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 90,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 90;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts.jpeg_progressive = 1;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
@@ -4122,12 +4109,11 @@ TEST(JpegEncode, SaveGray16ProgressiveThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_progressive = 1,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_progressive = 1;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -4197,12 +4183,11 @@ TEST(JpegEncode, SaveGray16QualityVariation) {
   for (unsigned q : {1u, 50u, 85u, 95u, 100u}) {
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {
-        .metadata_policy = GIMG_META_PRESERVE_ALL,
-        .jpeg_quality = q,
-        .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-    };
-    GIMG_Save_Report report = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+    opts.jpeg_quality = q;
+    opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * data = nullptr;
     size_t n = 0;
@@ -4290,11 +4275,11 @@ TEST(JpegEncode, Save12BitColorFlatFieldsKeepTheirValue) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;
     opts.jpeg_quality = 95;
     opts.jpeg_precision = 12;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK)
         << "rgb (" << c.r << ", " << c.g << ", " << c.b << ")";
     const void * data = nullptr;
@@ -4366,11 +4351,11 @@ TEST(JpegEncode, Save12BitQuality100RoundTrips) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.jpeg_quality = 100;
   opts.jpeg_precision = 12;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
   const void * data = nullptr;
@@ -4481,12 +4466,12 @@ TEST(JpegEncode, LosslessRoundTripsExactly) {
 
         GIMG_Stream * st = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&st), GIMG_OK);
-        GIMG_Save_Options opts = {};
+        GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
         opts.metadata_policy = GIMG_META_PRESERVE_ALL;
         opts.jpeg_lossless_predictor = (uint8_t)psv;
         opts.jpeg_restart_interval = ri;
         opts.jpeg_arithmetic = (uint8_t)arith;
-        GIMG_Save_Report report = {};
+        GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
         ASSERT_EQ(gimg_doc_save(doc, st, "jpeg", &opts, &report), GIMG_OK)
             << f.what << " psv " << psv;
         const void * data = nullptr;
@@ -4622,12 +4607,12 @@ TEST(JpegEncode, ArithmeticAndHuffmanEncodeTheSameImage) {
     gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
     GIMG_Stream * st = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&st), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;
     opts.jpeg_quality = quality;
     opts.jpeg_arithmetic = arithmetic ? 1 : 0;
     opts.jpeg_progressive = progressive ? 1 : 0;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, st, "jpeg", &opts, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
@@ -4715,12 +4700,12 @@ TEST(JpegEncode, ProgressiveArithmeticWritesSof10) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
   GIMG_Stream * st = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&st), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.jpeg_quality = 80;
   opts.jpeg_progressive = 1;
   opts.jpeg_arithmetic = 1;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, st, "jpeg", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -4793,11 +4778,10 @@ TEST(JpegEncode, Save12BitFlatFieldsKeepTheirValue) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {
-        .metadata_policy = GIMG_META_PRESERVE_ALL,
-        .jpeg_quality = c.jpeg_quality,
-    };
-    GIMG_Save_Report report = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+    opts.jpeg_quality = c.jpeg_quality;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK)
         << "sample " << c.sample << " quality " << c.jpeg_quality;
     const void * data = nullptr;
@@ -4854,11 +4838,10 @@ TEST(JpegEncode, Save12BitRampKeepsItsContrast) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 90,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 90;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t n = 0;
@@ -4913,11 +4896,10 @@ TEST(JpegEncode, SaveGray12ThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
@@ -4986,12 +4968,11 @@ TEST(JpegEncode, SaveRgb12ThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 90,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 90;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
@@ -5056,12 +5037,11 @@ TEST(JpegEncode, SaveGray16WithPrecision12ThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_precision = 12,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_precision = 12;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
@@ -5125,12 +5105,11 @@ TEST(JpegEncode, SaveGray12ProgressiveThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_progressive = 1,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_progressive = 1;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -5195,13 +5174,12 @@ TEST(JpegEncode, SaveRgb12ProgressiveThenLoadDecode) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 90,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-      .jpeg_progressive = 1,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 90;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+  opts.jpeg_progressive = 1;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -5270,12 +5248,11 @@ TEST(JpegEncode, SaveGray12QualityVariation) {
   for (unsigned q : {50u, 85u, 100u}) {
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {
-        .metadata_policy = GIMG_META_PRESERVE_ALL,
-        .jpeg_quality = q,
-        .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444,
-    };
-    GIMG_Save_Report report = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+    opts.jpeg_quality = q;
+    opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * data = nullptr;
     size_t n = 0;
@@ -5343,12 +5320,11 @@ TEST(JpegEncode, SaveRgb16Chroma420_422_444) {
                           GIMG_JPEG_CHROMA_444}) {
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {
-        .metadata_policy = GIMG_META_PRESERVE_ALL,
-        .jpeg_quality = 85,
-        .jpeg_chroma_subsampling = chroma,
-    };
-    GIMG_Save_Report report = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+    opts.jpeg_quality = 85;
+    opts.jpeg_chroma_subsampling = chroma;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK)
         << "16-bit RGB chroma " << (int)chroma;
     const void * data = nullptr;
@@ -5395,11 +5371,10 @@ TEST(JpegEncode, SaveGray16WritesTwelveBitFrame) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -5441,12 +5416,11 @@ TEST(JpegEncode, SavePrecision16Unsupported) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-  };
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
   opts.jpeg_precision = 16;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report),
       GIMG_ERR_UNSUPPORTED)
       << "jpeg_precision = 16 has no representation in T.81";
@@ -5475,11 +5449,10 @@ TEST(JpegEncode, Large640x480BaselineGrayscale) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -5553,12 +5526,11 @@ TEST(JpegEncode, Large640x480BaselineRgb420) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -5629,12 +5601,11 @@ TEST(JpegEncode, Large640x480ProgressiveGrayscale) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_progressive = 1,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_progressive = 1;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -5708,13 +5679,12 @@ TEST(JpegEncode, Large640x480ProgressiveRgb420) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420,
-      .jpeg_progressive = 1,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420;
+  opts.jpeg_progressive = 1;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -5785,12 +5755,11 @@ TEST(JpegEncode, Large640x480BaselineWithRestart) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 85,
-      .jpeg_restart_interval = 16,
-  };
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.jpeg_quality = 85;
+  opts.jpeg_restart_interval = 16;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
@@ -5934,13 +5903,12 @@ TEST(JpegEncode, QualityZeroUsesDefault) {
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
 
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 0,
-  };
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 0;
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   ASSERT_EQ(r, GIMG_OK);
@@ -5980,13 +5948,12 @@ TEST(JpegEncode, Quality100ProducesValidJpeg) {
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
 
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 100,
-  };
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 100;
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   ASSERT_EQ(r, GIMG_OK);
@@ -6026,13 +5993,12 @@ TEST(JpegEncode, QualityOver100Clamped) {
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
 
-  GIMG_Save_Options save_opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL,
-      .jpeg_quality = 150,
-  };
+  GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
+  save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  save_opts.jpeg_quality = 150;
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_stream, "jpeg", &save_opts, &report);
   gimg_doc_destroy(doc);
   ASSERT_EQ(r, GIMG_OK);
@@ -6150,10 +6116,10 @@ TEST(JpegEncode, AdobeMarkerDescribesTheFrameThatWasWritten) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options so = {};
+    GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
     so.metadata_policy = GIMG_META_PRESERVE_ALL;
     so.jpeg_lossless_predictor = c.lossless_predictor;
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(in.d, out, "jpeg", &so, &rep), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
@@ -6239,13 +6205,13 @@ TEST(JpegEncode, HierarchicalRoundTrip) {
 
       GIMG_Stream * out = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-      GIMG_Save_Options so = {};
+      GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
       so.metadata_policy = GIMG_META_DROP_ALL;
       so.jpeg_quality = 85;
       so.jpeg_hierarchical_levels = (uint8_t)levels;
       so.jpeg_arithmetic = (uint8_t)arith;
       so.jpeg_restart_interval = ri;
-      GIMG_Save_Report rep = {};
+      GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
       ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &so, &rep), GIMG_OK);
       const void * data = nullptr;
       size_t size = 0;
@@ -6409,11 +6375,11 @@ TEST(JpegEncode, LosslessHierarchicalSequenceIsExactlyLossless) {
           gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
           GIMG_Stream * out = nullptr;
           ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-          GIMG_Save_Options so = {};
+          GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
           so.jpeg_hierarchical_levels = (uint8_t)levels;
           so.jpeg_lossless_predictor = (uint8_t)psv;
           so.jpeg_arithmetic = (uint8_t)arithmetic;
-          GIMG_Save_Report rep = {};
+          GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
           ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &so, &rep), GIMG_OK);
           const void * buf = nullptr;
           size_t bn = 0;
@@ -6535,12 +6501,12 @@ TEST(JpegEncode, ProgressiveHierarchicalSequenceMatchesTheSequentialOne) {
         gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
         GIMG_Stream * out = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-        GIMG_Save_Options so = {};
+        GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
         so.jpeg_quality = 85;
         so.jpeg_hierarchical_levels = (uint8_t)levels;
         so.jpeg_progressive = (uint8_t)progressive[k];
         so.jpeg_arithmetic = (uint8_t)arithmetic[k];
-        GIMG_Save_Report rep = {};
+        GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
         ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &so, &rep), GIMG_OK);
         const void * buf = nullptr;
         size_t bn = 0;
@@ -6646,13 +6612,13 @@ TEST(JpegEncode, HierarchicalRefusesACombinationItCannotWrite) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options so = {};
+    GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
     so.jpeg_quality = 85;
     so.jpeg_hierarchical_levels = 1;
     so.jpeg_progressive = c.progressive;
     so.jpeg_lossless_predictor = c.lossless_predictor;
     so.jpeg_precision = c.precision;
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &so, &rep), GIMG_ERR_UNSUPPORTED);
     gimg_stream_destroy(out);
     gimg_doc_destroy(doc);
@@ -6841,13 +6807,13 @@ TEST(JpegEncode, NonInterleavedAndInterleavedDecodeToTheSamePixels) {
       ASSERT_EQ(gimg_doc_from_raster(src.r, &doc), GIMG_OK);
       GIMG_Stream * os = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-      GIMG_Save_Options o = {};
+      GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
       o.jpeg_quality = 88;
       o.jpeg_chroma_subsampling = c.subsampling;
       o.jpeg_arithmetic = c.arithmetic;
       o.jpeg_restart_interval = c.restart;
       o.jpeg_non_interleaved = (uint8_t)pass; // 0 = A.2.2, 1 = A.2.3
-      GIMG_Save_Report rep = {};
+      GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
       ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &o, &rep), GIMG_OK);
       const void * d = nullptr;
       size_t n = 0;
@@ -6912,12 +6878,12 @@ TEST(JpegEncode, NonInterleavedRefusesWhatItCannotMean) {
     ASSERT_EQ(gimg_doc_from_raster(src.r, &doc), GIMG_OK);
     GIMG_Stream * os = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-    GIMG_Save_Options o = {};
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
     o.jpeg_non_interleaved = 1;
     o.jpeg_progressive = c.progressive;
     o.jpeg_lossless_predictor = c.lossless_predictor;
     o.jpeg_hierarchical_levels = c.hierarchical_levels;
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     EXPECT_EQ(gimg_doc_save(doc, os, "jpeg", &o, &rep), GIMG_ERR_UNSUPPORTED);
     gimg_stream_destroy(os);
     gimg_doc_destroy(doc);
@@ -7083,9 +7049,9 @@ static GIMG_Result save_raster_as_jpeg(const GCOL_Color_Info & color,
     gimg_doc_destroy(doc);
     return r;
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, stream, "jpeg", &opts, &report);
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
@@ -7322,9 +7288,9 @@ TEST(JpegEncode, ADocumentAnotherCodecLoadedCanBeSavedAsJpeg) {
 
   GIMG_Stream * png_out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&png_out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(src, png_out, "png", &opts, &report), GIMG_OK);
   const void * png_bytes = nullptr;
   size_t png_size = 0;
@@ -7385,9 +7351,9 @@ TEST(JpegEncode, SavingFromADocumentWhoseRasterTheSaveOwnsReadsNoFreedColor) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
 
   const void * bytes = nullptr;
@@ -7428,9 +7394,9 @@ TEST(JpegEncode, AProfileSurvivesASaveThatOwnsItsRaster) {
 
   GIMG_Stream * bmp_out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&bmp_out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(src, bmp_out, "bmp", &opts, &report), GIMG_OK);
   const void * bmp_bytes = nullptr;
   size_t bmp_size = 0;
@@ -7499,9 +7465,9 @@ TEST(JpegEncode, ACmykRasterLabelledTheOtherWayRoundIsWrittenRightWayUp) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.jpeg_quality = 100;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * bytes = nullptr;
     size_t size = 0;
@@ -7560,9 +7526,9 @@ TEST(JpegEncode, ACmykRasterThatStatesNoPolarityIsWrittenAsItStands) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.jpeg_quality = 100;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
@@ -7622,9 +7588,9 @@ TEST(JpegEncode, TheCmykPolarityFlipWorksAtTwelveBitsToo) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.jpeg_quality = 100;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * bytes = nullptr;
     size_t size = 0;
@@ -7669,9 +7635,9 @@ GIMG_Result jpeg_save_with_exif(const std::vector<uint8_t> & exif,
     gimg_doc_destroy(doc);
     return GIMG_ERR_IO;
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out, "jpeg", &opts, &report);
   if (r == GIMG_OK && out_saved) {
     const void * p = nullptr;
@@ -7805,7 +7771,7 @@ GIMG_Doc * load_undecoded(const char * name, GIMG_Stream ** keep,
  */
 TEST(JpegEncode, ARefusedOptionSetFreesTheRasterItDecoded) {
   auto base = [](void) {
-    GIMG_Save_Options o = {};
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
     o.jpeg_quality = 80;
     return o;
   };
@@ -7887,7 +7853,7 @@ TEST(JpegEncode, ARefusedOptionSetFreesTheRasterItDecoded) {
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     const GIMG_Result r =
         gimg_doc_save(doc, out, "jpeg", &ref.options, &report);
     gimg_stream_destroy(out);
@@ -8013,12 +7979,12 @@ TEST(JpegEncode, ASuccessiveApproximationProgressionSaysWhatLibjpegReads) {
     const GIMG_JPEG_Progressive_Config cfg = {2u, one_pass};
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.jpeg_quality = 90;
     opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
     opts.jpeg_progressive = 1;
     opts.jpeg_progressive_config = &cfg;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
@@ -8058,14 +8024,14 @@ TEST(JpegEncode, ASuccessiveApproximationProgressionSaysWhatLibjpegReads) {
     const GIMG_JPEG_Progressive_Config cfg = {c.scan_count, c.scans};
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.jpeg_quality = 90;
     opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
     opts.jpeg_progressive = 1;
     opts.jpeg_progressive_config = &cfg;
     opts.jpeg_restart_interval = c.restart_interval;
     opts.jpeg_arithmetic = c.arithmetic;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK)
         << "libjpeg's own progression must be writable";
     const void * data = nullptr;
@@ -8184,12 +8150,12 @@ TEST(JpegEncode, AProgressionThatBreaksTheRefinementChainIsRefused) {
         (unsigned)sc.scans.size(), sc.scans.data()};
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.jpeg_quality = 90;
     opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
     opts.jpeg_progressive = 1;
     opts.jpeg_progressive_config = &cfg;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     const GIMG_Result r = gimg_doc_save(doc, out, "jpeg", &opts, &report);
     EXPECT_EQ(r, sc.expected);
 
@@ -8266,7 +8232,7 @@ TEST(JpegEncode, ASuccessiveApproximationAtTwelveBitsIsTheSameAsOnePass) {
       gimg_doc_destroy(doc);
       return ::testing::AssertionFailure() << "stream";
     }
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.jpeg_quality = 90;
     opts.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
     opts.jpeg_progressive = 1;
@@ -8274,7 +8240,7 @@ TEST(JpegEncode, ASuccessiveApproximationAtTwelveBitsIsTheSameAsOnePass) {
     opts.jpeg_precision = 12;
     opts.jpeg_arithmetic = arithmetic;
     opts.jpeg_restart_interval = restart_interval;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     const GIMG_Result sr = gimg_doc_save(doc, out, "jpeg", &opts, &report);
     gimg_doc_destroy(doc);
     if (sr != GIMG_OK) {
@@ -8383,7 +8349,7 @@ GIMG_Raster * pyramid_source(bool colour) {
     gimg_doc_destroy(doc);
     return ::testing::AssertionFailure() << "stream";
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result sr = gimg_doc_save(doc, out, "jpeg", &opts, &report);
   gimg_doc_destroy(doc);
   if (sr != GIMG_OK) {
@@ -8522,7 +8488,7 @@ TEST(JpegEncode, AHierarchicalSequenceIsTheSamePictureHoweverItIsWritten) {
 
   for (const Case & c : cases) {
     SCOPED_TRACE(c.what);
-    GIMG_Save_Options flat = {};
+    GIMG_Save_Options flat = GIMG_SAVE_OPTIONS_INIT;
     flat.jpeg_quality = 95;
     flat.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_444;
     flat.jpeg_progressive = c.progressive;
@@ -8710,11 +8676,11 @@ TEST(JpegEncode, AFrameCarriesAsManyComponentsAsItSays) {
 
       GIMG_Stream * os = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-      GIMG_Save_Options so = {};
+      GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
       so.metadata_policy = GIMG_META_DROP_ALL;
       so.jpeg_quality = 95;
       so.jpeg_precision = (uint8_t)precision;
-      GIMG_Save_Report rep = {};
+      GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
       const GIMG_Result sr = gimg_doc_save(doc, os, "jpeg", &so, &rep);
       ASSERT_EQ(sr, GIMG_OK) << "a frame this many components wide is legal";
       const void * buf = nullptr;
@@ -8745,7 +8711,7 @@ TEST(JpegEncode, AFrameCarriesAsManyComponentsAsItSays) {
       // there is nothing to upsample and the two filters must agree exactly;
       // what that pins is that the SIMPLE branch of these arms exists and
       // emits the same picture, rather than being unreachable code.
-      GIMG_Decode_Options simple = {};
+      GIMG_Decode_Options simple = GIMG_DECODE_OPTIONS_INIT;
       simple.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE;
       RasterGuard box;
       ASSERT_EQ(
@@ -9050,7 +9016,7 @@ namespace {
     gimg_doc_destroy(doc);
     return ::testing::AssertionFailure() << "stream";
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result r = gimg_doc_save(doc, os, "jpeg", &options, &report);
   if (r == GIMG_OK) {
     const void * buf = nullptr;
@@ -9128,7 +9094,7 @@ TEST(JpegEncode, QuantizationMethodChangesNoOutputAndTheDctChoiceDoes) {
         SCOPED_TRACE("quality " + std::to_string(quality) +
             (progressive ? ", progressive" : ", baseline") + ", subsampling " +
             std::to_string((int)sub));
-        GIMG_Save_Options base = {};
+        GIMG_Save_Options base = GIMG_SAVE_OPTIONS_INIT;
         base.metadata_policy = GIMG_META_DROP_ALL;
         base.jpeg_quality = (unsigned)quality;
         base.jpeg_progressive = (uint8_t)progressive;
@@ -9314,7 +9280,7 @@ TEST(JpegEncode, APrecisionTheConversionCannotReachIsReported) {
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
   gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
 
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.jpeg_precision = 8;
 
   // Control: with the allocator passing, the save succeeds and the file says
@@ -9323,7 +9289,7 @@ TEST(JpegEncode, APrecisionTheConversionCannotReachIsReported) {
     f.fail_at = -1;
     GIMG_Stream * os = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &opts, &rep), GIMG_OK);
     const void * buf = nullptr;
     size_t n = 0;
@@ -9350,7 +9316,7 @@ TEST(JpegEncode, APrecisionTheConversionCannotReachIsReported) {
   f.fail_at = before + 1;
   GIMG_Stream * os = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-  GIMG_Save_Report rep = {};
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result r = gimg_doc_save(doc, os, "jpeg", &opts, &rep);
   EXPECT_NE(r, GIMG_OK)
       << "the save wrote a file at a precision the caller did not ask for and "
@@ -9411,7 +9377,7 @@ Saved save_jpeg_with(
   }
   GIMG_Stream * os = nullptr;
   if (gimg_stream_create_memory_output(&os) == GIMG_OK) {
-    GIMG_Save_Report rep = {};
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     out.result = gimg_doc_save(doc, os, "jpeg", &opts, &rep);
     const void * p = nullptr;
     size_t n = 0;
@@ -9473,7 +9439,7 @@ TEST(JpegEncode, ArithmeticConditioningChangesTheFileAndNotThePicture) {
     ASSERT_TRUE(jpeg_test::load_jpeg_file(file, src)) << file;
     for (const Process & proc : processes) {
       SCOPED_TRACE(std::string(file) + " " + proc.name);
-      GIMG_Save_Options base = {};
+      GIMG_Save_Options base = GIMG_SAVE_OPTIONS_INIT;
       base.jpeg_arithmetic = 1;
       base.jpeg_progressive = proc.progressive;
       base.jpeg_lossless_predictor = proc.lossless_psv;
@@ -9548,7 +9514,7 @@ TEST(JpegEncode, ConditioningOutsideItsClauseIsRefusedNotClamped) {
   };
   for (const Case & c : bad) {
     SCOPED_TRACE(c.why);
-    GIMG_Save_Options o = {};
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
     o.jpeg_arithmetic = 1;
     o.jpeg_arith_dc_l = c.l;
     o.jpeg_arith_dc_u = c.u;
@@ -9570,7 +9536,7 @@ TEST(JpegEncode, ConditioningOutsideItsClauseIsRefusedNotClamped) {
   };
   for (const Case & c : good) {
     SCOPED_TRACE(c.why);
-    GIMG_Save_Options o = {};
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
     o.jpeg_arithmetic = 1;
     o.jpeg_arith_dc_l = c.l;
     o.jpeg_arith_dc_u = c.u;
@@ -9610,13 +9576,13 @@ TEST(JpegEncode, AHierarchicalSequenceKeepsItsPictureUnderStatedConditioning) {
     // Control: the same pyramid with the defaults, and the Huffman file of the
     // same pyramid - which is what says an agreement below is about the
     // conditioning and not about the two coders both being wrong together.
-    GIMG_Save_Options huff = {};
+    GIMG_Save_Options huff = GIMG_SAVE_OPTIONS_INIT;
     huff.jpeg_hierarchical_levels = levels;
     const Saved as_huffman = save_jpeg_with(src, huff);
     ASSERT_EQ(as_huffman.result, GIMG_OK);
     ASSERT_TRUE(as_huffman.decoded);
 
-    GIMG_Save_Options defaults = {};
+    GIMG_Save_Options defaults = GIMG_SAVE_OPTIONS_INIT;
     defaults.jpeg_arithmetic = 1;
     defaults.jpeg_hierarchical_levels = levels;
     const Saved as_arith = save_jpeg_with(src, defaults);

@@ -61,7 +61,7 @@ GIMG_Result save(GIMG_Doc * doc, const GIMG_Save_Options * opts,
   if (gimg_stream_create_memory_output(&stream) != GIMG_OK) {
     return GIMG_ERR_INTERNAL;
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result r = gimg_doc_save(doc, stream, "tiff", opts, &report);
   if (r == GIMG_OK && out) {
     const void * bytes = nullptr;
@@ -129,7 +129,7 @@ TEST(TiffEncode, EveryOptionThatCannotBeHonouredIsRefused) {
   };
   for (const Bad & b : bad) {
     SCOPED_TRACE(b.name);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.tiff_compression = b.compression;
     opts.tiff_predictor = b.predictor;
     EXPECT_EQ(save(doc, &opts, nullptr), GIMG_ERR_UNSUPPORTED);
@@ -137,12 +137,12 @@ TEST(TiffEncode, EveryOptionThatCannotBeHonouredIsRefused) {
 
   // And the one that is allowed, so the refusals above are not simply "this
   // writer refuses everything".
-  GIMG_Save_Options fine = {};
+  GIMG_Save_Options fine = GIMG_SAVE_OPTIONS_INIT;
   fine.tiff_compression = 3u;
   fine.tiff_predictor = 2u;
   EXPECT_EQ(save(doc, &fine, nullptr), GIMG_OK);
 
-  GIMG_Save_Options odd = {};
+  GIMG_Save_Options odd = GIMG_SAVE_OPTIONS_INIT;
   odd.tiff_bigtiff = 9u;
   EXPECT_EQ(save(doc, &odd, nullptr), GIMG_ERR_UNSUPPORTED);
   gimg_doc_destroy(doc);
@@ -168,7 +168,7 @@ TEST(TiffEncode, ASmallFileStaysClassicUnlessAsked) {
       (uint16_t)(classic[ifd + 14] | (classic[ifd + 15] << 8));
   EXPECT_LT(first, second);
 
-  GIMG_Save_Options force = {};
+  GIMG_Save_Options force = GIMG_SAVE_OPTIONS_INIT;
   force.tiff_bigtiff = GIMG_TIFF_BIG_FORCE;
   std::vector<uint8_t> big;
   ASSERT_EQ(save(doc, &force, &big), GIMG_OK);
@@ -196,7 +196,7 @@ TEST(TiffEncode, ASmallFileStaysClassicUnlessAsked) {
 
   // Big-endian version 43. The 64-bit stores are a different byte order
   // from the little-endian file above.
-  GIMG_Save_Options be = {};
+  GIMG_Save_Options be = GIMG_SAVE_OPTIONS_INIT;
   be.tiff_bigtiff = GIMG_TIFF_BIG_FORCE;
   be.tiff_big_endian = 1u;
   std::vector<uint8_t> big_be;
@@ -208,7 +208,7 @@ TEST(TiffEncode, ASmallFileStaysClassicUnlessAsked) {
   EXPECT_EQ(reload(big_be, nullptr, nullptr, nullptr), classic_pixels);
 
   // Forcing classic on a file that fits is version 42, the same as the default.
-  GIMG_Save_Options stay = {};
+  GIMG_Save_Options stay = GIMG_SAVE_OPTIONS_INIT;
   stay.tiff_bigtiff = GIMG_TIFF_BIG_CLASSIC;
   std::vector<uint8_t> forced_classic;
   ASSERT_EQ(save(doc, &stay, &forced_classic), GIMG_OK);
@@ -219,7 +219,7 @@ TEST(TiffEncode, ASmallFileStaysClassicUnlessAsked) {
   // writer that stored a zero there would come back as the first page only.
   GIMG_Doc * pages = make_doc(2u, 2u, &GIMG_PIXEL_GRAY8, 2u);
   ASSERT_NE(pages, nullptr);
-  GIMG_Save_Options force_pages = {};
+  GIMG_Save_Options force_pages = GIMG_SAVE_OPTIONS_INIT;
   force_pages.tiff_bigtiff = GIMG_TIFF_BIG_FORCE;
   std::vector<uint8_t> multi;
   ASSERT_EQ(save(pages, &force_pages, &multi), GIMG_OK);
@@ -273,21 +273,21 @@ TEST(TiffEncode, AnOffsetPastFourGigabytesIsWrittenAsBigTiff) {
   // that it has none.  Without it the 4.7 GB save is refused with
   // GIMG_ERR_LIMIT, and the classic refusal below would be that one and not
   // the one the container has to give.
-  GIMG_Limits no_cap = {};
+  GIMG_Limits no_cap = GIMG_LIMITS_INIT;
   no_cap.max_memory = GIMG_LIMIT_NONE;
 
-  GIMG_Save_Options classic = {};
+  GIMG_Save_Options classic = GIMG_SAVE_OPTIONS_INIT;
   classic.tiff_rows_per_strip = rows;
   classic.tiff_bigtiff = GIMG_TIFF_BIG_CLASSIC;
   classic.limits = &no_cap;
   EXPECT_EQ(save(doc, &classic, nullptr), GIMG_ERR_LIMIT);
 
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.tiff_rows_per_strip = rows;
   opts.limits = &no_cap;
   GIMG_Stream * stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&stream), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result r = gimg_doc_save(doc, stream, "tiff", &opts, &report);
   ASSERT_EQ(r, GIMG_OK);
   const void * bytes = nullptr;

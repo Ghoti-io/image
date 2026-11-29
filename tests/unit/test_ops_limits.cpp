@@ -139,14 +139,14 @@ constexpr size_t kHuge = static_cast<size_t>(
     std::min<uint64_t>(uint64_t(1) << 40, uint64_t(SIZE_MAX / 2)));
 
 GIMG_Limits memory(size_t cap) {
-  GIMG_Limits l = {};
+  GIMG_Limits l = GIMG_LIMITS_INIT;
   l.max_memory = cap;
   l.max_decoded_pixels = GIMG_LIMIT_NONE;
   return l;
 }
 
 GIMG_Limits pixels(size_t n) {
-  GIMG_Limits l = {};
+  GIMG_Limits l = GIMG_LIMITS_INIT;
   l.max_memory = GIMG_LIMIT_NONE;
   l.max_decoded_pixels = n;
   return l;
@@ -429,7 +429,7 @@ std::vector<Case> cases() {
     Case c;
     c.name = "quantize 256";
     c.run = [](const Env & e, const GIMG_Limits * l, GIMG_Raster ** o) {
-      GIMG_Quantize_Options q = {};
+      GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
       q.limits = l;
       GIMG_Palette p;
       return gimg_ops_quantize(e.src, &q, o, &p);
@@ -441,7 +441,7 @@ std::vector<Case> cases() {
     Case c;
     c.name = "quantize 64 floyd-steinberg";
     c.run = [](const Env & e, const GIMG_Limits * l, GIMG_Raster ** o) {
-      GIMG_Quantize_Options q = {};
+      GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
       q.max_colors = 64;
       q.dither = GIMG_DITHER_FLOYD_STEINBERG;
       q.limits = l;
@@ -455,14 +455,14 @@ std::vector<Case> cases() {
     Case c;
     c.name = "palette_build";
     c.run = [](const Env & e, const GIMG_Limits * l, GIMG_Raster **) {
-      GIMG_Quantize_Options q = {};
+      GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
       q.limits = l;
       const GIMG_Raster * rs[1] = {e.src};
       GIMG_Palette p;
       return gimg_ops_palette_build(rs, 1, &q, &p);
     };
     c.plain = [](const Env & e, GIMG_Raster **) {
-      GIMG_Quantize_Options q = {};
+      GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
       const GIMG_Raster * rs[1] = {e.src};
       GIMG_Palette p;
       return gimg_ops_palette_build(rs, 1, &q, &p);
@@ -577,7 +577,7 @@ TEST(OpsLimits, TheOptionsStructsDefaultToNoLimits) {
   EXPECT_EQ(x.limits, nullptr);
   gimg_color_transform_options_srgb(&x);
   EXPECT_EQ(x.limits, nullptr);
-  GIMG_Quantize_Options q = {};
+  GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
   EXPECT_EQ(q.limits, nullptr);
 }
 
@@ -625,9 +625,9 @@ TEST(OpsLimits, ACapOfThePeakSucceedsAndEveryCapBelowItIsRefusedCleanly) {
 TEST(OpsLimits, TheDefaultsApplyToAZeroedStructAndNoneLiftsThem) {
   for (const Case & c : cases()) {
     SCOPED_TRACE(c.name);
-    const GIMG_Limits zeroed = {};
+    const GIMG_Limits zeroed = GIMG_LIMITS_INIT;
     EXPECT_EQ(run_case(c, kW, kH, &zeroed).result, GIMG_OK);
-    GIMG_Limits none = {};
+    GIMG_Limits none = GIMG_LIMITS_INIT;
     none.max_memory = GIMG_LIMIT_NONE;
     none.max_decoded_pixels = GIMG_LIMIT_NONE;
     EXPECT_EQ(run_case(c, kW, kH, &none).result, GIMG_OK);
@@ -923,7 +923,7 @@ TEST(RasterLimits, ADefaultLimitsRefusesAHugeRasterWithoutAllocatingIt) {
   // limited one never asks the allocator for anything.
   Track t;
   GIMG_Raster * r = nullptr;
-  const GIMG_Limits defaults = {};
+  const GIMG_Limits defaults = GIMG_LIMITS_INIT;
   EXPECT_EQ(gimg_raster_create_with_allocator_and_limits(&t.a, &defaults,
                 1u << 15, 1u << 14, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,
                 nullptr, 0, &r),
@@ -932,7 +932,7 @@ TEST(RasterLimits, ADefaultLimitsRefusesAHugeRasterWithoutAllocatingIt) {
   EXPECT_EQ(t.peak, 0u);
   // Lifting the pixel cap leaves the memory cap, which refuses it as bytes (the
   // raster record is taken first and given back).
-  GIMG_Limits lifted = {};
+  GIMG_Limits lifted = GIMG_LIMITS_INIT;
   lifted.max_decoded_pixels = GIMG_LIMIT_NONE;
   EXPECT_EQ(gimg_raster_create_with_allocator_and_limits(&t.a, &lifted,
                 1u << 15, 1u << 14, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,

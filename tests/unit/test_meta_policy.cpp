@@ -67,9 +67,9 @@ GIMG_Result save_webp(const Bytes & exif, GIMG_Meta_Policy policy,
 
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result res = gimg_doc_save(doc, out, "webp", &opts, &report);
   const void * p = nullptr;
   size_t n = 0;
@@ -142,9 +142,9 @@ GIMG_Result save_tiff(GIMG_Meta_Policy policy, Bytes & file) {
       GIMG_OK);
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result res = gimg_doc_save(doc, out, "tiff", &opts, &report);
   const void * p = nullptr;
   size_t n = 0;

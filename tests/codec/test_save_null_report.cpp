@@ -88,7 +88,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   s.result = gimg_doc_save(doc, out, format, opts, with_report ? &report : nullptr);
   const void * p = nullptr;
   size_t n = 0;
@@ -121,14 +121,14 @@ TEST(SaveNullReport, CappedAndUncappedSavesAgree) {
   // over whole, which is a second code path that also writes the report.
   GIMG_Doc * doc = make_doc();
   GIMG_Limits uncapped;
-  std::memset(&uncapped, 0, sizeof(uncapped));
+  gimg_limits_default(&uncapped);
   uncapped.max_memory = GIMG_LIMIT_NONE;
   GIMG_Limits capped;
-  std::memset(&capped, 0, sizeof(capped));
+  gimg_limits_default(&capped);
   capped.max_memory = 64u * 1024u * 1024u;
   for (const GIMG_Limits * limits : {&uncapped, &capped}) {
     GIMG_Save_Options opts;
-    std::memset(&opts, 0, sizeof(opts));
+    gimg_save_options_default(&opts);
     opts.limits = limits;
     // Everything the writer can be told to drop, so the loss report runs too.
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;

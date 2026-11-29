@@ -685,8 +685,8 @@ directions.
 | `GIMG_GIF_BACKGROUND_TRANSPARENT` (0, default) | transparent | transparent |
 | `GIMG_GIF_BACKGROUND_PAINT` | the declared colour | the declared colour |
 
-The default lives at zero, so a zero-initialized `GIMG_Decode_Options` and a
-NULL one decode identically - the same rule the JPEG upsampling option
+The default lives at zero, so a default `GIMG_Decode_Options` and a NULL one
+decode identically - the same rule the JPEG upsampling option
 follows, and for the same reason: adding an option must never quietly change
 what an existing caller gets.
 

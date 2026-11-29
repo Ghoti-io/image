@@ -166,7 +166,7 @@ Bytes save(GIMG_Raster * r, const char * format, const GIMG_Save_Options * o) {
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   EXPECT_EQ(gimg_doc_save(doc, out, format, o, &report), GIMG_OK) << format;
   const void * p = nullptr;
   size_t n = 0;
@@ -191,7 +191,7 @@ Load load(const Bytes & file, uint8_t strict, bool list = true) {
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
   GIMG_Load_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_load_options_default(&o);
   o.strict = strict;
   GIMG_Diagnostics d;
   std::memset(&d, 0, sizeof(d));
@@ -257,7 +257,7 @@ void expect_strict_passes(const Bytes & file, const char * what) {
 /** A JPEG from this library: baseline, or progressive with refinement. */
 Bytes jpeg(uint32_t w, uint32_t h, bool progressive) {
   GIMG_Save_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_save_options_default(&o);
   o.jpeg_quality = 90;
   o.jpeg_progressive = progressive ? 1u : 0u;
   return save(rgba(w, h, 3), "jpeg", &o);
@@ -283,7 +283,7 @@ Decoded decode(const Bytes & file, uint8_t strict) {
   std::memset(&d, 0, sizeof(d));
   gimg_diagnostics_init(&d, nullptr);
   GIMG_Decode_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_decode_options_default(&o);
   o.strict = strict;
   o.diagnostics = &d;
   GIMG_Raster * r = nullptr;
@@ -458,7 +458,7 @@ TEST(JpegRefineEobRun, AnEobRunCutShortInTheLastBlockIsRecovered) {
     std::memset(&d, 0, sizeof(d));
     gimg_diagnostics_init(&d, nullptr);
     GIMG_Decode_Options o;
-    std::memset(&o, 0, sizeof(o));
+    gimg_decode_options_default(&o);
     o.diagnostics = &d;
     EXPECT_EQ(jpeg_report_scan(&o, &scan, &bs), GIMG_OK);
     ASSERT_EQ(d.count, 1u);
@@ -500,7 +500,7 @@ Bytes vp8_payload(uint32_t w, uint32_t h) {
     }
   }
   GIMG_Save_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_save_options_default(&o);
   o.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   const Bytes file = save(r, "webp", &o);
   size_t pos = 12;
@@ -618,7 +618,7 @@ GIMG_Result decode_png_color(const Bytes & file, uint8_t strict,
   std::memset(&d, 0, sizeof(d));
   gimg_diagnostics_init(&d, nullptr);
   GIMG_Decode_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_decode_options_default(&o);
   o.strict = strict;
   o.diagnostics = &d;
   o.limits = limits;

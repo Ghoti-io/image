@@ -101,13 +101,13 @@ static Result run(const Bytes & jpeg, const GIMG_Limits * limits = nullptr) {
     return res;
   }
   GIMG_Load_Options lo;
-  std::memset(&lo, 0, sizeof(lo));
+  gimg_load_options_default(&lo);
   lo.limits = limits;
   GIMG_Doc * doc = nullptr;
   res.load = gimg_doc_load(s, &lo, nullptr, &doc);
   if (res.load == GIMG_OK) {
     GIMG_Decode_Options dopt;
-    std::memset(&dopt, 0, sizeof(dopt));
+    gimg_decode_options_default(&dopt);
     dopt.limits = limits;
     GIMG_Raster * ras = nullptr;
     gimg_jpeg_work_reset();
@@ -161,7 +161,7 @@ static Bytes encode_gray(unsigned w, unsigned h, int mode, bool arith) {
   EXPECT_EQ(gimg_doc_from_raster(r, &doc), GIMG_OK);
   gimg_raster_destroy(r);
   GIMG_Save_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_save_options_default(&o);
   o.jpeg_arithmetic = arith ? 1 : 0;
   o.jpeg_quality = 90;
   Bytes out;
@@ -177,7 +177,7 @@ static Bytes encode_gray(unsigned w, unsigned h, int mode, bool arith) {
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_callbacks(&cb, &s), GIMG_OK);
   GIMG_Save_Report rep;
-  std::memset(&rep, 0, sizeof(rep));
+  gimg_save_report_default(&rep);
   EXPECT_EQ(gimg_doc_save(doc, s, "jpeg", &o, &rep), GIMG_OK);
   gimg_stream_destroy(s);
   gimg_doc_destroy(doc);
@@ -345,7 +345,7 @@ TEST(JpegDecodeWork, HierarchicalPyramidStillLoads) {
       ASSERT_EQ(gimg_doc_from_raster(ras, &doc), GIMG_OK);
       gimg_raster_destroy(ras);
       GIMG_Save_Options o;
-      std::memset(&o, 0, sizeof(o));
+      gimg_save_options_default(&o);
       o.jpeg_hierarchical_levels = (uint8_t)levels;
       o.jpeg_arithmetic = (uint8_t)arith;
       Bytes out;
@@ -361,7 +361,7 @@ TEST(JpegDecodeWork, HierarchicalPyramidStillLoads) {
       GIMG_Stream * st = nullptr;
       ASSERT_EQ(gimg_stream_create_callbacks(&cb, &st), GIMG_OK);
       GIMG_Save_Report rep;
-      std::memset(&rep, 0, sizeof(rep));
+      gimg_save_report_default(&rep);
       ASSERT_EQ(gimg_doc_save(doc, st, "jpeg", &o, &rep), GIMG_OK);
       gimg_stream_destroy(st);
       gimg_doc_destroy(doc);

@@ -296,7 +296,10 @@ GIMG_API GIMG_Result gimg_raster_create_with_allocator(
  * not read. Called inside a load, a decode or a save the limits tighten that
  * call's cap and never loosen it. @a out_raster is set to NULL on every
  * failure, and a refusal leaves nothing allocated. Argument errors keep their
- * own codes and are reported ahead of the limits.
+ * own codes and are reported ahead of the limits. Limits not made by
+ * GIMG_LIMITS_INIT or gimg_limits_default() are GIMG_ERR_INVALID (see
+ * \ref GIMG_STRUCT_HEADER_INIT), checked after the other arguments and before
+ * anything is allocated; the same holds for every `_with_limits` call.
  *
  * @param limits NULL for none, which is gimg_raster_create().
  */

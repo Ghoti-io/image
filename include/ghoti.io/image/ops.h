@@ -68,6 +68,11 @@
  * GIMG_ERR_LIMIT, nothing leaks, @a out_raster is NULL, and a raster operated
  * on in place is as it was.
  *
+ * An options struct or a GIMG_Limits not made by its initialiser is refused
+ * with GIMG_ERR_INVALID (see \ref GIMG_STRUCT_HEADER_INIT): an options struct
+ * before anything else is read, the limits after the other arguments have been
+ * checked; in both cases before anything is allocated or changed.
+ *
  * With no limits (a NULL pointer, or an options struct whose `limits` is NULL
  * as gimg_resize_options_default() leaves it) nothing changes: the raster is
  * the size the caller asked for and the working set is whatever the operation
@@ -232,8 +237,9 @@ typedef enum {
   /**
    * The library's general-purpose choice: currently GIMG_FILTER_CATMULL_ROM.
    *
-   * It is the zero value, so `GIMG_Resize_Options opts = {0};` means "pick
-   * well for me" rather than selecting a filter by accident.
+   * It is the zero value, so options made by GIMG_RESIZE_OPTIONS_INIT or
+   * gimg_resize_options_default() mean "pick well for me" rather than
+   * selecting a filter by accident.
    *
    * **This is a pinned alias, not a judgement free to drift.** An AUTO that
    * changed kernel between releases would change the bytes a caller gets for
@@ -299,6 +305,8 @@ typedef enum {
 
 /** @brief Options for gimg_ops_resize(). */
 typedef struct {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_RESIZE_OPTIONS_MAGIC.
   GIMG_Resample_Filter filter; ///< Default GIMG_FILTER_AUTO.
   GIMG_Resample_Space space;   ///< Default GIMG_RESAMPLE_SPACE_ENCODED.
   uint8_t _reserved[8]; ///< Zero; room to grow.
@@ -312,12 +320,33 @@ typedef struct {
   const GIMG_Limits * limits;
 } GIMG_Resize_Options;
 
+/** GIMG_Resize_Options.struct_magic. */
+#define GIMG_RESIZE_OPTIONS_MAGIC 0x47494D06u
+
 /**
- * @brief Fill @p options with the defaults.
- * @param options Struct to initialise; zeroed first, so a field added later
- *   is defaulted rather than left holding the caller's stack.
+ * @brief A GIMG_Resize_Options initialiser, for a declaration: the header
+ * set, every other field zero, its default. Set the fields you want
+ * afterwards.
  */
-GIMG_API void gimg_resize_options_default(GIMG_Resize_Options * options);
+#define GIMG_RESIZE_OPTIONS_INIT                                               \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Resize_Options, GIMG_RESIZE_OPTIONS_MAGIC)
+
+/**
+ * @brief Fill @p options with the defaults: the header, and every other field
+ * zero (GIMG_FILTER_AUTO, GIMG_RESAMPLE_SPACE_ENCODED, no limits). A call
+ * handed a GIMG_Resize_Options not made by this or by
+ * GIMG_RESIZE_OPTIONS_INIT returns GIMG_ERR_INVALID (see
+ * \ref GIMG_STRUCT_HEADER_INIT).
+ * @param options Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *options` as the caller compiled it; the
+ *   gimg_resize_options_default() macro passes it.
+ */
+GIMG_API void gimg_resize_options_init(
+    GIMG_Resize_Options * options, size_t struct_size);
+
+/** @brief gimg_resize_options_init() with the caller's `sizeof`. */
+#define gimg_resize_options_default(options)                                   \
+  gimg_resize_options_init((options), sizeof *(options))
 
 /**
  * @brief Resample a raster to a new size.
@@ -496,6 +525,8 @@ GIMG_API GIMG_Result gimg_ops_convert_bit_depth_with_limits(
  * ::GCOL_TRANSFORM_BPC, ::GCOL_TRANSFORM_TONE_MAP).
  */
 typedef struct {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC.
   GCOL_Color_Info dest;           ///< Destination colour description.
   GCOL_Rendering_Intent intent;   ///< Rendering intent; defaults to relative colorimetric.
   uint32_t flags;                 ///< GCOL_TRANSFORM_* flags passed to libs/color.
@@ -510,22 +541,45 @@ typedef struct {
   const GIMG_Limits * limits;
 } GIMG_Color_Transform_Options;
 
-/**
- * @brief Zero @p options, default dest, relative colorimetric, flags 0.
- *
- * Dest starts UNKNOWN — call ::gimg_color_transform_options_srgb or fill
- * @a dest before transforming.
- */
-GIMG_API void gimg_color_transform_options_default(
-    GIMG_Color_Transform_Options * options);
+/** GIMG_Color_Transform_Options.struct_magic. */
+#define GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC 0x47494D07u
 
 /**
- * @brief Defaults plus dest = IEC 61966-2.1 sRGB (display-referred RGB).
+ * @brief Set the header, zero the rest, default dest, relative colorimetric,
+ * flags 0, no limits.
+ *
+ * Dest starts UNKNOWN — call ::gimg_color_transform_options_srgb or fill
+ * @a dest before transforming. There is no initialiser macro: the default
+ * destination is libs/color's, which only a call can fill in. A call handed a
+ * GIMG_Color_Transform_Options not made by this or by
+ * gimg_color_transform_options_srgb() returns GIMG_ERR_INVALID (see
+ * \ref GIMG_STRUCT_HEADER_INIT).
+ * @param options Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *options` as the caller compiled it; the
+ *   gimg_color_transform_options_default() macro passes it.
+ */
+GIMG_API void gimg_color_transform_options_init(
+    GIMG_Color_Transform_Options * options, size_t struct_size);
+
+/** @brief gimg_color_transform_options_init() with the caller's `sizeof`. */
+#define gimg_color_transform_options_default(options)                          \
+  gimg_color_transform_options_init((options), sizeof *(options))
+
+/**
+ * @brief The defaults plus dest = IEC 61966-2.1 sRGB (display-referred RGB).
  *
  * The common "make this displayable" request. Relative colorimetric, flags 0.
+ * @param options Struct to initialise, or NULL (nothing is done).
+ * @param struct_size As for gimg_color_transform_options_init(); the
+ *   gimg_color_transform_options_srgb() macro passes it.
  */
-GIMG_API void gimg_color_transform_options_srgb(
-    GIMG_Color_Transform_Options * options);
+GIMG_API void gimg_color_transform_options_init_srgb(
+    GIMG_Color_Transform_Options * options, size_t struct_size);
+
+/** @brief gimg_color_transform_options_init_srgb() with the caller's
+ * `sizeof`. */
+#define gimg_color_transform_options_srgb(options)                             \
+  gimg_color_transform_options_init_srgb((options), sizeof *(options))
 
 /**
  * @brief Convert samples from the raster's colour space into @p options->dest.
@@ -683,11 +737,13 @@ typedef enum {
 /**
  * @brief What a colour reduction should do.
  *
- * Zero-initializing this struct asks for the default of every field: 256
- * colours, median cut, no dithering.  Which is also the reduction that changes
- * an image already within budget not at all.
+ * GIMG_QUANTIZE_OPTIONS_INIT and gimg_quantize_options_default() ask for the
+ * default of every field: 256 colours, median cut, no dithering.  Which is
+ * also the reduction that changes an image already within budget not at all.
  */
 typedef struct {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_QUANTIZE_OPTIONS_MAGIC.
   /** Entries the palette may use, 1 to 256.  0 means 256. */
   uint16_t max_colors;
   GIMG_Quantize_Method method; ///< How to choose them.
@@ -698,11 +754,38 @@ typedef struct {
    * file). Read by gimg_ops_quantize(), which holds the histogram, the
    * palette search and the result to one max_memory and bounds the result by
    * max_decoded_pixels, and by gimg_ops_palette_build(), which holds the
-   * histogram to max_memory. NULL, which zero-initialising gives, is no limit.
+   * histogram to max_memory. NULL, which the initialisers set, is no limit.
    * Read during the call and not kept.
    */
   const GIMG_Limits * limits;
 } GIMG_Quantize_Options;
+
+/** GIMG_Quantize_Options.struct_magic. */
+#define GIMG_QUANTIZE_OPTIONS_MAGIC 0x47494D08u
+
+/**
+ * @brief A GIMG_Quantize_Options initialiser, for a declaration: the header
+ * set, every other field zero, its default. Set the fields you want
+ * afterwards.
+ */
+#define GIMG_QUANTIZE_OPTIONS_INIT                                             \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Quantize_Options, GIMG_QUANTIZE_OPTIONS_MAGIC)
+
+/**
+ * @brief Initialise quantize options: the header, and every other field zero
+ * (256 colours, median cut, no dither, no limits). A call handed a
+ * GIMG_Quantize_Options not made by this or by GIMG_QUANTIZE_OPTIONS_INIT
+ * returns GIMG_ERR_INVALID (see \ref GIMG_STRUCT_HEADER_INIT).
+ * @param options Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *options` as the caller compiled it; the
+ *   gimg_quantize_options_default() macro passes it.
+ */
+GIMG_API void gimg_quantize_options_init(
+    GIMG_Quantize_Options * options, size_t struct_size);
+
+/** @brief gimg_quantize_options_init() with the caller's `sizeof`. */
+#define gimg_quantize_options_default(options)                                 \
+  gimg_quantize_options_init((options), sizeof *(options))
 
 /**
  * @brief How many distinct colours an image has, giving up at @a limit.
@@ -841,7 +924,7 @@ GIMG_API GIMG_Result gimg_ops_palette_apply_with_limits(const GIMG_Raster * src,
  *
  * @code
  * // Save a photograph as a GIF.
- * GIMG_Quantize_Options q = {0};   // 256 colours, median cut, no dither
+ * GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT; // 256, median cut
  * q.dither = GIMG_DITHER_FLOYD_STEINBERG;
  * GIMG_Raster * reduced = NULL;
  * if (gimg_ops_quantize(photo, &q, &reduced, NULL) == GIMG_OK) {

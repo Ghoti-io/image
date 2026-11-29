@@ -1,0 +1,93 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Image.
+ *
+ * Ghoti.io Image is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Image is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * The struct header every public options and limits struct starts with
+ * (internal): the check each entry point makes before it reads such a struct,
+ * and the initialiser the public `_init` functions share.
+ *
+ * The public side, and why the header exists, is at GIMG_STRUCT_HEADER_INIT
+ * in core.h. The library knows one layout of each struct, so a header is
+ * accepted when its size is that layout's `sizeof` and its magic is the
+ * type's. When a field is appended to a struct, the check accepts the earlier
+ * sizes too, and the entry point copies what the caller's struct has over the
+ * defaults before anything reads it, so no field past `struct_size` is ever
+ * read.
+ */
+
+#ifndef GHOTI_IO_GIMG_SRC_CORE_STRUCT_HEADER_INTERNAL_H
+#define GHOTI_IO_GIMG_SRC_CORE_STRUCT_HEADER_INTERNAL_H
+
+#include <ghoti.io/image/macros.h>
+
+#include <ghoti.io/image/codec.h>
+#include <ghoti.io/image/ops.h>
+#include <ghoti.io/image/stream.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Whether @p p (not NULL) carries the header of a @p TYPE this build knows. */
+#define GIMG_STRUCT_VALID(p, TYPE, MAGIC)                                      \
+  ((p)->struct_size == (uint32_t)sizeof(TYPE) && (p)->struct_magic == (MAGIC))
+
+/** Whether @p limits is NULL or made by its initialiser. */
+static inline bool gimg_limits_valid(const GIMG_Limits * limits) {
+  return !limits || GIMG_STRUCT_VALID(limits, GIMG_Limits, GIMG_LIMITS_MAGIC);
+}
+
+/**
+ * The body of every public `_init` function: when @p given is the size of the
+ * layout this build knows (@p size), zero the struct and write its header and
+ * return true; otherwise zero the two header fields if the caller's struct
+ * has room for them, so that the struct is refused where it is used, and
+ * return false. Every struct with a header has it at offsets 0 and 4
+ * (checked where the structs' initialisers are defined).
+ */
+static inline bool gimg_struct_init(
+    void * p, size_t given, size_t size, uint32_t magic) {
+  if (!p) {
+    return false;
+  }
+  if (given != size) {
+    if (given >= 2u * sizeof(uint32_t)) {
+      memset(p, 0, 2u * sizeof(uint32_t));
+    }
+    return false;
+  }
+  memset(p, 0, size);
+  const uint32_t size32 = (uint32_t)size;
+  memcpy(p, &size32, sizeof(size32));
+  memcpy((unsigned char *)p + sizeof(uint32_t), &magic, sizeof(magic));
+  return true;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // GHOTI_IO_GIMG_SRC_CORE_STRUCT_HEADER_INTERNAL_H

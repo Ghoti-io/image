@@ -220,7 +220,7 @@ static GIMG_Result ico_encode_png(const GIMG_Allocator * alloc,
     gimg_doc_destroy(doc);
     return r;
   }
-  GIMG_Save_Report report = {0};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = png->save_cb(png, doc, stream, "png", NULL, &report);
   gimg_doc_destroy(doc);
   if (r != GIMG_OK) {

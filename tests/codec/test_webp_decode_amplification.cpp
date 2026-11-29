@@ -268,14 +268,14 @@ Cost measure(const Bytes & file, size_t max_memory = 0, bool keep = false) {
   Installed inst(t);
   GIMG_Stream * in = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
-  GIMG_Limits lim = {};
+  GIMG_Limits lim = GIMG_LIMITS_INIT;
   lim.max_memory = max_memory;
   // The hostile headers here name up to 16383 x 16383, past the default pixel
   // cap of 2^25, which would refuse them at load. These tests are about what
   // the decoder does with a header the limits admit, so they admit it: 2^28
   // was the default they were written under. The decode inherits it.
   lim.max_decoded_pixels = static_cast<size_t>(1) << 28;
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = &lim;
   GIMG_Doc * doc = nullptr;
   const std::clock_t t0 = std::clock();
@@ -459,7 +459,7 @@ Bytes encode(uint32_t w, uint32_t h, const Bytes & px, bool lossy) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), r);
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless =
       lossy ? GIMG_WEBP_COMPRESS_LOSSY : GIMG_WEBP_COMPRESS_LOSSLESS;
   opts.webp_effort = 1;

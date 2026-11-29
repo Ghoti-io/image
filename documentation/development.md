@@ -326,8 +326,8 @@ header navigable as the list grows, and makes it impossible to set one
 format's option while meaning another's. It was not taken because it renames
 every one of the 27 existing option fields at around 400 call sites for a
 gain that the prefix already delivers at the point of use, and because the
-flat struct zero-initializes in one line, which is the idiom every example
-and test uses.
+flat struct is made in one line by its initialiser
+(`GIMG_SAVE_OPTIONS_INIT`), which is the idiom every example and test uses.
 
 **What the prefix is protecting against is not hypothetical.** A save case in
 this library's own suite set `interlaced` - then unprefixed, and PNG's -

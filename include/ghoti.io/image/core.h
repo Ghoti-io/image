@@ -53,6 +53,64 @@ typedef enum {
 } GIMG_Result;
 
 /**
+ * @brief The initialiser every `GIMG_..._INIT` macro expands to: the struct
+ * header set, every other field zero. What the header is for follows.
+ *
+ * Every options or limits struct a caller fills in and hands to the library
+ * (GIMG_Limits, GIMG_Load_Options, GIMG_Decode_Options, GIMG_Save_Options,
+ * GIMG_Save_Report, GIMG_Resize_Options, GIMG_Color_Transform_Options,
+ * GIMG_Quantize_Options) starts with the same two fields:
+ *
+ * - `struct_size`: `sizeof` the struct as the caller's code was compiled,
+ * - `struct_magic`: a constant naming the struct's type.
+ *
+ * Only the struct's initialisers set them: its `GIMG_..._INIT` macro, for a
+ * declaration (`GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;`, static
+ * storage included), or its `gimg_..._default()` function, for a struct that
+ * already exists. Every call that reads one of these structs checks both
+ * before it reads any other field, and refuses the call with
+ * GIMG_ERR_INVALID, having done nothing else, when either is not what it
+ * expects. So a struct left uninitialised, zeroed by hand (`= {0}`, `memset`)
+ * or filled in field by field is refused instead of having stack garbage read
+ * as a pointer or a policy: initialise it, then set the fields you want.
+ *
+ * The size is what lets a struct grow. A field is only ever appended, and a
+ * library built after a field was added still accepts the size of each
+ * earlier layout, reading the fields that layout has and taking the default
+ * for the rest; a size larger than any layout the library knows (a caller
+ * built against a newer header than the library it runs with) is refused.
+ * Until the library's first release there is one layout of each.
+ *
+ * The initialiser functions take the size the caller compiled (the
+ * `gimg_..._default()` macros pass `sizeof *(p)`), so a library newer than
+ * its caller never writes past the caller's struct. Given a size it does not
+ * know, an initialiser writes zero into the two header fields, when the struct
+ * has room for them, and nothing else, so that the struct is refused where it
+ * is used.
+ *
+ * In C the macro is a designated initialiser and in C++ a constant
+ * expression, so that neither leaves a field to `-Wmissing-field-initializers`.
+ */
+#ifdef __cplusplus
+} // extern "C"
+/** C++ side of GIMG_STRUCT_HEADER_INIT(): the struct value-initialised, then
+ * its header. */
+template <typename T, uint32_t MAGIC>
+static inline constexpr T gimg_struct_header_value() noexcept {
+  T value{};
+  value.struct_size = (uint32_t)sizeof(T);
+  value.struct_magic = MAGIC;
+  return value;
+}
+extern "C" {
+#define GIMG_STRUCT_HEADER_INIT(TYPE, MAGIC)                                   \
+  (gimg_struct_header_value<TYPE, (MAGIC)>())
+#else
+#define GIMG_STRUCT_HEADER_INIT(TYPE, MAGIC)                                   \
+  { .struct_size = (uint32_t)sizeof(TYPE), .struct_magic = (MAGIC) }
+#endif
+
+/**
  * @brief Severity of a diagnostic (spec §13.2).
  */
 typedef enum {

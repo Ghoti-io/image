@@ -552,7 +552,7 @@ GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
     memset(&local, 0, sizeof(local));
     gimg_diagnostics_init(&local, st->allocator);
     GIMG_Decode_Options local_options;
-    memset(&local_options, 0, sizeof(local_options));
+    gimg_decode_options_default(&local_options);
     if (options) {
       local_options = *options;
     }

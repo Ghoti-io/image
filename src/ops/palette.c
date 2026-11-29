@@ -615,7 +615,9 @@ GIMG_Result gimg_ops_count_colors_with_limits(const GIMG_Raster * src,
     size_t limit, size_t * out_count, bool * out_exact,
     const GIMG_Limits * limits) {
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   const GIMG_Result r = pal_count_colors(src, limit, out_count, out_exact);
   return gimg_limits_guard_close(&guard, r, NULL);
 }
@@ -668,7 +670,9 @@ GIMG_Result gimg_ops_palette_from_raster_with_limits(const GIMG_Raster * src,
     uint16_t max_colors, GIMG_Palette * out_palette,
     const GIMG_Limits * limits) {
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   const GIMG_Result r = pal_from_raster(src, max_colors, out_palette);
   return gimg_limits_guard_close(&guard, r, NULL);
 }
@@ -925,8 +929,14 @@ static GIMG_Result pal_apply_dither(const GIMG_Raster * src, uint8_t channels,
 GIMG_Result gimg_ops_palette_build(const GIMG_Raster * const * src,
     size_t count, const GIMG_Quantize_Options * options,
     GIMG_Palette * out_palette) {
+  if (options && !GIMG_STRUCT_VALID(options, GIMG_Quantize_Options,
+                     GIMG_QUANTIZE_OPTIONS_MAGIC)) {
+    return GIMG_ERR_INVALID;
+  }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, options ? options->limits : NULL);
+  if (gimg_limits_guard_open(&guard, options ? options->limits : NULL) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   const GIMG_Result r = pal_build(src, count, options, out_palette);
   return gimg_limits_guard_close(&guard, r, NULL);
 }
@@ -977,7 +987,10 @@ GIMG_Result gimg_ops_palette_apply_with_limits(const GIMG_Raster * src,
     return GIMG_ERR_INTERNAL;
   }
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, limits);
+  if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
+    *out_raster = NULL;
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Result r = GIMG_ERR_LIMIT;
   if (gimg_limits_guard_pixels_ok(
           &guard, gimg_raster_width(src), gimg_raster_height(src))) {
@@ -1003,11 +1016,17 @@ GIMG_Result gimg_ops_quantize(const GIMG_Raster * src,
     return GIMG_ERR_INTERNAL;
   }
   *out_raster = NULL;
+  if (options && !GIMG_STRUCT_VALID(options, GIMG_Quantize_Options,
+                     GIMG_QUANTIZE_OPTIONS_MAGIC)) {
+    return GIMG_ERR_INVALID;
+  }
   // One scope for the build and the apply together: they are one call, and
   // the histogram is released before the second step takes its working set,
   // which is what the sum should see.
   gimg_limits_guard_t guard;
-  gimg_limits_guard_open(&guard, options ? options->limits : NULL);
+  if (gimg_limits_guard_open(&guard, options ? options->limits : NULL) != GIMG_OK) {
+    return GIMG_ERR_INVALID;
+  }
   GIMG_Palette palette;
   memset(&palette, 0, sizeof(palette));
   GIMG_Result r = GIMG_ERR_LIMIT;

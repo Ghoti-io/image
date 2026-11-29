@@ -272,7 +272,8 @@ GIMG_API void gimg_stream_destroy(GIMG_Stream * stream);
  * @brief A limit field's value for "no limit".
  *
  * Zero does not mean this. Zero means the library's default for that field,
- * so that a caller who passes no limits, or a zeroed struct, is protected,
+ * so that a caller who passes no limits, or limits left at their defaults, is
+ * protected,
  * and a caller who wants none has to say so.
  */
 #define GIMG_LIMIT_NONE ((size_t)-1)
@@ -318,6 +319,8 @@ GIMG_API void gimg_stream_destroy(GIMG_Stream * stream);
  * @see api_options
  */
 typedef struct GIMG_Limits {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_LIMITS_MAGIC.
   /**
    * 0 = ::GIMG_DEFAULT_MAX_DECODED_PIXELS. Read by every codec, at whichever stage knows the size:
    * BMP and JPEG while parsing the frame header, PNG, GIF and TIFF while
@@ -425,12 +428,33 @@ typedef struct GIMG_Limits {
   uint8_t _reserved[8]; ///< Zero; room to grow.
 } GIMG_Limits;
 
+/** GIMG_Limits.struct_magic. */
+#define GIMG_LIMITS_MAGIC 0x47494D01u
+
 /**
- * @brief Initialize limits to the defaults: every field zero, which selects
- * the library's default for that field. Set a field to ::GIMG_LIMIT_NONE to
- * remove its limit.
+ * @brief A GIMG_Limits initialiser, for a declaration: the header
+ * set, every other field zero, its default. Set the fields you want
+ * afterwards.
  */
-GIMG_API void gimg_limits_default(GIMG_Limits * limits);
+#define GIMG_LIMITS_INIT                                                       \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Limits, GIMG_LIMITS_MAGIC)
+
+/**
+ * @brief Initialize limits to the defaults: the header, and every other field
+ * zero, which selects the library's default for that field. Set a field to
+ * ::GIMG_LIMIT_NONE to remove its limit.
+ *
+ * A call that is handed a GIMG_Limits not made by this or by
+ * GIMG_LIMITS_INIT returns GIMG_ERR_INVALID (see \ref GIMG_STRUCT_HEADER_INIT).
+ * @param limits Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *limits` as the caller compiled it; the
+ *   gimg_limits_default() macro passes it.
+ */
+GIMG_API void gimg_limits_init(GIMG_Limits * limits, size_t struct_size);
+
+/** @brief gimg_limits_init() with the caller's `sizeof`. */
+#define gimg_limits_default(limits)                                            \
+  gimg_limits_init((limits), sizeof *(limits))
 
 #ifdef __cplusplus
 }

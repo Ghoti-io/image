@@ -1654,7 +1654,7 @@ GIMG_Result gimg_gif_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     return r;
   }
   GIMG_Save_Report staged_report;
-  memset(&staged_report, 0, sizeof(staged_report));
+  gimg_save_report_default(&staged_report);
   r = gif_save_body(
       codec, doc, staged, format_name, options, &staged_report);
   if (r == GIMG_OK) {

@@ -102,7 +102,7 @@ GIMG_Result load_and_decode(const Bytes & file, size_t index,
     }
     else {
       GIMG_Decode_Options o;
-      memset(&o, 0, sizeof o);
+      gimg_decode_options_default(&o);
       o.limits = decode_limits;
       r = gimg_item_decode(gimg_doc_item(doc, index),
           decode_limits ? &o : nullptr, out);
@@ -240,7 +240,7 @@ GIMG_Result load_with(const Bytes & file, const GIMG_Limits * limits,
     return GIMG_ERR_INTERNAL;
   }
   GIMG_Load_Options o;
-  memset(&o, 0, sizeof o);
+  gimg_load_options_default(&o);
   o.limits = limits;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, &o, nullptr, &doc);
@@ -275,14 +275,14 @@ TEST(HostileInput, ATiffTileIsHeldToThePixelLimit) {
   c.push_back(0x80);
 
   GIMG_Limits roomy;
-  memset(&roomy, 0, sizeof roomy);
+  gimg_limits_default(&roomy);
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(load_with(c, &roomy, &doc), GIMG_OK)
       << "control: the tile is within the default limit";
   gimg_doc_destroy(doc);
 
   GIMG_Limits tight;
-  memset(&tight, 0, sizeof tight);
+  gimg_limits_default(&tight);
   tight.max_decoded_pixels = 4;
   EXPECT_EQ(load_with(c, &tight, nullptr), GIMG_ERR_LIMIT);
 }
@@ -731,7 +731,7 @@ TEST(HostileInput, AGifDelayLongerThanTheFieldHoldsIsClampedNotWrapped) {
   }
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "gif", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -909,7 +909,7 @@ TEST(HostileInput, APngRoundTripDoesNotCarryARotationItAlreadyApplied) {
   ASSERT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -1106,7 +1106,7 @@ GIMG_Result load_jpeg(const Bytes & file, const GIMG_Limits * limits,
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
   GIMG_Load_Options o;
-  memset(&o, 0, sizeof o);
+  gimg_load_options_default(&o);
   o.limits = limits;
   GIMG_Diagnostics d = {};
   gimg_diagnostics_init(&d, nullptr);
@@ -1208,13 +1208,13 @@ TEST(HostileInput, EveryJpegWriterRefusesASizeItsOwnReaderRefuses) {
     memcpy(gimg_raster_pixels(copy), gimg_raster_pixels(ras), 32769);
     gimg_item_set_raster(gimg_doc_item(doc, 0), copy);
     GIMG_Save_Options o;
-    memset(&o, 0, sizeof o);
+    gimg_save_options_default(&o);
     o.jpeg_precision = m.precision;
     o.jpeg_lossless_predictor = m.predictor;
     o.jpeg_hierarchical_levels = m.levels;
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     EXPECT_NE(gimg_doc_save(doc, out, "jpeg", &o, &report), GIMG_OK);
     gimg_stream_destroy(out);
     gimg_doc_destroy(doc);
@@ -1415,11 +1415,11 @@ TEST(HostileInput, ALossyWebpWhoseTokenPartitionIsCutShortIsRefused) {
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
   gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
   GIMG_Save_Options o;
-  memset(&o, 0, sizeof o);
+  gimg_save_options_default(&o);
   o.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &o, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -1714,7 +1714,7 @@ TEST(HostileInput, APngWriterDoesNotCopyAChunkThatIsUnsafeToCopy) {
     EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
     GIMG_Stream * out = nullptr;
     EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     EXPECT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
@@ -1764,11 +1764,11 @@ TEST(HostileInput, StripGpsAlsoDropsTheXmpPacketAndRawProfilesOfAPng) {
     EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
     EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
     GIMG_Save_Options o;
-    memset(&o, 0, sizeof o);
+    gimg_save_options_default(&o);
     o.metadata_policy = policy;
     GIMG_Stream * out = nullptr;
     EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     EXPECT_EQ(gimg_doc_save(doc, out, "png", &o, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
@@ -1857,10 +1857,10 @@ TEST(HostileInput, APremultipliedRasterIsWrittenAsStraightColour) {
   for (const char * format : {"png", "webp"}) {
     SCOPED_TRACE(format);
     GIMG_Save_Options o;
-    memset(&o, 0, sizeof o);
+    gimg_save_options_default(&o);
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out, format, &o, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
@@ -2063,11 +2063,11 @@ TEST(HostileInput, StripGpsLeavesTheXmpPacketOutOfAJpeg) {
     EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
     EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
     GIMG_Save_Options o;
-    memset(&o, 0, sizeof o);
+    gimg_save_options_default(&o);
     o.metadata_policy = policy;
     GIMG_Stream * out = nullptr;
     EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &o, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
@@ -2138,7 +2138,7 @@ TEST(HostileInput, ADocumentOfFramesThatDifferInSizeWritesNothingAsApng) {
   }
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report),
       GIMG_ERR_UNSUPPORTED);
   const void * data = nullptr;
@@ -2340,7 +2340,7 @@ TEST(HostileInput, ACallerSuppliedOutputStreamReceivesTheSameBytesAsMemory) {
   cb.ctx = &sink;
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_callbacks(&cb, &out), GIMG_OK);
-  GIMG_Save_Report rep = {};
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "png", nullptr, &rep), GIMG_OK);
   gimg_stream_destroy(out);
 

@@ -62,8 +62,8 @@ static inline void fuzz_select_arm(const uint8_t * data, size_t size) {
 }
 
 static inline const GIMG_Limits * fuzz_limits() {
-  static GIMG_Limits l = {};
-  l = GIMG_Limits{};
+  static GIMG_Limits l = GIMG_LIMITS_INIT;
+  gimg_limits_default(&l);
   if (fuzz_arm_ref() == FUZZ_ARM_SMALL_MEMORY) {
     l.max_memory = 1u << 20;
     return &l;
@@ -73,7 +73,7 @@ static inline const GIMG_Limits * fuzz_limits() {
 }
 
 static inline const GIMG_Load_Options * fuzz_load_options() {
-  static GIMG_Load_Options o = {};
+  static GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
   if (fuzz_arm_ref() == FUZZ_ARM_DEFAULTS) {
     return nullptr;
   }
@@ -82,7 +82,7 @@ static inline const GIMG_Load_Options * fuzz_load_options() {
 }
 
 static inline const GIMG_Decode_Options * fuzz_decode_options() {
-  static GIMG_Decode_Options o = {};
+  static GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
   if (fuzz_arm_ref() == FUZZ_ARM_DEFAULTS) {
     return nullptr;
   }

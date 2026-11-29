@@ -147,9 +147,9 @@ GIMG_Result convert(const std::vector<uint8_t> & bytes, const char * format,
     gimg_stream_destroy(in);
     return GIMG_ERR_INTERNAL;
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.jpeg_quality = 95;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, sink, format, &opts, &report);
   if (r == GIMG_OK) {
     const void * p = nullptr;
@@ -218,8 +218,8 @@ TEST(ConversionMatrix, RefusingACmykFrameFreesTheRasterItDecoded) {
     }
     GIMG_Stream * sink = nullptr;
     EXPECT_EQ(gimg_stream_create_memory_output(&sink), GIMG_OK);
-    GIMG_Save_Options opts = {};
-    GIMG_Save_Report report = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     r = gimg_doc_save(doc, sink, "png", &opts, &report);
     gimg_stream_destroy(sink);
     gimg_doc_destroy(doc);

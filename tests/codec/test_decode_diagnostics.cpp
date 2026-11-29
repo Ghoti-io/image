@@ -209,7 +209,7 @@ Decoded decode(const Bytes & file, bool with_diags, bool strict = false,
   GIMG_Diagnostics dd;
   memset(&dd, 0, sizeof(dd));
   GIMG_Decode_Options o;
-  memset(&o, 0, sizeof(o));
+  gimg_decode_options_default(&o);
   o.strict = strict ? 1 : 0;
   o.jpeg_zero_fill_truncated_scans = zero_fill ? 1 : 0;
   o.diagnostics = with_diags ? &dd : nullptr;
@@ -320,7 +320,7 @@ TEST(DecodeDiagCore, OptionValuesOutOfRangeAreRefused) {
   gimg_stream_destroy(st);
   for (int field = 0; field < 2; field++) {
     GIMG_Decode_Options o;
-    memset(&o, 0, sizeof(o));
+    gimg_decode_options_default(&o);
     if (field == 0) {
       o.strict = 2;
     }
@@ -364,7 +364,7 @@ TEST(DecodeDiagCore, ADecodeAppendsAfterWhatTheListHolds) {
   ASSERT_EQ(gimg_diagnostics_append(&d, "mine", 1, 2, GIMG_DIAG_ERROR, "kept"),
       GIMG_OK);
   GIMG_Decode_Options o;
-  memset(&o, 0, sizeof(o));
+  gimg_decode_options_default(&o);
   o.diagnostics = &d;
   GIMG_Raster * r = nullptr;
   ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &o, &r), GIMG_OK);
@@ -404,7 +404,7 @@ TEST(DecodeDiagCore, AListThatCannotGrowFailsTheDecode) {
   memset(&d, 0, sizeof(d));
   gimg_diagnostics_init(&d, &refusing);
   GIMG_Decode_Options o;
-  memset(&o, 0, sizeof(o));
+  gimg_decode_options_default(&o);
   o.diagnostics = &d;
   GIMG_Raster * r = nullptr;
   EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &o, &r), GIMG_ERR_OOM);
@@ -1013,7 +1013,7 @@ Decoded decode(const Bytes & file, size_t item, Mode mode,
   gimg_diagnostics_destroy(&ld);
   if (d.load == GIMG_OK) {
     GIMG_Diagnostics dd = {};
-    GIMG_Decode_Options o = {};
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.jpeg_chroma_upsampling = chroma;
     o.strict = (mode == kStrictDiag || mode == kStrict) ? 1 : 0;
     o.diagnostics = (mode == kWithDiag || mode == kStrictDiag) ? &dd : nullptr;
@@ -1271,7 +1271,7 @@ Bytes gray_jpeg(uint32_t w, uint32_t h) {
   EXPECT_EQ(gimg_doc_from_raster(r, &doc), GIMG_OK);
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
-  GIMG_Save_Report rep = {};
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(doc, s, "jpeg", nullptr, &rep), GIMG_OK);
   const void * data = nullptr;
   size_t n = 0;
@@ -1767,7 +1767,7 @@ Decoded decode(const GIMG_Doc * doc, size_t item, Mode mode,
     uint8_t gif_background = GIMG_GIF_BACKGROUND_TRANSPARENT) {
   Decoded out;
   GIMG_Decode_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_decode_options_default(&o);
   o.gif_background = gif_background;
   GIMG_Diagnostics d;
   std::memset(&d, 0, sizeof(d));
@@ -2461,7 +2461,7 @@ Decoded decode_item(const GIMG_Doc * doc, size_t item, Mode mode) {
   Decoded out;
   Diags d;
   GIMG_Decode_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_decode_options_default(&o);
   o.strict = (mode == kStrictDiag || mode == kStrictNoDiag) ? 1 : 0;
   o.diagnostics = (mode == kDiag || mode == kStrictDiag) ? &d.d : nullptr;
   GIMG_Raster * r = nullptr;
@@ -2751,10 +2751,10 @@ TEST(DecodeDiagBmp, AResolvedProfileOverTheCapIsAWarningNotAnError) {
   // reported as GIMG_DIAG_ERROR beside GIMG_OK.
   const Bytes file = bmp_v5(kProfileLinked, 124u + 4u, 2u, {'a', 0});
   GIMG_Limits limits;
-  std::memset(&limits, 0, sizeof(limits));
+  gimg_limits_default(&limits);
   limits.max_metadata_size = 16u;
   GIMG_Load_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_load_options_default(&o);
   o.limits = &limits;
   o.icc_resolver = big_resolver;
   Loaded l;
@@ -3012,10 +3012,10 @@ Bytes save_webp(const GIMG_Doc * doc, uint8_t compress) {
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Options opts;
-  std::memset(&opts, 0, sizeof(opts));
+  gimg_save_options_default(&opts);
   opts.webp_lossless = compress;
   GIMG_Save_Report rep;
-  std::memset(&rep, 0, sizeof(rep));
+  gimg_save_report_default(&rep);
   EXPECT_EQ(gimg_doc_save(doc, out, "webp", &opts, &rep), GIMG_OK);
   const void * b = nullptr;
   size_t n = 0;

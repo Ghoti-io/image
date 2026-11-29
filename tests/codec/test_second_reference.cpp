@@ -1099,7 +1099,7 @@ void run_sweep(Sweep sw) {
 
 GIMG_Decode_Options defaults() {
   GIMG_Decode_Options o;
-  std::memset(&o, 0, sizeof o);
+  gimg_decode_options_default(&o);
   return o;
 }
 

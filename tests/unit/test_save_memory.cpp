@@ -289,12 +289,12 @@ SaveRun save_in_memory(
   EXPECT_EQ(gimg_stream_create_memory_output_with_allocator(&t.a, &sink),
       GIMG_OK);
 
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   if (s.webp_mode >= 0) {
     opts.webp_lossless = static_cast<uint8_t>(s.webp_mode);
     opts.webp_effort = 4;
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const size_t base = t.live;
   t.peak = t.live;
   t.max_request = 0;
@@ -478,11 +478,11 @@ SaveRun save_loaded(const char * from, const Bytes & file, size_t load_cap,
   Installed out_codec(to, t);
   GIMG_Stream * in = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
-  GIMG_Limits lim = {};
+  GIMG_Limits lim = GIMG_LIMITS_INIT;
   lim.max_decoded_pixels = GIMG_LIMIT_NONE;
   lim.max_metadata_size = GIMG_LIMIT_NONE;
   lim.max_memory = load_cap;
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = &lim;
   GIMG_Doc * doc = nullptr;
   run.result = gimg_doc_load(in, &lo, nullptr, &doc);
@@ -494,14 +494,14 @@ SaveRun save_loaded(const char * from, const Bytes & file, size_t load_cap,
     // The decode is its own call, under no cap but its own.
     GIMG_Limits free_lim = lim;
     free_lim.max_memory = GIMG_LIMIT_NONE;
-    GIMG_Decode_Options dopt = {};
+    GIMG_Decode_Options dopt = GIMG_DECODE_OPTIONS_INIT;
     dopt.limits = &free_lim;
     EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), &dopt), GIMG_OK);
   }
   GIMG_Stream * sink = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output_with_allocator(&t.a, &sink),
       GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const size_t base = t.live;
   t.peak = t.live;
   t.max_request = 0;
@@ -591,7 +591,7 @@ TEST(SaveMemory, ASaveToAFailingSinkStillReportsTheSinkNotTheCap) {
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
   gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   // A read-only stream has no write.
   const uint8_t one = 0;
   GIMG_Stream * ro = nullptr;
@@ -672,13 +672,13 @@ std::vector<OpCase> op_cases() {
                }});
   v.push_back({"quantize 256 median cut", [](const OpEnv & e,
                                               GIMG_Raster ** o) {
-                 GIMG_Quantize_Options q = {};
+                 GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
                  GIMG_Palette p;
                  return gimg_ops_quantize(e.src, &q, o, &p);
                }});
   v.push_back({"quantize 64 floyd-steinberg", [](const OpEnv & e,
                                                   GIMG_Raster ** o) {
-                 GIMG_Quantize_Options q = {};
+                 GIMG_Quantize_Options q = GIMG_QUANTIZE_OPTIONS_INIT;
                  q.max_colors = 64;
                  q.dither = GIMG_DITHER_FLOYD_STEINBERG;
                  GIMG_Palette p;

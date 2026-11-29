@@ -197,7 +197,7 @@ struct Case {
   Bytes bytes;
   bool no_seek = false;
   bool use_limits = false;
-  GIMG_Limits limits{};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
 };
 
 void run_case(const Case & c) {
@@ -208,7 +208,7 @@ void run_case(const Case & c) {
                       : gimg_stream_create_memory(
                             c.bytes.data(), c.bytes.size(), &s),
       GIMG_OK);
-  GIMG_Load_Options opts = {};
+  GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   if (c.use_limits) { opts.limits = &c.limits; }
   GIMG_Diagnostics diag = {};
   GIMG_Doc * doc = nullptr;

@@ -210,7 +210,7 @@ TEST(Palette, AnImageWithinBudgetComesBackExactly) {
   GIMG_Raster * r = make(12, 8, four);
   ASSERT_NE(r, nullptr);
   GIMG_Quantize_Options q;
-  memset(&q, 0, sizeof(q));
+  gimg_quantize_options_default(&q);
   GIMG_Raster * out = nullptr;
   GIMG_Palette p;
   ASSERT_EQ(gimg_ops_quantize(r, &q, &out, &p), GIMG_OK);
@@ -226,7 +226,7 @@ TEST(Palette, ReducesToTheCountAsked) {
   ASSERT_NE(r, nullptr);
   for (uint16_t want : {2u, 7u, 16u, 64u, 256u}) {
     GIMG_Quantize_Options q;
-    memset(&q, 0, sizeof(q));
+    gimg_quantize_options_default(&q);
     q.max_colors = want;
     GIMG_Raster * out = nullptr;
     GIMG_Palette p;
@@ -256,7 +256,7 @@ TEST(Palette, DitheringStaysInsideThePalette) {
   GIMG_Raster * r = make(64, 64, ramp);
   ASSERT_NE(r, nullptr);
   GIMG_Quantize_Options q;
-  memset(&q, 0, sizeof(q));
+  gimg_quantize_options_default(&q);
   q.max_colors = 8u;
   q.dither = GIMG_DITHER_FLOYD_STEINBERG;
   GIMG_Raster * out = nullptr;
@@ -279,7 +279,7 @@ TEST(Palette, DitheringChangesTheResultAndKeepsTransparencyClean) {
   GIMG_Raster * r = make(32, 32, ramp_with_hole);
   ASSERT_NE(r, nullptr);
   GIMG_Quantize_Options q;
-  memset(&q, 0, sizeof(q));
+  gimg_quantize_options_default(&q);
   q.max_colors = 8u;
   GIMG_Raster * plain = nullptr;
   ASSERT_EQ(gimg_ops_quantize(r, &q, &plain, nullptr), GIMG_OK);
@@ -312,7 +312,7 @@ TEST(Palette, OnePaletteForSeveralFrames) {
   ASSERT_NE(b, nullptr);
   const GIMG_Raster * frames[2] = {a, b};
   GIMG_Quantize_Options q;
-  memset(&q, 0, sizeof(q));
+  gimg_quantize_options_default(&q);
   q.max_colors = 32u;
   GIMG_Palette shared;
   ASSERT_EQ(gimg_ops_palette_build(frames, 2u, &q, &shared), GIMG_OK);
@@ -398,7 +398,7 @@ TEST(Palette, ASkewedHistogramStillSplitsIntoUsableBoxes) {
 
   const GIMG_Raster * frames[1] = {r};
   GIMG_Quantize_Options q;
-  memset(&q, 0, sizeof(q));
+  gimg_quantize_options_default(&q);
   q.max_colors = 8u;
   GIMG_Palette p;
   ASSERT_EQ(gimg_ops_palette_build(frames, 1u, &q, &p), GIMG_OK);
@@ -454,7 +454,7 @@ TEST(Palette, GrayscaleIsReducedInItsOwnTerms) {
   GIMG_Raster * r = make(32, 32, gray_ramp, &GIMG_PIXEL_GRAY8);
   ASSERT_NE(r, nullptr);
   GIMG_Quantize_Options q;
-  memset(&q, 0, sizeof(q));
+  gimg_quantize_options_default(&q);
   q.max_colors = 8u;
   GIMG_Raster * out = nullptr;
   GIMG_Palette p;
@@ -523,7 +523,7 @@ TEST(Palette, ASingleColourImageReducesToOneEntry) {
   });
   ASSERT_NE(r, nullptr);
   GIMG_Quantize_Options q;
-  memset(&q, 0, sizeof(q));
+  gimg_quantize_options_default(&q);
   q.max_colors = 64u;
   GIMG_Raster * out = nullptr;
   GIMG_Palette p;
@@ -539,7 +539,7 @@ TEST(Palette, TwoColoursIsTheSmallestAnimationWorthAsking) {
   GIMG_Raster * r = make(32, 32, ramp);
   ASSERT_NE(r, nullptr);
   GIMG_Quantize_Options q;
-  memset(&q, 0, sizeof(q));
+  gimg_quantize_options_default(&q);
   q.max_colors = 1u;
   GIMG_Raster * out = nullptr;
   GIMG_Palette p;
@@ -568,7 +568,7 @@ TEST(Palette, AQuantizeMethodOutsideTheEnumIsRefused) {
 
   // Control: the one method there is works.
   GIMG_Quantize_Options ok;
-  memset(&ok, 0, sizeof(ok));
+  gimg_quantize_options_default(&ok);
   ok.max_colors = 8u;
   ok.method = GIMG_QUANTIZE_MEDIAN_CUT;
   GIMG_Palette p;
@@ -577,7 +577,7 @@ TEST(Palette, AQuantizeMethodOutsideTheEnumIsRefused) {
   for (int bad : {(int)GIMG_QUANTIZE_METHOD_COUNT, 7, -1, 1000}) {
     SCOPED_TRACE(bad);
     GIMG_Quantize_Options q;
-    memset(&q, 0, sizeof(q));
+    gimg_quantize_options_default(&q);
     q.max_colors = 8u;
     q.method = (GIMG_Quantize_Method)bad;
     GIMG_Palette out;

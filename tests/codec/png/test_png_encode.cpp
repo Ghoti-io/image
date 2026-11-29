@@ -38,8 +38,9 @@ TEST(PngEncode, SaveNullDocReturnsInternal) {
   GIMG_Result r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
   ASSERT_NE(out_s, nullptr);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(nullptr, out_s, "png", &opts, &report);
   EXPECT_EQ(r, GIMG_ERR_INTERNAL);
   gimg_stream_destroy(out_s);
@@ -49,8 +50,9 @@ TEST(PngEncode, SaveNullStreamReturnsInternal) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_NE(doc, nullptr);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, nullptr, "png", &opts, &report);
   EXPECT_EQ(r, GIMG_ERR_INTERNAL);
   gimg_doc_destroy(doc);
@@ -61,8 +63,9 @@ TEST(PngEncode, SaveNullFormatReturnsInternal) {
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_s, nullptr, &opts, &report);
   EXPECT_EQ(r, GIMG_ERR_INTERNAL);
   gimg_doc_destroy(doc);
@@ -89,8 +92,8 @@ GIMG_Result save_raster_as_png(const GIMG_Pixel_Format * fmt) {
     gimg_doc_destroy(doc);
     return GIMG_ERR_INTERNAL;
   }
-  GIMG_Save_Options opts = {};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, sink, "png", &opts, &report);
   gimg_stream_destroy(sink);
   gimg_doc_destroy(doc);
@@ -138,8 +141,9 @@ TEST(PngEncode, SaveUnsupportedFormatReturnsUnsupported) {
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_s, "jpeg", &opts, &report);
   EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);
   gimg_doc_destroy(doc);
@@ -167,8 +171,9 @@ TEST(PngEncode, MetaCommonDescriptionWrittenAndReadAsText) {
 
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   gimg_doc_destroy(doc);
 
@@ -201,9 +206,9 @@ std::vector<uint8_t> png_round_trip(GIMG_Doc * doc, GIMG_Doc ** out_doc,
     GIMG_Stream ** keep_stream) {
   GIMG_Stream * out_s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
@@ -360,8 +365,9 @@ TEST(PngEncode, SaveToMemoryOutputSucceeds) {
   ASSERT_EQ(r, GIMG_OK);
   ASSERT_NE(out_s, nullptr);
 
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "save (1x1 gray)";
   EXPECT_GT(report.bytes_written, 0u);
@@ -400,8 +406,9 @@ TEST(PngEncode, RoundTrip1x1Gray) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   /* A refusal here used to be a skip, which made this test pass against the
    * one defect it exists to catch: a file this library has just read and
@@ -472,8 +479,9 @@ TEST(PngEncode, RoundTrip1x1Rgba) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   /* See RoundTrip1x1Gray: a refusal is the finding, not a reason to stop. */
   ASSERT_EQ(r, GIMG_OK) << "this library read this PNG and will not write it";
@@ -533,8 +541,9 @@ TEST(PngEncode, RoundTrip16BitGray) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "save 16-bit grayscale";
   EXPECT_GT(report.bytes_written, 0u);
@@ -592,8 +601,9 @@ TEST(PngEncode, RoundTrip16BitRgba) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "save 16-bit RGBA";
   EXPECT_GT(report.bytes_written, 0u);
@@ -651,8 +661,9 @@ TEST(PngEncode, RoundTrip1x1Rgb) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "save RGB (color_type 2) round-trip";
   EXPECT_GT(report.bytes_written, 0u);
@@ -712,8 +723,9 @@ TEST(PngEncode, RoundTrip16BitRgb) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "save 16-bit RGB round-trip";
   EXPECT_GT(report.bytes_written, 0u);
@@ -771,8 +783,9 @@ TEST(PngEncode, RoundTrip1x1Grayalpha) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "save grayscale+alpha (color_type 4) round-trip";
   EXPECT_GT(report.bytes_written, 0u);
@@ -832,8 +845,9 @@ TEST(PngEncode, RoundTrip16BitGrayalpha) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "save 16-bit grayscale+alpha round-trip";
   EXPECT_GT(report.bytes_written, 0u);
@@ -891,8 +905,9 @@ TEST(PngEncode, RoundTripPalette) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "save palette (PLTE + tRNS)";
   EXPECT_GT(report.bytes_written, 0u);
@@ -950,8 +965,9 @@ TEST(PngEncode, SaveWithPreserveAllKeepsExif) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   /* See RoundTrip1x1Gray. A save that refuses under PRESERVE_ALL is exactly
    * what this test is for. */
@@ -1006,8 +1022,9 @@ TEST(PngEncode, SaveWithDropAllStripsMetadata) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_DROP_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_DROP_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK);
   gimg_doc_destroy(doc);
@@ -1069,9 +1086,9 @@ bool round_trip_exif(const std::vector<uint8_t> & exif,
     gimg_doc_destroy(doc);
     return false;
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out, "png", &opts, &report);
   gimg_doc_destroy(doc);
   if (r != GIMG_OK) { gimg_stream_destroy(out); return false; }
@@ -1140,9 +1157,9 @@ bool fresh_doc_exif(const std::vector<uint8_t> & exif, GIMG_Meta_Policy policy,
     gimg_doc_destroy(doc);
     return false;
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result sr = gimg_doc_save(doc, out, "png", &opts, &report);
   if (out_save) { *out_save = sr; }
   gimg_doc_destroy(doc);
@@ -1235,9 +1252,9 @@ TEST(PngEncode, ACopiedDocumentKeepsTheExifItsOriginalCarried) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(copy, out, "png", &opts, &report), GIMG_OK);
   gimg_doc_destroy(copy);
   const void * p = nullptr;
@@ -1329,9 +1346,9 @@ TEST(PngEncode, AnExifPolicyFailsOnExifItCannotParse) {
       {GIMG_META_STRIP_GPS, GIMG_META_NORMALIZE_EXIF}) {
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = policy;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     EXPECT_EQ(gimg_doc_save(doc, out, "png", &opts, &report), GIMG_ERR_CORRUPT)
         << "policy " << (int)policy
         << " must report that it could not be applied";
@@ -1343,9 +1360,9 @@ TEST(PngEncode, AnExifPolicyFailsOnExifItCannotParse) {
   // refusal above is a refusal to act, not a refusal to save.
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options keep = {};
+  GIMG_Save_Options keep = GIMG_SAVE_OPTIONS_INIT;
   keep.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "png", &keep, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -1414,8 +1431,9 @@ TEST(PngEncode, SaveWithKeepRawOnlyOmitsKnownSemantic) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_KEEP_RAW_ONLY};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_KEEP_RAW_ONLY;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK);
   gimg_doc_destroy(doc);
@@ -1464,8 +1482,9 @@ TEST(PngEncode, SaveWithKeepCommonOnlyRoundTripsColorOnly) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_KEEP_COMMON_ONLY};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_KEEP_COMMON_ONLY;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK);
   gimg_doc_destroy(doc);
@@ -1522,9 +1541,10 @@ TEST(PngEncode, SaveInterlacedRoundTrip) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {
-      .metadata_policy = GIMG_META_PRESERVE_ALL, .png_interlaced = 1};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  opts.png_interlaced = 1;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK);
   gimg_doc_destroy(doc);
@@ -1652,8 +1672,9 @@ TEST(PngEncode, ApngSequenceNumbersSurviveAFrameSplitAcrossChunks) {
 
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * out_ptr = nullptr;
   size_t out_size = 0;
@@ -1710,8 +1731,9 @@ TEST(PngEncode, ApngRoundTrip) {
   GIMG_Stream * out_s = nullptr;
   r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   ASSERT_EQ(r, GIMG_OK) << "APNG save";
   EXPECT_GT(report.bytes_written, 0u);
@@ -1846,8 +1868,9 @@ TEST(PngEncode, SamplesBelowEightBitsRoundTripAndKeepTheirDepth) {
 
     GIMG_Stream * out_s = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-    GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
-    GIMG_Save_Report report = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = GIMG_META_PRESERVE_ALL;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK)
         << "save " << c.filename;
 
@@ -1932,9 +1955,10 @@ std::vector<uint8_t> SaveWithFilter(
     *out_result = GIMG_ERR_INTERNAL;
     return {};
   }
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.png_filter = filter;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   std::vector<uint8_t> saved;
   if (r == GIMG_OK) {
@@ -2161,9 +2185,10 @@ std::vector<uint8_t> LoadEditSave(
     gimg_doc_destroy(doc);
     return {};
   }
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.png_filter = GIMG_PNG_FILTER_ADAPTIVE;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   std::vector<uint8_t> saved;
   if (r == GIMG_OK) {
@@ -2688,9 +2713,10 @@ std::vector<uint8_t> SaveRgba(
     gimg_doc_destroy(doc);
     return {};
   }
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.png_palette = palette_option;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   std::vector<uint8_t> saved;
   if (gimg_doc_save(doc, out_s, "png", &opts, &report) == GIMG_OK) {
     const void * p = nullptr;
@@ -2939,9 +2965,10 @@ TEST(PngPalette, AnImageThatArrivedAsAPaletteIsStillWrittenAsOne) {
 
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
-  GIMG_Save_Options opts = {.metadata_policy = GIMG_META_PRESERVE_ALL};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.png_palette = GIMG_PNG_PALETTE_NEVER;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
@@ -3044,12 +3071,12 @@ void FillPattern(GIMG_Raster * raster, unsigned int colors) {
     gimg_doc_destroy(doc);
     return ::testing::AssertionFailure() << "output stream";
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.png_interlaced = (uint8_t)interlaced;
   opts.png_filter = filter;
   opts.png_palette = palette;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result sr = gimg_doc_save(doc, out_s, "png", &opts, &report);
   gimg_doc_destroy(doc);
   if (sr != GIMG_OK) {
@@ -3281,9 +3308,9 @@ GIMG_Result save_png(GIMG_Raster * raster, GIMG_Meta_Policy policy,
     gimg_doc_destroy(doc);
     return r;
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, stream, "png", &opts, &report);
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
@@ -3413,9 +3440,9 @@ TEST(PngEncode, TheChunkAPngArrivedWithWinsOverTheRastersColorInfo) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "png", &opts, &report), GIMG_OK);
 
   const void * buffer = nullptr;
@@ -3508,9 +3535,9 @@ TEST(PngEncode, SavingFromADocumentWhoseRasterTheSaveOwnsReadsNoFreedColor) {
   gimg_item_set_raster(gimg_doc_item(src, 0), raster);
   GIMG_Stream * bmp_out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&bmp_out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(src, bmp_out, "bmp", &opts, &report), GIMG_OK);
   const void * bmp_bytes = nullptr;
   size_t bmp_size = 0;
@@ -3733,10 +3760,10 @@ void flatten(const GIMG_Raster * r, ResavedPng & out) {
     gimg_stream_destroy(in_s);
     return ::testing::AssertionFailure() << "output stream";
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   opts.png_interlaced = (unsigned int)interlaced;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   gimg_doc_destroy(doc);
   gimg_stream_destroy(in_s);
@@ -3969,9 +3996,9 @@ std::vector<std::string> text_keywords(const std::vector<uint8_t> & png) {
     gimg_stream_destroy(in_s);
     return ::testing::AssertionFailure() << "output stream";
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   gimg_doc_destroy(doc);
   gimg_stream_destroy(in_s);
@@ -4038,9 +4065,9 @@ namespace {
     gimg_stream_destroy(in_s);
     return ::testing::AssertionFailure() << "output stream";
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, out_s, "png", &opts, &report);
   if (r == GIMG_OK) {
     const void * p = nullptr;
@@ -4373,9 +4400,9 @@ NarrowResult save_after_editing(
   GIMG_Stream * sink = nullptr;
   std::vector<uint8_t> out;
   if (gimg_stream_create_memory_output(&sink) == GIMG_OK) {
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.jpeg_quality = 95;
-    GIMG_Save_Report report = {};
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     if (gimg_doc_save(doc, sink, "png", &opts, &report) == GIMG_OK) {
       const void * p = nullptr;
       size_t n = 0;
@@ -4950,7 +4977,7 @@ bool resave_with(const std::vector<uint8_t> & png,
     gimg_stream_destroy(in);
     return false;
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   *out_result = gimg_doc_save(doc, os, "png", options, &report);
   const void * buf = nullptr;
   size_t size = 0;
@@ -4985,7 +5012,7 @@ TEST(PngEncode, AFrameAlreadyCompositedIsNotCompositedAgain) {
     std::vector<uint8_t> want = decoded_frames(src);
     ASSERT_FALSE(want.empty()) << "the fixture itself must decode";
 
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     GIMG_Result r = GIMG_ERR_INTERNAL;
     std::vector<uint8_t> saved;
     ASSERT_TRUE(resave_with(src, &opts, &r, saved));
@@ -5015,7 +5042,7 @@ TEST(PngEncode, APaletteThePictureHasLeftIsReplacedUnlessTheCallerKeepsIt) {
 
   // Control: untouched, it saves through its own palette.
   {
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     GIMG_Result r = GIMG_ERR_INTERNAL;
     std::vector<uint8_t> saved;
     ASSERT_TRUE(resave_with(base, &opts, &r, saved));
@@ -5061,11 +5088,11 @@ TEST(PngEncode, APaletteThePictureHasLeftIsReplacedUnlessTheCallerKeepsIt) {
 
       GIMG_Stream * os = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
-      GIMG_Save_Options so = {};
+      GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
       so.metadata_policy = GIMG_META_PRESERVE_ALL;
       so.png_interlaced = interlaced ? 1 : 0;
       so.png_palette = c.palette_option;
-      GIMG_Save_Report rep = {};
+      GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
       EXPECT_EQ(gimg_doc_save(doc, os, "png", &so, &rep), c.expect);
 
       const void * buf = nullptr;
@@ -5117,7 +5144,7 @@ TEST(PngEncode, APaletteAnimationCompositingHasLeftIsStillSaved) {
   std::vector<uint8_t> want = decoded_frames(src);
   ASSERT_FALSE(want.empty());
 
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   GIMG_Result r = GIMG_ERR_INTERNAL;
   std::vector<uint8_t> saved;
   ASSERT_TRUE(resave_with(src, &opts, &r, saved));
@@ -5128,7 +5155,7 @@ TEST(PngEncode, APaletteAnimationCompositingHasLeftIsStillSaved) {
          "APNG frame shares one color type";
 
   // KEEP says the palette is the point, so it refuses - and writes nothing.
-  GIMG_Save_Options keep = {};
+  GIMG_Save_Options keep = GIMG_SAVE_OPTIONS_INIT;
   keep.png_palette = GIMG_PNG_PALETTE_KEEP;
   std::vector<uint8_t> refused;
   ASSERT_TRUE(resave_with(src, &keep, &r, refused));

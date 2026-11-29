@@ -629,7 +629,7 @@ static void jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
   gimg_diagnostics_init(&recovered, alloc);
   if (r == GIMG_OK && thumb_doc && gimg_doc_item_count(thumb_doc) >= 1) {
     GIMG_Decode_Options dopts;
-    memset(&dopts, 0, sizeof(dopts));
+    gimg_decode_options_default(&dopts);
     dopts.diagnostics = &recovered;
     GIMG_Raster * thumb_raster = NULL;
     r = gimg_item_decode(gimg_doc_item(thumb_doc, 0), &dopts, &thumb_raster);

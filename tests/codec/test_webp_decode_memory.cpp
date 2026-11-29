@@ -239,7 +239,7 @@ Bytes encode(uint32_t w, uint32_t h, const Bytes & px, bool lossy) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), r);
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = lossy ? GIMG_WEBP_COMPRESS_LOSSY : GIMG_WEBP_COMPRESS_LOSSLESS;
   opts.webp_effort = 6;
   opts.webp_exact = 1;
@@ -271,10 +271,10 @@ Cost measure(const Bytes & file, size_t max_memory = 0,
   Installed inst(t);
   GIMG_Stream * in = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
-  GIMG_Limits lim = {};
+  GIMG_Limits lim = GIMG_LIMITS_INIT;
   lim.max_memory = max_memory;
   lim.max_decoded_pixels = max_pixels;
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = &lim;
   GIMG_Doc * doc = nullptr;
   c.load = gimg_doc_load(in, &lo, nullptr, &doc);

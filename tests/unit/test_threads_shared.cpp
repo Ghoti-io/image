@@ -130,7 +130,7 @@ GIMG_Raster * make_raster(uint32_t w, uint32_t h, uint32_t seed,
 
 GIMG_Save_Options options_for(const char * format) {
   GIMG_Save_Options o;
-  std::memset(&o, 0, sizeof(o));
+  gimg_save_options_default(&o);
   o.jpeg_quality = 80;
   o.webp_effort = 4;
   if (std::strcmp(format, "webp-lossy") == 0) {
@@ -151,7 +151,7 @@ Bytes save_doc(const GIMG_Doc * doc, const char * format) {
   }
   GIMG_Save_Options o = options_for(format);
   GIMG_Save_Report report;
-  std::memset(&report, 0, sizeof(report));
+  gimg_save_report_default(&report);
   Bytes bytes;
   if (gimg_doc_save(doc, out, codec_name(format), &o, &report) == GIMG_OK) {
     const void * buffer = nullptr;
@@ -361,7 +361,7 @@ TEST(SharedDocument, ItemsOfOneAnimationDecodeConcurrentlyInAnyOrder) {
         const size_t i = next_random(rng) % n;
         // Both backgrounds, so the cache key is contended too.
         GIMG_Decode_Options d;
-        std::memset(&d, 0, sizeof(d));
+        gimg_decode_options_default(&d);
         d.gif_background = GIMG_GIF_BACKGROUND_TRANSPARENT;
         if (decode_hash(shared, i, &d) != c.expect[i]) {
           wrong++;
@@ -411,16 +411,16 @@ TEST(MemoryCap, EachThreadHoldsItsOwnCap) {
   };
   auto attempt = [&](const Case & c, size_t cap) {
     GIMG_Limits lim;
-    std::memset(&lim, 0, sizeof(lim));
+    gimg_limits_default(&lim);
     lim.max_memory = cap;
     GIMG_Load_Options lo;
-    std::memset(&lo, 0, sizeof(lo));
+    gimg_load_options_default(&lo);
     lo.limits = &lim;
     Outcome o{GIMG_OK, GIMG_OK, 0};
     GIMG_Doc * doc = load_bytes(c.bytes, &lo, &o.load);
     if (doc) {
       GIMG_Decode_Options d;
-      std::memset(&d, 0, sizeof(d));
+      gimg_decode_options_default(&d);
       d.limits = &lim;
       o.hash = decode_hash(doc, 0, &d, &o.decode);
       gimg_doc_destroy(doc);
@@ -490,11 +490,11 @@ TEST(Registry, ConcurrentLoadsWithDefaultAndCustomOptions) {
   std::atomic<int> wrong{0};
   run_together(kThreads, [&](int t) {
     GIMG_Limits lim;
-    std::memset(&lim, 0, sizeof(lim));
+    gimg_limits_default(&lim);
     lim.max_decoded_pixels = 1u << 20;
     lim.max_memory = 64u << 20;
     GIMG_Load_Options custom;
-    std::memset(&custom, 0, sizeof(custom));
+    gimg_load_options_default(&custom);
     custom.limits = &lim;
     custom.bmp_rgb32_alpha = GIMG_BMP_RGB32_ALPHA_HEURISTIC;
     for (int iter = 0; iter < 25; iter++) {
@@ -707,7 +707,7 @@ TEST(CallbackStreams, OnePerThreadForLoadAndForSave) {
         if (gimg_stream_create_callbacks(&wcb, &out) == GIMG_OK) {
           GIMG_Save_Options o = options_for("png");
           GIMG_Save_Report report;
-          std::memset(&report, 0, sizeof(report));
+          gimg_save_report_default(&report);
           if (gimg_doc_save(doc, out, "png", &o, &report) != GIMG_OK ||
               sink.empty()) {
             wrong++;

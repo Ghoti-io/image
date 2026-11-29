@@ -135,7 +135,7 @@ struct FuzzRng {
 
 /** Options plus the arrays they point at, so a spec is copyable by value. */
 struct FuzzSaveSpec {
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   GIMG_JPEG_Progressive_Config progressive = {0, nullptr};
   GIMG_JPEG_Progressive_Scan scans[16] = {};
   /** The writer is lossless for these options: compare pixels. */
@@ -513,7 +513,7 @@ static inline void fuzz_encode_save(GIMG_Doc * doc, const char * fmt,
   if (gimg_stream_create_memory_output(&out) != GIMG_OK || out == nullptr) {
     return;
   }
-  GIMG_Save_Report report = {0, nullptr, {0}};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const GIMG_Result sr = gimg_doc_save(doc, out, fmt, &spec.opts, &report);
   if (stats != nullptr) {
     stats->saves++;

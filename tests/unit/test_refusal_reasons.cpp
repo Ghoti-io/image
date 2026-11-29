@@ -257,13 +257,13 @@ void sweep_decode(const std::string & dir, const GIMG_Limits & limits,
     if (gimg_stream_create_memory(bytes.data(), bytes.size(), &in) != GIMG_OK) {
       continue;
     }
-    GIMG_Load_Options lo = {};
+    GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
     lo.limits = &limits;
     GIMG_Doc * doc = nullptr;
     if (gimg_doc_load(in, &lo, nullptr, &doc) == GIMG_OK && doc) {
       DecodeTally & t = by_format[sig];
       t.files++;
-      GIMG_Decode_Options dopt = {};
+      GIMG_Decode_Options dopt = GIMG_DECODE_OPTIONS_INIT;
       dopt.limits = &limits;
       const size_t n = gimg_doc_item_count(doc);
       for (size_t i = 0; i < n; i++) {

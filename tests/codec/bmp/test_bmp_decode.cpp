@@ -375,7 +375,7 @@ TEST(BmpDecode, Rgb32HighByteIsAlphaWhenTheCallerAsksForIt) {
   // 170, 85, 0 reading down from the top.
   const uint8_t expected_alpha[4] = {255, 170, 85, 0};
 
-  GIMG_Load_Options options = {};
+  GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.bmp_rgb32_alpha = GIMG_BMP_RGB32_ALPHA_HEURISTIC;
 
   Loaded img;
@@ -392,7 +392,7 @@ TEST(BmpDecode, Rgb32HighByteIsAlphaWhenTheCallerAsksForIt) {
 TEST(BmpDecode, Rgb32AllZeroHighBytesStayOpaqueUnderTheHeuristic) {
   // The heuristic's whole point: a file whose spare bytes are uniformly zero
   // is opaque, not invisible, however the caller asked for it to be read.
-  GIMG_Load_Options options = {};
+  GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.bmp_rgb32_alpha = GIMG_BMP_RGB32_ALPHA_HEURISTIC;
 
   Loaded img;
@@ -618,9 +618,9 @@ TEST(BmpLoad, EmbeddedStreamHonorsTheCallersLimits) {
   // to what is inside a wrapper exactly as it would to a file that arrived on
   // its own.  Without that a BI_PNG header of a few dozen bytes would be a
   // way around every cap the caller set.
-  GIMG_Limits limits = {};
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_decoded_pixels = 4;  // The payload is 4x4 = 16.
-  GIMG_Load_Options options = {};
+  GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.limits = &limits;
 
   Loaded img;
@@ -885,7 +885,7 @@ TEST(BmpLoad, EnforcesMaxDecodedPixels) {
   gimg_limits_default(&limits);
   limits.max_decoded_pixels = 15; // The image has 16.
 
-  GIMG_Load_Options options = {};
+  GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.limits = &limits;
 
   Loaded img;
@@ -900,7 +900,7 @@ TEST(BmpLoad, EnforcesMaxMemory) {
   gimg_limits_default(&limits);
   limits.max_memory = 8; // Far below the 48 bytes of pixel data.
 
-  GIMG_Load_Options options = {};
+  GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.limits = &limits;
 
   Loaded img;
@@ -916,7 +916,7 @@ TEST(BmpLoad, AllowsLimitsThatFit) {
   limits.max_decoded_pixels = 16;
   limits.max_memory = 1024;
 
-  GIMG_Load_Options options = {};
+  GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.limits = &limits;
 
   Loaded img;
@@ -1143,7 +1143,7 @@ TEST(BmpDecode, V5LinkedProfileIsAttachedWhenAResolverSuppliesIt) {
   st.profile.assign(64, 0xAB);
 
   GIMG_Load_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_load_options_default(&options);
   options.icc_resolver = test_resolver;
   options.icc_resolver_user = &st;
 
@@ -1168,7 +1168,7 @@ TEST(BmpDecode, V5LinkedProfileResolverThatRefusesLeavesTheImageUntagged) {
   // simply has no profile, and the path is still reported.
   ResolverState st;
   GIMG_Load_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_load_options_default(&options);
   options.icc_resolver = refusing_resolver;
   options.icc_resolver_user = &st;
 
@@ -1200,7 +1200,7 @@ TEST(BmpDecode, V5LinkedProfileFromAResolverDrivesTheColourTransform) {
   ASSERT_FALSE(st.profile.empty()) << "run tests/data/icc/generate.py";
 
   GIMG_Load_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_load_options_default(&options);
   options.icc_resolver = test_resolver;
   options.icc_resolver_user = &st;
   Loaded img;
@@ -1234,7 +1234,7 @@ TEST(BmpDecode, V5EmbeddedProfileDoesNotReachTheResolver) {
   ResolverState st;
   st.profile.assign(64, 0xAB);
   GIMG_Load_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_load_options_default(&options);
   options.icc_resolver = test_resolver;
   options.icc_resolver_user = &st;
 
@@ -1297,9 +1297,9 @@ TEST(BmpToPng, AnEmbeddedProfileSurvivesTheConversion) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(bmp.doc(), out, "png", &options, &report), GIMG_OK);
 
   const void * buffer = nullptr;
@@ -1333,9 +1333,9 @@ TEST(BmpToPng, ACalibratedGammaSurvivesAsGama) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(bmp.doc(), out, "png", &options, &report), GIMG_OK);
 
   const void * buffer = nullptr;
@@ -1367,9 +1367,9 @@ TEST(BmpToPng, AGammaPngCannotStateIsNotWritten) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(bmp.doc(), out, "png", &options, &report), GIMG_OK);
 
   const void * buffer = nullptr;
@@ -1436,7 +1436,7 @@ TEST(BmpDecode, APixelCountOverTheLimitIsRefusedBeforeItIsAllocated) {
   GIMG_Limits limits;
   gimg_limits_default(&limits);
   limits.max_decoded_pixels = 1024u * 1024u;
-  GIMG_Load_Options options = {};
+  GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.limits = &limits;
 
   Loaded img;
@@ -1462,7 +1462,7 @@ TEST(BmpDecode, NoLimitsMeansTheHeaderIsStillCheckedAgainstTheFile) {
   gimg_limits_default(&unlimited);
   unlimited.max_decoded_pixels = GIMG_LIMIT_NONE;
   unlimited.max_memory = GIMG_LIMIT_NONE;
-  GIMG_Load_Options options = {};
+  GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.limits = &unlimited;
   Loaded img;
   EXPECT_EQ(img.load_bytes(bomb, &options), GIMG_ERR_CORRUPT)

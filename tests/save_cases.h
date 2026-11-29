@@ -331,7 +331,7 @@ inline const GIMG_JPEG_Progressive_Config * simple_progression(void) {
 /** Every writer configuration the sweeps walk. */
 inline std::vector<SaveCase> save_cases(void) {
   auto opt = [](void) {
-    GIMG_Save_Options o = {};
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
     o.jpeg_quality = 80;
     return o;
   };

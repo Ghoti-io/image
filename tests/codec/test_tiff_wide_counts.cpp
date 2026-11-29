@@ -157,7 +157,7 @@ struct Loaded {
 };
 
 void load_stream(GIMG_Stream * s, const GIMG_Limits * limits, Loaded & l) {
-  GIMG_Load_Options lo = {};
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = limits;
   GIMG_Diagnostics diag = {};
   l.r = gimg_doc_load(s, &lo, &diag, &l.doc);
@@ -213,7 +213,7 @@ bool says(const std::vector<GIMG_Diagnostic> & d, const char * text) {
 GIMG_Raster * decode0(const GIMG_Doc * doc, const GIMG_Limits * limits,
     GIMG_Result * out_r, std::vector<GIMG_Diagnostic> * out_diags = nullptr) {
   GIMG_Diagnostics diag = {};
-  GIMG_Decode_Options o = {};
+  GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
   o.limits = limits;
   o.diagnostics = &diag;
   GIMG_Raster * r = nullptr;

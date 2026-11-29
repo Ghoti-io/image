@@ -91,7 +91,7 @@ GIMG_Result save_raster(GIMG_Raster * raster, std::vector<uint8_t> & out) {
     return r;
   }
 
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, stream, "bmp", nullptr, &report);
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
@@ -138,7 +138,7 @@ GIMG_Result save_raster_with_dpi(GIMG_Raster * raster, uint32_t x_dpi,
     gimg_doc_destroy(doc);
     return r;
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, stream, "bmp", options, &report);
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
@@ -372,7 +372,7 @@ GIMG_Result save_raster_with_options(GIMG_Raster * raster,
     gimg_doc_destroy(doc);
     return r;
   }
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, stream, "bmp", options, &report);
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
@@ -598,7 +598,7 @@ TEST(BmpEncode, DropAllMetadataDropsTheResolutionToo) {
   GIMG_Raster * raster = make_raster(4, 2, opaque_gradient);
   ASSERT_NE(raster, nullptr);
 
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.metadata_policy = GIMG_META_DROP_ALL;
 
   std::vector<uint8_t> bytes;
@@ -698,7 +698,7 @@ TEST(BmpEncode, FourColorImageIsWrittenAtTwoBitsPerPixelWhenAllowed) {
   ASSERT_NE(raster, nullptr);
 
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_allow_2bit = 1;
 
   std::vector<uint8_t> bytes;
@@ -722,7 +722,7 @@ TEST(BmpEncode, FourBitImageInRunsIsWrittenAsRle4) {
   ASSERT_NE(raster, nullptr);
 
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
 
   std::vector<uint8_t> bytes;
@@ -745,7 +745,7 @@ TEST(BmpEncode, Rle4IsNotWrittenWhenItWouldBeLarger) {
   ASSERT_NE(raster, nullptr);
 
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
 
   std::vector<uint8_t> bytes;
@@ -761,7 +761,7 @@ TEST(BmpEncode, Rle24NeedsItsOwnOptionAndWritesAnOs2Header) {
   GIMG_Raster * plain = make_raster(512, 8, true_color_in_runs);
   ASSERT_NE(plain, nullptr);
   GIMG_Save_Options rle_only;
-  memset(&rle_only, 0, sizeof(rle_only));
+  gimg_save_options_default(&rle_only);
   rle_only.bmp_rle = GIMG_BMP_RLE_AUTO;
   std::vector<uint8_t> without;
   ASSERT_EQ(save_raster_with_options(plain, &rle_only, without), GIMG_OK);
@@ -771,7 +771,7 @@ TEST(BmpEncode, Rle24NeedsItsOwnOptionAndWritesAnOs2Header) {
   GIMG_Raster * raster = make_raster(512, 8, true_color_in_runs);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
   options.bmp_allow_rle24 = 1;
 
@@ -796,7 +796,7 @@ TEST(BmpEncode, TwoColorImageIsWrittenAsHuffman1DWhenAllowed) {
   GIMG_Raster * plain = make_raster(256, 16, two_colors_in_runs);
   ASSERT_NE(plain, nullptr);
   GIMG_Save_Options rle_only;
-  memset(&rle_only, 0, sizeof(rle_only));
+  gimg_save_options_default(&rle_only);
   rle_only.bmp_rle = GIMG_BMP_RLE_AUTO;
   std::vector<uint8_t> without;
   ASSERT_EQ(save_raster_with_options(plain, &rle_only, without), GIMG_OK);
@@ -806,7 +806,7 @@ TEST(BmpEncode, TwoColorImageIsWrittenAsHuffman1DWhenAllowed) {
   GIMG_Raster * raster = make_raster(256, 16, two_colors_in_runs);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
   options.bmp_allow_huffman = 1;
 
@@ -839,7 +839,7 @@ TEST(BmpEncode, AHuffmanRunPastSixtyThreeTakesAMakeupCode) {
   GIMG_Raster * raster = make_raster(256, 16, two_colors_in_long_runs);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
   options.bmp_allow_huffman = 1;
 
@@ -860,7 +860,7 @@ TEST(BmpEncode, Huffman1DNeedsItsOwnOption) {
   GIMG_Raster * raster = make_raster(256, 16, two_colors_in_runs);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
 
   std::vector<uint8_t> bytes;
@@ -876,7 +876,7 @@ TEST(BmpEncode, PngWrapperCarriesAWholePngAsItsPixelData) {
   GIMG_Raster * raster = make_raster(16, 8, twelve_colors);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_wrapper = GIMG_BMP_WRAPPER_PNG;
 
   std::vector<uint8_t> bytes;
@@ -905,7 +905,7 @@ TEST(BmpEncode, JpegWrapperCarriesAWholeJpegAsItsPixelData) {
   GIMG_Raster * raster = make_raster(16, 8, twelve_colors);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_wrapper = GIMG_BMP_WRAPPER_JPEG;
 
   std::vector<uint8_t> bytes;
@@ -950,7 +950,7 @@ TEST(BmpEncode, TooManyColorsStaysTrueColor) {
 }
 
 TEST(BmpEncode, PaletteNeverKeepsTrueColor) {
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.bmp_palette = GIMG_BMP_PALETTE_NEVER;
 
   GIMG_Raster * raster = make_raster(64, 8, two_colors);
@@ -1003,7 +1003,7 @@ TEST(BmpEncode, RleIsNotWrittenUnlessAskedFor) {
 }
 
 TEST(BmpEncode, RleAutoWritesRle8ForARunHeavyImage) {
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
 
   GIMG_Raster * plain = make_raster(256, 8, thirty_two_colors_in_runs);
@@ -1033,7 +1033,7 @@ TEST(BmpEncode, RleIsDeclinedWhenItWouldNotHelp) {
   // A checkerboard at one bit per pixel is not an 8-bit indexed image, so
   // there is nothing for BI_RLE8 to apply to and the request is simply not
   // taken up - not refused.
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
 
   GIMG_Raster * raster = make_raster(64, 8, two_colors);
@@ -1050,7 +1050,7 @@ TEST(BmpEncode, RleIsDeclinedWhenItWouldNotHelp) {
 // ---------------------------------------------------------------------------
 
 TEST(BmpEncode, TopDownWritesANegativeHeight) {
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.bmp_top_down = 1;
 
   GIMG_Raster * raster = make_raster(5, 3, opaque_gradient);
@@ -1072,7 +1072,7 @@ TEST(BmpEncode, TopDownAndRleTogetherAreRefused) {
   // way only, so a top-down RLE bitmap does not say which way it walks.  The
   // loader here refuses such a file, and writing one would be producing
   // something this library will not read back.
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.bmp_top_down = 1;
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
 
@@ -1090,7 +1090,7 @@ TEST(BmpEncode, Rle8EncodesAbsoluteRunsAsWellAsRepeats) {
   // pixels with no repeat followed by a run of one colour, so it takes the
   // absolute run, the odd-length padding that needs, and the lookahead that
   // stops gathering literals when a run of three begins.
-  GIMG_Save_Options options = {};
+  GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
 
   GIMG_Raster * plain = make_raster(256, 8, literals_then_a_run);
@@ -1153,7 +1153,7 @@ TEST(BmpEncode, EveryFixtureSurvivesEveryCombinationOfTheWritersOptions) {
     for (int palette = 0; palette <= 1; palette++) {
       for (int rle = 0; rle <= 1; rle++) {
         for (int top_down = 0; top_down <= 1; top_down++) {
-          GIMG_Save_Options options = {};
+          GIMG_Save_Options options = GIMG_SAVE_OPTIONS_INIT;
           options.bmp_palette = (uint8_t)palette;
           options.bmp_rle = (uint8_t)rle;
           options.bmp_top_down = (uint8_t)top_down;
@@ -1355,9 +1355,9 @@ GIMG_Result save_raster_with_policy(GIMG_Raster * raster,
     gimg_doc_destroy(doc);
     return r;
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(doc, stream, "bmp", &opts, &report);
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
@@ -1790,7 +1790,7 @@ TEST(BmpEncode, SavingFromADocumentWhoseRasterTheSaveOwnsWritesTheRightProfile) 
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "bmp", nullptr, &report), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
@@ -1930,7 +1930,7 @@ TEST(BmpEncode, Rle24WritesLiteralRunsAndReadsThemBack) {
     GIMG_Raster * raster = make_raster(96, 5, c.pixel);
     ASSERT_NE(raster, nullptr);
     GIMG_Save_Options options;
-    memset(&options, 0, sizeof(options));
+    gimg_save_options_default(&options);
     options.bmp_rle = GIMG_BMP_RLE_AUTO;
     options.bmp_allow_rle24 = 1;
     std::vector<uint8_t> bytes;
@@ -1957,7 +1957,7 @@ TEST(BmpEncode, Rle24WritesLiteralRunsAndReadsThemBack) {
   GIMG_Raster * raster = make_raster(96, 5, true_color_mixed);
   ASSERT_NE(raster, nullptr);
   GIMG_Save_Options options;
-  memset(&options, 0, sizeof(options));
+  gimg_save_options_default(&options);
   options.bmp_rle = GIMG_BMP_RLE_AUTO;
   options.bmp_allow_rle24 = 1;
   std::vector<uint8_t> bytes;
@@ -1989,7 +1989,7 @@ TEST(BmpEncode, AStretchTooShortToBeAnAbsoluteRunIsEncodedAsRunsOfOne) {
     GIMG_Raster * raster = make_raster(768, 8, runs_with_two_lone_pixels);
     ASSERT_NE(raster, nullptr);
     GIMG_Save_Options options;
-    memset(&options, 0, sizeof(options));
+    gimg_save_options_default(&options);
     options.bmp_rle = GIMG_BMP_RLE_AUTO;
     std::vector<uint8_t> bytes;
     ASSERT_EQ(save_raster_with_options(raster, &options, bytes), GIMG_OK);
@@ -2003,7 +2003,7 @@ TEST(BmpEncode, AStretchTooShortToBeAnAbsoluteRunIsEncodedAsRunsOfOne) {
         make_raster(256, 8, rle4_runs_with_five_lone_pixels);
     ASSERT_NE(raster, nullptr);
     GIMG_Save_Options options;
-    memset(&options, 0, sizeof(options));
+    gimg_save_options_default(&options);
     options.bmp_rle = GIMG_BMP_RLE_AUTO;
     std::vector<uint8_t> bytes;
     ASSERT_EQ(save_raster_with_options(raster, &options, bytes), GIMG_OK);
@@ -2017,7 +2017,7 @@ TEST(BmpEncode, AStretchTooShortToBeAnAbsoluteRunIsEncodedAsRunsOfOne) {
         make_raster(512, 8, true_color_runs_with_two_lone_pixels);
     ASSERT_NE(raster, nullptr);
     GIMG_Save_Options options;
-    memset(&options, 0, sizeof(options));
+    gimg_save_options_default(&options);
     options.bmp_rle = GIMG_BMP_RLE_AUTO;
     options.bmp_allow_rle24 = 1;
     std::vector<uint8_t> bytes;
@@ -2045,8 +2045,8 @@ TEST(BmpEncode, ADocumentOfSeveralItemsIsSavedAsItsFirstOne) {
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
-  GIMG_Save_Report report = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   EXPECT_EQ(gimg_doc_save(original.doc(), out, "bmp", &opts, &report), GIMG_OK)
       << "not an error: the items past the first are dropped in silence";
   const void * buf = nullptr;
@@ -2231,7 +2231,7 @@ TEST(BmpEncode, EveryCompressionOptionReachesTheEncoderItNames) {
     SCOPED_TRACE(c.name);
     GIMG_Raster * raster = spanning(c.format, 64, 32, c.distinct, c.run);
     ASSERT_NE(raster, nullptr);
-    GIMG_Save_Options opts = {};
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.jpeg_quality = 80;
     c.configure(&opts);
 

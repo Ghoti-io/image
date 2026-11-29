@@ -92,9 +92,9 @@ GIMG_Raster * stating(GCOL_Primaries primaries, GCOL_Transfer transfer,
     gimg_doc_destroy(doc);
     return ::testing::AssertionFailure() << "gimg_stream_create_memory_output";
   }
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = policy;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, stream, format, &opts, &report);
   if (r == GIMG_OK) {
     const void * bytes = nullptr;
@@ -639,9 +639,9 @@ TEST(JpegSynthesizedIcc, ACalibratedBmpReachesAJpegStillSayingSo) {
   std::vector<uint8_t> jpeg;
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = {};
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-  GIMG_Save_Report report = {};
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
