@@ -1477,6 +1477,30 @@ ifeq ($(OS_NAME), Linux)
 		printf "declares or defines something without including macros.h first.\n" >&2; \
 		exit 1; \
 	fi
+	@# A library must not end its host's process: every failure is a result
+	@# the caller sees. Read from the built library's imports, so an assert()
+	@# (live, since nothing defines NDEBUG), an abort() or an exit() is seen
+	@# wherever it came from - a header's inline function included. glibc's
+	@# own stack-protector and fortify handlers end the process on memory
+	@# corruption, and are not these names.
+	@undef=$$(nm -D --undefined-only $(APP_DIR)/$(TARGET) | awk '{print $$2}' | sed 's/@.*//'); \
+	n=$$(printf '%s\n' $$undef | grep -c . || true); \
+	if [ "$$n" -eq 0 ]; then \
+		printf "\033[0;31m\n### check-symbols read no imported symbol ###\033[0m\n" >&2; \
+		printf "The library imports nothing it could be seen calling, so the check\n" >&2; \
+		printf "for abort(), exit() and assert() below would pass having looked at nothing.\n" >&2; \
+		exit 1; \
+	fi; \
+	ends=$$(printf '%s\n' $$undef | grep -xE 'abort|exit|_exit|_Exit|quick_exit|__assert_fail|__assert_perror_fail|__assert|__assert2|_assert|_wassert|raise' || true); \
+	if [ -n "$$ends" ]; then \
+		printf "\033[0;31m\n### The library can end its caller's process ###\033[0m\n" >&2; \
+		printf "%s\n" "$$ends" >&2; \
+		printf "\nIt imports these, so some path in it calls abort(), exit() or assert().\n" >&2; \
+		printf "Return a GIMG_Result instead (GIMG_ERR_INTERNAL for a broken invariant),\n" >&2; \
+		printf "or show that the condition cannot arise and take the call out.\n" >&2; \
+		exit 1; \
+	fi; \
+	printf "  %s imported symbols, none of them abort, exit or assert\n" "$$n"
 	@nomacros=$$(find include src -name '*.h' \
 		! -name 'libver.h' ! -name 'libver_gen.h' ! -name 'namespace.h' ! -name 'macros.h' \
 		-exec grep -L '#include <ghoti.io/image/macros.h>' {} + || true); \
@@ -1526,6 +1550,7 @@ ifeq ($(OS_NAME), Linux)
 	@printf "\033[0;32mEvery header includes macros.h.\033[0m\n"
 	@printf "\033[0;32mEvery include guard is unique and correctly prefixed.\033[0m\n"
 	@printf "\033[0;32mEvery source ends in a newline.\033[0m\n"
+	@printf "\033[0;32mNothing in the library can end its caller's process.\033[0m\n"
 else
 	@printf "check-symbols: skipped (Linux only)\n"
 endif

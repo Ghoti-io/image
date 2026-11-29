@@ -55,7 +55,6 @@
 #include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/image/stream.h>
-#include <assert.h>
 #include <string.h>
 
 #include "../../container/doc_internal.h"
@@ -314,13 +313,18 @@ static uint16_t tiff_save_compression_tag(uint8_t compression) {
 /**
  * Horizontal differencing, the inverse of what the decoder undoes.
  *
- * At 8 and 16 bits only, the two depths tiff_describe_raster() lets a page
- * have; a page of any other depth is refused before its strips are built, so
- * no other value can arrive here.
+ * At 8 and 16 bits only, which is every depth a page can have here:
+ * page->bits is written in one place, by tiff_describe_raster(), which
+ * returns false for any other depth, and gimg_tiff_save() then stops with
+ * GIMG_ERR_UNSUPPORTED before that page reaches tiff_build_strips(), this
+ * function's only caller. tiff_pack_strip() relies on the same two depths.
+ *
+ * There was an assert() here. It is gone because a library must not stop its
+ * host's process, and with no NDEBUG in the build it was live in release
+ * builds; the invariant is the one above, which holds by construction.
  */
 static void tiff_apply_predictor(unsigned char * data, size_t size,
     size_t row_bytes, size_t channels, unsigned bits, bool be) {
-  assert(bits == 8u || bits == 16u);
   if (row_bytes == 0u) {
     return;
   }
