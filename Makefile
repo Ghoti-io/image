@@ -1425,6 +1425,23 @@ ifeq ($(OS_NAME), Linux)
 		printf "would not notice; a consumer gets an undefined reference.\n" >&2; \
 		exit 1; \
 	fi
+	@undata=$$(find include -name '*.h' -exec grep -nE '^[[:space:]]*extern[[:space:]]+[^"(]*;' {} + || true); \
+	data=$$(find include -name '*.h' -exec cat {} + | grep -cE '^GIMG_API_DATA extern [^(]*;' || true); \
+	if [ -n "$$undata" ]; then \
+		printf "\033[0;31m\n### Public variables declared without GIMG_API_DATA ###\033[0m\n" >&2; \
+		printf "%s\n" "$$undata" >&2; \
+		printf "\nA program that links the DLL must import a variable (dllimport):\n" >&2; \
+		printf "declared plain extern it is found only by MinGW's auto-import, and\n" >&2; \
+		printf "by MSVC not at all. Declare it 'GIMG_API_DATA extern ...;'.\n" >&2; \
+		exit 1; \
+	fi; \
+	if [ "$$data" -eq 0 ]; then \
+		printf "\033[0;31m\n### check-symbols found no exported variable ###\033[0m\n" >&2; \
+		printf "The pattern read no 'GIMG_API_DATA extern' declaration from include/,\n" >&2; \
+		printf "so the check above would pass having looked at nothing.\n" >&2; \
+		exit 1; \
+	fi; \
+	printf "  %s public variables, each declared with GIMG_API_DATA\n" "$$data"
 	@types=$$(find include -name '*.h' ! -name namespace.h -exec cat {} + \
 		| sed -nE -e 's/^\} *(GIMG_[A-Za-z0-9_]+);.*/\1/p' \
 			-e 's/^typedef [^;(]*[ *](GIMG_[A-Za-z0-9_]+);.*/\1/p' \

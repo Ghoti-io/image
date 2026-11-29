@@ -165,17 +165,17 @@ static const GIMG_Pixel_Format gimg_pixel_grayf32 = {
     ._reserved = {0},
 };
 
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_RGBA8 = gimg_pixel_rgba8;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_RGBA16 = gimg_pixel_rgba16;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_GRAY8 = gimg_pixel_gray8;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_GRAY16 = gimg_pixel_gray16;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_GRAY12 = gimg_pixel_gray12;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_RGBA12 = gimg_pixel_rgba12;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_CMYK8 = gimg_pixel_cmyk8;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_CMYK12 = gimg_pixel_cmyk12;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_CMYK16 = gimg_pixel_cmyk16;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_RGBAF32 = gimg_pixel_rgbaf32;
-GIMG_API const GIMG_Pixel_Format GIMG_PIXEL_GRAYF32 = gimg_pixel_grayf32;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_RGBA8 = gimg_pixel_rgba8;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_RGBA16 = gimg_pixel_rgba16;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_GRAY8 = gimg_pixel_gray8;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_GRAY16 = gimg_pixel_gray16;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_GRAY12 = gimg_pixel_gray12;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_RGBA12 = gimg_pixel_rgba12;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_CMYK8 = gimg_pixel_cmyk8;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_CMYK12 = gimg_pixel_cmyk12;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_CMYK16 = gimg_pixel_cmyk16;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_RGBAF32 = gimg_pixel_rgbaf32;
+GIMG_API_DATA const GIMG_Pixel_Format GIMG_PIXEL_GRAYF32 = gimg_pixel_grayf32;
 
 GIMG_API uint8_t gimg_pixel_format_channel_bits(
     const GIMG_Pixel_Format * format, uint8_t index) {

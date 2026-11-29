@@ -200,26 +200,26 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_pixel_format_multichannel(
  */
 
 /** @brief Canonical RGBA 8-bit per channel (sRGB). */
-extern const GIMG_Pixel_Format GIMG_PIXEL_RGBA8;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_RGBA8;
 /** @brief Canonical RGBA 16-bit per channel. */
-extern const GIMG_Pixel_Format GIMG_PIXEL_RGBA16;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_RGBA16;
 /** @brief Canonical grayscale 8-bit. */
-extern const GIMG_Pixel_Format GIMG_PIXEL_GRAY8;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_GRAY8;
 /** @brief Canonical grayscale 16-bit. */
-extern const GIMG_Pixel_Format GIMG_PIXEL_GRAY16;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_GRAY16;
 /** @brief Grayscale 12-bit per channel (uint16_t per sample, value 0..4095). */
-extern const GIMG_Pixel_Format GIMG_PIXEL_GRAY12;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_GRAY12;
 /** @brief RGBA 12-bit per channel (uint16_t per sample, value 0..4095). */
-extern const GIMG_Pixel_Format GIMG_PIXEL_RGBA12;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_RGBA12;
 /** @brief Canonical CMYK 8-bit per channel (C, M, Y, K interleaved). */
-extern const GIMG_Pixel_Format GIMG_PIXEL_CMYK8;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_CMYK8;
 
 /** @brief CMYK 12 bits per channel (uint16_t per sample, value 0..4095). */
-extern const GIMG_Pixel_Format GIMG_PIXEL_CMYK12;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_CMYK12;
 
 /** @brief CMYK 16 bits per channel; carries 12-bit JPEG samples left-justified.
  */
-extern const GIMG_Pixel_Format GIMG_PIXEL_CMYK16;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_CMYK16;
 
 /**
  * @brief RGBA, one C float per channel, linear light.
@@ -232,10 +232,10 @@ extern const GIMG_Pixel_Format GIMG_PIXEL_CMYK16;
  * as a number, and every encoder, refuses it with GIMG_ERR_UNSUPPORTED.  A
  * float format at any width but 32 is refused by gimg_raster_create().
  */
-extern const GIMG_Pixel_Format GIMG_PIXEL_RGBAF32;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_RGBAF32;
 
 /** @brief Grayscale, one C float, linear light; see GIMG_PIXEL_RGBAF32. */
-extern const GIMG_Pixel_Format GIMG_PIXEL_GRAYF32;
+GIMG_API_DATA extern const GIMG_Pixel_Format GIMG_PIXEL_GRAYF32;
 
 /**
  * @brief Ownership of the pixel buffer.

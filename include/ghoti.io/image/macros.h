@@ -152,7 +152,15 @@ extern "C" {
  * declaration cannot carry a redundant linkage specification - `extern "C"
  * extern int x;` is ill-formed in C++ - so a declaration that needs both
  * `extern` and export uses this and sits inside the header's `extern "C"`
- * block like every other declaration.
+ * block like every other declaration, and so does the definition.
+ *
+ * Every exported variable carries it - the GIMG_PIXEL_* format constants are
+ * the ones there are - and `make check-symbols` refuses a public `extern`
+ * declaration without it. On Windows a program linking the DLL must import a
+ * variable through its `__imp_` pointer: declared plain `extern`, the
+ * constants linked only because MinGW's linker auto-imports what it can (and
+ * not at all under `--disable-auto-import`), and an MSVC-built program could
+ * not have linked them.
  */
 #if defined(_WIN32) || defined(__CYGWIN__)
 #ifdef GIMG_BUILD
