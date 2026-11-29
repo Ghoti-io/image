@@ -2426,7 +2426,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         }
         unsigned char * chunks_blob =
             (unsigned char *)gimg_malloc(alloc, chunks_blob_size);
-        if (chunks_blob) {
+        // A refused copy fails the load, as every other block here does. It
+        // used to leave the record of how the file split its profile out of
+        // the document without a word, and the load succeeded.
+        if (!chunks_blob) {
+          gimg_doc_destroy(doc);
+          return GIMG_ERR_OOM;
+        }
+        {
           chunks_blob[0] = (unsigned char)(state->app2_icc_num_chunks >> 8);
           chunks_blob[1] = (unsigned char)(state->app2_icc_num_chunks & 0xFFu);
           size_t off = 2;

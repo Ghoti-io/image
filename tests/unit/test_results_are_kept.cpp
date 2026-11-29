@@ -484,6 +484,60 @@ Bytes png_with_unreadable_description() {
 
 } // namespace
 
+// A JPEG whose profile is split over APP2 segments keeps the record of the
+// split (the segment layout the writer puts back) beside the profile. A
+// refused copy of that record used to leave it out and succeed; the fixture
+// tree has no such file, so the sweep above never asked.
+TEST(ResultsAreKept, AJpegProfileSplitOverSegmentsIsNeverLoadedWithoutItsLayout) {
+  GIMG_Doc * doc = gimg_test::thumbnail_picture_doc();
+  GIMG_Meta_Raw * raw = nullptr;
+  ASSERT_EQ(gimg_doc_ensure_meta_raw(doc, &raw), GIMG_OK);
+  // Two APP2 ICC_PROFILE segments, 1 of 2 and 2 of 2, as the writer's
+  // record of a split holds them (2-byte count, then length and payload).
+  std::vector<uint8_t> chunks = {0x00, 0x02};
+  for (uint8_t i = 1; i <= 2; i++) {
+    std::vector<uint8_t> part = {'I', 'C', 'C', '_', 'P', 'R', 'O', 'F', 'I',
+        'L', 'E', 0, i, 2};
+    part.insert(part.end(), 64u, (uint8_t)(0xA0 + i));
+    chunks.push_back(0);
+    chunks.push_back((uint8_t)part.size());
+    chunks.insert(chunks.end(), part.begin(), part.end());
+  }
+  ASSERT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC_CHUNKS,
+                chunks.data(), chunks.size()),
+      GIMG_OK);
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+  const Input in = {"two APP2 segments", "jpeg", gimg_test::jpeg_file_bytes(doc, o)};
+  gimg_doc_destroy(doc);
+  auto has_layout = [](const std::string & summary) {
+    return summary.find("raw jpeg " +
+               std::to_string(GIMG_JPEG_RAW_APP2_ICC_CHUNKS) + " ") !=
+        std::string::npos;
+  };
+  Failing probe;
+  init(probe);
+  const Outcome clean = run(in, probe, false);
+  ASSERT_EQ(clean.load, GIMG_OK);
+  ASSERT_TRUE(has_layout(clean.doc)) << clean.doc;
+  long succeeded = 0;
+  for (long n = 1; n <= probe.attempts; n++) {
+    Failing f;
+    init(f);
+    f.fail_at = n;
+    const Outcome got = run(in, f, false);
+    if (got.load != GIMG_OK) {
+      EXPECT_EQ(got.load, GIMG_ERR_OOM) << "allocation " << n;
+      continue;
+    }
+    succeeded++;
+    EXPECT_EQ(got.doc, clean.doc)
+        << "allocation " << n << " of " << probe.attempts
+        << " refused: the load succeeded without what the clean one kept";
+  }
+  std::printf("  %ld allocations, %ld loads succeeded\n", probe.attempts,
+      succeeded);
+}
+
 TEST(ResultsAreKept, ALoadWhoseDiagnosticsCannotBeRecordedFails) {
   // A codec reporting a recovery ignored the append's result, so a list that
   // could not grow came back without the warning and the load succeeded: the
