@@ -317,6 +317,7 @@ marker's second byte.
 | Bytes that are neither a marker nor fill come between two segments; they are skipped | load | the marker after them | where they start |
 | A restart marker or a second SOI outside any scan; it is ignored | load | `0xD0`-`0xD7`, `0xD8` | the marker |
 | A JPEG thumbnail (Exif IFD1, JFXX) cannot be read; it is dropped, what its load refused is kept as warnings, and one more says it was dropped | load | 0 | where the thumbnail starts |
+| The memory for a thumbnail the file holds is refused - the copy of an uncompressed Exif one's strips or of a TechNote 2 one's reassembled stream, its raster, or the document's second item - for any of the forms (Exif compressed, uncompressed or TechNote 2; JFIF; JFXX JPEG, 1 or 3 bytes a pixel); it is dropped, with the same warning. Until 2026-11 every form but the compressed ones dropped it silently | load | 0 | the Exif APP1 or the JFIF or JFXX APP0 that holds it |
 
 What the thumbnail's own decode recovers from is reported at load, as of item
 1 and at its place in the file, and again by every decode of item 1, which

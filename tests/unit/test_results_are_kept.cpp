@@ -33,7 +33,8 @@
  * decode needs, and a stream position not restored after a BMP profile read.
  *
  * The sweeps here fail every allocation a load or a decode makes, one at a
- * time, over every fixture in the tree, and hold the result to one rule: a
+ * time, over every fixture in the tree and the JPEG thumbnail forms the tree
+ * has no file of, and hold the result to one rule: a
  * call that returns GIMG_OK hands back exactly what it hands back when
  * nothing fails - the same document, the same raster, the same diagnostics -
  * or, where the library defines a recovery, says so with a warning it did not
@@ -58,6 +59,7 @@
 
 #include "../../src/codec/codec_internal.h"
 #include "../failing_allocator.h"
+#include "../save_cases.h"
 #include "../sweep_summary.h"
 
 namespace {
@@ -129,6 +131,119 @@ std::vector<Input> fixtures() {
   return out;
 }
 
+/** @p doc saved as a JPEG with @p options, as the bytes of a file. */
+Bytes jpeg_bytes(const GIMG_Doc * doc, const GIMG_Save_Options & options) {
+  GIMG_Stream * out = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+  EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &options, nullptr), GIMG_OK);
+  const void * data = nullptr;
+  size_t size = 0;
+  gimg_stream_output_buffer(out, &data, &size);
+  Bytes b(static_cast<const uint8_t *>(data),
+      static_cast<const uint8_t *>(data) + size);
+  gimg_stream_destroy(out);
+  return b;
+}
+
+/** A 16 x 12 picture, and a document holding it. */
+GIMG_Doc * picture_doc() {
+  GIMG_Raster * r = gimg_test::make_raster(GIMG_PIXEL_RGBA8, 16, 12, 0u);
+  EXPECT_NE(r, nullptr);
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(gimg_doc_from_raster(r, &doc), GIMG_OK);
+  gimg_raster_destroy(r);
+  return doc;
+}
+
+/**
+ * A JPEG holding each form of thumbnail the loader reads, other than the
+ * compressed Exif one the fixture tree has: an Exif IFD1 thumbnail stored
+ * uncompressed (Compression 1) and as TIFF TechNote 2 JPEG (Compression 7),
+ * a JFIF APP0 one (JFIF 1.02: 24-bit RGB after the fixed fields), and the
+ * JFXX extension's 1-byte-per-pixel and 3-byte-per-pixel forms (0x11 and
+ * 0x13). The fixture tree held none of these, so a sweep over it could not
+ * see that a refused allocation on any of their paths dropped the thumbnail
+ * and said nothing.
+ */
+std::vector<Input> thumbnail_inputs() {
+  std::vector<Input> out;
+  const struct {
+    const char * name;
+    uint8_t format;
+  } exif_forms[] = {
+      {"built: exif thumbnail, uncompressed", GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED},
+      {"built: exif thumbnail, technote 2", GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG},
+  };
+  for (const auto & f : exif_forms) {
+    GIMG_Doc * doc = picture_doc();
+    gimg_test::attach_exif(doc);
+    GIMG_Raster * t = gimg_test::make_raster(GIMG_PIXEL_RGBA8, 8, 6, 0u);
+    EXPECT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
+    gimg_item_set_raster(gimg_doc_item(doc, 1), t);
+    gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0);
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.exif_thumbnail_format = f.format;
+    out.push_back({f.name, "jpeg", jpeg_bytes(doc, o)});
+    gimg_doc_destroy(doc);
+  }
+  // APP0 segments as they arrive in a file: kept whole by the writer.
+  Bytes jfif = {'J', 'F', 'I', 'F', 0, 1, 2, 0, 0, 1, 0, 1, 2, 2};
+  for (int i = 0; i < 2 * 2 * 3; i++) {
+    jfif.push_back((uint8_t)(i * 21 + 7));
+  }
+  Bytes jfxx_rgb = {'J', 'F', 'X', 'X', 0, 0x13, 2, 2};
+  for (int i = 0; i < 2 * 2 * 3; i++) {
+    jfxx_rgb.push_back((uint8_t)(i * 17 + 3));
+  }
+  Bytes jfxx_pal = {'J', 'F', 'X', 'X', 0, 0x11, 2, 2};
+  for (int i = 0; i < 256 * 3; i++) {
+    jfxx_pal.push_back((uint8_t)(i * 7));
+  }
+  for (int i : {0, 5, 9, 200}) {
+    jfxx_pal.push_back((uint8_t)i);
+  }
+  Bytes plain_jfif = {'J', 'F', 'I', 'F', 0, 1, 2, 0, 0, 1, 0, 1, 0, 0};
+  const struct {
+    const char * name;
+    const Bytes * app0;
+    const Bytes * jfxx;
+  } app0_forms[] = {
+      {"built: jfif thumbnail", &jfif, nullptr},
+      {"built: jfxx thumbnail, 3 bytes a pixel", &plain_jfif, &jfxx_rgb},
+      {"built: jfxx thumbnail, 1 byte a pixel", &plain_jfif, &jfxx_pal},
+  };
+  for (const auto & f : app0_forms) {
+    GIMG_Doc * doc = picture_doc();
+    GIMG_Meta_Raw * raw = nullptr;
+    EXPECT_EQ(gimg_doc_ensure_meta_raw(doc, &raw), GIMG_OK);
+    EXPECT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP0,
+                  f.app0->data(), f.app0->size()),
+        GIMG_OK);
+    if (f.jfxx) {
+      EXPECT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX,
+                    f.jfxx->data(), f.jfxx->size()),
+          GIMG_OK);
+    }
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    out.push_back({f.name, "jpeg", jpeg_bytes(doc, o)});
+    gimg_doc_destroy(doc);
+  }
+  // Each must come back with its thumbnail, or the sweep has nothing of it to
+  // lose.
+  for (const Input & in : out) {
+    GIMG_Stream * s = nullptr;
+    EXPECT_EQ(gimg_stream_create_memory(in.bytes.data(), in.bytes.size(), &s),
+        GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK) << in.name;
+    EXPECT_EQ(gimg_doc_item_count(doc), 2u)
+        << in.name << ": the file does not load with its thumbnail";
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(s);
+  }
+  return out;
+}
+
 /** What one load, and the decode of each of its items, came to. */
 struct Outcome {
   GIMG_Result load = GIMG_ERR_INTERNAL;
@@ -191,8 +306,12 @@ Outcome run(const Input & in, Failing & f, bool decode) {
 } // namespace
 
 TEST(ResultsAreKept, ALoadThatSucceedsUnderAFailedAllocationLeftNothingOut) {
-  const std::vector<Input> inputs = fixtures();
+  std::vector<Input> inputs = fixtures();
+  const std::vector<Input> built = thumbnail_inputs();
+  ASSERT_EQ(built.size(), 5u);
+  inputs.insert(inputs.end(), built.begin(), built.end());
   long swept = 0, injected = 0, succeeded = 0, reported = 0;
+  long built_swept = 0, built_reported = 0;
   std::map<std::string, long> per_codec;
   for (const Input & in : inputs) {
     Failing probe;
@@ -203,6 +322,8 @@ TEST(ResultsAreKept, ALoadThatSucceedsUnderAFailedAllocationLeftNothingOut) {
     }
     swept++;
     per_codec[in.codec]++;
+    const bool is_built = in.name.compare(0, 7, "built: ") == 0;
+    built_swept += is_built ? 1 : 0;
     for (long n = 1; n <= probe.attempts; n++) {
       Failing f;
       init(f);
@@ -220,6 +341,7 @@ TEST(ResultsAreKept, ALoadThatSucceedsUnderAFailedAllocationLeftNothingOut) {
       // says so: a warning the clean load did not give.
       if (got.load_warnings > clean.load_warnings) {
         reported++;
+        built_reported += is_built ? 1 : 0;
         continue;
       }
       ADD_FAILURE() << in.name << ": allocation " << n << " of "
@@ -233,9 +355,15 @@ TEST(ResultsAreKept, ALoadThatSucceedsUnderAFailedAllocationLeftNothingOut) {
     }
   }
   std::printf("  %ld fixtures, %ld injected loads, %ld succeeded (%ld with a "
-              "recovery reported)\n",
-      swept, injected, succeeded, reported);
+              "recovery reported; %ld of them in the %ld built thumbnail "
+              "files)\n",
+      swept, injected, succeeded, reported, built_reported, built_swept);
   EXPECT_GT(swept, 100);
+  EXPECT_EQ(built_swept, 5) << "every built thumbnail file swept";
+  // Each built file's thumbnail has an allocation of its own whose refusal
+  // drops it: a sweep that saw none of them reported could not have seen the
+  // silence it is here for.
+  EXPECT_GE(built_reported, 5);
   for (const char * c : {"jpeg", "png", "bmp", "gif", "tiff", "ico", "webp"}) {
     EXPECT_GE(per_codec[c], 3) << c << " fixtures swept";
   }

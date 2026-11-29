@@ -878,6 +878,7 @@ typedef struct gimg_jpeg_doc_state {
   // APP segments for metadata (round-trip).
   unsigned char * app0_jfif;
   size_t app0_jfif_len;
+  size_t app0_jfif_offset; ///< File offset of its payload, 0 if unknown.
   /** APP0 JFXX (JFIF 1.02 extension) when present; preserved for round-trip. */
   unsigned char * app0_jfxx;
   size_t app0_jfxx_len;

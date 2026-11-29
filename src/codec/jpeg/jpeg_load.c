@@ -592,6 +592,37 @@ GIMG_NODISCARD static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_st
 }
 
 /**
+ * Say that a thumbnail the file holds was dropped: it could not be read, or
+ * the memory to hold it was refused. A thumbnail is a convenience the main
+ * image does not depend on, so the load goes on without it; what it must not
+ * do is go on silently, since the document then has one item fewer than the
+ * file. @p at is the file offset of the segment or the bytes that hold the
+ * thumbnail, 0 when unknown. Under GIMG_Load_Options.strict this is the
+ * recovery the load is refused at.
+ */
+static void jpeg_thumbnail_dropped(GIMG_Diagnostics * diagnostics, size_t at) {
+  gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
+      at, 0u, GIMG_DIAG_WARNING,
+      "an embedded thumbnail could not be read and was dropped");
+}
+
+/**
+ * Attach @p thumb_raster to @p doc as item 1, or say it was dropped when the
+ * item cannot be added (the item array is allocated), freeing it then.
+ * @return 1 when it was attached.
+ */
+static int jpeg_thumbnail_attach(GIMG_Doc * doc, GIMG_Raster * thumb_raster,
+    GIMG_Diagnostics * diagnostics, size_t at) {
+  if (gimg_doc_set_item_count(doc, 2) != GIMG_OK) {
+    gimg_raster_destroy(thumb_raster);
+    jpeg_thumbnail_dropped(diagnostics, at);
+    return 0;
+  }
+  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
+  return 1;
+}
+
+/**
  * Load and decode an embedded JPEG thumbnail of @p len bytes at @p data and
  * attach it to @p doc as item 1, setting *@p added.
  *
@@ -624,9 +655,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
       gimg_stream_create_memory_with_allocator(alloc, data, len, &stream);
   if (r != GIMG_OK || !stream) {
     // Dropped like any thumbnail that cannot be read, and said so.
-    gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
-        at, 0u, GIMG_DIAG_WARNING,
-        "an embedded thumbnail could not be read and was dropped");
+    jpeg_thumbnail_dropped(diagnostics, at);
     return GIMG_OK;
   }
   GIMG_Doc * thumb_doc = NULL;
@@ -695,9 +724,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
     }
     else if (r != GIMG_OK) {
       gimg_diag_demote(diagnostics, mark);
-      gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX,
-          GIMG_DIAG_NO_INDEX, at, 0u, GIMG_DIAG_WARNING,
-          "an embedded thumbnail could not be read and was dropped");
+      jpeg_thumbnail_dropped(diagnostics, at);
     }
   }
   gimg_diagnostics_destroy(&recovered);
@@ -1821,6 +1848,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         }
         state->app0_jfif = payload_buf;
         state->app0_jfif_len = payload_size;
+        state->app0_jfif_offset = seg_start ? seg_start + 4u : 0u;
         payload_buf = NULL;
       }
       else if (payload_size >= 6 && payload_buf &&
@@ -2504,10 +2532,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       uint16_t tphoto = 0xFFFF;
       void * strip_data = NULL;
       size_t strip_size = 0;
-      if (gimg_exif_embedded_thumbnail_uncompressed(alloc, exif_tiff,
-              exif_tiff_len, &tw, &th, &tbits, &tphoto, &strip_data,
-              &strip_size) == GIMG_OK &&
-          strip_size > 0 && tw > 0 && th > 0) {
+      const GIMG_Result tr = gimg_exif_embedded_thumbnail_uncompressed(alloc,
+          exif_tiff, exif_tiff_len, &tw, &th, &tbits, &tphoto, &strip_data,
+          &strip_size);
+      // The strips are copied out only once IFD1 has described a thumbnail,
+      // so a refused copy is a thumbnail the file holds and the document
+      // will not, and is said.
+      if (tr == GIMG_ERR_OOM) {
+        jpeg_thumbnail_dropped(diagnostics, state->app1_exif_offset);
+      }
+      if (tr == GIMG_OK && strip_size > 0 && tw > 0 && th > 0) {
         const GIMG_Pixel_Format * fmt = NULL;
         if (tphoto <= 1) {
           fmt = (tbits <= 8) ? &GIMG_PIXEL_GRAY8 : &GIMG_PIXEL_GRAY16;
@@ -2538,9 +2572,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         }
         if (fmt) {
           GIMG_Raster * thumb_raster = NULL;
-          r = gimg_raster_create_with_allocator(
-              alloc, tw, th, fmt, GIMG_RASTER_OWNED, NULL, 0, &thumb_raster);
-          if (r == GIMG_OK && thumb_raster) {
+          if (gimg_raster_create_with_allocator(alloc, tw, th, fmt,
+                  GIMG_RASTER_OWNED, NULL, 0, &thumb_raster) != GIMG_OK ||
+              !thumb_raster) {
+            // Its pixels are bounded above, so the one way to get here is
+            // that the memory for them was refused.
+            jpeg_thumbnail_dropped(diagnostics, state->app1_exif_offset);
+          }
+          else {
             void * pixels = gimg_raster_pixels(thumb_raster);
             size_t stride = gimg_raster_stride_bytes(thumb_raster);
             const unsigned char * src = (const unsigned char *)strip_data;
@@ -2565,14 +2604,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             }
             gimg_free(alloc, strip_data);
             strip_data = NULL;
-            r = gimg_doc_set_item_count(doc, 2);
-            if (r == GIMG_OK) {
-              gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
-              thumb_added = 1;
-            }
-            else {
-              gimg_raster_destroy(thumb_raster);
-            }
+            thumb_added = jpeg_thumbnail_attach(
+                doc, thumb_raster, diagnostics, state->app1_exif_offset);
           }
         }
         if (strip_data) {
@@ -2585,9 +2618,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     if (!thumb_added) {
       void * tiff_jpeg_buf = NULL;
       size_t tiff_jpeg_len = 0;
-      if (gimg_exif_embedded_thumbnail_tiff_jpeg(alloc, exif_tiff,
-              exif_tiff_len, &tiff_jpeg_buf, &tiff_jpeg_len) == GIMG_OK &&
-          tiff_jpeg_len > 0) {
+      const GIMG_Result tr = gimg_exif_embedded_thumbnail_tiff_jpeg(alloc,
+          exif_tiff, exif_tiff_len, &tiff_jpeg_buf, &tiff_jpeg_len);
+      // The stream is assembled only once IFD1 has named its strip, so a
+      // refused buffer is a thumbnail the file holds, and is said.
+      if (tr == GIMG_ERR_OOM) {
+        jpeg_thumbnail_dropped(diagnostics, state->app1_exif_offset);
+      }
+      if (tr == GIMG_OK && tiff_jpeg_len > 0) {
         // Assembled from the strips IFD1 names, so a position inside it is
         // not a position in the file: its diagnostics carry the offset of
         // the APP1 segment that holds it.
@@ -2645,9 +2683,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
           const GIMG_Pixel_Format * fmt =
               use_rgb ? &GIMG_PIXEL_RGBA8 : &GIMG_PIXEL_GRAY8;
           GIMG_Raster * thumb_raster = NULL;
-          r = gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
-              (uint32_t)ty, fmt, GIMG_RASTER_OWNED, NULL, 0, &thumb_raster);
-          if (r == GIMG_OK && thumb_raster) {
+          if (gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
+                  (uint32_t)ty, fmt, GIMG_RASTER_OWNED, NULL, 0,
+                  &thumb_raster) != GIMG_OK ||
+              !thumb_raster) {
+            jpeg_thumbnail_dropped(diagnostics, state->app0_jfif_offset);
+          }
+          else {
             void * pixels = gimg_raster_pixels(thumb_raster);
             size_t stride = gimg_raster_stride_bytes(thumb_raster);
             const unsigned char * src =
@@ -2671,13 +2713,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                     src + (size_t)y * row_bytes, row_bytes);
               }
             }
-            r = gimg_doc_set_item_count(doc, 2);
-            if (r == GIMG_OK) {
-              gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
-            }
-            else {
-              gimg_raster_destroy(thumb_raster);
-            }
+            (void)jpeg_thumbnail_attach(
+                doc, thumb_raster, diagnostics, state->app0_jfif_offset);
           }
         }
       }
@@ -2731,10 +2768,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             if (gcu_safe_add_size(palette_size, thumb_pixels, &indices_size) &&
                 ext_payload_len >= indices_size) {
               GIMG_Raster * thumb_raster = NULL;
-              r = gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
-                  (uint32_t)ty, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL, 0,
-                  &thumb_raster);
-              if (r == GIMG_OK && thumb_raster) {
+              if (gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
+                      (uint32_t)ty, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL,
+                      0, &thumb_raster) != GIMG_OK ||
+                  !thumb_raster) {
+                jpeg_thumbnail_dropped(diagnostics, state->app0_jfxx_offset);
+              }
+              else {
                 void * pixels = gimg_raster_pixels(thumb_raster);
                 size_t stride = gimg_raster_stride_bytes(thumb_raster);
                 const unsigned char * pal = ext_payload;
@@ -2751,13 +2791,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                     ((unsigned char *)pixels)[dst_off + 3] = 255;
                   }
                 }
-                r = gimg_doc_set_item_count(doc, 2);
-                if (r == GIMG_OK) {
-                  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
-                }
-                else {
-                  gimg_raster_destroy(thumb_raster);
-                }
+                (void)jpeg_thumbnail_attach(
+                    doc, thumb_raster, diagnostics, state->app0_jfxx_offset);
               }
             }
           }
@@ -2767,10 +2802,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             if (gcu_safe_mul_size(thumb_pixels, 3u, &need) &&
                 ext_payload_len >= need) {
               GIMG_Raster * thumb_raster = NULL;
-              r = gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
-                  (uint32_t)ty, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL, 0,
-                  &thumb_raster);
-              if (r == GIMG_OK && thumb_raster) {
+              if (gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
+                      (uint32_t)ty, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL,
+                      0, &thumb_raster) != GIMG_OK ||
+                  !thumb_raster) {
+                jpeg_thumbnail_dropped(diagnostics, state->app0_jfxx_offset);
+              }
+              else {
                 void * pixels = gimg_raster_pixels(thumb_raster);
                 size_t stride = gimg_raster_stride_bytes(thumb_raster);
                 const unsigned char * src = ext_payload;
@@ -2784,13 +2822,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                     ((unsigned char *)pixels)[dst_off + 3] = 255;
                   }
                 }
-                r = gimg_doc_set_item_count(doc, 2);
-                if (r == GIMG_OK) {
-                  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
-                }
-                else {
-                  gimg_raster_destroy(thumb_raster);
-                }
+                (void)jpeg_thumbnail_attach(
+                    doc, thumb_raster, diagnostics, state->app0_jfxx_offset);
               }
             }
           }
