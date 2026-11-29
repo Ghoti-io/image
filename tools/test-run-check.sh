@@ -22,6 +22,9 @@
 # what it concerns, and exit 1. It reads nothing else: it does not compare
 # sources with binaries.
 #
+# RUN_TARGET and BUILD_TARGET (environment; test-run and test-build by
+# default) name the pair the messages speak of, for test-asan-run's use.
+#
 # A script rather than a recipe so that `make check-test-run` can put it in
 # front of a scratch stamp directly; a sub-make would inherit -n from a dry
 # run and report every refusal as missing.
@@ -36,11 +39,13 @@ expect_cxx=$3
 want=$4
 shift 4
 
-red() { printf '\033[0;31m\n### test-run: %s ###\033[0m\n' "$1" >&2; }
+run=${RUN_TARGET:-test-run}
+build=${BUILD_TARGET:-test-build}
+red() { printf '\033[0;31m\n### %s: %s ###\033[0m\n' "$run" "$1" >&2; }
 
 if [ ! -f "$stamp" ]; then
   red "nothing has been built in $(dirname "$(dirname "$stamp")")"
-  printf 'Run make test-build, with the same PREFIX and BUILD, first.\n' >&2
+  printf 'Run make %s, with the same PREFIX and BUILD, first.\n' "$build" >&2
   exit 1
 fi
 
@@ -58,14 +63,14 @@ done
 if [ -n "$missing" ]; then
   red 'not built'
   printf '  %s\n' $missing >&2
-  printf 'test-run compiles nothing; run make test-build first.\n' >&2
+  printf '%s compiles nothing; run make %s first.\n' "$run" "$build" >&2
   exit 1
 fi
 if [ -n "$stale" ]; then
   red 'older than the last change of flags or compiler'
   printf '  %s\n' $stale >&2
   printf 'These were built under other flags or another compiler than %s\n' "$stamp" >&2
-  printf 'records. Run make test-build again.\n' >&2
+  printf 'records. Run make %s again.\n' "$build" >&2
   exit 1
 fi
 
@@ -85,7 +90,7 @@ if [ "$ok_cc" != 1 ] || [ "$ok_cxx" != 1 ]; then
   printf 'The tree was built by\n  cc:  %s\n  c++: %s\n' \
     "${rcc:-(not recorded)}" "${rcxx:-(not recorded)}" >&2
   printf 'and this run expects %s.\n' "$expected" >&2
-  printf 'Name the compiler the build used with TEST_COMPILER=, or rebuild with make test-build.\n' >&2
+  printf 'Name the compiler the build used with TEST_COMPILER=, or rebuild with make %s.\n' "$build" >&2
   exit 1
 fi
-printf '### test-run: %s programs, built by %s and %s ###\n' "$n" "$rcc" "$rcxx"
+printf '### %s: %s programs, built by %s and %s ###\n' "$run" "$n" "$rcc" "$rcxx"

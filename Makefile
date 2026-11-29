@@ -1248,7 +1248,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 .PHONY: fuzz-run-webp_load fuzz-run-webp_encode
 .PHONY: bmp-dump-raster ico-dump-raster bmpsuite resample-tool
 # Release build commands
-.PHONY: all install test test-build test-run test-verify test-run-check check-test-run check-tool-answers check-hardening test-quiet test-asan test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
+.PHONY: all install test test-build test-run test-verify test-run-check check-test-run check-tool-answers check-hardening test-quiet test-asan test-asan-build test-asan-run test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
 # Debug build commands
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -2286,6 +2286,21 @@ $(ASAN_APP_DIR)/testJpeg_load$(EXE_EXTENSION): $(ASAN_OBJ_DIR)/tests/test_jpeg_l
 
 ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_NAMES)))
 
+# Every ASan+UBSan program in $(3) in turn, under the runtime $(1), with $(2)
+# put in front of the library path. test-asan and test-asan-run share it, so
+# the two cannot run the programs under different environments. The output
+# directories are made first, as run-test-programs makes them: the encode
+# tests write there and fail when one is missing, which in a fresh clone it
+# is.
+define run-asan-programs
+@mkdir -p $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) $(TEST_OUT_ICO) $(TEST_OUT_WEBP)
+@for test_exe in $(3); do \
+	test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
+	printf "\033[0;30;43m\n### Running %s (ASan+UBSan) ###\033[0m\n\n" "$$test_name"; \
+	GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(2)$(ASAN_APP_DIR):$(TEST_LD_PATH)" LD_PRELOAD="$(1)" ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $$test_exe --gtest_brief=1 || exit 1; \
+done
+endef
+
 test-asan: ## Run all tests with AddressSanitizer + UndefinedBehaviorSanitizer (Linux only)
 test-asan: test-inputs $(ASAN_APP_DIR)/$(ASAN_TARGET) $(ASAN_TEST_EXECUTABLES)
 ifeq ($(OS_NAME), Linux)
@@ -2294,12 +2309,71 @@ ifeq ($(OS_NAME), Linux)
 	@printf "### Running tests with ASan + UBSan    ###\n"
 	@printf "###########################################\n"
 	@printf "\033[0m\n"
-	@for test_exe in $(ASAN_TEST_EXECUTABLES); do \
-		test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
-		printf "\033[0;30;43m\n### Running %s (ASan+UBSan) ###\033[0m\n\n" "$$test_name"; \
-		GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(ASAN_APP_DIR):$(TEST_LD_PATH)" LD_PRELOAD="$(ASAN_RUNTIME)" ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 $$test_exe --gtest_brief=1 || exit 1; \
-	done
+	$(call run-asan-programs,$(ASAN_RUNTIME),,$(ASAN_TEST_EXECUTABLES))
 	@printf "\033[0;32m\nAll tests passed with ASan + UBSan.\033[0m\n"
+else
+	@printf "\033[0;31mSanitizer builds are currently only supported on Linux.\033[0m\n"
+	@exit 1
+endif
+
+# test-asan in two halves, as test-build and test-run are test in two: build
+# where the compiler is, and run where the references are - a machine with the
+# container engine the oracle comparisons start, which a build container does
+# not have. Run there, test-asan skips those comparisons, so the code that
+# only they reach would never run under the sanitizers.
+#
+#   make test-asan-build PREFIX=...    on the machine with the compiler
+#   make test-asan-run PREFIX=... TEST_COMPILER='(GCC) 16.2.0'
+#                                      on the other, over the same tree at the
+#                                      same path
+#
+# The sanitizer runtime has to be the one the programs were built against,
+# and the second machine's compiler, if it has one, is another. So
+# test-asan-build keeps a copy of libasan and libubsan in the tree, under their
+# sonames, and test-asan-run preloads that copy. The name matters: the runtime
+# finds itself in the initial library list by looking for "libasan.so" in a
+# path, and a copy under another name stops every program at startup with
+# "ASan runtime does not come first in initial library list".
+#
+# ASAN_TESTS narrows both halves to some programs (by name, as TEST_NAMES spells
+# them); it is every program by default. test-asan-run checks the tree as
+# test-run does (tools/test-run-check.sh, against the ASan flag stamp), and
+# compiles nothing.
+ASAN_TESTS ?= $(TEST_NAMES)
+ASAN_RUN_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(ASAN_TESTS)))
+ASAN_KEPT_RUNTIME_DIR := $(ASAN_APP_DIR)/runtime
+ASAN_KEPT_RUNTIME = $(firstword $(wildcard $(ASAN_KEPT_RUNTIME_DIR)/libasan.so.*))
+
+test-asan-build: ## Build the ASan+UBSan library and programs, and keep the sanitizer runtime they need
+test-asan-build: $(ASAN_APP_DIR)/$(ASAN_TARGET) $(ASAN_RUN_EXECUTABLES)
+ifeq ($(OS_NAME), Linux)
+	@# A copy kept by an earlier compiler may have another soname, and would
+	@# otherwise sit beside this one for test-asan-run to choose.
+	@mkdir -p $(ASAN_KEPT_RUNTIME_DIR) && rm -f $(ASAN_KEPT_RUNTIME_DIR)/libasan.so.* $(ASAN_KEPT_RUNTIME_DIR)/libubsan.so.*
+	@for lib in libasan.so libubsan.so; do \
+		src=$$($(CC) -print-file-name=$$lib); \
+		soname=$$(readelf -d "$$src" 2>/dev/null | sed -n 's/.*(SONAME).*\[\(.*\)\]$$/\1/p'); \
+		if [ -z "$$soname" ]; then printf 'test-asan-build: no SONAME in %s\n' "$$src" >&2; exit 1; fi; \
+		cp -fL "$$src" "$(ASAN_KEPT_RUNTIME_DIR)/$$soname" || exit 1; \
+		printf '### Kept %s as %s ###\n' "$$src" "$(ASAN_KEPT_RUNTIME_DIR)/$$soname"; \
+	done
+else
+	@printf "\033[0;31mSanitizer builds are currently only supported on Linux.\033[0m\n"
+	@exit 1
+endif
+
+test-asan-run: ## Run what test-asan-build built, under the runtime it kept; compiles nothing
+ifeq ($(OS_NAME), Linux)
+	@RUN_TARGET=test-asan-run BUILD_TARGET=test-asan-build sh tools/test-run-check.sh \
+		'$(ASAN_FLAGS_STAMP)' '$(CC) = $(CC_IDENTITY)' \
+		'$(CXX) = $(CXX_IDENTITY)' '$(subst ','"'"',$(TEST_COMPILER))' \
+		$(ASAN_APP_DIR)/$(ASAN_TARGET) $(ASAN_RUN_EXECUTABLES)
+	@if [ -z "$(ASAN_KEPT_RUNTIME)" ]; then \
+		printf '\033[0;31m\n### test-asan-run: no sanitizer runtime in %s ###\033[0m\n' "$(ASAN_KEPT_RUNTIME_DIR)" >&2; \
+		printf 'Run make test-asan-build, with the same PREFIX and BUILD, first.\n' >&2; exit 1; fi
+	@$(MAKE) --no-print-directory test-inputs
+	$(call run-asan-programs,$(CURDIR)/$(ASAN_KEPT_RUNTIME),$(CURDIR)/$(ASAN_KEPT_RUNTIME_DIR):,$(ASAN_RUN_EXECUTABLES))
+	@printf "\033[0;32m\nAll %s programs passed with ASan + UBSan.\033[0m\n" "$(words $(ASAN_RUN_EXECUTABLES))"
 else
 	@printf "\033[0;31mSanitizer builds are currently only supported on Linux.\033[0m\n"
 	@exit 1

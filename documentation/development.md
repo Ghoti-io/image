@@ -430,6 +430,10 @@ The Makefile provides:
 |--------|-------------|
 | `make test-asan` | Build with AddressSanitizer + UndefinedBehaviorSanitizer and run the full test suite (Linux). |
 | `make test-ubsan` | Alias for `test-asan`. |
+| `make test-asan-build` | The same build, without running anything, and a copy of the sanitizer runtime it was built against kept beside the programs. |
+| `make test-asan-run` | Run what `test-asan-build` built, under the runtime it kept, on another machine over the same tree at the same path (`TEST_COMPILER=` as for `test-run`); compiles nothing. `ASAN_TESTS=` narrows both to some programs. |
+
+The split pair is to `test-asan` what `test-build` and `test-run` are to `test`: a build container has the compiler and no container engine, so `test-asan` there skips every comparison against a pinned reference, and the code only those comparisons reach never runs under the sanitizers. Built in the container and run where the engine is, it does. The runtime is copied under its soname (`libasan.so.8`, say) because the runtime looks for `libasan.so` in its own path to tell that it was loaded first; under any other name every program stops at startup with "ASan runtime does not come first in initial library list".
 
 Build artifacts go to a separate directory (e.g. `build/linux/release-asan/`) so the normal build is unchanged. Dependencies (e.g. the compress library) are linked from their normal build; only the image library and tests are instrumented. Document in CI or local workflow: run `make test-asan` in addition to `make test` and `make test-valgrind` to catch memory and undefined-behavior bugs. **Before release or major changes**, run the full test suite (PNG and JPEG) under Valgrind and under ASan/UBSan; this is expected for both codecs.
 
