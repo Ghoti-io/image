@@ -519,15 +519,17 @@ TEST(HostileInput, AnApngCanvasWhoseByteSizeOverflowsIsRefused) {
 }
 
 TEST(HostileInput, AnApngWhoseProfileIsRefusedIsFreedOnce) {
-  // A profile that does not inflate, under a caller's metadata cap, is a
-  // refusal.  The APNG arm freed the canvas the raster already owned, and
-  // the caller of the decoder then destroyed the raster.
-  const Bytes bad_zlib(16, 0xFF);
+  // A profile that expands past a caller's metadata cap is a refusal.  The
+  // APNG arm freed the canvas the raster already owned, and the caller of the
+  // decoder then destroyed the raster.  (A profile that does not inflate at
+  // all was the refusal here until the cap was told apart from damage: that
+  // is now a recovery, and the image comes back untagged.)
+  const Bytes too_big = zlib_stored(Bytes(8192, 0));
   GIMG_Limits lim;
   gimg_limits_default(&lim);
   lim.max_metadata_size = 4096;
   GIMG_Raster * out = nullptr;
-  EXPECT_EQ(load_and_decode(apng(4, 4, 2, bad_zlib), 0, &lim, &out),
+  EXPECT_EQ(load_and_decode(apng(4, 4, 2, too_big), 0, &lim, &out),
       GIMG_ERR_LIMIT);
   EXPECT_EQ(out, nullptr);
   if (out) {

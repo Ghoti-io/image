@@ -37,6 +37,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <ghoti.io/compress/compress.h>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/core.h>
 #include <ghoti.io/image/doc.h>
@@ -682,13 +683,25 @@ TEST(PngColorRecoveries, ACicpTheColourLibraryCannotDescribeIsReported) {
 }
 
 TEST(PngColorRecoveries, AnIccpWithNoMemoryToInflateIntoIsReported) {
-  // The decoder allocates the metadata cap to inflate into before it knows
-  // the profile's size.  A max_memory too small for that, but large enough
-  // for the 1x1 image, leaves it no room: the image comes out untagged, as
-  // for a profile that does not inflate, and now says so.
-  Bytes iccp = {'p', 0, 0, 0x78, 0x01, 0x01, 0x04, 0x00, 0xFB, 0xFF,
-      'a', 'b', 'c', 'd'};
-  be32(iccp, ((uint32_t)0x03D8u << 16) | 0x018Bu); // Adler-32 of "abcd".
+  // A profile that inflates to more than max_memory leaves the decoder no room
+  // for it: the image comes out untagged, as for a profile that does not
+  // inflate, and says so.  (This used to be reached by any profile at all,
+  // because the decoder took the whole four-mebibyte metadata cap before it
+  // knew the profile's size; it grows the buffer with the profile now, so it
+  // takes a profile that really is too big.)
+  const Bytes profile((size_t)3 << 20, 0);
+  Bytes z(profile.size() / 2u + 1024u);
+  size_t zn = 0;
+  ASSERT_EQ(gcomp_encode_buffer(gcomp_registry_default(), "zlib", nullptr,
+                profile.data(), profile.size(), z.data(), z.size(), &zn),
+      GCOMP_OK);
+  z.resize(zn);
+  // Byte by byte: GCC 16 reads a range insert into a vector this size as an
+  // overrun (-Warray-bounds), which it is not.
+  Bytes iccp = {'p', 0, 0};
+  for (uint8_t b : z) {
+    iccp.push_back(b);
+  }
   const Bytes file = png_rgb({{"iCCP", iccp}});
   GIMG_Limits limits;
   gimg_limits_default(&limits);
@@ -714,7 +727,7 @@ TEST(PngColorRecoveries, AnIccpWithNoMemoryToInflateIntoIsReported) {
   std::vector<GIMG_Diagnostic> roomy;
   ASSERT_EQ(decode_png_color(file, 0, nullptr, &roomy, &color), GIMG_OK);
   EXPECT_TRUE(roomy.empty());
-  EXPECT_EQ(color.icc_size, 4u);
+  EXPECT_EQ(color.icc_size, profile.size());
 }
 
 int main(int argc, char ** argv) {

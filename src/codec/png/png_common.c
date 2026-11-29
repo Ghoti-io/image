@@ -41,6 +41,7 @@
 
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../shared/inflate_internal.h"
 #include "png_internal.h"
 
 /** Max decoded text size for zTXt/iTXt (bomb protection). */
@@ -196,6 +197,23 @@ bool gimg_png_adam7_raw_size(uint32_t width, uint32_t height, uint8_t color_type
 // only what PNG adds on top of RFC 1950.
 //
 
+/**
+ * Whether @p zlib_data begins a zlib stream PNG accepts (10.3: method 8, no
+ * preset dictionary): GIMG_OK, or GIMG_ERR_FORMAT. See gimg_png_zlib_decode()
+ * for why this is asked before the data is handed to the decoder.
+ */
+GIMG_NODISCARD static GIMG_Result png_zlib_header_ok(
+    const unsigned char * zlib_data, size_t zlib_size) {
+  gcomp_zlib_header_info_t zinfo;
+  if (gcomp_zlib_peek_header(zlib_data, zlib_size, &zinfo) != GCOMP_OK) {
+    return GIMG_ERR_FORMAT;
+  }
+  if (zinfo.has_dictionary) {
+    return GIMG_ERR_FORMAT;
+  }
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
     size_t zlib_size, unsigned char * out, size_t out_capacity,
     size_t * out_len) {
@@ -220,16 +238,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
   // is not a zlib stream at all is a format error; one that is, but whose
   // bytes have been altered, is corruption.  Handing everything to the
   // decoder would report both the same way.
-  gcomp_zlib_header_info_t zinfo;
-  if (gcomp_zlib_peek_header(zlib_data, zlib_size, &zinfo) != GCOMP_OK) {
-    return GIMG_ERR_FORMAT;
-  }
-  if (zinfo.has_dictionary) {
-    return GIMG_ERR_FORMAT;
+  GIMG_Result r = png_zlib_header_ok(zlib_data, zlib_size);
+  if (r != GIMG_OK) {
+    return r;
   }
 
   gcomp_options_t * opts = NULL;
-  GIMG_Result r = gimg_png_zlib_options_for_decode(out_capacity, &opts);
+  r = gimg_png_zlib_options_for_decode(out_capacity, &opts);
   if (r != GIMG_OK) {
     return r;
   }
@@ -248,6 +263,32 @@ GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
 
   *out_len = produced;
   return GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode_grow(
+    const unsigned char * zlib_data, size_t zlib_size, size_t max_out,
+    const GIMG_Allocator * alloc, unsigned char ** out, size_t * out_len) {
+  if (!zlib_data || !alloc || !out || !out_len) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  *out_len = 0;
+  if (zlib_size < GIMG_PNG_ZLIB_MIN_BYTES) {
+    return GIMG_ERR_FORMAT;
+  }
+  GIMG_Result r = png_zlib_header_ok(zlib_data, zlib_size);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  gcomp_options_t * opts = NULL;
+  r = gimg_png_zlib_options_for_decode(max_out, &opts);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  r = gimg_inflate_grow(
+      "zlib", opts, zlib_data, zlib_size, max_out, alloc, out, out_len);
+  gcomp_options_destroy(opts);
+  return r;
 }
 
 //
@@ -347,16 +388,14 @@ GIMG_NODISCARD GIMG_Result gimg_png_text_chunk_decode(gimg_png_chunk_type_t type
     if (zlib_len <= 6u) {
       return GIMG_ERR_FORMAT;
     }
-    size_t max_out = GIMG_PNG_TEXT_MAX_DECODED;
-    void * decoded = gimg_malloc(alloc, max_out);
-    if (!decoded) {
-      return GIMG_ERR_OOM;
-    }
+    // Inflated into a buffer that grows with the text, up to the cap, rather
+    // than into the cap itself: a megabyte taken for every compressed
+    // comment was the whole cap for a chunk of a dozen bytes.
+    unsigned char * decoded = NULL;
     size_t out_len = 0;
-    GIMG_Result r = gimg_png_zlib_decode(
-        zlib_src, zlib_len, (unsigned char *)decoded, max_out, &out_len);
+    GIMG_Result r = gimg_png_zlib_decode_grow(zlib_src, zlib_len,
+        GIMG_PNG_TEXT_MAX_DECODED, alloc, &decoded, &out_len);
     if (r != GIMG_OK) {
-      gimg_free(alloc, decoded);
       return r;
     }
     char * text = (char *)gimg_realloc(alloc, decoded, out_len + 1u);
@@ -407,16 +446,12 @@ GIMG_NODISCARD GIMG_Result gimg_png_text_chunk_decode(gimg_png_chunk_type_t type
     if (comp_method != 0 || text_src_len <= 6u) {
       return GIMG_ERR_FORMAT;
     }
-    size_t max_out = GIMG_PNG_TEXT_MAX_DECODED;
-    void * decoded = gimg_malloc(alloc, max_out);
-    if (!decoded) {
-      return GIMG_ERR_OOM;
-    }
+    // As for zTXt: grown with the text, not set aside at the cap.
+    unsigned char * decoded = NULL;
     size_t out_len = 0;
-    GIMG_Result r = gimg_png_zlib_decode(payload + pos, text_src_len,
-        (unsigned char *)decoded, max_out, &out_len);
+    GIMG_Result r = gimg_png_zlib_decode_grow(payload + pos, text_src_len,
+        GIMG_PNG_TEXT_MAX_DECODED, alloc, &decoded, &out_len);
     if (r != GIMG_OK) {
-      gimg_free(alloc, decoded);
       return r;
     }
     char * text = (char *)gimg_realloc(alloc, decoded, out_len + 1u);

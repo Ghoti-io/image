@@ -287,11 +287,21 @@ static bool gimg_png_fill_color_info_from_ancillary(
         // one was in force is what decides whether the file is refused or the
         // image comes back untagged, and out_refused is how that reaches the
         // caller.
+        //
+        // The profile is inflated into a buffer that grows with it, up to the
+        // cap. It used to be inflated into the cap itself, taken before its
+        // size was known: four mebibytes, or whatever the caller set, for a
+        // profile of a few hundred bytes.
         const bool caller_capped = (limits && limits->max_metadata_size != 0u);
         size_t max_out = caller_capped ? limits->max_metadata_size
                                        : GIMG_METADATA_SIZE_DEFAULT;
-        void * decoded = gimg_malloc(alloc, max_out);
-        if (!decoded) {
+        unsigned char * decoded = NULL;
+        size_t out_len = 0;
+        // PNG 11.3.2.3: the profile is a zlib stream like any other, so the
+        // same wrapper and Adler-32 checks apply.
+        const GIMG_Result zr = gimg_png_zlib_decode_grow(
+            zlib_start, zlib_len, max_out, alloc, &decoded, &out_len);
+        if (zr == GIMG_ERR_OOM) {
           // The image goes on untagged, as for a profile that does not
           // inflate; it used to without a word.
           (void)png_color_recovered(options, item_index,
@@ -301,13 +311,11 @@ static bool gimg_png_fill_color_info_from_ancillary(
               fail);
           return false;
         }
-        size_t out_len = 0;
-        // PNG 11.3.2.3: the profile is a zlib stream like any other, so the
-        // same wrapper and Adler-32 checks apply.
-        if (gimg_png_zlib_decode(zlib_start, zlib_len,
-                (unsigned char *)decoded, max_out, &out_len) != GIMG_OK) {
-          gimg_free(alloc, decoded);
-          if (caller_capped && out_refused) {
+        if (zr != GIMG_OK) {
+          // Past the cap the caller set is a refusal; anything else - past
+          // the built-in guard, or a stream that does not inflate - leaves
+          // the image untagged, which is a recovery.
+          if (zr == GIMG_ERR_LIMIT && caller_capped && out_refused) {
             *out_refused = true;
             return false;
           }

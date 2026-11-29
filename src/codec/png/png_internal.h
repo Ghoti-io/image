@@ -525,6 +525,19 @@ GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(size_t max_output_by
     gcomp_options_t ** out_opts);
 
 /**
+ * @brief gimg_png_zlib_decode() for a stream whose expanded size the file does
+ * not state (iCCP, zTXt, iTXt): the output goes into a buffer that grows with
+ * it, never past @p max_out (gimg_inflate_grow()), instead of into one of
+ * @p max_out bytes taken before the size is known.
+ * @param out Receives the bytes, owned by the caller (free with @p alloc).
+ * @return As gimg_png_zlib_decode(), and GIMG_ERR_OOM when a buffer cannot be
+ *   had.
+ */
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode_grow(
+    const unsigned char * zlib_data, size_t zlib_size, size_t max_out,
+    const GIMG_Allocator * alloc, unsigned char ** out, size_t * out_len);
+
+/**
  * @brief Decode one tEXt/zTXt/iTXt chunk to keyword length and text string.
  * Keyword is payload[0..keyword_len-1] (no null). *out_text is alloc'd,
  * null-terminated; caller frees. Returns GIMG_OK on success.
