@@ -56,7 +56,9 @@
 #include <cstring>
 #include <dirent.h>
 #include <filesystem>
-#include <fnmatch.h>
+#ifndef _WIN32
+#include <fnmatch.h>  // only to hold pattern_matches() to it, in a test below
+#endif
 #include <fstream>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/core.h>
@@ -72,7 +74,6 @@
 #include <string>
 #include <system_error>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <vector>
 
 #include "../oracle_gate.h"
@@ -848,12 +849,94 @@ Finding judge(const std::string & file, const Reading & mine,
   return fd;
 }
 
+/**
+ * Whether @p name matches the allow-list pattern @p pat, as fnmatch(3) with no
+ * flags answers it: `*` any run of characters ('/' included), `?` any one,
+ * `[...]` one of a set (ranges, and `!` or `^` first to negate), and `\\` to
+ * take the next character literally (a pattern ending in one matches nothing). Written out rather than called because
+ * the sweep has to read the same list on every target the tests run on, and
+ * Windows has no fnmatch.
+ */
+bool pattern_matches(const std::string & pat, const std::string & name) {
+  size_t p = 0;
+  size_t n = 0;
+  size_t star_p = std::string::npos;
+  size_t star_n = 0;
+  while (n < name.size()) {
+    bool step = false;
+    if (p < pat.size()) {
+      const char c = pat[p];
+      if (c == '*') {
+        star_p = ++p;
+        star_n = n;
+        continue;
+      }
+      if (c == '?') {
+        step = true;
+        ++p;
+      } else if (c == '[') {
+        size_t q = p + 1;
+        bool negate = false;
+        if (q < pat.size() && (pat[q] == '!' || pat[q] == '^')) {
+          negate = true;
+          ++q;
+        }
+        bool hit = false;
+        bool first = true;
+        while (q < pat.size() && (first || pat[q] != ']')) {
+          first = false;
+          char lo = pat[q];
+          if (lo == '\\' && q + 1 < pat.size()) { lo = pat[++q]; }
+          char hi = lo;
+          if (q + 2 < pat.size() && pat[q + 1] == '-' && pat[q + 2] != ']') {
+            hi = pat[q + 2];
+            if (hi == '\\' && q + 3 < pat.size()) { hi = pat[q + 3]; ++q; }
+            q += 2;
+          }
+          if (name[n] >= lo && name[n] <= hi) { hit = true; }
+          ++q;
+        }
+        if (q < pat.size() && hit != negate) {
+          step = true;
+          p = q + 1;
+        } else if (q >= pat.size() && name[n] == '[') {
+          step = true;  // no closing bracket: '[' is an ordinary character
+          ++p;
+        }
+      } else {
+        char lit = c;
+        size_t width = 1;
+        if (c == '\\') {
+          if (p + 1 == pat.size()) { return false; }  // a trailing '\\' matches nothing
+          lit = pat[p + 1];
+          width = 2;
+        }
+        if (lit == name[n]) {
+          step = true;
+          p += width;
+        }
+      }
+    }
+    if (step) {
+      ++n;
+      continue;
+    }
+    if (star_p == std::string::npos) {
+      return false;
+    }
+    p = star_p;
+    n = ++star_n;
+  }
+  while (p < pat.size() && pat[p] == '*') { ++p; }
+  return p == pat.size();
+}
+
 bool listed(Allowed & a, const Sweep & sw, const Finding & fd) {
   if (a.reference != sw.reference || a.format != sw.format ||
       a.outcome != fd.outcome) {
     return false;
   }
-  if (fnmatch(a.files.c_str(), fd.file.c_str(), 0) != 0) { return false; }
+  if (!pattern_matches(a.files, fd.file)) { return false; }
   if (fd.outcome == "differs") {
     // The detail is the largest difference the entry allows: "max=N".
     if (a.detail.rfind("max=", 0) != 0) { return false; }
@@ -1234,6 +1317,51 @@ TEST(SecondReference, WebpAgreesWithImageWebp) {
   run_sweep(lossless_sweep("imagers", "ref-image-rs", "webp",
       {{"tests/data/webp", false}, {"third_party/webp-refs", true}}, {".webp"},
       Items::All, 409));
+}
+
+/* The allow list's patterns are read by pattern_matches(), written out so that
+ * the sweep builds where there is no fnmatch(3). Where there is one, every case
+ * below is also put to it, so the two cannot drift apart unseen; the expected
+ * column is what fnmatch(pattern, name, 0) answers on glibc. */
+TEST(SecondReferenceAllowList, PatternsMatchAsFnmatchDoes) {
+  struct Case { const char * pat; const char * name; bool match; };
+  const Case cases[] = {
+      {"tests/data/jpeg/hier*", "tests/data/jpeg/hier_baseline.jpg", true},
+      {"tests/data/jpeg/hier*", "tests/data/jpeg/xhier.jpg", false},
+      {"tests/data/jpeg/*arith*", "tests/data/jpeg/prog_arith_q75.jpg", true},
+      {"tests/data/*", "tests/data/jpeg/a.jpg", true},  // '*' crosses '/'
+      {"*", "", true},
+      {"", "", true},
+      {"", "a", false},
+      {"a*b*c", "aXXbYYc", true},
+      {"a*b*c", "aXXbYY", false},
+      {"**", "x/y", true},
+      {"a?c", "abc", true},
+      {"a?c", "ac", false},
+      {"a?c", "a/c", true},
+      {"[ab]x", "bx", true},
+      {"[ab]x", "cx", false},
+      {"[a-c]x", "bx", true},
+      {"[!a-c]x", "bx", false},
+      {"[!a-c]x", "dx", true},
+      {"[^a]x", "bx", true},
+      {"[]]x", "]x", true},
+      {"[a-]x", "-x", true},
+      {"\\*x", "*x", true},
+      {"\\*x", "ax", false},
+      {"[ab", "[ab", true},
+      {"a\\", "a\\", false},
+      {"exact.tif", "exact.tif", true},
+      {"exact.tif", "exact.tiff", false},
+  };
+  for (const Case & c : cases) {
+    EXPECT_EQ(pattern_matches(c.pat, c.name), c.match)
+        << "pattern '" << c.pat << "' against '" << c.name << "'";
+#ifndef _WIN32
+    EXPECT_EQ(fnmatch(c.pat, c.name, 0) == 0, c.match)
+        << "fnmatch disagrees with the table: '" << c.pat << "' against '" << c.name << "'";
+#endif
+  }
 }
 
 int main(int argc, char ** argv) {
