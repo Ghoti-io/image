@@ -55,6 +55,7 @@
 #include <ghoti.io/image/doc.h>
 #include <ghoti.io/image/meta.h>
 #include <ghoti.io/image/stream.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "../../container/doc_internal.h"
@@ -734,11 +735,28 @@ static GIMG_Result bmp_read_pixels(GIMG_Stream * stream,
     if (r != GIMG_OK) {
       return r;
     }
-    if (!gcu_safe_mul_size(stride, (size_t)header->height, &needed)) {
+    // At 64 bits, and held against the file before against the address
+    // space: with a 32-bit size_t a header naming more pixels than that space
+    // was refused as an overflow (LIMIT) before the check below could say the
+    // file does not hold them (CORRUPT), so one file got two answers.
+    uint64_t needed64 = 0;
+    if (!gcu_safe_mul_u64(
+            (uint64_t)stride, (uint64_t)header->height, &needed64)) {
       bmp_load_diag(
           diagnostics, (size_t)data_offset, "pixel data size overflows");
       return GIMG_ERR_LIMIT;
     }
+    if (sized && needed64 > (uint64_t)(stream_size - (size_t)data_offset)) {
+      bmp_load_diag(diagnostics, (size_t)data_offset,
+          "the header names more pixel data than the file holds");
+      return GIMG_ERR_CORRUPT;
+    }
+    if (needed64 > (uint64_t)SIZE_MAX) {
+      bmp_load_diag(
+          diagnostics, (size_t)data_offset, "pixel data size overflows");
+      return GIMG_ERR_LIMIT;
+    }
+    needed = (size_t)needed64;
   }
 
   // A header names a size, so a file of a hundred bytes can name gigabytes.
