@@ -150,6 +150,21 @@ static const char tiff_msg_narrow[] =
 static const char tiff_msg_predictor_ignored[] =
     "a Predictor under a compression other than LZW or Deflate, where "
     "readers apply none (TIFF 6.0 section 14); it was ignored";
+static const char tiff_msg_predictor_damaged_ignored[] =
+    "a Predictor that cannot be read (a type this codec cannot size, values "
+    "outside the file, or a value larger than its field) under a "
+    "compression other than LZW or Deflate, where readers apply none (TIFF "
+    "6.0 section 14); it was ignored";
+/** @} */
+
+/** @name What the loader says when it refuses a tag that decides how the
+ * samples are read @{ */
+static const char tiff_msg_decisive_damaged[] =
+    "a tag that decides how the samples are read "
+    "is damaged or lies outside the file";
+static const char tiff_msg_decisive_wide[] =
+    "a tag that decides how the samples are read holds a value "
+    "larger than its field";
 /** @} */
 
 /**
@@ -674,6 +689,18 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       // The tags that decide how the samples are read are not ones to fall
       // back on: a damaged Compression became "uncompressed", BitsPerSample
       // "one bit", and the page decoded as noise with a success.
+      //
+      // A Predictor decides only under LZW and Deflate, and the Compression
+      // that says which may come later in the directory, so its damage is
+      // kept for the support check to judge.
+      if (e.tag == GIMG_TIFF_TAG_PREDICTOR) {
+        if (!ifd->predictor_damage) {
+          ifd->predictor_damage = tiff_msg_decisive_damaged;
+          ifd->predictor_damage_at = pos;
+          ifd->predictor_damage_entry = entry_at;
+        }
+        continue;
+      }
       switch (e.tag) {
       case GIMG_TIFF_TAG_IMAGE_WIDTH:
       case GIMG_TIFF_TAG_IMAGE_LENGTH:
@@ -682,11 +709,8 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       case GIMG_TIFF_TAG_PHOTOMETRIC:
       case GIMG_TIFF_TAG_SAMPLES_PER_PIXEL:
       case GIMG_TIFF_TAG_PLANAR_CONFIG:
-      case GIMG_TIFF_TAG_PREDICTOR:
       case GIMG_TIFF_TAG_SAMPLE_FORMAT:
-        tiff_diag_page(diag, page, pos,
-            "a tag that decides how the samples are read "
-            "is damaged or lies outside the file");
+        tiff_diag_page(diag, page, pos, tiff_msg_decisive_damaged);
         r = GIMG_ERR_CORRUPT;
         break;
       default:
@@ -741,10 +765,16 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
           fits = tiff_value(st, &e, k) <= max;
         }
         if (!fits) {
-          if (decisive) {
-            tiff_diag_page(diag, page, entry_at,
-                "a tag that decides how the samples are read holds a value "
-                "larger than its field");
+          if (e.tag == GIMG_TIFF_TAG_PREDICTOR) {
+            // Judged in the support check, as an unreadable one is above.
+            if (!ifd->predictor_damage) {
+              ifd->predictor_damage = tiff_msg_decisive_wide;
+              ifd->predictor_damage_at = entry_at;
+              ifd->predictor_damage_entry = entry_at;
+            }
+          }
+          else if (decisive) {
+            tiff_diag_page(diag, page, entry_at, tiff_msg_decisive_wide);
             r = GIMG_ERR_CORRUPT;
           }
           else {
@@ -1648,6 +1678,25 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
   // whether its writer differenced the samples is something only the writer
   // knows. Not for a compression this codec does not read, which is refused
   // below whatever its Predictor says.
+  //
+  // A Predictor entry that could not be read is judged by the same rule.
+  // Where a Predictor applies, a page whose differencing is unknown cannot
+  // be read, and is refused as any tag that decides how the samples are read
+  // is; and under a compression this codec does not know, as before. Where
+  // none applies, its value would be ignored whatever it was, so the entry is
+  // ignored with a warning of its own, which a strict load refuses.
+  if (ifd->predictor_damage) {
+    if (gimg_tiff_predictor_applies(ifd->compression) ||
+        !(gimg_tiff_compression_known(ifd->compression) ||
+            gimg_tiff_is_logluv(ifd))) {
+      tiff_diag_page(
+          diag, which, ifd->predictor_damage_at, ifd->predictor_damage);
+      return GIMG_ERR_CORRUPT;
+    }
+    tiff_warn(diag, which, ifd->predictor_damage_entry,
+        GIMG_TIFF_TAG_PREDICTOR, tiff_msg_predictor_damaged_ignored);
+    ifd->predictor = 1u;
+  }
   if (ifd->predictor != 1u &&
       !gimg_tiff_predictor_applies(ifd->compression) &&
       (gimg_tiff_compression_known(ifd->compression) ||

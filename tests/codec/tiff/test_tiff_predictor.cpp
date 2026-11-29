@@ -37,6 +37,13 @@
  *   same raster the file gives with Predictor 1, with exactly one load
  *   warning naming tag 317 at its entry; a strict load refuses the file with
  *   that one error.
+ * - **Read, an entry that cannot be read** - a type this codec cannot size,
+ *   values outside the file, or a value wider than the 16 bits the field has:
+ *   the same rule, since whether the value would decide anything depends on
+ *   the compression. Under the ignoring ones it is ignored with one warning
+ *   of its own at the entry, and a strict load refuses it; under LZW and
+ *   Deflate, and under a compression this codec does not read, the page is
+ *   refused as any damaged tag that decides how the samples are read is.
  * - **Write:** Predictor 2 is written with LZW and Deflate, and refused with
  *   none and PackBits, with one error in the save report and no bytes.
  *
@@ -71,6 +78,17 @@ const char kIgnored[] =
     "a Predictor under a compression other than LZW or Deflate, where readers "
     "apply none (TIFF 6.0 section 14); it was ignored";
 const char kNotRead[] = "a Predictor other than 1 or 2; not read yet";
+const char kDamagedIgnored[] =
+    "a Predictor that cannot be read (a type this codec cannot size, values "
+    "outside the file, or a value larger than its field) under a compression "
+    "other than LZW or Deflate, where readers apply none (TIFF 6.0 section "
+    "14); it was ignored";
+const char kDecisiveDamaged[] =
+    "a tag that decides how the samples are read is damaged or lies outside "
+    "the file";
+const char kDecisiveWide[] =
+    "a tag that decides how the samples are read holds a value larger than "
+    "its field";
 
 Bytes slurp(const std::string & name) {
   std::ifstream f(std::string(GIMG_TEST_DATA_TIFF) + "/" + name,
@@ -205,6 +223,54 @@ size_t predictor_entry(const Bytes & file) {
     if (get16(file, at, be) == 317u) { return at; }
   }
   return 0;
+}
+
+/** The ways a Predictor entry can be unreadable. */
+enum class Damage {
+  UnknownType, ///< Type 99, which no TIFF version defines.
+  OutsideFile, ///< Three SHORTs, so stored apart, at an offset past the end.
+  TooWide,     ///< A LONG of 65538, which the 16-bit field cannot hold.
+};
+
+const Damage kDamages[] = {
+    Damage::UnknownType, Damage::OutsideFile, Damage::TooWide};
+
+const char * damage_name(Damage d) {
+  return d == Damage::UnknownType ? "an unknown type"
+      : d == Damage::OutsideFile  ? "values outside the file"
+                                  : "a value wider than its field";
+}
+
+/** @p file (classic TIFF, either byte order) with its first directory's
+ * Predictor entry, which it must have, damaged as @p d says. */
+Bytes with_damaged_predictor(Bytes file, Damage d) {
+  const bool be = file[0] == 'M';
+  const size_t at = predictor_entry(file);
+  EXPECT_NE(at, 0u);
+  auto set16 = [&](size_t i, uint32_t v) {
+    file[i] = (uint8_t)(be ? v >> 8 : v);
+    file[i + 1u] = (uint8_t)(be ? v : v >> 8);
+  };
+  auto set32 = [&](size_t i, uint32_t v) {
+    set16(i, be ? v >> 16 : v & 0xFFFFu);
+    set16(i + 2u, be ? v & 0xFFFFu : v >> 16);
+  };
+  switch (d) {
+  case Damage::UnknownType:
+    set16(at + 2u, 99u);
+    break;
+  case Damage::OutsideFile:
+    set16(at + 2u, 3u);
+    set32(at + 4u, 3u);
+    set32(at + 8u, 0xFFFFFF00u);
+    break;
+  case Damage::TooWide:
+    set16(at + 2u, 4u);
+    set32(at + 4u, 1u);
+    set32(at + 8u, 65538u);
+    break;
+  }
+  return file;
 }
 
 struct Diag {
@@ -545,6 +611,83 @@ TEST(TiffPredictor, IsUndoneUnderLzwAndDeflateAndOtherwiseRefusedThere) {
   EXPECT_TRUE(tagged.load_diags.empty()) << listed(tagged.load_diags);
   const Read three = read(with_predictor(slurp("tiff_16x8_lzw.tif"), 3));
   EXPECT_EQ(three.load, GIMG_ERR_UNSUPPORTED);
+}
+
+TEST(TiffPredictor, ADamagedEntryIsIgnoredWithAWarningWhereNoReaderAppliesOne) {
+  // A damaged Predictor used to refuse the whole page under every
+  // compression, as a tag that decides how the samples are read; under these
+  // it decides nothing, since its value would be ignored whatever it was.
+  for (const Ignored & c : ignored_cases()) {
+    const Read base = read(c.base);
+    ASSERT_EQ(base.decode, GIMG_OK) << c.name;
+    for (Damage dmg : kDamages) {
+      SCOPED_TRACE(c.name + ", " + damage_name(dmg));
+      const Bytes file = with_damaged_predictor(with_predictor(c.base, 2), dmg);
+      const size_t entry = predictor_entry(file);
+      const Read r = read(file);
+      ASSERT_EQ(r.load, GIMG_OK) << listed(r.load_diags);
+      ASSERT_EQ(r.decode, GIMG_OK);
+      EXPECT_EQ(r.pixels, base.pixels) << "the samples were not read as stored";
+      EXPECT_EQ(r.model, base.model);
+      EXPECT_EQ(r.decode_diags, 0u);
+      ASSERT_EQ(r.load_diags.size(), 1u) << listed(r.load_diags);
+      const Diag & d = r.load_diags[0];
+      EXPECT_EQ(d.severity, GIMG_DIAG_WARNING);
+      EXPECT_EQ(d.tag, 317u);
+      EXPECT_EQ(d.offset, entry);
+      EXPECT_EQ(d.item, 0u);
+      EXPECT_EQ(d.codec, "tiff");
+      EXPECT_EQ(d.text, kDamagedIgnored);
+
+      const Read s = read(file, true);
+      EXPECT_EQ(s.load, GIMG_ERR_CORRUPT);
+      ASSERT_EQ(s.load_diags.size(), 1u) << listed(s.load_diags);
+      EXPECT_EQ(s.load_diags[0].severity, GIMG_DIAG_ERROR);
+      EXPECT_EQ(s.load_diags[0].text, kDamagedIgnored);
+    }
+  }
+}
+
+TEST(TiffPredictor, ADamagedEntryRefusesThePageWhereAReaderAppliesOne) {
+  // Under LZW and Deflate the value decides how the samples are read, and a
+  // page whose differencing cannot be known is refused as before: the
+  // directory's offset for an entry that cannot be read, the entry's for a
+  // value too wide. So is it under a compression this codec does not read,
+  // which says nothing about whether a predictor applies.
+  const Bytes gray = samples(6u * 3u, 7u);
+  std::vector<std::pair<std::string, Bytes>> files;
+  for (uint32_t compression : {8u, 32946u}) {
+    files.push_back({"Compression " + std::to_string(compression),
+        build(page(6, 3, {8u}, compression, 1u), zlib_stored(gray), 2)});
+  }
+  files.push_back({"Compression 5 (LZW), from the fixtures",
+      slurp("tiff_16x8_lzw_predictor.tif")});
+  files.push_back({"Compression 99, which this codec does not read",
+      build(page(6, 3, {8u}, 99u, 1u), gray, 2)});
+  for (const auto & f : files) {
+    ASSERT_FALSE(f.second.empty()) << f.first;
+    for (Damage dmg : kDamages) {
+      SCOPED_TRACE(f.first + ", " + damage_name(dmg));
+      const Bytes file = with_damaged_predictor(
+          with_predictor(f.second, 2), dmg);
+      const bool be = file[0] == 'M';
+      for (bool strict : {false, true}) {
+        const Read r = read(file, strict);
+        EXPECT_EQ(r.load, GIMG_ERR_CORRUPT);
+        ASSERT_EQ(r.load_diags.size(), 1u) << listed(r.load_diags);
+        const Diag & d = r.load_diags[0];
+        EXPECT_EQ(d.severity, GIMG_DIAG_ERROR);
+        EXPECT_EQ(d.item, 0u);
+        if (dmg == Damage::TooWide) {
+          EXPECT_EQ(d.text, kDecisiveWide);
+          EXPECT_EQ(d.offset, predictor_entry(file));
+        } else {
+          EXPECT_EQ(d.text, kDecisiveDamaged);
+          EXPECT_EQ(d.offset, (size_t)get32(file, 4, be));
+        }
+      }
+    }
+  }
 }
 
 int main(int argc, char ** argv) {

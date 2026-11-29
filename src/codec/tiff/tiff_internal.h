@@ -268,6 +268,16 @@ typedef struct {
    * so nothing after the load reads a Predictor that means nothing. */
   uint16_t predictor;
   size_t predictor_at; ///< Where the Predictor entry is; 0 when absent.
+  /** Why the Predictor entry could not be read (a type this codec cannot
+   * size, values outside the file, or a value wider than 16 bits), or NULL.
+   * The directory reader does not refuse it on the spot: whether its value
+   * decides anything depends on the compression, which an unsorted
+   * directory may name later. The support check refuses the page with this
+   * sentence where a Predictor applies, and warns and ignores it where none
+   * does. */
+  const char * predictor_damage;
+  size_t predictor_damage_at;    ///< The offset that refusal names.
+  size_t predictor_damage_entry; ///< Where the damaged entry is.
   /** FillOrder (266): 1 = most significant bit of a byte first, 2 = least.
    * Only the CCITT decoder reads it; every other compression here is defined
    * on whole bytes, where the question does not arise. */
