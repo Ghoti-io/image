@@ -618,6 +618,30 @@ GIMG_NODISCARD static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_st
  * @return GIMG_OK, or under strict GIMG_ERR_OOM or GIMG_ERR_LIMIT, which the
  *   caller returns from the load.
  */
+/**
+ * Say that a JFIF or JFXX thumbnail at @p at was left out because the
+ * document already took an earlier one (it holds one, item 1).
+ *
+ * A lenient load says so in a warning and goes on.  A strict load returns
+ * everything the file holds or an error that says why not, and here the file
+ * is neither damaged nor past a limit or the memory: what is missing is a
+ * document that holds two thumbnails.  It fails with GIMG_ERR_UNSUPPORTED,
+ * that sentence its error; a warning would have been refused as a recovery,
+ * GIMG_ERR_CORRUPT, calling a good file bad.
+ * @return GIMG_OK, or under strict GIMG_ERR_UNSUPPORTED.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_behind(
+    const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
+    size_t at) {
+  const bool strict = options && options->strict != 0u;
+  gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
+      at, 0u, strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING,
+      "an embedded thumbnail was left out: the document holds one, and an "
+      "earlier one in the file was taken (Exif before JFIF before JFXX); its "
+      "bytes are kept with the APP0 segment");
+  return strict ? GIMG_ERR_UNSUPPORTED : GIMG_OK;
+}
+
 GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_dropped(
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     size_t at, GIMG_Result cause, int * reported) {
@@ -2795,6 +2819,22 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
   }
 
+  // A document holds one thumbnail, as item 1, and the first the file gives
+  // is taken: Exif's, then JFIF's, then JFXX's.  A JFIF or JFXX thumbnail
+  // behind one already taken is not item 1 either, and it was left out
+  // without a word.  Its bytes stay in the raw APP0, so a JPEG save writes it
+  // again; what is said is that the document does not show it
+  // (jpeg_thumbnail_behind()).
+  if (!nested && gimg_doc_item_count(doc) == 2 && state->app0_jfif &&
+      state->app0_jfif_len >= GIMG_JPEG_JFIF_APP0_FIXED_LEN &&
+      state->app0_jfif[12] != 0 && state->app0_jfif[13] != 0) {
+    r = jpeg_thumbnail_behind(options, diagnostics, state->app0_jfif_offset);
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
+    }
+  }
+
   // JFIF embedded thumbnail (APP0 bytes 12-15 = X,Y; offset 16 = pixels).
   // Only add second item if EXIF did not already provide a thumbnail.
   if (!nested && gimg_doc_item_count(doc) == 1 && state->app0_jfif &&
@@ -2889,6 +2929,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
           return r;
         }
       }
+    }
+  }
+
+  // A JFXX thumbnail behind Exif's or JFIF's, as above.
+  if (!nested && gimg_doc_item_count(doc) == 2 && state->app0_jfxx &&
+      state->app0_jfxx_len >= 6) {
+    r = jpeg_thumbnail_behind(options, diagnostics, state->app0_jfxx_offset);
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
     }
   }
 

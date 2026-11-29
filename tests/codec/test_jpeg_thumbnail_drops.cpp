@@ -392,6 +392,77 @@ TEST(JpegThumbnailDrops, TheSameShapesMadeGoodLoadTheirThumbnail) {
   EXPECT_EQ(x.items, 2u);
 }
 
+/**
+ * A thumbnail behind the one the document took is said.
+ *
+ * The document holds one thumbnail, item 1, and takes the first the file
+ * gives: Exif's, then JFIF's, then JFXX's.  One behind it was left out
+ * without a word, which is the silent drop f90c698e set out to end and left
+ * here.  A lenient load says each once, at its APP0, as a warning.  A strict
+ * load fails with GIMG_ERR_UNSUPPORTED, that sentence its error: the file is
+ * not damaged (GIMG_ERR_CORRUPT, which a warning under strict would have
+ * become) and no memory or limit was refused; what is missing is a document
+ * that holds two.  The bytes stay in the raw APP0 either way, and a JPEG save
+ * writes them again.  Every thumbnail here reads on its own
+ * (TheSameShapesMadeGoodLoadTheirThumbnail).
+ */
+TEST(JpegThumbnailDrops, AThumbnailBehindTheOneTakenIsSaid) {
+  const char * const behind =
+      "an embedded thumbnail was left out: the document holds one, and an "
+      "earlier one in the file was taken (Exif before JFIF before JFXX); its "
+      "bytes are kept with the APP0 segment";
+  const Bytes base = base_jpeg();
+  const Bytes exif = uncompressed(4, 4, 8, 2, 48, 48).payload();
+  Bytes jfif = {'J', 'F', 'I', 'F', 0, 1, 2, 0, 0, 1, 0, 1, 4, 4};
+  jfif.insert(jfif.end(), 48, 7);
+  Bytes jfxx = {'J', 'F', 'X', 'X', 0, 0x13, 4, 4};
+  jfxx.insert(jfxx.end(), 48, 9);
+  const struct {
+    const char * name;
+    Bytes file;
+    size_t times;
+  } cases[] = {
+      {"exif, then jfif", with_segment(with_segment(base, 0xE0, jfif), 0xE1,
+                              exif),
+          1u},
+      {"exif, then jfxx", with_segment(with_segment(base, 0xE0, jfxx), 0xE1,
+                              exif),
+          1u},
+      {"jfif, then jfxx", with_segment(with_segment(base, 0xE0, jfif), 0xE0,
+                              jfxx),
+          1u},
+      {"exif, then jfif and jfxx",
+          with_segment(
+              with_segment(with_segment(base, 0xE0, jfif), 0xE0, jfxx), 0xE1,
+              exif),
+          2u},
+      {"control: exif alone", with_segment(base, 0xE1, exif), 0u},
+  };
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.name);
+    const Loaded l = load(c.file, false);
+    ASSERT_EQ(l.load, GIMG_OK);
+    EXPECT_EQ(l.items, 2u);
+    EXPECT_EQ(l.said.size(), c.times);
+    for (size_t i = 0; i < l.said.size(); i++) {
+      EXPECT_EQ(l.said[i], behind) << "nothing else is wrong with the file";
+      EXPECT_EQ(l.severity[i], GIMG_DIAG_WARNING);
+      EXPECT_GT(l.offset[i], 0u) << "at the APP0 that holds it";
+    }
+    const Loaded s = load(c.file, true);
+    if (c.times == 0u) {
+      EXPECT_EQ(s.load, GIMG_OK);
+      EXPECT_TRUE(s.said.empty());
+      continue;
+    }
+    EXPECT_EQ(s.load, GIMG_ERR_UNSUPPORTED);
+    ASSERT_EQ(s.said.size(), 1u) << "refused at the first";
+    EXPECT_EQ(s.said[0], behind);
+    EXPECT_EQ(s.severity[0], GIMG_DIAG_ERROR);
+    EXPECT_EQ(s.offset[0], l.offset[0]);
+  }
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

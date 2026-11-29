@@ -473,6 +473,17 @@ file, and `GIMG_ERR_CORRUPT`, which strict returned until 2026-11-29, said
 there was. (Until 2026-11 every form but the compressed ones dropped such a
 thumbnail silently.)
 
+Also not a recovery: **a second thumbnail.** The document holds one, item 1,
+and takes the first the file gives - Exif's, then JFIF's, then JFXX's. A JFIF
+or JFXX thumbnail behind one already taken says "an embedded thumbnail was left
+out: the document holds one, and an earlier one in the file was taken (Exif
+before JFIF before JFXX); its bytes are kept with the APP0 segment", at that
+APP0. A lenient load goes on with that warning; the APP0 stays in the
+document's raw metadata, so a JPEG save writes it again. A strict load fails
+with `GIMG_ERR_UNSUPPORTED`, that sentence its `GIMG_DIAG_ERROR`: the file is
+not damaged, and what is missing is a document that holds two thumbnails.
+(Until 2026-11-29 such a thumbnail was left out without a word.)
+
 What the thumbnail's own decode recovers from is reported at load, as of item
 1 and at its place in the file, and again by every decode of item 1, which
 strict refuses. A thumbnail assembled from the strips IFD1 names has no single
