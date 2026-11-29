@@ -256,6 +256,87 @@ std::vector<SaveCase> cases() {
   return c;
 }
 
+/** A chunk (PNG 5.3): length, type, data and the CRC of type and data. */
+void png_chunk(Bytes & out, const char * type, const Bytes & data) {
+  const uint32_t n = (uint32_t)data.size();
+  for (int k = 3; k >= 0; k--) { out.push_back((uint8_t)(n >> (8 * k))); }
+  Bytes td(type, type + 4);
+  td.insert(td.end(), data.begin(), data.end());
+  out.insert(out.end(), td.begin(), td.end());
+  uint32_t crc = 0xFFFFFFFFu;
+  for (uint8_t c : td) {
+    crc ^= c;
+    for (int k = 0; k < 8; k++) {
+      crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+  }
+  crc ^= 0xFFFFFFFFu;
+  for (int k = 3; k >= 0; k--) { out.push_back((uint8_t)(crc >> (8 * k))); }
+}
+
+void put_be32(Bytes & b, uint32_t v) {
+  for (int k = 3; k >= 0; k--) { b.push_back((uint8_t)(v >> (8 * k))); }
+}
+
+/**
+ * A 4x4 APNG of color type 3 with four opaque entries and two full-canvas
+ * frames of different indices (APNG 1.0's acTL, fcTL and fdAT). Opaque, so
+ * compositing a frame makes no color the palette lacks: it still fits after
+ * a load, which is the case where the writer keeps it.
+ */
+Bytes opaque_palette_apng() {
+  Bytes out = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+  Bytes ihdr;
+  put_be32(ihdr, 4);
+  put_be32(ihdr, 4);
+  ihdr.insert(ihdr.end(), {8, 3, 0, 0, 0});
+  png_chunk(out, "IHDR", ihdr);
+  png_chunk(out, "PLTE", {200, 0, 0, 0, 200, 0, 0, 0, 200, 90, 90, 90});
+  Bytes actl;
+  put_be32(actl, 2);
+  put_be32(actl, 0);
+  png_chunk(out, "acTL", actl);
+  uint32_t seq = 0;
+  for (uint32_t f = 0; f < 2; f++) {
+    Bytes fctl;
+    put_be32(fctl, seq++);
+    put_be32(fctl, 4);
+    put_be32(fctl, 4);
+    put_be32(fctl, 0);
+    put_be32(fctl, 0);
+    fctl.insert(fctl.end(), {0, 1, 0, 10, 0, 0});
+    png_chunk(out, "fcTL", fctl);
+    // Each row a filter byte of 0 and four indices; one stored Deflate block
+    // in a zlib stream (RFC 1950, RFC 1951 3.2.4).
+    Bytes raw;
+    for (uint32_t y = 0; y < 4; y++) {
+      raw.push_back(0);
+      for (uint32_t x = 0; x < 4; x++) {
+        raw.push_back((uint8_t)((x + y + f) % 4u));
+      }
+    }
+    Bytes z = {0x78, 0x01, 0x01, (uint8_t)raw.size(), 0,
+        (uint8_t)~raw.size(), 0xFF};
+    z.insert(z.end(), raw.begin(), raw.end());
+    uint32_t a = 1, b = 0;
+    for (uint8_t c : raw) {
+      a = (a + c) % 65521u;
+      b = (b + a) % 65521u;
+    }
+    put_be32(z, (b << 16) | a);
+    if (f == 0) {
+      png_chunk(out, "IDAT", z);
+    } else {
+      Bytes fdat;
+      put_be32(fdat, seq++);
+      fdat.insert(fdat.end(), z.begin(), z.end());
+      png_chunk(out, "fdAT", fdat);
+    }
+  }
+  png_chunk(out, "IEND", {});
+  return out;
+}
+
 } // namespace
 
 TEST(SaveComplete, ASaveThatSucceedsUnderAFailedAllocationWroteTheSameFile) {
@@ -360,6 +441,61 @@ TEST(SaveComplete, EveryPreservedJpegSegmentIsWrittenOrTheSaveFails) {
         << "allocation " << n << ": the save succeeded without a segment";
   }
   EXPECT_GE(checked, 0);
+  gimg_doc_destroy(doc);
+}
+
+/**
+ * A PNG save asks whether the palette a file arrived with still fits every
+ * frame, and decodes the frames that hold no raster to find out. A frame
+ * that failed to decode there was taken for one that does not fit: under
+ * GIMG_PNG_PALETTE_KEEP the save was refused as though the image had left its
+ * palette (GIMG_ERR_UNSUPPORTED, for an allocation that failed), and under
+ * the default the writer fell back to truecolor, so a save that then decoded
+ * the frame again could succeed with a different file.
+ */
+TEST(SaveComplete, AFrameThatFailsToDecodeWhileThePaletteIsAskedFailsTheSave) {
+  const Bytes png = opaque_palette_apng();
+  ASSERT_EQ(png[25], 3u);
+  GIMG_Stream * in = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(png.data(), png.size(), &in), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
+  gimg_stream_destroy(in);
+  ASSERT_EQ(gimg_doc_item_count(doc), 2u);
+
+  for (uint8_t mode : {GIMG_PNG_PALETTE_AUTO, GIMG_PNG_PALETTE_KEEP}) {
+    SCOPED_TRACE(mode == GIMG_PNG_PALETTE_KEEP ? "KEEP" : "AUTO");
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.png_palette = mode;
+    Failing probe;
+    init(probe);
+    const Saved clean = save("png", doc, &opts, probe);
+    ASSERT_EQ(clean.r, GIMG_OK);
+    ASSERT_EQ(clean.file.size() > 25u ? clean.file[25] : 0u, 3u)
+        << "the palette still fits, so it is kept";
+    const long total = probe.attempts;
+    ASSERT_GT(total, 0);
+    long refused = 0;
+    for (long n = 1; n <= total; n++) {
+      Failing f;
+      init(f);
+      f.fail_at = n;
+      const Saved got = save("png", doc, &opts, f);
+      EXPECT_EQ(f.outstanding, 0) << "allocation " << n;
+      if (got.r != GIMG_OK) {
+        refused++;
+        EXPECT_EQ(got.r, GIMG_ERR_OOM)
+            << "allocation " << n << " of " << total << " failed: "
+            << got.report;
+        EXPECT_TRUE(got.file.empty());
+        continue;
+      }
+      EXPECT_TRUE(got.file == clean.file)
+          << "allocation " << n << " of " << total
+          << " failed and the save wrote another file";
+    }
+    EXPECT_GT(refused, 0);
+  }
   gimg_doc_destroy(doc);
 }
 

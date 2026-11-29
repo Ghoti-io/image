@@ -1813,8 +1813,12 @@ static bool gimg_png_raster_fits_palette(const GIMG_Raster * raster,
  * Whether the palette the file arrived with still describes every frame.
  *
  * Frame 0 is passed in because the caller already holds it; the rest are asked
- * of the document, and a frame that will not decode is left for the frame loop
- * to report - this function only answers the palette question.
+ * of the document. A frame that will not decode fails the save here with the
+ * decode's own result, as the frame loop would: taken for a frame that does
+ * not fit, an allocation that failed was refused under GIMG_PNG_PALETTE_KEEP
+ * as an image that had left its palette, and under the other settings turned
+ * the file into truecolor when the frame loop's second decode succeeded.
+ * *out_fits is set only when this returns GIMG_OK.
  *
  * An animation has to ask about all of its frames, and for a reason that has
  * nothing to do with editing: an APNG frame is composited onto the canvas
@@ -1823,34 +1827,39 @@ static bool gimg_png_raster_fits_palette(const GIMG_Raster * raster,
  * perfectly good color-type-3 APNG can have frames its own PLTE cannot spell,
  * and a writer that assumed otherwise could not save a file it had just read.
  */
-static bool gimg_png_doc_fits_palette(const GIMG_Doc * doc,
-    const GIMG_Raster * frame0, const gimg_png_doc_state_t * state) {
+GIMG_NODISCARD static GIMG_Result gimg_png_doc_fits_palette(const GIMG_Doc * doc,
+    const GIMG_Raster * frame0, const gimg_png_doc_state_t * state,
+    bool * out_fits) {
+  *out_fits = false;
   if (!gimg_png_raster_fits_palette(frame0, state)) {
-    return false;
+    return GIMG_OK;
   }
   size_t count = gimg_doc_item_count(doc);
   for (size_t i = 1; i < count; i++) {
     GIMG_Item * item = gimg_doc_item((GIMG_Doc *)doc, i);
     if (!item) {
-      return false;
+      return GIMG_ERR_INTERNAL;
     }
     GIMG_Raster * raster = gimg_item_raster(item);
     if (raster) {
       if (!gimg_png_raster_fits_palette(raster, state)) {
-        return false;
+        return GIMG_OK;
       }
       continue;
     }
-    if (gimg_item_decode(item, NULL, &raster) != GIMG_OK || !raster) {
-      return false;
+    // The frame loop's own reading of a decode that gave nothing.
+    const GIMG_Result dr = gimg_item_decode(item, NULL, &raster);
+    if (dr != GIMG_OK || !raster) {
+      return dr != GIMG_OK ? dr : GIMG_ERR_FORMAT;
     }
     bool fits = gimg_png_raster_fits_palette(raster, state);
     gimg_raster_destroy(raster);
     if (!fits) {
-      return false;
+      return GIMG_OK;
     }
   }
-  return true;
+  *out_fits = true;
+  return GIMG_OK;
 }
 
 /**
@@ -2087,7 +2096,18 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   // type. Every other setting treats it as what it is, a way of storing the
   // picture, and falls back to a palette built from the raster or to
   // truecolor. Neither fallback loses anything: both are exact.
-  if (use_palette && !gimg_png_doc_fits_palette(doc, raster, state)) {
+  bool palette_fits = false;
+  if (use_palette) {
+    const GIMG_Result fr =
+        gimg_png_doc_fits_palette(doc, raster, state, &palette_fits);
+    if (fr != GIMG_OK) {
+      if (raster_owned) {
+        gimg_raster_destroy(raster);
+      }
+      return fr;
+    }
+  }
+  if (use_palette && !palette_fits) {
     if (options && options->png_palette == GIMG_PNG_PALETTE_KEEP) {
       gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
           "png_palette is GIMG_PNG_PALETTE_KEEP, and the image holds a color "
