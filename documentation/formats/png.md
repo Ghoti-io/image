@@ -353,6 +353,21 @@ through, because the APNG specification defines it to mean 100.
 - **Conformance corpus.** The published PNG test suite (PngSuite, 176 images) is used as a development oracle from a scratch directory, not vendored: of the 162 valid files, 159 decode identically to libpng and 3 differ only because `pngtopnm` does not apply tRNS to a truecolor image, where Pillow and the spec agree with this library; all 14 deliberately corrupt files are rejected and none is wrongly accepted. All 162 round-trip to identical pixels, interlaced or not.
 - **Fuzzing.** `fuzz_png_load` and `fuzz_png_encode` each have a seed corpus under `tests/fuzz/corpus/<name>/`, built with ASan and UBSan and `-fno-sanitize-recover=undefined`. Only `*.seed` files are tracked; campaign units are gitignored.
 - **Round-trip is checked against a decoder that is not ours**, with the oracle's own limits accounted for rather than tolerated: Pillow reports tRNS in `info['transparency']` but does not apply it when converting a mode `L` image to RGBA, so the sweep applies it, scaling the value from the file's bit depth by 13.12 first. All 162 valid conformance images now round-trip with no differences at all.
+- **Sixteen-bit APNG on files the test writes**, in
+  `tests/codec/test_apng16_spec.cpp`: a PNG writer built from ISO/IEC 15948
+  and the APNG extension (CRC-32 and Adler-32 checked against their
+  published check values, stored deflate blocks, every filter type, Adam7)
+  at colour types 0, 2, 4 and 6, progressive and interlaced, eight frames
+  through every dispose_op and blend_op with overlapping rectangles. Each
+  frame must be the extension's rules applied to the canvas before it:
+  exactly, except that an OVER at partial alpha, which neither the extension
+  nor PNG rounds, may be less than one away. Each part was seen to fail on a
+  planted defect (OVER ignoring the canvas alpha, PREVIOUS not restored,
+  Paeth's tie broken the other way). A colour-type-0 APNG is composed on a
+  canvas with no alpha, so where the extension leaves the canvas
+  transparent (no frame drawn there yet, or BACKGROUND cleared it) such a
+  file decodes opaque black; the gray case keeps to frames that cover the
+  canvas until that is settled.
 - **Deliberate strictness is listed above**, under "Where this library is stricter than libpng".
 - **Color a document brought from another format** is covered in
   `testPng_encode`: an ICC profile on the raster comes back byte for byte
