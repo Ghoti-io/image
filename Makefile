@@ -321,8 +321,34 @@ else
 FORTIFY_CFLAGS := $(FORTIFY_FLAGS)
 endif
 
-CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g $(HARDEN_FLAGS) $(HARDEN_CXXFLAGS_ARCH) $(FORTIFY_FLAGS) $(EXTRA_CXXFLAGS)
-CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -g $(HARDEN_FLAGS) $(HARDEN_CFLAGS_ARCH) $(FORTIFY_CFLAGS) $(EXTRA_CFLAGS)
+# 64-bit file offsets on Linux. With a 32-bit off_t, glibc's readdir() and
+# stat() fail with EOVERFLOW on a file system whose inode numbers pass 2^32, so
+# on a 32-bit build every sweep that lists a fixture directory saw no files
+# and failed as looking in the wrong place. A 64-bit build is unchanged. No
+# public header of this library names off_t, so its interface is the same
+# either way.
+ifeq ($(OS_NAME), Linux)
+LFS_FLAGS := -D_FILE_OFFSET_BITS=64
+endif
+
+# The same floating point on every target. A 32-bit x86 build defaults to the
+# x87 stack, whose 80-bit registers keep a product unrounded where SSE rounds
+# it to a double: the nearest-neighbour resize computes (x + 0.5) * (2 / 7.0)
+# for 2 -> 7, which is exactly 1.0 as a double and a hair below it in x87, so
+# that build took the source pixel to the left of the one every other build
+# takes. -ffp-contract=off is named rather than left to the compiler's default
+# (GCC's ISO modes have it, clang's default does not): a fused multiply-add
+# rounds once where the source says twice.
+ifneq ($(filter i386-% i486-% i586-% i686-%,$(CC_MACHINE)),)
+FP_CFLAGS_ARCH := -msse2 -mfpmath=sse
+endif
+ifneq ($(filter i386-% i486-% i586-% i686-%,$(CXX_MACHINE)),)
+FP_CXXFLAGS_ARCH := -msse2 -mfpmath=sse
+endif
+FP_FLAGS := -ffp-contract=off
+
+CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g $(FP_FLAGS) $(FP_CXXFLAGS_ARCH) $(LFS_FLAGS) $(HARDEN_FLAGS) $(HARDEN_CXXFLAGS_ARCH) $(FORTIFY_FLAGS) $(EXTRA_CXXFLAGS)
+CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -g $(FP_FLAGS) $(FP_CFLAGS_ARCH) $(LFS_FLAGS) $(HARDEN_FLAGS) $(HARDEN_CFLAGS_ARCH) $(FORTIFY_CFLAGS) $(EXTRA_CFLAGS)
 
 # What compiles this tree: the first line of each compiler's --version and the
 # target it builds for. Both go into the flag stamp below, so changing the
