@@ -1725,34 +1725,46 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(GIMG_Stream * s
     size_t icc_prefix = 13;  // "ICC Profile" + NUL + compression method
     size_t icc_cap = info->icc_size +
         (info->icc_size / 2) + 64 + GIMG_PNG_ZLIB_MIN_BYTES;
+    //
+    // Every step either writes the chunk or fails the save: a profile left out
+    // because a buffer or the compressor's state could not be had would be a
+    // file that silently lost its colour space.
     unsigned char * iccp_buf = (unsigned char *)gimg_malloc(
         alloc, icc_prefix + icc_cap);
-    if (iccp_buf) {
-      memcpy(iccp_buf, "ICC Profile", 11);
-      iccp_buf[11] = 0;
-      iccp_buf[12] = 0;  // compression method: zlib, the only one PNG has
-      gcomp_options_t * gopts_icc = NULL;
-      gcomp_status_t gs = gcomp_options_create(&gopts_icc);
-      if (gs == GCOMP_OK && gopts_icc) {
-        size_t icc_len = 0;
-        gs = gcomp_encode_buffer(gcomp_registry_default(), "zlib", gopts_icc,
-            (const unsigned char *)info->icc_bytes,
-            info->icc_size, iccp_buf + icc_prefix, icc_cap,
-            &icc_len);
-        gcomp_options_destroy(gopts_icc);
-        if (gs == GCOMP_OK && icc_len > 0) {
-          r = gimg_png_write_chunk(
-              stream, GIMG_PNG_iCCP, iccp_buf, icc_prefix + icc_len);
-          if (r == GIMG_OK) {
-            report->bytes_written += 8 + (icc_prefix + icc_len) + 4;
-          }
-        }
-      }
-      gimg_free(alloc, iccp_buf);
+    if (!iccp_buf) {
+      return GIMG_ERR_OOM;
     }
+    memcpy(iccp_buf, "ICC Profile", 11);
+    iccp_buf[11] = 0;
+    iccp_buf[12] = 0;  // compression method: zlib, the only one PNG has
+    gcomp_options_t * gopts_icc = NULL;
+    gcomp_status_t gs = gcomp_options_create(&gopts_icc);
+    size_t icc_len = 0;
+    if (gs == GCOMP_OK && gopts_icc) {
+      gs = gcomp_encode_buffer(gcomp_registry_default(), "zlib", gopts_icc,
+          (const unsigned char *)info->icc_bytes,
+          info->icc_size, iccp_buf + icc_prefix, icc_cap,
+          &icc_len);
+      gcomp_options_destroy(gopts_icc);
+    }
+    else if (gs == GCOMP_OK) {
+      gs = GCOMP_ERR_MEMORY;
+    }
+    if (gs != GCOMP_OK || icc_len == 0) {
+      gimg_free(alloc, iccp_buf);
+      // The buffer is the size deflate needs for any input, so a refusal is
+      // the compressor's memory, or a defect.
+      return gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM
+          : gs == GCOMP_ERR_LIMIT  ? GIMG_ERR_LIMIT
+                                   : GIMG_ERR_INTERNAL;
+    }
+    r = gimg_png_write_chunk(
+        stream, GIMG_PNG_iCCP, iccp_buf, icc_prefix + icc_len);
+    gimg_free(alloc, iccp_buf);
     if (r != GIMG_OK) {
       return r;
     }
+    report->bytes_written += 8 + (icc_prefix + icc_len) + 4;
   }
   return r;
 }
@@ -2160,12 +2172,29 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       GIMG_Result pr = gimg_png_raster_to_zlib(raster, 3, pal_depth,
           &built_state, do_interlaced, filter_choice, codec->allocator,
           &pal_buf, &pal_len);
+      // Which form is written is decided by the two sizes, so neither
+      // encoding may be dropped for want of memory: the save would then write
+      // the other form, a different file for the same document. A refused
+      // allocation fails the save instead.
+      if (pr == GIMG_ERR_OOM || pr == GIMG_ERR_LIMIT) {
+        if (raster_owned) {
+          gimg_raster_destroy(raster);
+        }
+        return pr;
+      }
       if (pr == GIMG_OK) {
         unsigned char * dir_buf = NULL;
         size_t dir_len = 0;
         GIMG_Result dr = gimg_png_raster_to_zlib(raster, color_type, bit_depth,
             NULL, do_interlaced, filter_choice, codec->allocator, &dir_buf,
             &dir_len);
+        if (dr == GIMG_ERR_OOM || dr == GIMG_ERR_LIMIT) {
+          gimg_free(gimg_alloc_or_default(codec->allocator), pal_buf);
+          if (raster_owned) {
+            gimg_raster_destroy(raster);
+          }
+          return dr;
+        }
         // Chunk overhead is 12 bytes each: length, type and CRC (5.3).
         size_t pal_total = pal_len + 12u + built_plte_size +
             (built_trns_size > 0 ? 12u + built_trns_size : 0u);
@@ -2557,7 +2586,12 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
           size_t total = kw_len + 1u + dlen;
           unsigned char * tEXt_payload =
               (unsigned char *)gimg_malloc(alloc, total);
-          if (tEXt_payload) {
+          if (!tEXt_payload) {
+            // Not left out of the file for want of a buffer.
+            gimg_free(alloc, zlib_buf);
+            return GIMG_ERR_OOM;
+          }
+          {
             memcpy(tEXt_payload, "Description", 11);
             tEXt_payload[11] = 0;
             memcpy(tEXt_payload + 12, desc, dlen);
@@ -2585,7 +2619,11 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
         if (r == GIMG_OK && exif_size > 0) {
           unsigned char * exif_buf =
               (unsigned char *)gimg_malloc(alloc, exif_size);
-          if (exif_buf) {
+          if (!exif_buf) {
+            // Not left out of the file for want of a buffer.
+            r = GIMG_ERR_OOM;
+          }
+          else {
             r = gimg_meta_raw_get(
                 meta_raw, "png", (uint32_t)GIMG_PNG_eXIf, exif_buf, &exif_size);
             if (r == GIMG_OK) {

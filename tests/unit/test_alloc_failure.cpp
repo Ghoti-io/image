@@ -639,11 +639,11 @@ bool decode_pixels(const std::vector<uint8_t> & bytes,
  * that its callers check - which is why the arithmetic rows were the clean
  * ones while every Huffman row failed.
  *
- * What is asserted is the picture, not the bytes.  A writer is allowed to
- * react to a failed allocation by writing a different file: PNG drops back to
- * a cheaper compression strategy and emits a much larger one, and a codec may
- * leave out metadata it could not build a buffer for.  What it may not do is
- * claim success and hand back something that decodes differently, or at all.
+ * What is asserted here is the picture. tests/unit/test_save_complete.cpp
+ * holds the same saves to more: since 2026-11-29 a save that succeeds under a
+ * failed allocation must have written the very bytes it writes when nothing
+ * fails - no metadata left out for want of a buffer, no fallback to another
+ * encoding of the same picture.
  */
 TEST(AllocFailure, ASaveThatSucceedsWroteThePictureItWasGiven) {
   const std::vector<SaveCase> cases = gimg_test::save_cases();
@@ -701,7 +701,12 @@ TEST(AllocFailure, ASaveThatSucceedsWroteThePictureItWasGiven) {
   std::printf("  %ld successful saves checked, %ld wrote different bytes for "
               "the same picture\n",
       checked, tolerated);
-  ASSERT_GT(checked, 0);
+  // No count is required: since the writers were made to refuse every
+  // allocation they cannot do without (test_save_complete.cpp holds them to
+  // identical bytes), none of these saves is expected to succeed, and a sweep
+  // that finds none has nothing to compare. The loop stays so that a writer
+  // that starts succeeding again is checked here too.
+  EXPECT_EQ(tolerated, 0);
 }
 
 /**

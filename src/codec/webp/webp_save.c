@@ -229,6 +229,9 @@ GIMG_NODISCARD static GIMG_Result encode_alpha(const uint8_t * rgba, uint32_t wi
     return r;
   }
   n = (size_t)width * (size_t)height;
+  // A failed allocation fails the save rather than fall back to the raw
+  // plane: the same picture saved twice must be the same file, whatever the
+  // allocator did, or an output can never be compared with an earlier one.
   gray = (uint8_t *)gimg_malloc(alloc, n * 4u);
   if (!gray) {
     gimg_free(alloc, raw);
@@ -252,7 +255,7 @@ GIMG_NODISCARD static GIMG_Result encode_alpha(const uint8_t * rgba, uint32_t wi
   if (r != GIMG_OK || vp8l == NULL || vp8l_size <= 5u ||
       (vp8l_size - 5u) + 1u >= raw_size) {
     gimg_free(alloc, vp8l);
-    if (r == GIMG_ERR_OOM) {
+    if (r == GIMG_ERR_OOM || r == GIMG_ERR_LIMIT) {
       gimg_free(alloc, raw);
       return r;
     }

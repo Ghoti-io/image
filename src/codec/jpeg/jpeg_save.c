@@ -3683,7 +3683,11 @@ have_scan:;
           com_size > 0;
       if (have_com_raw) {
         unsigned char * com_buf = (unsigned char *)gimg_malloc(alloc, com_size);
-        if (com_buf) {
+        if (!com_buf) {
+          // A segment the save cannot copy is not left out of the file.
+          r = GIMG_ERR_OOM;
+        }
+        else {
           r = gimg_meta_raw_get(
               meta_raw, "jpeg", GIMG_JPEG_RAW_COM, com_buf, &com_size);
           if (r == GIMG_OK) {
@@ -3866,7 +3870,11 @@ have_scan:;
           jfxx_len > 0) {
         unsigned char * jfxx_buf =
             (unsigned char *)gimg_malloc(alloc, jfxx_len);
-        if (jfxx_buf) {
+        if (!jfxx_buf) {
+          // A segment the save cannot copy is not left out of the file.
+          r = GIMG_ERR_OOM;
+        }
+        else {
           r = gimg_meta_raw_get(
               meta_raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX, jfxx_buf, &jfxx_len);
           if (r == GIMG_OK) {
@@ -3967,8 +3975,12 @@ have_scan:;
                   raw_exif_size > 6) {
                 unsigned char * raw_buf =
                     (unsigned char *)gimg_malloc(alloc, raw_exif_size);
-                if (raw_buf &&
-                    gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
+                if (!raw_buf) {
+                  // Without its copy the thumbnail's Exif would be built
+                  // from nothing, and the file's own tags left out.
+                  r = GIMG_ERR_OOM;
+                }
+                else if (gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
                         raw_buf, &raw_exif_size) == GIMG_OK &&
                     raw_buf[0] == 'E' && raw_buf[1] == 'x' &&
                     raw_buf[2] == 'i' && raw_buf[3] == 'f' && raw_buf[4] == 0 &&
@@ -3977,7 +3989,7 @@ have_scan:;
                   base_size = raw_exif_size - 6;
                   base_exif_owned = raw_buf;
                 }
-                else if (raw_buf) {
+                else {
                   gimg_free(alloc, raw_buf);
                 }
               }
@@ -4011,7 +4023,10 @@ have_scan:;
                   size_t app1_len = 6 + exif_tiff_size;
                   unsigned char * app1_payload =
                       (unsigned char *)gimg_malloc(alloc, app1_len);
-                  if (app1_payload) {
+                  if (!app1_payload) {
+                    r = GIMG_ERR_OOM;
+                  }
+                  else {
                     memcpy(app1_payload, exif_prefix, 6);
                     memcpy(app1_payload + 6, exif_tiff, exif_tiff_size);
                     r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1,
@@ -4088,7 +4103,10 @@ have_scan:;
                       size_t app1_len = 6 + exif_tiff_size;
                       unsigned char * app1_payload =
                           (unsigned char *)gimg_malloc(alloc, app1_len);
-                      if (app1_payload) {
+                      if (!app1_payload) {
+                        r = GIMG_ERR_OOM;
+                      }
+                      else {
                         memcpy(app1_payload, exif_prefix, 6);
                         memcpy(app1_payload + 6, exif_tiff, exif_tiff_size);
                         r = jpeg_write_app_segment(stream,
@@ -4113,6 +4131,14 @@ have_scan:;
           }
         }
 
+        // A thumbnail the save meant to write and could not for want of
+        // memory fails the save: falling back to the Exif without it would
+        // write a file that silently lacks the second item.  Other reasons
+        // (a thumbnail that does not decode, a format it cannot take) keep
+        // the fallback below, which the save report accounts for.
+        if (r == GIMG_ERR_OOM || r == GIMG_ERR_LIMIT) {
+          goto done;
+        }
         if (!wrote_exif) {
           size_t exif_size = 0;
           if (meta_raw &&
@@ -4121,7 +4147,11 @@ have_scan:;
               exif_size > 0) {
             unsigned char * exif_buf =
                 (unsigned char *)gimg_malloc(alloc, exif_size);
-            if (exif_buf) {
+            if (!exif_buf) {
+              // A segment the save cannot copy is not left out of the file.
+              r = GIMG_ERR_OOM;
+            }
+            else {
               r = gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
                   exif_buf, &exif_size);
               if (r == GIMG_OK) {
@@ -4208,7 +4238,11 @@ have_scan:;
               &xmp_size) == GIMG_OK &&
           xmp_size > 0) {
         unsigned char * xmp_buf = (unsigned char *)gimg_malloc(alloc, xmp_size);
-        if (xmp_buf) {
+        if (!xmp_buf) {
+          // A segment the save cannot copy is not left out of the file.
+          r = GIMG_ERR_OOM;
+        }
+        else {
           r = gimg_meta_raw_get(
               meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP, xmp_buf, &xmp_size);
           if (r == GIMG_OK) {
@@ -4231,7 +4265,11 @@ have_scan:;
           icc_chunks_size >= 2) {
         unsigned char * chunks_buf =
             (unsigned char *)gimg_malloc(alloc, icc_chunks_size);
-        if (chunks_buf) {
+        if (!chunks_buf) {
+          // A segment the save cannot copy is not left out of the file.
+          r = GIMG_ERR_OOM;
+        }
+        else {
           r = gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC_CHUNKS,
               chunks_buf, &icc_chunks_size);
           if (r == GIMG_OK) {
@@ -4267,7 +4305,11 @@ have_scan:;
             icc_size > 0) {
           unsigned char * icc_buf =
               (unsigned char *)gimg_malloc(alloc, icc_size);
-          if (icc_buf) {
+          if (!icc_buf) {
+            // A segment the save cannot copy is not left out of the file.
+            r = GIMG_ERR_OOM;
+          }
+          else {
             r = gimg_meta_raw_get(
                 meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC, icc_buf, &icc_size);
             if (r == GIMG_OK) {
@@ -4303,7 +4345,11 @@ have_scan:;
           app13_size > 0) {
         unsigned char * app13_buf =
             (unsigned char *)gimg_malloc(alloc, app13_size);
-        if (app13_buf) {
+        if (!app13_buf) {
+          // A segment the save cannot copy is not left out of the file.
+          r = GIMG_ERR_OOM;
+        }
+        else {
           r = gimg_meta_raw_get(
               meta_raw, "jpeg", GIMG_JPEG_RAW_APP13, app13_buf, &app13_size);
           if (r == GIMG_OK) {
@@ -4335,7 +4381,11 @@ have_scan:;
           app14_size > 0) {
         unsigned char * app14_buf =
             (unsigned char *)gimg_malloc(alloc, app14_size);
-        if (app14_buf) {
+        if (!app14_buf) {
+          // A segment the save cannot copy is not left out of the file.
+          r = GIMG_ERR_OOM;
+        }
+        else {
           r = gimg_meta_raw_get(
               meta_raw, "jpeg", GIMG_JPEG_RAW_APP14, app14_buf, &app14_size);
           if (r == GIMG_OK) {
@@ -4373,7 +4423,11 @@ have_scan:;
             unknown_size > 0) {
           unsigned char * unknown_buf =
               (unsigned char *)gimg_malloc(alloc, unknown_size);
-          if (unknown_buf) {
+          if (!unknown_buf) {
+            // A segment the save cannot copy is not left out of the file.
+            r = GIMG_ERR_OOM;
+          }
+          else {
             r = gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP_UNKNOWN,
                 unknown_buf, &unknown_size);
             if (r == GIMG_OK) {

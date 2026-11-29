@@ -1,0 +1,311 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Image.
+ *
+ * Ghoti.io Image is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Image is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * A save that returns GIMG_OK wrote exactly the file it writes when nothing
+ * fails.
+ *
+ * The JPEG writer copied each preserved segment - COM, JFXX, APP1 Exif and
+ * XMP, APP2 profile chunks, APP13, APP14, the APPn it did not know - into a
+ * buffer first, and when the buffer could not be had it wrote nothing and went
+ * on; it built the Exif thumbnail the same way, falling back to the Exif
+ * without it, and to an Exif with none of the file's own tags when the copy
+ * of those failed. The PNG writer left out an iCCP chunk, a tEXt Description
+ * or an eXIf for the same reason, and WebP fell back from a compressed alpha
+ * plane to a raw one. Each was a file that decodes, written in place of the
+ * one asked for, with GIMG_OK.
+ *
+ * The sweep fails every allocation each writer configuration makes, one at a
+ * time, and holds every save that still succeeds to the bytes and the report
+ * of the save in which nothing failed. Refusing is always allowed; changing
+ * the file is not, whether the difference is data left out or the same
+ * picture spelt another way: the same document saved twice is the same file,
+ * whatever the allocator did, or no output can be compared with an earlier
+ * one.
+ */
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <ghoti.io/color/color.h>
+#include <ghoti.io/image/codec.h>
+#include <ghoti.io/image/doc.h>
+#include <ghoti.io/image/raster.h>
+#include <ghoti.io/image/stream.h>
+#include <gtest/gtest.h>
+#include <string>
+#include <vector>
+
+#include "../../src/codec/codec_internal.h"
+#include "../failing_allocator.h"
+#include "../save_cases.h"
+#include "../sweep_summary.h"
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+using gimg_test::Failing;
+using gimg_test::init;
+using gimg_test::SaveCase;
+
+struct Saved {
+  GIMG_Result r = GIMG_ERR_INTERNAL;
+  Bytes file;
+  std::string report;
+  size_t bytes_written = 0;
+};
+
+/** Save through @p codec_name with its allocator swapped for @p f; the
+ * report's list is on the default allocator. */
+Saved save(const char * codec_name, const GIMG_Doc * doc,
+    const GIMG_Save_Options * options, Failing & f) {
+  Saved s;
+  GIMG_Codec * codec = gimg_codec_by_name(codec_name);
+  if (!codec) {
+    s.r = GIMG_ERR_UNSUPPORTED;
+    return s;
+  }
+  const GIMG_Allocator * saved = codec->allocator;
+  codec->allocator = &f.a;
+  GIMG_Stream * out = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+  GIMG_Diagnostics d;
+  std::memset(&d, 0, sizeof d);
+  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
+  rep.diagnostics = &d;
+  s.r = gimg_doc_save(doc, out, codec_name, options, &rep);
+  const void * data = nullptr;
+  size_t size = 0;
+  gimg_stream_output_buffer(out, &data, &size);
+  s.file.assign(static_cast<const uint8_t *>(data),
+      static_cast<const uint8_t *>(data) + size);
+  s.report = gimg_test::diag_summary(d);
+  s.bytes_written = rep.bytes_written;
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(out);
+  codec->allocator = saved;
+  return s;
+}
+
+/** A profile as a file carries one: the bytes of a fixture's iCCP. */
+Bytes a_real_profile() {
+  Bytes png;
+  const std::string path =
+      std::string(GIMG_TEST_DATA_PNG) + "/png_icc_adobergb.png";
+  FILE * fp = fopen(path.c_str(), "rb");
+  EXPECT_NE(fp, nullptr) << path;
+  if (!fp) return {};
+  fseek(fp, 0, SEEK_END);
+  png.resize((size_t)ftell(fp));
+  fseek(fp, 0, SEEK_SET);
+  EXPECT_EQ(fread(png.data(), 1, png.size(), fp), png.size());
+  fclose(fp);
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory(png.data(), png.size(), &s), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &r), GIMG_OK);
+  const GCOL_Color_Info * c = gimg_raster_color_info_const(r);
+  Bytes icc;
+  if (c && c->icc_bytes) {
+    const uint8_t * p = static_cast<const uint8_t *>(c->icc_bytes);
+    icc.assign(p, p + c->icc_size);
+  }
+  gimg_raster_destroy(r);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
+  EXPECT_GT(icc.size(), 100u);
+  return icc;
+}
+
+void attach_profile(GIMG_Doc * doc) {
+  static const Bytes icc = a_real_profile();
+  for (size_t i = 0; i < gimg_doc_item_count(doc); i++) {
+    GIMG_Raster * r = gimg_item_raster(gimg_doc_item(doc, i));
+    GCOL_Color_Info info;
+    gcol_color_info_default(&info);
+    info.icc_bytes = icc.data();
+    info.icc_size = icc.size();
+    EXPECT_EQ(gimg_raster_set_color_info(r, &info), GIMG_OK);
+  }
+}
+
+/** A second item that the JPEG writer writes as the Exif thumbnail, and the
+ * Exif it goes into. */
+void attach_thumbnail(GIMG_Doc * doc) {
+  gimg_test::attach_exif(doc);
+  GIMG_Raster * t = gimg_test::make_raster(GIMG_PIXEL_RGBA8, 8, 6, 0u);
+  ASSERT_NE(t, nullptr);
+  ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
+  gimg_item_set_raster(gimg_doc_item(doc, 1), t);
+  gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0);
+}
+
+/** The shared save cases, and the ones whose preserved data is what this
+ * sweep is about and the shared list does not carry. */
+std::vector<SaveCase> cases() {
+  std::vector<SaveCase> c = gimg_test::save_cases();
+  auto add = [&](const char * name, const char * codec,
+                 void (*set)(GIMG_Save_Options &), gimg_test::Decorate dec) {
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.jpeg_quality = 80;
+    set(o);
+    c.push_back({name, codec, &GIMG_PIXEL_RGBA8, o, 0u, dec, 0u, 0u});
+  };
+  auto none = [](GIMG_Save_Options &) {};
+  add("png icc profile", "png", none, attach_profile);
+  add("jpeg icc profile", "jpeg", none, attach_profile);
+  add("webp icc profile", "webp", none, attach_profile);
+  add("tiff icc profile", "tiff", none, attach_profile);
+  add("webp lossy with alpha", "webp",
+      [](GIMG_Save_Options & o) { o.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY; },
+      nullptr);
+  add("jpeg exif thumbnail, jpeg", "jpeg", none, attach_thumbnail);
+  add("jpeg exif thumbnail, uncompressed", "jpeg",
+      [](GIMG_Save_Options & o) {
+        o.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED;
+      },
+      attach_thumbnail);
+  add("jpeg exif thumbnail, technote 2", "jpeg",
+      [](GIMG_Save_Options & o) {
+        o.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG;
+      },
+      attach_thumbnail);
+  add("jpeg every app segment, raw only", "jpeg",
+      [](GIMG_Save_Options & o) { o.metadata_policy = GIMG_META_KEEP_RAW_ONLY; },
+      gimg_test::attach_jpeg_app_segments);
+  return c;
+}
+
+} // namespace
+
+TEST(SaveComplete, ASaveThatSucceedsUnderAFailedAllocationWroteTheSameFile) {
+  long injected = 0, succeeded = 0, refused = 0;
+  for (const SaveCase & c : cases()) {
+    SCOPED_TRACE(c.name);
+    GIMG_Raster * raster = gimg_test::make_raster(*c.format,
+        c.min_side ? c.min_side : 32u, c.min_side ? c.min_side : 32u, c.levels,
+        c.run);
+    ASSERT_NE(raster, nullptr);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_from_raster(raster, &doc), GIMG_OK);
+    gimg_raster_destroy(raster);
+    if (c.decorate) {
+      c.decorate(doc);
+    }
+    Failing probe;
+    init(probe);
+    const Saved clean = save(c.codec, doc, &c.options, probe);
+    ASSERT_EQ(clean.r, GIMG_OK) << c.name << " must save when nothing fails";
+    ASSERT_GT(clean.file.size(), 0u);
+    ASSERT_EQ(clean.bytes_written, clean.file.size());
+    const long total = probe.attempts;
+    ASSERT_GT(total, 0) << c.name << " made no allocation to fail";
+    for (long n = 1; n <= total; n++) {
+      Failing f;
+      init(f);
+      f.fail_at = n;
+      const Saved got = save(c.codec, doc, &c.options, f);
+      injected++;
+      EXPECT_EQ(f.outstanding, 0) << c.name << ": allocation " << n;
+      if (got.r != GIMG_OK) {
+        refused++;
+        EXPECT_TRUE(got.r == GIMG_ERR_OOM)
+            << c.name << ": allocation " << n << " of " << total
+            << " failed and the save returned " << (int)got.r;
+        continue;
+      }
+      succeeded++;
+      EXPECT_TRUE(got.file == clean.file)
+          << c.name << ": allocation " << n << " of " << total
+          << " failed, the save returned GIMG_OK, and wrote " << got.file.size()
+          << " bytes that are not the " << clean.file.size()
+          << " it writes otherwise";
+      EXPECT_EQ(got.report, clean.report)
+          << c.name << ": allocation " << n << " changed the report";
+      if (got.file != clean.file) {
+        break; // One report per configuration is enough to act on.
+      }
+    }
+    gimg_doc_destroy(doc);
+  }
+  std::printf("  %ld injected, %ld refused, %ld succeeded unchanged\n",
+      injected, refused, succeeded);
+  EXPECT_GT(injected, 1000);
+}
+
+TEST(SaveComplete, EveryPreservedJpegSegmentIsWrittenOrTheSaveFails) {
+  // The same rule seen from the file: with every APP segment and COM to put
+  // back, a successful save carries each of them, at every injection.
+  GIMG_Raster * raster = gimg_test::make_raster(GIMG_PIXEL_RGBA8, 16, 16, 0u);
+  ASSERT_NE(raster, nullptr);
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_from_raster(raster, &doc), GIMG_OK);
+  gimg_raster_destroy(raster);
+  gimg_test::attach_jpeg_app_segments(doc);
+  gimg_test::attach_exif(doc);
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+  Failing probe;
+  init(probe);
+  const Saved clean = save("jpeg", doc, &o, probe);
+  ASSERT_EQ(clean.r, GIMG_OK);
+  // Markers the clean file holds: COM, APP0 (JFIF and JFXX), APP1 (Exif and
+  // XMP), APP2, APP13, APP14 and the two unknown APPs the fixture carries.
+  auto markers = [](const Bytes & b) {
+    std::vector<uint8_t> m;
+    size_t p = 2;
+    while (p + 4 <= b.size() && b[p] == 0xFF && b[p + 1] != 0xDA) {
+      m.push_back(b[p + 1]);
+      p += 2u + (((size_t)b[p + 2] << 8) | b[p + 3]);
+    }
+    return m;
+  };
+  const std::vector<uint8_t> want = markers(clean.file);
+  size_t apps = 0;
+  for (uint8_t m : want) {
+    apps += (m >= 0xE0 && m <= 0xEF) || m == 0xFE ? 1u : 0u;
+  }
+  ASSERT_GE(apps, 10u) << "the control does not carry the segments under test";
+  long checked = 0;
+  for (long n = 1; n <= probe.attempts; n++) {
+    Failing f;
+    init(f);
+    f.fail_at = n;
+    const Saved got = save("jpeg", doc, &o, f);
+    if (got.r != GIMG_OK) {
+      EXPECT_EQ(got.r, GIMG_ERR_OOM);
+      continue;
+    }
+    checked++;
+    EXPECT_EQ(markers(got.file), want)
+        << "allocation " << n << ": the save succeeded without a segment";
+  }
+  EXPECT_GE(checked, 0);
+  gimg_doc_destroy(doc);
+}
+
+int main(int argc, char ** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}
