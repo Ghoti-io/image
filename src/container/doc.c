@@ -95,6 +95,7 @@ GIMG_API void gimg_doc_destroy(GIMG_Doc * doc) {
         gimg_raster_destroy(doc->items[i].raster);
         doc->items[i].raster = NULL;
       }
+      gimg_item_drop_own_meta(&doc->items[i]);
     }
   }
   const GIMG_Allocator * alloc = doc->allocator;
@@ -154,6 +155,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size
       if (doc->items[i].raster) {
         gimg_raster_destroy(doc->items[i].raster);
       }
+      gimg_item_drop_own_meta(&doc->items[i]);
     }
   }
   for (size_t i = 0; i < count; i++) {
@@ -379,15 +381,166 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_common(
   return GIMG_OK;
 }
 
+void gimg_item_drop_own_meta(GIMG_Item * item) {
+  if (!item) {
+    return;
+  }
+  gimg_meta_raw_destroy(item->own_raw);
+  gimg_meta_common_destroy(item->own_common);
+  item->own_raw = NULL;
+  item->own_common = NULL;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_item_adopt_own_meta(
+    GIMG_Item * item, GIMG_Meta_Raw * raw, GIMG_Meta_Common * common) {
+  if (!item || !item->doc || item->index == 0u) {
+    gimg_meta_raw_destroy(raw);
+    gimg_meta_common_destroy(common);
+    return GIMG_ERR_INTERNAL;
+  }
+  GIMG_Result r = GIMG_OK;
+  if (!raw) {
+    r = gimg_meta_raw_create_with_allocator(item->doc->allocator, &raw);
+  }
+  if (r == GIMG_OK && !common) {
+    r = gimg_meta_common_create_with_allocator(item->doc->allocator, &common);
+  }
+  if (r != GIMG_OK) {
+    gimg_meta_raw_destroy(raw);
+    gimg_meta_common_destroy(common);
+    return r;
+  }
+  gimg_item_drop_own_meta(item);
+  item->own_raw = raw;
+  item->own_common = common;
+  return GIMG_OK;
+}
+
+GIMG_API GIMG_Meta_Raw * gimg_item_meta_raw(const GIMG_Item * item) {
+  if (!item) {
+    return NULL;
+  }
+  if (item->own_raw) {
+    return item->own_raw;
+  }
+  return item->doc ? item->doc->meta_raw : NULL;
+}
+
+GIMG_API GIMG_Meta_Common * gimg_item_meta_common(const GIMG_Item * item) {
+  if (!item) {
+    return NULL;
+  }
+  if (item->own_common) {
+    return item->own_common;
+  }
+  return item->doc ? item->doc->meta_common : NULL;
+}
+
+GIMG_API int gimg_item_has_own_meta(const GIMG_Item * item) {
+  return item && (item->own_raw || item->own_common) ? 1 : 0;
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_own_meta(GIMG_Item * item,
+    GIMG_Meta_Raw ** out_raw, GIMG_Meta_Common ** out_common) {
+  if (out_raw) {
+    *out_raw = NULL;
+  }
+  if (out_common) {
+    *out_common = NULL;
+  }
+  if (!item || !item->doc) {
+    return GIMG_ERR_INTERNAL;
+  }
+  GIMG_Doc * doc = item->doc;
+  GIMG_Result r = GIMG_OK;
+  if (item->index == 0u) {
+    // The first item's metadata is the document's.
+    GIMG_Meta_Raw * raw = NULL;
+    GIMG_Meta_Common * common = NULL;
+    r = gimg_doc_ensure_meta_raw(doc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_doc_ensure_meta_common(doc, &common);
+    }
+    if (r != GIMG_OK) {
+      return r;
+    }
+    if (out_raw) {
+      *out_raw = raw;
+    }
+    if (out_common) {
+      *out_common = common;
+    }
+    return GIMG_OK;
+  }
+  if (!item->own_raw) {
+    // A copy of what it shared, so that nothing it carries changes until the
+    // caller changes it.
+    GIMG_Meta_Raw * raw = NULL;
+    GIMG_Meta_Common * common = NULL;
+    r = gimg_meta_raw_copy_with_allocator(doc->allocator, doc->meta_raw, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_common_copy_with_allocator(
+          doc->allocator, doc->meta_common, &common);
+    }
+    if (r != GIMG_OK) {
+      gimg_meta_raw_destroy(raw);
+      return r;
+    }
+    r = gimg_item_adopt_own_meta(item, raw, common);
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
+  if (out_raw) {
+    *out_raw = item->own_raw;
+  }
+  if (out_common) {
+    *out_common = item->own_common;
+  }
+  return GIMG_OK;
+}
+
+GIMG_API void gimg_item_share_doc_meta(GIMG_Item * item) {
+  gimg_item_drop_own_meta(item);
+}
+
+/**
+ * Give @p dst a copy of @p src's own metadata, or leave it sharing its
+ * document's when @p src shares (see gimg_item_copy()). A first item as the
+ * destination is left alone: its metadata is its document's.
+ */
+GIMG_NODISCARD static GIMG_Result item_copy_own_meta(
+    const GIMG_Item * src, GIMG_Item * dst) {
+  if (dst->index == 0u) {
+    return GIMG_OK;
+  }
+  if (!src->own_raw && !src->own_common) {
+    gimg_item_drop_own_meta(dst);
+    return GIMG_OK;
+  }
+  const GIMG_Allocator * alloc = dst->doc ? dst->doc->allocator : NULL;
+  GIMG_Meta_Raw * raw = NULL;
+  GIMG_Meta_Common * common = NULL;
+  GIMG_Result r = gimg_meta_raw_copy_with_allocator(alloc, src->own_raw, &raw);
+  if (r == GIMG_OK) {
+    r = gimg_meta_common_copy_with_allocator(alloc, src->own_common, &common);
+  }
+  if (r != GIMG_OK) {
+    gimg_meta_raw_destroy(raw);
+    return r;
+  }
+  return gimg_item_adopt_own_meta(dst, raw, common);
+}
+
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc ** out_doc) {
   return gimg_doc_copy_with_allocator(NULL, src, out_doc);
 }
 
 // Document copy: duplicate structure and attached rasters for save variants or
 // moving to another doc. Copied: item count; per-item frame_delay, dispose_op,
-// blend_op; attached rasters (via gimg_raster_copy); meta_common (deep);
-// meta_raw (deep); the document's loop count, background colour and pixel
-// aspect ratio. Not copied: loaded_by_codec,
+// blend_op; attached rasters (via gimg_raster_copy); each item's own metadata
+// (deep); meta_common (deep); meta_raw (deep); the document's loop count,
+// background colour and pixel aspect ratio. Not copied: loaded_by_codec,
 // codec_private — the result is
 // a synthetic document. Items without an attached raster (e.g. loaded but not
 // decoded) yield items with no raster in the copy. Caller owns the new doc.
@@ -460,28 +613,20 @@ GIMG_NODISCARD static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
       }
       gimg_item_set_raster(di, copy_r);
     }
-  }
-  if (src->meta_common) {
-    r = gimg_meta_common_create_with_allocator(doc->allocator,
-        &doc->meta_common);
+    r = item_copy_own_meta(si, di);
     if (r != GIMG_OK) {
       gimg_doc_destroy(doc);
       *out_doc = NULL;
       return r;
     }
-    gimg_meta_common_set_orientation(doc->meta_common,
-        gimg_meta_common_orientation(src->meta_common));
-    uint32_t x = 0, y = 0;
-    gimg_meta_common_dpi(src->meta_common, &x, &y);
-    gimg_meta_common_set_dpi(doc->meta_common, x, y);
-    const char * desc = gimg_meta_common_description(src->meta_common);
-    if (desc) {
-      r = gimg_meta_common_set_description(doc->meta_common, desc);
-      if (r != GIMG_OK) {
-        gimg_doc_destroy(doc);
-        *out_doc = NULL;
-        return r;
-      }
+  }
+  if (src->meta_common) {
+    r = gimg_meta_common_copy_with_allocator(doc->allocator, src->meta_common,
+        &doc->meta_common);
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      *out_doc = NULL;
+      return r;
     }
   }
   if (src->meta_raw) {
@@ -640,9 +785,20 @@ GIMG_NODISCARD static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
     if (r != GIMG_OK) {
       return r;
     }
+    // The metadata before the raster is replaced, so that a refusal leaves
+    // the destination as it was.
+    r = item_copy_own_meta(src_item, dst_item);
+    if (r != GIMG_OK) {
+      gimg_raster_destroy(copy_r);
+      return r;
+    }
     gimg_item_set_raster(dst_item, copy_r);
   }
   else {
+    GIMG_Result r = item_copy_own_meta(src_item, dst_item);
+    if (r != GIMG_OK) {
+      return r;
+    }
     gimg_item_set_raster(dst_item, NULL);
   }
   return GIMG_OK;

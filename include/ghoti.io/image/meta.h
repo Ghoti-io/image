@@ -118,12 +118,30 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Meta_Common ** out_meta);
 GIMG_API void gimg_meta_common_destroy(GIMG_Meta_Common * meta);
 
+/**
+ * @brief Deep-copy common metadata: orientation, DPI and description. A NULL
+ * @p src gives a NULL copy and GIMG_OK. Uses the default allocator.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy(
+    const GIMG_Meta_Common * src, GIMG_Meta_Common ** out_meta);
+
+/**
+ * @brief Deep-copy common metadata with a specific allocator (NULL = default).
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy_with_allocator(
+    const GIMG_Allocator * allocator, const GIMG_Meta_Common * src,
+    GIMG_Meta_Common ** out_meta);
+
 //
 // Raw metadata (spec §5.2): format-native chunks/tags preserved by identity.
 //
 
 /**
  * @brief Attach raw block (format_id + tag/chunk id, bytes). Library copies.
+ *
+ * A block of an id already attached is attached beside it, and
+ * gimg_meta_raw_get() goes on returning the first; to replace a block, remove
+ * it with gimg_meta_raw_remove() first.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, const void * data,
@@ -144,6 +162,14 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, void * data,
     size_t * size);
+
+/**
+ * @brief Remove every block of this format id and tag or chunk id.
+ * @return GIMG_OK when at least one was removed; GIMG_ERR_UNSUPPORTED when
+ *   there was none; GIMG_ERR_INTERNAL for a NULL @p raw or @p format_id.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_remove(GIMG_Meta_Raw * raw,
+    const char * format_id, uint32_t tag_or_chunk_id);
 
 /**
  * @brief Create/destroy raw metadata container (create uses default

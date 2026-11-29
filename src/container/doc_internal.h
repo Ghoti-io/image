@@ -55,7 +55,24 @@ struct GIMG_Item {
                               ///< its own index when the role is not "of".
   uint16_t hotspot_x;         ///< CUR hotspot X (pixels from left); 0 for ICO.
   uint16_t hotspot_y;         ///< CUR hotspot Y (pixels from top); 0 for ICO.
+  /** The item's own metadata, owned, or both NULL: it shares the document's.
+   * Set together (gimg_item_ensure_own_meta() makes both) and never on the
+   * first item, whose metadata is the document's. */
+  GIMG_Meta_Raw * own_raw;
+  GIMG_Meta_Common * own_common;
 };
+
+/** Free an item's own metadata, which leaves it sharing the document's. */
+void gimg_item_drop_own_meta(GIMG_Item * item);
+
+/**
+ * Give an item metadata of its own: @p raw and @p common, both owned from
+ * here on (either may be NULL, for an empty container made here). Whatever
+ * the item held before is freed. On failure the arguments are freed too and
+ * the item is as it was. Not for the first item (GIMG_ERR_INTERNAL).
+ */
+GIMG_NODISCARD GIMG_Result gimg_item_adopt_own_meta(
+    GIMG_Item * item, GIMG_Meta_Raw * raw, GIMG_Meta_Common * common);
 
 /**
  * @brief Put one item into its default state.

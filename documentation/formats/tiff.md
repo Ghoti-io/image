@@ -153,8 +153,9 @@ ImageDescription (270) becomes the document's description. DocumentName
 (269), Make (271), Model (272), PageName (285), Software (305), DateTime
 (306), Artist (315), HostComputer (316) and Copyright (33432) are kept as raw
 metadata and written back, the same way XMP (700) is. They are ASCII and they
-come from the first directory. A later page's own copy is not a second value,
-and a save writes the first page's values onto every page. Copyright may be
+come from the first directory; a later page's own copy is not kept. A save
+writes each page's metadata: an item's own (@ref api_options_item_meta), or
+the document's on every page that shares it. Copyright may be
 two notices separated by a NUL, and both are kept. DateTime is not checked
 against the `YYYY:MM:DD HH:MM:SS` pattern: a file that wrote something else
 still round-trips. A save follows `metadata_policy`: `GIMG_META_DROP_ALL`
@@ -430,11 +431,12 @@ both readers here state the polarity on every CMYK raster they produce.
 `GIMG_CHANNEL_UNKNOWN` raster whose colour info states a `cmyk_polarity` -
 what the reader decodes an InkSet 2 page to - is written as a separated page
 of one sample per channel, 1 to 255 of them at 8 or 16 bits, with InkSet 2 and
-NumberOfInks, and with InkNames when it is the first page and the document's
-raw metadata (`"tiff"`, 333) holds names that name each of its inks; names
-that do not, or names beside a CMYK first page (InkSet 1 names its own inks
-and section 16 says InkNames should not be given for it), are left out and
-reported as format-specific metadata the save did not carry. The polarity is
+NumberOfInks, and with InkNames when the page's raw metadata (`"tiff"`, 333:
+its item's own, or the document's when it shares it) holds names that name
+each of its inks; names that do not, or names beside a CMYK page (InkSet 1
+names its own inks and section 16 says InkNames should not be given for it)
+or a page that is not separated, are left out and reported as format-specific
+metadata the save did not carry. The polarity is
 handled as for CMYK: an `INK` raster is complemented. A CMYK page is written
 with neither InkSet nor NumberOfInks, whose defaults (1, and SamplesPerPixel)
 are what it is. Reloading an InkSet 2 page gives the same UNKNOWN raster,
@@ -524,7 +526,7 @@ back is not available, because an output stream here is append-only.
 | BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth other than 8 or 16, and Lab at a depth other than 8 or 16, are each refused by name |
 | SamplesPerPixel | 1 for grayscale and palette, 3 or 4 for RGB and for Lab, 1 to 255 for separated (four for CMYK) | Anything else &rarr; `GIMG_ERR_UNSUPPORTED`; ExtraSamples beside a separated page's inks &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Separated (section 16) | InkSet 1 and 2, InkNames into raw metadata (tag 333), NumberOfInks, DotRange (one pair or one per ink, either order) mapped into the raster's 0-is-no-ink coverage | An undefined InkSet, CMYK without four inks, a disagreeing NumberOfInks or InkNames, a malformed DotRange: recovered with a warning, refused under strict |
-| Separated (write) | CMYK (InkSet 1 by default) and pages of 1 to 255 other inks (InkSet 2, NumberOfInks, InkNames from raw metadata on the first page), 8 and 16 bits, in TIFF's polarity whatever the raster states; no DotRange (the default range is what the samples mean) | A `GIMG_CHANNEL_UNKNOWN` raster stating no `cmyk_polarity` &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report |
+| Separated (write) | CMYK (InkSet 1 by default) and pages of 1 to 255 other inks (InkSet 2, NumberOfInks, InkNames from each page's raw metadata), 8 and 16 bits, in TIFF's polarity whatever the raster states; no DotRange (the default range is what the samples mean) | A `GIMG_CHANNEL_UNKNOWN` raster stating no `cmyk_polarity` &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report |
 | Counts and offsets | 64-bit BigTIFF counts and offsets, compared with the file at 64 bits before narrowing; up to 65,536 entries in a BigTIFF directory | More entries than tag numbers &rarr; `GIMG_ERR_CORRUPT`; a block a 32-bit host cannot address &rarr; `GIMG_ERR_LIMIT`, named |
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
 | SampleFormat | 1 (unsigned integer); not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |

@@ -115,3 +115,40 @@ GIMG_API const char * gimg_meta_common_description(
     const GIMG_Meta_Common * meta) {
   return meta ? meta->description : NULL;
 }
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy(
+    const GIMG_Meta_Common * src, GIMG_Meta_Common ** out_meta) {
+  return gimg_meta_common_copy_with_allocator(NULL, src, out_meta);
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy_with_allocator(
+    const GIMG_Allocator * allocator, const GIMG_Meta_Common * src,
+    GIMG_Meta_Common ** out_meta) {
+  if (!out_meta) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out_meta = NULL;
+  if (!src) {
+    return GIMG_OK;
+  }
+  GIMG_Meta_Common * m = NULL;
+  GIMG_Result r = gimg_meta_common_create_with_allocator(allocator, &m);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  // Every field, in one place: the document copy used to spell this out
+  // field by field beside the struct, which is how a field added to one is
+  // missed by the other.
+  m->orientation = src->orientation;
+  m->x_dpi = src->x_dpi;
+  m->y_dpi = src->y_dpi;
+  if (src->description) {
+    r = gimg_meta_common_set_description(m, src->description);
+    if (r != GIMG_OK) {
+      gimg_meta_common_destroy(m);
+      return r;
+    }
+  }
+  *out_meta = m;
+  return GIMG_OK;
+}

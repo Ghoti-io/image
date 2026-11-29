@@ -26,6 +26,7 @@
 
 #include <ghoti.io/image/macros.h>
 #include <ghoti.io/image/meta.h>
+#include <stdbool.h>
 #include <string.h>
 
 #include "../core/alloc_internal.h"
@@ -136,6 +137,30 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     return GIMG_OK;
   }
   return GIMG_ERR_UNSUPPORTED; // Not found
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_remove(GIMG_Meta_Raw * raw,
+    const char * format_id, uint32_t tag_or_chunk_id) {
+  if (!raw || !format_id) {
+    return GIMG_ERR_INTERNAL;
+  }
+  // Every match goes, not the first: attach keeps a second block of an id
+  // beside the first, and removing one would bring the other into view.
+  size_t kept = 0;
+  bool removed = false;
+  for (size_t i = 0; i < raw->count; i++) {
+    gimg_meta_raw_block_t * b = &raw->blocks[i];
+    if (b->tag_or_chunk_id == tag_or_chunk_id &&
+        strcmp(b->format_id, format_id) == 0) {
+      gimg_free(raw->allocator, b->format_id);
+      gimg_free(raw->allocator, b->data);
+      removed = true;
+      continue;
+    }
+    raw->blocks[kept++] = *b;
+  }
+  raw->count = kept;
+  return removed ? GIMG_OK : GIMG_ERR_UNSUPPORTED;
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy(const GIMG_Meta_Raw * src,

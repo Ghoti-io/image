@@ -528,6 +528,20 @@ static const message_t messages[GIMG_LOSS_COUNT][W_COUNT] = {
                    "alternate items",
             NULL},
     },
+    // The TIFF writer writes each page's own metadata, and reports what one
+    // page could not carry under the kind it is.
+#define ITEM_META(F) \
+  "Item metadata dropped: the " F " writer writes the document's metadata " \
+  "only, and an item has metadata of its own"
+    [GIMG_LOSS_ITEM_METADATA] = {
+        [W_JPEG] = {ITEM_META("JPEG"), NULL},
+        [W_PNG] = {ITEM_META("PNG"), NULL},
+        [W_WEBP] = {ITEM_META("WebP"), NULL},
+        [W_GIF] = {ITEM_META("GIF"), NULL},
+        [W_BMP] = {ITEM_META("BMP"), NULL},
+        [W_ICO] = {ITEM_META("ICO"), NULL},
+    },
+#undef ITEM_META
     // Where the format holds the field but the writer could not state this
     // value (a palette without the color, a ratio past the field's range), the
     // writer gives its own sentence through gimg_save_loss_note_reason().
@@ -771,26 +785,70 @@ bool gimg_save_loss_nonsquare_aspect(
   return true;
 }
 
-static void take_inventory(const GIMG_Doc * doc, inventory_t * inv) {
-  memset(inv, 0, sizeof(*inv));
-
+/** What one set of metadata - the document's, or an item's own - holds. */
+static void take_metadata(inventory_t * inv, const GIMG_Meta_Common * common,
+    const GIMG_Meta_Raw * raw) {
   bool has_description = false;
-  if (doc->meta_common) {
-    const char * desc = gimg_meta_common_description(doc->meta_common);
+  if (common) {
+    const char * desc = gimg_meta_common_description(common);
     if (desc && desc[0] != '\0') {
       inv->present |= K(GIMG_LOSS_DESCRIPTION);
       has_description = true;
     }
     uint32_t x = 0, y = 0;
-    gimg_meta_common_dpi(doc->meta_common, &x, &y);
+    gimg_meta_common_dpi(common, &x, &y);
     if (x > 0u && y > 0u) {
       inv->present |= K(GIMG_LOSS_RESOLUTION);
     }
   }
-  if (doc->meta_raw) {
-    for (size_t i = 0; i < doc->meta_raw->count; i++) {
-      classify_raw(inv, &doc->meta_raw->blocks[i], has_description);
+  if (raw) {
+    for (size_t i = 0; i < raw->count; i++) {
+      classify_raw(inv, &raw->blocks[i], has_description);
     }
+  }
+}
+
+/**
+ * Whether an item after the first has metadata of its own that the policy
+ * keeps: common fields under a policy that writes them, raw blocks under one
+ * that writes those. An own container the policy empties holds nothing to
+ * lose.
+ */
+static bool items_own_meta_kept(const GIMG_Doc * doc, int p) {
+  const bool keep_common = p != P_DROP && p != P_RAW;
+  const bool keep_raw = p != P_DROP && p != P_COMMON;
+  for (size_t i = 1; i < doc->item_count; i++) {
+    const GIMG_Item * item = &doc->items[i];
+    if (keep_raw && item->own_raw) {
+      for (size_t b = 0; b < item->own_raw->count; b++) {
+        if (item->own_raw->blocks[b].size > 0u) {
+          return true;
+        }
+      }
+    }
+    if (keep_common && item->own_common) {
+      const char * desc = gimg_meta_common_description(item->own_common);
+      uint32_t x = 0, y = 0;
+      gimg_meta_common_dpi(item->own_common, &x, &y);
+      if ((desc && desc[0] != '\0') || (x > 0u && y > 0u)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * @p per_item: the writer writes each item's own metadata (TIFF), so what the
+ * items hold of their own is held by the document as much as its own is.
+ */
+static void take_inventory(
+    const GIMG_Doc * doc, inventory_t * inv, bool per_item) {
+  memset(inv, 0, sizeof(*inv));
+
+  take_metadata(inv, doc->meta_common, doc->meta_raw);
+  for (size_t i = 1; per_item && i < doc->item_count; i++) {
+    take_metadata(inv, doc->items[i].own_common, doc->items[i].own_raw);
   }
   if (inv->webp_profile_off_raster) {
     const GIMG_Raster * first =
@@ -1007,7 +1065,7 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
       options ? options->metadata_policy : GIMG_META_PRESERVE_ALL);
 
   inventory_t inv;
-  take_inventory(doc, &inv);
+  take_inventory(doc, &inv, w == W_TIFF);
 
   uint32_t lost = 0u;
   uint32_t under_common = 0u; // Of those, the ones the policy keeps.
@@ -1079,6 +1137,9 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
     lost |= K(GIMG_LOSS_HOTSPOT);
   }
   lost |= item_losses(doc, w, p, options);
+  if (w != W_TIFF && items_own_meta_kept(doc, p)) {
+    lost |= K(GIMG_LOSS_ITEM_METADATA);
+  }
 
   // The background, the aspect ratio and the frame operations: a writer with
   // no field for one loses it; one with a field notes what it could not say.

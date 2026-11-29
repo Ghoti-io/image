@@ -65,6 +65,7 @@ typedef enum {
   GIMG_LOSS_HOTSPOT,     ///< A cursor hotspot.
   GIMG_LOSS_ITEM_ROLES,  ///< Thumbnail, level and alternate roles.
   GIMG_LOSS_ITEMS,       ///< Items the writer has no place for.
+  GIMG_LOSS_ITEM_METADATA, ///< An item's own metadata (not the document's).
   GIMG_LOSS_BACKGROUND,  ///< The document's background color (alpha not 0).
   GIMG_LOSS_ASPECT,      ///< A pixel aspect ratio other than square.
   GIMG_LOSS_DISPOSE,     ///< An item's dispose operation.

@@ -240,6 +240,7 @@ appear.
 | Cursor hotspot | no | no | no | no | no | no | yes |
 | Item roles | thumbnail | no | level | no | no | n/a | n/a |
 | Items | first, plus one Exif thumbnail | all | all | all | all | first only | image and alternate |
+| Item metadata (an item's own, see @ref api_options_item_meta) | no | no | each page's | no | no | no | no |
 | Background color | no | yes (a color the image's bKGD can name) | no | animation | yes (with room in the Global Color Table) | no | no |
 | Pixel aspect ratio | yes (in the JFIF header, without a resolution) | yes (without a resolution) | yes (without a resolution) | no | yes (16/64 to 270/64) | no | no |
 | Frame disposal | no | animation | no | animation | the writer's own | no | no |
@@ -252,7 +253,14 @@ JPEG's Exif is not converted into a PNG's `eXIf` chunk, and is reported as
 dropped. *animation*: written when the document has more than one item; a
 single-frame PNG or WebP has nowhere to put it. *no*: the writer has no place
 for it. *Item roles*: a thumbnail, level or alternate item that the writer
-stores as a plain page or animation frame. A *yes* with a condition is
+stores as a plain page or animation frame. *Item metadata*: an item after the
+first with metadata of its own that the policy keeps (common fields, unless
+the policy is `GIMG_META_DROP_ALL` or `GIMG_META_KEEP_RAW_ONLY`; raw blocks,
+unless it is `GIMG_META_DROP_ALL` or `GIMG_META_KEEP_COMMON_ONLY`). Every
+writer but TIFF's writes the document's metadata only and reports it; the TIFF
+writer writes each page's and reports what one page cannot carry under the row
+of the kind it is (an Exif block on page 3 is the Exif row), once per kind
+however many pages lost it. A *yes* with a condition is
 reported when the condition fails for this document: a background color a
 palette or grayscale PNG cannot name, a GIF whose table is full or absent, an
 aspect ratio beside a resolution (they share the fields, and the resolution is
@@ -907,6 +915,52 @@ Setting this together with `jpeg_progressive` or `jpeg_arithmetic` returns
 `GIMG_ERR_UNSUPPORTED`: progression belongs to the DCT-based processes, and
 arithmetic lossless is SOF11, which is not implemented.
 
+
+@subsection api_options_item_meta Per-item metadata
+
+**A document's metadata is its first item's.** `gimg_doc_meta_common()` and
+`gimg_doc_meta_raw()` are what a caller showing one picture sees, and what a
+writer of one picture writes. Every later item either **shares** it - the
+default, and the only thing an item could do before 2026-11-29 - or has
+metadata **of its own**, which replaces the document's for that item, common
+fields and raw blocks together. Own metadata is the whole statement for the
+item: an own raw container without an XMP block says the item has no XMP,
+whatever the document has.
+
+| Call | What it does |
+|---|---|
+| `gimg_item_meta_common(item)`, `gimg_item_meta_raw(item)` | The metadata that describes the item: its own, or else the document's (for the first item always the document's). NULL when there is none. |
+| `gimg_item_has_own_meta(item)` | 1 when the item has its own; always 0 for the first item. |
+| `gimg_item_ensure_own_meta(item, &raw, &common)` | Gives an item that shares a **copy** of the document's metadata, so that nothing it carries changes until the caller changes it; an item that has its own keeps it. For the first item it is the document's (`gimg_doc_ensure_meta_*`), so a change there reaches every item that shares it. `GIMG_ERR_OOM` leaves the item as it was. |
+| `gimg_item_share_doc_meta(item)` | Drops the item's own metadata; it shares the document's again. |
+| `gimg_meta_raw_remove(raw, id, tag)` | Removes every block of that id. `gimg_meta_raw_attach()` attaches a second block of an id beside the first, and `gimg_meta_raw_get()` returns the first, so a block is replaced by removing it and attaching the new one. |
+
+**Who sets it.** The caller, so far. A multi-page TIFF is the one format here
+whose items each carry metadata - every page has its own directory of tags -
+and its reader still fills the document from the first page only. No other
+format has any to give: a GIF's comments, an APNG's text chunks and a WebP's
+EXIF and XMP chunks belong to the file, not to a frame, and an Exif
+thumbnail's IFD1 is not kept.
+
+**Who writes it.** The TIFF writer writes each page's. Every other writer
+writes the document's metadata only, so an item's own metadata is reported as
+dropped in the save report (@ref api_options_save_loss, the *Item metadata*
+row) unless the policy removes it. What a TIFF page cannot carry - another
+format's Exif, InkNames beside a page that is not of inks - is reported under
+its own kind, as for the document's.
+
+**What follows the item.** `gimg_item_decode()` turns a decoded item by the
+orientation that describes it, its own when it has some. `gimg_doc_copy()`
+copies each item's own metadata, and an item that shares the source's shares
+the copy's. `gimg_item_copy()` gives the destination a copy of the source's
+own metadata, or leaves it sharing its own document's when the source shares;
+a first item as the destination keeps its document's metadata, since an item
+copy does not replace a document's. `gimg_doc_set_item_count()` frees the own
+metadata of the items it drops, and new items share.
+
+**What is not per item.** The pixel aspect ratio, the background color and the
+loop count are the document's, as is the ICC profile's absence: a profile is on
+each raster, so it was per item already.
 
 ## What an item is: `GIMG_Item_Role`
 

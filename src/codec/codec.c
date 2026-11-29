@@ -839,8 +839,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
   GIMG_Result r = codec->decode_cb(codec, item, &resolved, out_raster);
   if (r == GIMG_OK && *out_raster) {
     // Apply EXIF (or other) orientation so decoded pixels match display image
-    // (CIPA DC-008 / EXIF 2.32 orientation convention).
-    GIMG_Meta_Common * meta = gimg_doc_meta_common(doc);
+    // (CIPA DC-008 / EXIF 2.32 orientation convention). The item's own
+    // metadata, when it has some, is the statement for it.
+    GIMG_Meta_Common * meta = gimg_item_meta_common(item);
     if (meta) {
       GIMG_Orientation orient = gimg_meta_common_orientation(meta);
       if (orient != GIMG_ORIENTATION_UNKNOWN &&

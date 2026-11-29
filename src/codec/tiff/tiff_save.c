@@ -98,7 +98,8 @@ typedef struct {
    * and NumberOfInks, one sample per ink. */
   bool ink_set2;
   /** InkNames (333) for this page, borrowed from `ink_names_copy`, or NULL:
-   * the document's names, on the first page, when they name its inks. */
+   * the page's names (its item's own, or the document's it shares), when
+   * they name its inks. */
   const unsigned char * ink_names;
   size_t ink_names_size;
   unsigned char * ink_names_copy; ///< Owned; gimg_meta_raw_get copies into it.
@@ -139,8 +140,8 @@ typedef struct {
   bool has_ratio;
   const unsigned char * icc; ///< Borrowed from the raster's colour info.
   size_t icc_size;
-  const char * description;  ///< Borrowed from the document's metadata.
-  const unsigned char * xmp; ///< Borrowed from the document's raw metadata.
+  const char * description;  ///< Borrowed from the page's metadata.
+  const unsigned char * xmp; ///< Borrowed from `xmp_copy`.
   size_t xmp_size;
   unsigned char * xmp_copy;  ///< Owned; gimg_meta_raw_get copies into it.
   /**
@@ -965,8 +966,9 @@ GIMG_NODISCARD static GIMG_Result tiff_lay_out(
 }
 
 /**
- * InkNames for the first page, from the document's raw metadata ("tiff",
- * 333), which the reader fills from a separated first page.
+ * InkNames for one page, from that page's raw metadata ("tiff", 333): the
+ * item's own, or the document's when it shares it. The reader fills it from
+ * each separated page.
  *
  * Written when the page is a page of InkSet 2 and the block names exactly its
  * inks: NUL-terminated names, one per sample, a missing last terminator added
@@ -989,8 +991,8 @@ GIMG_NODISCARD static GIMG_Result tiff_take_ink_names(
   if (!page->ink_set2) {
     gimg_save_loss_note_reason(GIMG_LOSS_NATIVE,
         "Format-specific metadata dropped: InkNames are written on an "
-        "InkSet 2 page, and the first page is not one (a CMYK page's inks "
-        "are named by InkSet 1)");
+        "InkSet 2 page, and a page they describe is not one (a CMYK page's "
+        "inks are named by InkSet 1)");
     return GIMG_OK;
   }
   page->ink_names_copy = (unsigned char *)gimg_malloc(alloc, n + 1u);
@@ -1011,8 +1013,8 @@ GIMG_NODISCARD static GIMG_Result tiff_take_ink_names(
   }
   if (names != page->samples) {
     gimg_save_loss_note_reason(GIMG_LOSS_NATIVE,
-        "Format-specific metadata dropped: the document's InkNames do not "
-        "name each of the first page's inks, so they are not written");
+        "Format-specific metadata dropped: a page's InkNames do not name "
+        "each of its inks, so they are not written");
     return GIMG_OK;
   }
   page->ink_names = page->ink_names_copy;
@@ -1158,7 +1160,10 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
       page->icc = (const unsigned char *)info->icc_bytes;
       page->icc_size = info->icc_size;
     }
-    GIMG_Meta_Common * common = gimg_doc_meta_common(doc);
+    // Each page writes its own metadata: an item's own, when it has some,
+    // or else the document's, which is the first page's and is shared by
+    // every page that has none of its own.
+    GIMG_Meta_Common * common = gimg_item_meta_common(item);
     if (common) {
       uint32_t x = 0, y = 0;
       gimg_meta_common_dpi(common, &x, &y);
@@ -1197,7 +1202,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
         page->description = NULL;
       }
     }
-    GIMG_Meta_Raw * raw = use_raw ? gimg_doc_meta_raw(doc) : NULL;
+    GIMG_Meta_Raw * raw = use_raw ? gimg_item_meta_raw(item) : NULL;
     if (raw) {
       size_t xmp_size = 0;
       if (use_xmp &&
@@ -1245,7 +1250,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
         page->info_size[k] = n;
       }
     }
-    if (r == GIMG_OK && i == 0u) {
+    if (r == GIMG_OK) {
       r = tiff_take_ink_names(alloc, page, raw);
     }
     if (r == GIMG_OK) {

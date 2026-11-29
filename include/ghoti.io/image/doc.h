@@ -419,10 +419,77 @@ GIMG_API GIMG_Meta_Common * gimg_doc_meta_common(const GIMG_Doc * doc);
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_common(
     GIMG_Doc * doc, GIMG_Meta_Common ** out_meta);
 
+//
+// Per-item metadata.
+//
+// **The document's metadata is its first item's.** Every later item either
+// shares it - the default, and what every item of every document did before
+// items could have their own - or has metadata of its own, which replaces the
+// document's for that item: its own common fields and its own raw blocks,
+// together. An item's own metadata is the whole statement for it, so an own
+// container with no XMP says the item has none, whatever the document has.
+//
+// What has a use for it today is a multi-page TIFF, whose pages each carry
+// their own tags: the TIFF writer writes each page's. Every other writer
+// writes the document's metadata only, so a save through one of them reports
+// an item's own metadata as dropped (see the save report's "Item metadata"
+// row).
+//
+
+/**
+ * @brief The raw metadata that describes @p item: its own when it has some,
+ * otherwise the document's (for the first item always the document's). NULL
+ * when there is none, or @p item is NULL. The caller does not own it.
+ */
+GIMG_API GIMG_Meta_Raw * gimg_item_meta_raw(const GIMG_Item * item);
+
+/**
+ * @brief The common metadata that describes @p item, chosen as
+ * gimg_item_meta_raw() chooses: its own, or else the document's.
+ */
+GIMG_API GIMG_Meta_Common * gimg_item_meta_common(const GIMG_Item * item);
+
+/**
+ * @brief Whether @p item has metadata of its own rather than sharing the
+ * document's: 1 or 0. Always 0 for the first item, whose metadata is the
+ * document's, and for NULL.
+ */
+GIMG_API int gimg_item_has_own_meta(const GIMG_Item * item);
+
+/**
+ * @brief Give @p item metadata of its own, so that a change made to it from
+ * now on is the item's alone.
+ *
+ * An item that shares the document's metadata is given a copy of it - the
+ * document's common fields and every raw block - so that what it carries does
+ * not change until the caller changes it; one that already has its own keeps
+ * it. Either way both containers exist afterwards. For the first item, whose
+ * metadata is the document's, this is gimg_doc_ensure_meta_common() and
+ * gimg_doc_ensure_meta_raw(): what is set there is set for every item that
+ * shares it.
+ *
+ * gimg_meta_raw_remove() takes a block away from the copy, and
+ * gimg_meta_raw_attach() adds one.
+ *
+ * @param out_raw Receives the item's raw metadata; may be NULL.
+ * @param out_common Receives its common metadata; may be NULL.
+ * @return GIMG_OK; GIMG_ERR_OOM, leaving the item as it was;
+ *   GIMG_ERR_INTERNAL for a NULL @p item or an item in no document.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_own_meta(GIMG_Item * item,
+    GIMG_Meta_Raw ** out_raw, GIMG_Meta_Common ** out_common);
+
+/**
+ * @brief Drop @p item's own metadata, so that it shares the document's again.
+ * A no-op for an item that already shares it, for the first item, and for NULL.
+ */
+GIMG_API void gimg_item_share_doc_meta(GIMG_Item * item);
+
 /**
  * @brief Copy document: same item count, per-item frame delay/dispose/blend and
  * attached rasters (each raster is copied via gimg_raster_copy). Doc-level
- * meta_common and meta_raw are deep-copied if present. loaded_by_codec and
+ * meta_common and meta_raw are deep-copied if present, and so is each item's
+ * own metadata: an item that shares the document's shares the copy's. loaded_by_codec and
  * codec_private are not copied (the copy is a synthetic document). Caller owns
  * the returned document.
  */
@@ -486,6 +553,14 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator_and_limi
  * attached raster (via gimg_raster_copy). Source and destination may be in
  * the same or different documents. Any existing raster on @a dst_item is
  * destroyed and replaced.
+ *
+ * The metadata goes as the item holds it: a source with metadata of its own
+ * gives the destination a copy of it, and a source that shares its document's
+ * leaves the destination sharing its own document's. The first item's
+ * metadata is its document's, so a first item as the destination keeps its
+ * document's metadata whatever the source holds (gimg_doc_copy() is what
+ * carries a document's), and a first item as the source has none of its own
+ * to give.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_copy(const GIMG_Item * src_item,
     GIMG_Item * dst_item);

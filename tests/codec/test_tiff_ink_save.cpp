@@ -969,30 +969,40 @@ TEST(TiffInkSave, AMeaninglessSecondPageRefusesTheWholeFile) {
   EXPECT_NE(the_refusal(t), nullptr) << listed(t);
 }
 
-TEST(TiffInkSave, InkNamesGoOnTheFirstPageOnly) {
-  // The document's names are its first page's (the reader takes them from
-  // there); a later page of other inks is written without names rather than
-  // with the first page's.
+TEST(TiffInkSave, InkNamesGoOnEveryPageTheyDescribe) {
+  // The document's names are its first page's, and a later page that shares
+  // the document's metadata shares them: a page of the same inks is written
+  // with them. A later page with metadata of its own and no names is written
+  // without. (Until per-item metadata, names were written on the first page
+  // only, whatever the later pages were.)
   Loaded src;
   const std::string names = names_of(3);
   load(separated_file(2, 2, 3, 8, pattern(12, 8),
            {shorts(332, {2}), ascii(333, names)}),
       src);
   ASSERT_EQ(src.decode, GIMG_OK);
-  ASSERT_EQ(gimg_doc_set_item_count(src.doc, 2), GIMG_OK);
+  ASSERT_EQ(gimg_doc_set_item_count(src.doc, 3), GIMG_OK);
   gimg_item_set_raster(gimg_doc_item(src.doc, 1),
       ink_raster(2, 2, 3, 8, GCOL_CMYK_POLARITY_REFLECTION));
+  gimg_item_set_raster(gimg_doc_item(src.doc, 2),
+      ink_raster(2, 2, 3, 8, GCOL_CMYK_POLARITY_REFLECTION));
+  GIMG_Meta_Raw * own = nullptr;
+  ASSERT_EQ(gimg_item_ensure_own_meta(gimg_doc_item(src.doc, 2), &own, nullptr),
+      GIMG_OK);
+  ASSERT_EQ(gimg_meta_raw_remove(own, "tiff", 333u), GIMG_OK);
   const Saved t = save(src.doc, "tiff");
   ASSERT_EQ(t.result, GIMG_OK) << listed(t);
   EXPECT_TRUE(t.diags.empty()) << listed(t);
   const std::vector<Directory> dirs = directories(t.file);
-  ASSERT_EQ(dirs.size(), 2u);
-  ASSERT_TRUE(dirs[0].count(333));
-  EXPECT_EQ(ascii_of(dirs[0].at(333)), names);
-  EXPECT_EQ(dirs[1].count(333), 0u);
-  ASSERT_TRUE(dirs[1].count(332));
-  EXPECT_EQ(dirs[1].at(332).values, std::vector<uint64_t>{2u});
-  EXPECT_EQ(dirs[1].at(334).values, std::vector<uint64_t>{3u});
+  ASSERT_EQ(dirs.size(), 3u);
+  for (size_t p : {0u, 1u}) {
+    ASSERT_TRUE(dirs[p].count(333)) << p;
+    EXPECT_EQ(ascii_of(dirs[p].at(333)), names) << p;
+  }
+  EXPECT_EQ(dirs[2].count(333), 0u);
+  ASSERT_TRUE(dirs[2].count(332));
+  EXPECT_EQ(dirs[2].at(332).values, std::vector<uint64_t>{2u});
+  EXPECT_EQ(dirs[2].at(334).values, std::vector<uint64_t>{3u});
 }
 
 /** Whether a save reported format-specific metadata it did not carry, and
