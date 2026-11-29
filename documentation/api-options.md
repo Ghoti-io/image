@@ -422,7 +422,7 @@ a writer is handed a raster that already exists, so they are ignored.
 
 ## Save report
 
-**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`. Contains `bytes_written`, always filled, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss). Zero-initialize the report: an uninitialized `diagnostics` pointer is read.
+**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Contains `bytes_written`, always filled, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss). Zero-initialize the report: an uninitialized `diagnostics` pointer is read.
 
 ## Result and diagnostics
 

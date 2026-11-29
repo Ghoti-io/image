@@ -868,7 +868,7 @@ static GIMG_Result webp_save_animation(GIMG_Codec * codec, const GIMG_Doc * doc,
     if (r == GIMG_OK && written != file.size) {
       r = GIMG_ERR_IO;
     }
-    if (report && r == GIMG_OK) {
+    if (r == GIMG_OK) {
       report->bytes_written = written;
     }
   }
@@ -917,14 +917,15 @@ GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
   uint8_t vp8x_flags = 0;
 
   (void)format_name;
-  if (!codec || !doc || !stream) {
+  // gimg_doc_save() always passes a report (its own when the caller gave
+  // none), so every writer has the same contract: a NULL one is a broken
+  // internal call, not a caller's choice.
+  if (!codec || !doc || !stream || !report) {
     return GIMG_ERR_INTERNAL;
   }
-  if (report) {
-    // Not memset: the caller's diagnostics pointer is where the save report
-    // goes, and zeroing the struct would discard it.
-    report->bytes_written = 0;
-  }
+  // Not memset: the caller's diagnostics pointer is where the save report
+  // goes, and zeroing the struct would discard it.
+  report->bytes_written = 0;
   alloc = gimg_alloc_or_default(codec->allocator);
   /* Done frees file.data. Several error returns reach it before the RIFF
    * buffer exists, so the pointer has to be null from here on. */
@@ -1162,7 +1163,7 @@ GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     if (r == GIMG_OK && written != file.size) {
       r = GIMG_ERR_IO;
     }
-    if (report && r == GIMG_OK) {
+    if (r == GIMG_OK) {
       report->bytes_written = written;
     }
   }

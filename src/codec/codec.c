@@ -488,6 +488,16 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
   if (!doc || !stream || !format_name) {
     return GIMG_ERR_INTERNAL;
   }
+  // The report is optional.  Every writer used to decide that for itself, and
+  // they did not agree: ICO and WebP took a NULL one and the other five
+  // returned GIMG_ERR_INTERNAL for the same call.  A caller who wants neither
+  // the byte count nor the diagnostics gets a report of the save's own, and
+  // the writers can keep requiring one.
+  GIMG_Save_Report own_report;
+  if (!report) {
+    memset(&own_report, 0, sizeof(own_report));
+    report = &own_report;
+  }
 
   GIMG_Codec * codec = gimg_codec_by_name(format_name);
   if (!codec || !codec->save_cb) {

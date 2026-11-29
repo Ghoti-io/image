@@ -912,7 +912,10 @@ typedef struct {
  * @param format_name The name of a registered codec, as gimg_codec_name()
  *   reports it: "bmp", "gif", "ico", "jpeg", "png", "tiff" or "webp".
  * @param options May be NULL for the defaults; see @ref api_options.
- * @param report Required. On success its bytes_written is the file size.
+ * @param report May be NULL, which asks for nothing back: every writer then
+ *   saves exactly as it would with a zeroed report. Otherwise its
+ *   bytes_written is set (the file size on success) and its diagnostics, when
+ *   set, receive the metadata-loss warnings described at GIMG_Save_Report.
  * @return GIMG_OK; GIMG_ERR_UNSUPPORTED when the raster's pixel format is one
  *   the named codec cannot write, or when no codec has that name;
  *   GIMG_ERR_CORRUPT when @p options asks for a metadata policy that edits
@@ -920,8 +923,7 @@ typedef struct {
  *   Exif cannot be parsed - the save reports rather than silently leaving the
  *   policy unapplied; GIMG_ERR_LIMIT when the save would hold more than
  *   GIMG_Limits.max_memory at once (see below);
- *   GIMG_ERR_INTERNAL for a null argument, @p report included - it is
- *   required, unlike @p options.
+ *   GIMG_ERR_INTERNAL for a null @p doc, @p stream or @p format_name.
  *
  * **Memory.** A save is held to the live total of its own allocations, as a
  * load is, under GIMG_Save_Options::limits when @p options carries it, and

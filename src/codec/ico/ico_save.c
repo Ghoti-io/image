@@ -250,14 +250,15 @@ GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   (void)format_name;
-  if (!codec || !doc || !stream) {
+  // gimg_doc_save() always passes a report (its own when the caller gave
+  // none), so every writer has the same contract: a NULL one is a broken
+  // internal call, not a caller's choice.
+  if (!codec || !doc || !stream || !report) {
     return GIMG_ERR_INTERNAL;
   }
-  if (report) {
-    // Not memset: the caller's diagnostics pointer is where the save report
-    // goes, and zeroing the struct would discard it.
-    report->bytes_written = 0;
-  }
+  // Not memset: the caller's diagnostics pointer is where the save report
+  // goes, and zeroing the struct would discard it.
+  report->bytes_written = 0;
   if (doc->loaded_by_codec && doc->loaded_by_codec != codec) {
     // Foreign codec_private must not be touched; we only need items/rasters.
   }
@@ -466,7 +467,7 @@ GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * doc,
       if (r == GIMG_OK && written != total) {
         r = GIMG_ERR_IO;
       }
-      if (report && r == GIMG_OK) {
+      if (r == GIMG_OK) {
         report->bytes_written = written;
       }
       gimg_free(alloc, out);
