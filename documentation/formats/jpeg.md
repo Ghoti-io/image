@@ -215,6 +215,26 @@ Implementation follows ISO 10918-1 baseline and progressive for 8-bit and 12-bit
   was seen to fail on a planted decoder defect: the sign extension of
   categories above 12, two zigzag entries swapped, and DC predictions not
   reset at a restart.
+- **Arithmetic-coded frames written by T.81 itself**, in
+  `tests/codec/test_jpeg_arith_spec.cpp`: the Annex D coder with the F.1.4
+  and H.1.4 models, for SOF9 at 8 and 12 bits (conditioning tables with
+  other L, U and Kx than the defaults, restart intervals, one and three
+  components, interleaved and not) against the reconstruction above, and
+  SOF11 at precisions 2, 8, 12 and 16, every predictor, point transforms,
+  restart intervals, one and three components, which must decode exactly
+  (measured: 1.7% of the DCT samples one away). The coder is calibrated
+  before it is used: it reproduces the code string T.81 prints for its own
+  test sequence (K.4.1), and the same models, run as a decoder, read files
+  other encoders wrote - the reference codec's SOF11 files decode to its
+  decodes exactly and code back to its bytes, and libjpeg-turbo's SOF9
+  files decode to coefficients this library's decode reconstructs exactly
+  and code back to its bytes. The reference codec's files do not
+  distinguish two readings of H.1.4.3's magnitude contexts (taken at 129
+  when the difference above is large, or when it is nonzero); this library
+  and the test both take "large", and the fixtures here do distinguish the
+  two. Each part was seen to fail on a planted decoder defect: the Kx
+  boundary moved, one Qe value changed, and the lossless magnitude contexts
+  chosen on a nonzero difference above.
 
 Each oracle has a reach, and past it the tests say so rather than
 pretending.  libjpeg cannot read a frame of more than four components back
