@@ -24,7 +24,7 @@
  * Running out of memory is not corruption, under strict as anywhere else.
  *
  * A lenient load or decode that cannot get the memory for an optional part -
- * a JPEG's thumbnail - goes on without it and says so.
+ * a JPEG's thumbnail, a PNG's iCCP profile - goes on without it and says so.
  * Under strict that drop used to be refused as GIMG_ERR_CORRUPT, the code for
  * damage in the file, so a caller told a good file was bad, and that more
  * memory would not help. It is GIMG_ERR_OOM now, as any other allocation a
@@ -41,11 +41,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/doc.h>
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/image/stream.h>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -60,6 +62,9 @@ using gimg_test::Failing;
 
 const char * const thumbnail_memory =
     "an embedded thumbnail was dropped: the memory to hold it was refused";
+const char * const iccp_memory =
+    "no memory to inflate the iCCP profile into; the image is left without a "
+    "colour description";
 
 struct Outcome {
   GIMG_Result result = GIMG_ERR_INTERNAL;
@@ -166,6 +171,12 @@ Swept sweep(const std::string & name, const char * codec, const Bytes & file,
   return out;
 }
 
+Bytes read_file(const std::string & path) {
+  std::ifstream f(path, std::ios::binary);
+  EXPECT_TRUE(f.good()) << path;
+  return Bytes(std::istreambuf_iterator<char>(f), {});
+}
+
 } // namespace
 
 TEST(StrictLeftOut, AJpegThumbnailDroppedForMemoryIsOomUnderStrict) {
@@ -180,6 +191,16 @@ TEST(StrictLeftOut, AJpegThumbnailDroppedForMemoryIsOomUnderStrict) {
     total += s.dropped_for_memory;
   }
   EXPECT_GE(total, 6);
+}
+
+TEST(StrictLeftOut, APngProfileWithNoMemoryToInflateIntoIsOomUnderStrict) {
+  const Bytes file =
+      read_file(std::string(GIMG_TEST_DATA_PNG) + "/png_icc_adobergb.png");
+  ASSERT_FALSE(file.empty());
+  const Swept s = sweep("png iCCP", "png", file, true, iccp_memory);
+  std::printf("  png iCCP: %ld allocations refused, %ld dropped the profile\n",
+      s.injected, s.dropped_for_memory);
+  EXPECT_GE(s.dropped_for_memory, 1);
 }
 
 int main(int argc, char ** argv) {

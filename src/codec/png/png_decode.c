@@ -303,12 +303,14 @@ static bool gimg_png_fill_color_info_from_ancillary(
             zlib_start, zlib_len, max_out, alloc, &decoded, &out_len);
         if (zr == GIMG_ERR_OOM) {
           // The image goes on untagged, as for a profile that does not
-          // inflate; it used to without a word.
-          (void)png_color_recovered(options, item_index,
-              &state->ancillary[first_iccp],
+          // inflate; it used to without a word. Not a recovery from damage,
+          // so a strict decode fails with GIMG_ERR_OOM rather than calling
+          // the file corrupt (gimg_left_out()).
+          *fail = gimg_decode_left_out(options, GIMG_ERR_OOM, "png",
+              item_index, GIMG_DIAG_NO_INDEX, state->ancillary[first_iccp].offset,
+              (uint32_t)state->ancillary[first_iccp].type,
               "no memory to inflate the iCCP profile into; the image is left "
-              "without a colour description",
-              fail);
+              "without a colour description");
           return false;
         }
         if (zr != GIMG_OK) {

@@ -401,7 +401,7 @@ The recoveries, by codec (each format page has the full table):
 |---|---|
 | JPEG | Entropy-coded data that ends inside a scan's last block (the rest is zero), in every kind of scan including a refinement scan's EOB-run length; Huffman-coded data left over after a scan's last block, and arithmetic-coded data past the one byte FLUSH may leave after a scan's last decision (not decoded); a scan filled with zeros under `jpeg_zero_fill_truncated_scans`; a restart marker missing or out of turn; an AC Huffman table no DHT defined (Annex K's used); a component no scan codes. See \ref format_jpeg "JPEG". |
 | TIFF | A strip or tile that holds fewer rows than its geometry (stored, LZW, Deflate, PackBits, CCITT, ThunderScan, LogLuv, YCbCr: the rows that arrived are kept, the rest are zero); a sparse block with no data; a JPEG strip that decodes smaller than its block; old-style JPEG whose JPEGInterchangeFormat names nothing in the file (the strips are read instead); a separated page's sample outside its DotRange (read as no ink or full ink); and what the JPEG inside a strip recovers from. See \ref format_tiff "TIFF". |
-| PNG, APNG | A palette index past the PLTE entries (opaque black); colour chunks that cannot be used and are set aside: cICP with a matrix or range the decoder does not apply, cICP primaries or a transfer the colour library has no description for (that half is left unsaid), sRGB intent past 3, an iCCP that is malformed, does not inflate or finds no memory to inflate into, gAMA of zero. See \ref format_png "PNG". |
+| PNG, APNG | A palette index past the PLTE entries (opaque black); colour chunks that cannot be used and are set aside: cICP with a matrix or range the decoder does not apply, cICP primaries or a transfer the colour library has no description for (that half is left unsaid), sRGB intent past 3, an iCCP that is malformed or does not inflate, gAMA of zero; and, not a recovery but reported as one, an iCCP the decoder finds no memory to inflate into (a strict decode fails with `GIMG_ERR_OOM`; see "Strict loads and decodes" below). See \ref format_png "PNG". |
 | GIF | A colour index past the colour table (the pixel is not drawn), a frame with no colour table at all, LZW data that goes wrong after the frame is full, a background index past the table when painting it. See \ref format_gif "GIF". |
 | WebP | A VP8 partition that runs dry (its missing bytes are read as zeros, within the two the decoder tolerates; a partition shorter than the two bytes the decoder loads first counts those it lacks). See \ref format_webp "WebP". |
 | BMP | Run-length data that ends without an end-of-bitmap marker (the rest is transparent). A run past the edge of its row is what encoders write and is clipped without a report. See \ref format_bmp "BMP". |
@@ -674,7 +674,8 @@ recoveries a load or a decode makes are failures; see
 A part of the file left out because **the memory for it was refused**, or
 because it is past the call's limits, is not a recovery: nothing is wrong with
 the file. A lenient call that can return what was asked without the part (a
-JPEG's thumbnail) goes on and says what it left out in a warning; a strict call fails with `GIMG_ERR_OOM` (or `GIMG_ERR_LIMIT`, and
+JPEG's thumbnail, a PNG's iCCP profile) goes on and says what it left out in a
+warning; a strict call fails with `GIMG_ERR_OOM` (or `GIMG_ERR_LIMIT`, and
 `GIMG_ERR_LIMIT` too for an allocation `max_memory` refused), that sentence its
 `GIMG_DIAG_ERROR`, exactly as it does for an allocation anywhere else. Until
 2026-11-29 a strict call refused both as `GIMG_ERR_CORRUPT`, telling the caller

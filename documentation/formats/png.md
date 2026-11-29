@@ -327,7 +327,7 @@ whether the warning is asked for or not.
 | Decode | sRGB rendering intent above 3 | Perceptual (0) is used | The item decoded | sRGB |
 | Decode | iCCP with no keyword terminator, a compression method other than 0, or no room for a zlib stream | The chunk is ignored; gAMA and cHRM speak instead | The item decoded | iCCP |
 | Decode | iCCP whose profile does not inflate, with no `max_metadata_size` set | The image is left without a colour description (with the cap set this is `GIMG_ERR_LIMIT`, as before) | The item decoded | iCCP |
-| Decode | iCCP with no memory to inflate into (the decoder sets aside the metadata cap before it knows the profile's size) | The image is left without a colour description; refused under strict with `GIMG_ERR_LIMIT` when `max_memory` is what refused the allocation | The item decoded | iCCP |
+| Decode | iCCP with no memory to inflate into | The image is left without a colour description, with a warning. Not damage in the file, so not refused as one: a strict decode fails with `GIMG_ERR_OOM` (with `GIMG_ERR_LIMIT` when `max_memory` is what refused the allocation), the warning's sentence its `GIMG_DIAG_ERROR`. It was `GIMG_ERR_CORRUPT` under strict until 2026-11-29 | The item decoded | iCCP |
 | Decode | gAMA of zero | Ignored | The item decoded | gAMA |
 | Load | eXIf that is not valid Exif | Kept for round trip; its orientation is not applied | `GIMG_DIAG_NO_INDEX` | eXIf |
 | Load | bKGD that does not fit the colour type or palette | No background colour is reported | `GIMG_DIAG_NO_INDEX` | bKGD |
