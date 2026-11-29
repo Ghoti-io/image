@@ -46,15 +46,25 @@
  *   bmpsuite's q/rgb24rle24.bmp exactly, with one end-of-line for every row
  *   but the last and one end-of-bitmap; and this library must decode that
  *   file to the same pixels as that decoder.
+ * - **RLE24's pixels**: that file is dithered rather than a twin of an
+ *   uncompressed one, so it says how the stream is read and not which color
+ *   a triple is. So every RLE24 picture here is also written as an
+ *   uncompressed 24-bit BI_RGB twin, whose pixel order every reader of BMP
+ *   agrees on, and the two must decode alike; and bmplib, a reader that is
+ *   not this library, must read both as the picture the test chose, which
+ *   it can only do if this file's RLE24 encoder writes what RLE24 means.
  *
- * A delta escape leaves pixels the stream never defines, which this library
- * reads as transparent by its own documented choice; no fixture here uses
- * one, so every pixel compared is one the format defines.
+ * A delta escape, and an end-of-line or end-of-bitmap before the picture is
+ * covered, leave pixels the stream never defines, which this library reads
+ * as transparent black by its own documented choice. One fixture has all
+ * three, and compares its defined pixels with the twin and the rest with
+ * that choice; every other fixture defines every pixel.
  */
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/core.h>
@@ -67,6 +77,8 @@
 #include <set>
 #include <string>
 #include <vector>
+
+#include "../oracle_gate.h"
 
 namespace {
 
@@ -318,60 +330,107 @@ void put_pixels(Bytes & b, const Picture & p, uint32_t r, uint32_t x0, uint32_t 
  * byte, so a run of equal pixels there needs both nibbles equal); three or
  * more pixels that do not repeat are an absolute run; one or two left over
  * are short encoded runs. */
+void rle_span(Bytes & b, const Picture & p, uint32_t r, uint32_t x0, uint32_t x1) {
+  const uint32_t limit = 255u;
+  uint32_t x = x0;
+  while (x < x1) {
+    uint32_t run = 1;
+    while (x + run < x1 && run < limit && key(p, x + run, r) == key(p, x, r)) {
+      run++;
+    }
+    if (run >= 2u) {
+      b.push_back((uint8_t)run);
+      if (p.bpp == 24u) {
+        put_pixels(b, p, r, x, 1);
+      } else if (p.bpp == 8u) {
+        b.push_back((uint8_t)key(p, x, r));
+      } else {
+        b.push_back((uint8_t)((key(p, x, r) << 4) | key(p, x, r)));
+      }
+      x += run;
+      continue;
+    }
+    // Literals until the next pair of equal pixels.
+    uint32_t lit = 1;
+    while (x + lit < x1 && lit < limit &&
+           !(x + lit + 1u < x1 && key(p, x + lit, r) == key(p, x + lit + 1u, r))) {
+      lit++;
+    }
+    if (lit >= 3u) {
+      b.push_back(0);
+      b.push_back((uint8_t)lit);
+      const size_t before = b.size();
+      put_pixels(b, p, r, x, lit);
+      if ((b.size() - before) & 1u) {
+        b.push_back(0);  // absolute runs end on a sixteen-bit boundary
+      }
+      x += lit;
+    } else {
+      for (uint32_t k = 0; k < lit; k++) {
+        b.push_back(1);
+        if (p.bpp == 24u) {
+          put_pixels(b, p, r, x + k, 1);
+        } else if (p.bpp == 8u) {
+          b.push_back((uint8_t)key(p, x + k, r));
+        } else {
+          b.push_back((uint8_t)(key(p, x + k, r) << 4));
+        }
+      }
+      x += lit;
+    }
+  }
+}
+
 Bytes rle(const Picture & p) {
   Bytes b;
-  const uint32_t limit = 255u;
   for (uint32_t r = 0; r < p.h; r++) {
-    uint32_t x = 0;
-    while (x < p.w) {
-      uint32_t run = 1;
-      while (x + run < p.w && run < limit && key(p, x + run, r) == key(p, x, r)) {
-        run++;
-      }
-      if (run >= 2u) {
-        b.push_back((uint8_t)run);
-        if (p.bpp == 24u) {
-          put_pixels(b, p, r, x, 1);
-        } else if (p.bpp == 8u) {
-          b.push_back((uint8_t)key(p, x, r));
-        } else {
-          b.push_back((uint8_t)((key(p, x, r) << 4) | key(p, x, r)));
-        }
-        x += run;
-        continue;
-      }
-      // Literals until the next pair of equal pixels.
-      uint32_t lit = 1;
-      while (x + lit < p.w && lit < limit &&
-             !(x + lit + 1u < p.w && key(p, x + lit, r) == key(p, x + lit + 1u, r))) {
-        lit++;
-      }
-      if (lit >= 3u) {
-        b.push_back(0);
-        b.push_back((uint8_t)lit);
-        const size_t before = b.size();
-        put_pixels(b, p, r, x, lit);
-        if ((b.size() - before) & 1u) {
-          b.push_back(0);  // absolute runs end on a sixteen-bit boundary
-        }
-        x += lit;
-      } else {
-        for (uint32_t k = 0; k < lit; k++) {
-          b.push_back(1);
-          if (p.bpp == 24u) {
-            put_pixels(b, p, r, x + k, 1);
-          } else if (p.bpp == 8u) {
-            b.push_back((uint8_t)key(p, x + k, r));
-          } else {
-            b.push_back((uint8_t)(key(p, x + k, r) << 4));
-          }
-        }
-        x += lit;
-      }
-    }
+    rle_span(b, p, r, 0, p.w);
     b.push_back(0);
     b.push_back(r + 1u < p.h ? 0 : 1);  // end of line, or end of bitmap
   }
+  return b;
+}
+
+/** A span of stored row @p r, pixels [x0, x1), that an RLE stream defines. */
+struct Span {
+  uint32_t r, x0, x1;
+};
+
+/**
+ * An RLE stream that defines only @p spans, in stream order (rows bottom
+ * first, left to right), getting from one to the next with the two escapes
+ * that leave pixels undefined: end of line, which moves to the start of the
+ * next row, and delta (0, 2, dx, dy), which moves dx right and dy rows on.
+ * @p defined is set for every pixel the stream writes, top row first.
+ */
+Bytes rle_spans(const Picture & p, const std::vector<Span> & spans, std::vector<bool> * defined) {
+  Bytes b;
+  defined->assign((size_t)p.w * p.h, false);
+  uint32_t x = 0, r = 0;
+  for (const Span & s : spans) {
+    EXPECT_TRUE(s.r > r || (s.r == r && s.x0 >= x)) << "spans out of stream order";
+    while (r < s.r && !(s.x0 >= x && s.r - r <= 255u && s.x0 - x <= 255u)) {
+      b.push_back(0);
+      b.push_back(0);  // end of line
+      r++;
+      x = 0;
+    }
+    if (s.r != r || s.x0 != x) {
+      b.push_back(0);
+      b.push_back(2);
+      b.push_back((uint8_t)(s.x0 - x));
+      b.push_back((uint8_t)(s.r - r));
+      r = s.r;
+      x = s.x0;
+    }
+    rle_span(b, p, r, s.x0, s.x1);
+    for (uint32_t k = s.x0; k < s.x1; k++) {
+      (*defined)[(size_t)(p.h - 1u - r) * p.w + k] = true;
+    }
+    x = s.x1;
+  }
+  b.push_back(0);
+  b.push_back(1);  // end of bitmap
   return b;
 }
 
@@ -926,6 +985,172 @@ TEST(BmpOs2Spec, ABitmapArrayIsAsManyItemsAsItHasEntries) {
   EXPECT_EQ(got[0], a.expect());
   EXPECT_EQ(got[1], b.expect());
   EXPECT_EQ(got[2], c.expect());
+}
+
+// ---------------------------------------------------------------------------
+// RLE24 against an uncompressed rendering of the same picture
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** tests/out/bmp-os2-spec, spelled without a ".." so that a recorded
+ * question names the same path however it is keyed. */
+std::string rle24_out_dir() {
+  return (std::filesystem::path(GIMG_TEST_OUT_PNG).parent_path() / "bmp-os2-spec").string();
+}
+
+/** What bmplib, a decoder that is not this library, makes of @p path: RGBA8,
+ * top row first, or empty with @p why when it would not read it. */
+Bytes ask_bmplib(const std::string & path, uint32_t w, uint32_t h, std::string * why) {
+  const std::string root = oracle_gate::repo_root();
+  oracle_gate::Call call;
+  call.reference = "bmplib";
+  call.scratch = {rle24_out_dir()};
+  call.argv = {root + "/tests/tools/bmp-oracle/build/dump_bmp_pixels_bmplib", path};
+  call.stdout_path = path + ".bmplib";
+  call.stderr_path = path + ".bmplib.err";
+  if (oracle_gate::run(call, why) != 0) {
+    if (why->empty()) { *why = std::string((std::istreambuf_iterator<char>(std::ifstream(call.stderr_path).rdbuf())), {}); }
+    return {};
+  }
+  const Bytes blob = slurp(call.stdout_path);
+  auto u32 = [&](size_t at) {
+    return (uint32_t)blob[at] | ((uint32_t)blob[at + 1] << 8) | ((uint32_t)blob[at + 2] << 16) |
+        ((uint32_t)blob[at + 3] << 24);
+  };
+  if (blob.size() < 12u || std::memcmp(blob.data(), "BMPO", 4) != 0 || u32(4) != w ||
+      u32(8) != h || blob.size() != 12u + (size_t)w * h * 4u) {
+    *why = "bmplib wrote no raster of the file's size";
+    return {};
+  }
+  return Bytes(blob.begin() + 12, blob.end());
+}
+
+/** One RLE24 case: the picture, the stream, and which pixels it defines. */
+struct Rle24Case {
+  std::string name;
+  Picture p;
+  Bytes rle24;   ///< under a 64-byte BITMAPCOREHEADER2, ulCompression 4
+  Bytes twin;    ///< the same picture, BI_RGB, under a 40-byte header
+  std::vector<bool> defined;
+};
+
+std::vector<Rle24Case> rle24_cases() {
+  std::vector<Rle24Case> out;
+  for (uint32_t w : {1u, 2u, 3u, 4u, 7u, 40u, 300u}) {
+    for (bool runs : {false, true}) {
+      Rle24Case c;
+      c.name = "rle24_" + std::to_string(w) + (runs ? "_runs" : "_literals");
+      c.p = truecolor(w, 5, w * 7u + (runs ? 1u : 0u), runs);
+      c.rle24 = os2v2_file(c.p, 64, 4, rle(c.p));
+      c.defined.assign((size_t)w * c.p.h, true);
+      out.push_back(c);
+    }
+  }
+  // Undefined pixels: a row ended early by an end of line, a delta along a
+  // row, a delta onto a later row, and the rows an end of bitmap never
+  // reaches. Stored rows count from the bottom.
+  {
+    Rle24Case c;
+    c.name = "rle24_gaps";
+    c.p = truecolor(23, 7, 77, true);
+    c.rle24 = os2v2_file(c.p, 64, 4,
+        rle_spans(c.p, {{0, 0, 23}, {1, 0, 9}, {2, 0, 5}, {2, 12, 23}, {3, 0, 17}, {4, 20, 23}, {5, 3, 11}},
+            &c.defined));
+    out.push_back(c);
+  }
+  for (Rle24Case & c : out) {
+    // Header 40 with BI_RGB is the Windows BITMAPINFOHEADER: the first forty
+    // bytes of BITMAPCOREHEADER2 are laid out the same way.
+    c.twin = os2v2_file(c.p, 40, 0, stored_rows(c.p));
+  }
+  return out;
+}
+
+} // namespace
+
+ORACLE_SENTINEL(BmpOs2Spec, bmplib)
+
+TEST(BmpOs2Spec, Rle24DecodesAsItsUncompressedTwin) {
+  // The pixels of an RLE24 run or absolute run are stored as an uncompressed
+  // 24-bit pixel is, blue, green, red (the RGB2 order of the OS/2 2.x bitmap
+  // structures, which BITMAPINFOHEADER's 24-bit rows share): the same
+  // picture written both ways must decode to the same pixels, every pixel
+  // the stream defines. The ones it does not define keep the raster's
+  // zeroed value, this library's documented choice (bmp.md, the deviations
+  // table), and are transparent black.
+  for (const Rle24Case & c : rle24_cases()) {
+    SCOPED_TRACE(c.name);
+    std::string why;
+    const std::vector<Bytes> a = decode(c.rle24, &why);
+    ASSERT_EQ(a.size(), 1u) << why;
+    const std::vector<Bytes> b = decode(c.twin, &why);
+    ASSERT_EQ(b.size(), 1u) << why;
+    ASSERT_EQ(b[0], c.p.expect()) << "the uncompressed twin";
+    const Bytes want = c.p.expect();
+    size_t defined = 0;
+    for (size_t i = 0; i < c.defined.size(); i++) {
+      if (c.defined[i]) {
+        defined++;
+        ASSERT_EQ(0, std::memcmp(&a[0][4u * i], &b[0][4u * i], 4))
+            << "pixel " << i % c.p.w << "," << i / c.p.w << " differs from the twin";
+      } else {
+        const uint8_t zero[4] = {0, 0, 0, 0};
+        ASSERT_EQ(0, std::memcmp(&a[0][4u * i], zero, 4))
+            << "pixel " << i % c.p.w << "," << i / c.p.w << " is not in the stream";
+      }
+    }
+    if (c.name == "rle24_gaps") {
+      EXPECT_EQ(defined, 23u + 9u + 5u + 11u + 17u + 3u + 8u);
+    }
+  }
+}
+
+TEST(BmpOs2Spec, BmplibReadsTheseRle24FilesAsTheirTwins) {
+  // The encoder above, judged by a reader that is not this library: bmplib
+  // must read each RLE24 file as the picture the test chose, and each twin
+  // likewise, so the stream's pixel order and the twin's are not merely
+  // agreeing with each other.
+  if (!oracle_gate::reachable("bmplib")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(rle24_out_dir(), ec);
+    ASSERT_TRUE(std::filesystem::create_directories(rle24_out_dir(), ec)) << rle24_out_dir();
+  }
+  size_t files = 0, pixels = 0;
+  for (const Rle24Case & c : rle24_cases()) {
+    SCOPED_TRACE(c.name);
+    const Bytes want = c.p.expect();
+    for (int which = 0; which < 2; which++) {
+      const std::string path = rle24_out_dir() + "/" + c.name + (which ? "_twin.bmp" : ".bmp");
+      const Bytes & file = which ? c.twin : c.rle24;
+      std::ofstream(path, std::ios::binary).write((const char *)file.data(), (std::streamsize)file.size());
+      std::string why;
+      const Bytes got = ask_bmplib(path, c.p.w, c.p.h, &why);
+      ASSERT_FALSE(got.empty()) << path << ": " << why;
+      files++;
+      for (size_t i = 0; i < c.defined.size(); i++) {
+        if (which == 0 && !c.defined[i]) {
+          // bmplib leaves an undefined pixel alone over a zeroed buffer
+          // (the dumper's default); its alpha says nothing for a 24-bit file.
+          EXPECT_TRUE(got[4u * i] == 0u && got[4u * i + 1u] == 0u && got[4u * i + 2u] == 0u)
+              << "bmplib wrote pixel " << i % c.p.w << "," << i / c.p.w;
+          continue;
+        }
+        pixels++;
+        ASSERT_EQ(0, std::memcmp(&got[4u * i], &want[4u * i], 4))
+            << (which ? "twin" : "RLE24") << " pixel " << i % c.p.w << "," << i / c.p.w
+            << ": bmplib reads " << (unsigned)got[4u * i] << " " << (unsigned)got[4u * i + 1u]
+            << " " << (unsigned)got[4u * i + 2u] << ", the test chose "
+            << (unsigned)want[4u * i] << " " << (unsigned)want[4u * i + 1u] << " "
+            << (unsigned)want[4u * i + 2u];
+      }
+    }
+  }
+  std::printf("bmplib: %zu files, %zu pixels as chosen\n  %s\n", files, pixels,
+      oracle_gate::provenance("bmplib").c_str());
 }
 
 int main(int argc, char ** argv) {

@@ -450,8 +450,16 @@ reconstruct one.
   must read the same. An RLE24 reader written in the test from the syntax
   consumes bmpsuite's `q/rgb24rle24.bmp` exactly (one end-of-line a row but
   the last, one end-of-bitmap) and this codec must decode it to the same
-  pixels. Each fixture was seen to fail on a planted decoder defect in its
-  path.
+  pixels. RLE24 is also checked against an uncompressed rendering: fourteen
+  RLE24 files (1 to 300 pixels wide, runs and literals) and one whose stream
+  leaves pixels undefined (a row ended early by an end-of-line, a delta along
+  a row and one onto a later row, rows an end-of-bitmap never reaches) are
+  each written beside the same picture as 24-bit `BI_RGB` under a 40-byte
+  header, and the two must decode to the same pixels wherever the stream
+  defines one, the rest transparent black. bmplib, the only reference here
+  that reads RLE24, must read all 30 files as the picture the test chose, so
+  the test's encoder is not only agreeing with this codec. Each fixture was
+  seen to fail on a planted decoder defect in its path.
 - **Properties that need no oracle at all.** `bmp_8x2_4bit.bmp` and
   `bmp_8x2_8bit.bmp` encode the same indices through the same palette, so
   their decoded output must be identical - which catches a defect in exactly
