@@ -32,10 +32,13 @@
  * MD5 against RFC 1321's own suite; the packet reader and the split; the
  * loader's reassembly - in order, out of order, repeated, and every way a
  * set of segments can fail to make one - and the writer's, round trip,
- * splitting, and refusals; and two references that are not this library
- * reading what it wrote: ImageMagick for the main packet and the extension
- * segments' framing, and Pillow, hashlib and expat for the packet, the digest
- * and the XML (tests/data/jpeg/check_extended_xmp.py).
+ * splitting, and refusals; and three references that are not this library:
+ * ImageMagick for the main packet and the extension segments' framing,
+ * Pillow, hashlib and expat for the packet, the digest and the XML
+ * (tests/data/jpeg/check_extended_xmp.py), and ExifTool, the one reader of
+ * extended XMP pinned here, which merges what this writer split, writes
+ * extended XMP this reader puts back together, and is asked which damaged
+ * sets of segments make one (tests/data/jpeg/exiftool_extended_xmp.py).
  */
 
 #include <algorithm>
@@ -51,7 +54,10 @@
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/image/stream.h>
 #include <gtest/gtest.h>
+#include <map>
+#include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "../../src/codec/codec_internal.h"
@@ -63,6 +69,7 @@
 
 ORACLE_SENTINEL(JpegExtendedXmp, imagemagick)
 ORACLE_SENTINEL(JpegExtendedXmp, pillow)
+ORACLE_SENTINEL(JpegExtendedXmp, exiftool)
 
 namespace {
 
@@ -1309,6 +1316,350 @@ TEST(JpegExtendedXmp, PillowHashlibAndExpatReadWhatWasWritten) {
       << got;
   EXPECT_EQ(ask("pillow", {"python3", script, jpeg_path, source_path}, &got), 0)
       << got;
+}
+
+// ---------------------------------------------------------------------------
+// ExifTool: a reader that merges extended XMP, and a writer of it
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** The segments of @p jpeg before its first SOS, each whole (marker,
+ * length, payload), and the rest of the file from that SOS on. */
+void cut(const Bytes & jpeg, std::vector<Bytes> * segs, Bytes * rest) {
+  size_t i = 2;
+  while (i + 4 <= jpeg.size() && jpeg[i] == 0xFF && jpeg[i + 1] != 0xDA) {
+    const size_t len = ((size_t)jpeg[i + 2] << 8) | jpeg[i + 3];
+    segs->emplace_back(jpeg.begin() + (long)i, jpeg.begin() + (long)(i + 2 + len));
+    i += 2 + len;
+  }
+  rest->assign(jpeg.begin() + (long)i, jpeg.end());
+}
+
+Bytes join(const std::vector<Bytes> & segs, const Bytes & rest) {
+  Bytes out = {0xFF, 0xD8};
+  for (const Bytes & s : segs) {
+    out.insert(out.end(), s.begin(), s.end());
+  }
+  out.insert(out.end(), rest.begin(), rest.end());
+  return out;
+}
+
+bool is_extension(const Bytes & seg) {
+  static const std::string sig =
+      std::string("http://ns.adobe.com/xmp/extension/") + '\0';
+  return seg.size() >= 4 + sig.size() && seg[1] == 0xE1 &&
+      std::equal(sig.begin(), sig.end(), seg.begin() + 4);
+}
+
+/** Replace @p from by @p to (the same length) in the segments that @p which
+ * selects. */
+std::vector<Bytes> respell(std::vector<Bytes> segs, const std::string & from,
+    const std::string & to, bool (*which)(const Bytes &)) {
+  for (Bytes & seg : segs) {
+    if (!which(seg)) {
+      continue;
+    }
+    std::string t = str(seg);
+    for (size_t at = t.find(from); at != std::string::npos;
+         at = t.find(from, at + to.size())) {
+      t.replace(at, from.size(), to);
+    }
+    seg = bytes_of(t);
+  }
+  return segs;
+}
+
+std::string lower(std::string s) {
+  for (char & c : s) {
+    if (c >= 'A' && c <= 'F') {
+      c = (char)(c - 'A' + 'a');
+    }
+  }
+  return s;
+}
+
+/** ExifTool's verdict on each of @p files, by base name ("merged", or "not
+ * merged: ..."), from tests/data/jpeg/exiftool_extended_xmp.py. */
+std::map<std::string, std::string> exiftool_verdicts(
+    const std::string & source, const std::vector<std::string> & files,
+    std::string * raw) {
+  std::vector<std::string> argv = {"python3",
+      std::string(GIMG_TEST_DATA_JPEG) + "/exiftool_extended_xmp.py", source};
+  argv.insert(argv.end(), files.begin(), files.end());
+  std::map<std::string, std::string> out;
+  const int rc = ask("exiftool", argv, raw);
+  EXPECT_EQ(rc, 0) << *raw;
+  std::istringstream lines(*raw);
+  std::string line;
+  while (std::getline(lines, line)) {
+    const size_t colon = line.find(": ");
+    if (colon == std::string::npos ||
+        line.compare(colon, 11, ": warning: ") == 0) {
+      continue;
+    }
+    out[line.substr(0, colon)] = line.substr(colon + 2);
+  }
+  return out;
+}
+
+} // namespace
+
+// What this writer split, ExifTool merges: every property of the source is a
+// tag ExifTool reads with the source's value, it warns of nothing, and
+// -validate says OK. The control is the same file without its last
+// extension segment, which ExifTool must not call merged.
+TEST(JpegExtendedXmp, ExifToolMergesWhatThisWriterSplit) {
+  if (!oracle_gate::reachable("exiftool")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
+  for (size_t total : {size_t(200000), size_t(1000000)}) {
+    SCOPED_TRACE(total);
+    const Written w =
+        write_split("extended_xmp_exif_" + std::to_string(total), total);
+    std::vector<Bytes> segs;
+    Bytes rest;
+    cut(w.jpeg, &segs, &rest);
+    size_t last = segs.size();
+    for (size_t k = 0; k < segs.size(); k++) {
+      if (is_extension(segs[k])) {
+        last = k;
+      }
+    }
+    ASSERT_LT(last, segs.size());
+    segs.erase(segs.begin() + (long)last);
+    const std::string control = out_dir() + "/extended_xmp_exif_" +
+        std::to_string(total) + "_control.jpg";
+    write_file(control, str(join(segs, rest)));
+    std::string raw;
+    std::map<std::string, std::string> v =
+        exiftool_verdicts(w.source_path, {w.jpeg_path, control}, &raw);
+    const std::string name = "extended_xmp_exif_" + std::to_string(total);
+    EXPECT_EQ(v[name + ".jpg"], "merged") << raw;
+    EXPECT_EQ(v[name + "_control.jpg"].compare(0, 12, "not merged: "), 0)
+        << raw;
+    EXPECT_NE(raw.find(name + "_control.jpg: warning: Incomplete extended XMP"),
+        std::string::npos)
+        << raw;
+  }
+}
+
+// Damaged and rearranged sets of segments, read by ExifTool and by this
+// reader: the two take the same ones and refuse the same ones, but for one
+// case. A portion whose bytes were changed after the digest was taken is
+// merged by ExifTool, which does not check the MD5 the GUID is; Part 3 says
+// the GUID is that digest "to allow detection of mismatched or modified
+// ExtendedXMP", and this reader refuses it. That case is asserted as the
+// disagreement it is, so that it is seen if either side changes.
+TEST(JpegExtendedXmp, ExifToolAndThisReaderTakeTheSameSegments) {
+  if (!oracle_gate::reachable("exiftool")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
+  const Written w = write_split("extended_xmp_exif_var", 200000);
+  std::vector<Bytes> segs;
+  Bytes rest;
+  cut(w.jpeg, &segs, &rest);
+  std::vector<Bytes> ext, other;
+  for (const Bytes & seg : segs) {
+    (is_extension(seg) ? ext : other).push_back(seg);
+  }
+  ASSERT_GE(ext.size(), 3u);
+  char guid_c[33];
+  bool found = false;
+  ASSERT_EQ(gimg_xmp_extended_guid(
+                (const unsigned char *)w.main_packet.data(),
+                w.main_packet.size(), guid_c, &found),
+      GIMG_OK);
+  ASSERT_TRUE(found);
+  const std::string guid = guid_c;
+  auto any = [](const Bytes &) { return true; };
+  auto main_only = [](const Bytes & seg) {
+    return seg.size() > 4 && seg[1] == 0xE1 && !is_extension(seg);
+  };
+  struct Variant {
+    std::string name;
+    std::vector<Bytes> segs;
+    bool reader_takes;
+    std::string exiftool; ///< "merged", or the start of its "not merged" line
+  };
+  std::vector<Variant> vs;
+  vs.push_back({"as_written", segs, true, "merged"});
+  {
+    std::vector<Bytes> r(ext.rbegin(), ext.rend());
+    r.insert(r.end(), other.begin(), other.end());
+    vs.push_back({"reordered", r, true, "merged"});
+  }
+  {
+    std::vector<Bytes> r = segs;
+    r.insert(r.begin() + 1, ext[1]);
+    vs.push_back({"repeated", r, true, "merged"});
+  }
+  vs.push_back(
+      {"lower_case", respell(segs, guid, lower(guid), +any), true, "merged"});
+  vs.push_back({"lower_case_main", respell(segs, guid, lower(guid), +main_only),
+      false, "not merged: "});
+  vs.push_back({"lower_case_segments",
+      respell(segs, guid, lower(guid), is_extension), false, "not merged: "});
+  vs.push_back({"other_guid",
+      respell(segs, guid, std::string(32, '0'), +main_only), false,
+      "not merged: "});
+  {
+    std::vector<Bytes> r = segs;
+    for (size_t k = r.size(); k-- > 0;) {
+      if (is_extension(r[k])) {
+        r.erase(r.begin() + (long)k);
+        break;
+      }
+    }
+    vs.push_back({"missing_one", r, false, "not merged: "});
+  }
+  {
+    std::vector<Bytes> r = segs;
+    for (Bytes & seg : r) {
+      if (seg == ext[2]) {
+        seg[4 + 35 + 32 + 3] ^= 1u; // the full length's low byte
+      }
+    }
+    vs.push_back({"length_differs", r, false, "not merged: "});
+  }
+  {
+    std::vector<Bytes> r = segs;
+    for (Bytes & seg : r) {
+      if (seg == ext[1]) {
+        seg[4 + 75 + 200] ^= 1u; // a byte of the portion, not its header
+      }
+    }
+    vs.push_back({"altered", r, false, "not merged: 1 properties differ"});
+  }
+  std::vector<std::string> files;
+  for (const Variant & v : vs) {
+    files.push_back(out_dir() + "/extended_xmp_exif_var_" + v.name + ".jpg");
+    write_file(files.back(), str(join(v.segs, rest)));
+  }
+  std::string raw;
+  std::map<std::string, std::string> verdict =
+      exiftool_verdicts(w.source_path, files, &raw);
+  for (const Variant & v : vs) {
+    SCOPED_TRACE(v.name);
+    const std::string got =
+        verdict["extended_xmp_exif_var_" + v.name + ".jpg"];
+    EXPECT_EQ(got.compare(0, v.exiftool.size(), v.exiftool), 0)
+        << "ExifTool: " << got;
+    Loaded l;
+    load(join(v.segs, rest), &l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    EXPECT_EQ(l.has_extended, v.reader_takes);
+    EXPECT_EQ(l.said.empty(), v.reader_takes);
+    if (v.reader_takes) {
+      ASSERT_GT(l.main.size(), 29u);
+      EXPECT_EQ(lower(md5(str(l.extended))), lower(guid));
+    }
+  }
+}
+
+// What ExifTool writes, this reader puts back together. ExifTool is given a
+// picture from this library's writer with no XMP and properties too large
+// for one APP1 between them; it splits the packet itself. The file it wrote
+// is also a second writer's reading of Part 3's layout: the GUID in upper
+// case, the portions behind the main packet in order and no larger than
+// 65,458 bytes, the extended part a tree of its own with no packet wrapper.
+TEST(JpegExtendedXmp, ThisReaderMergesWhatExifToolWrote) {
+  if (!oracle_gate::reachable("exiftool")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
+  const std::string base = out_dir() + "/extended_xmp_exif_base.jpg";
+  const std::string args = out_dir() + "/extended_xmp_exif_args.txt";
+  const std::string written = out_dir() + "/extended_xmp_exif_written.jpg";
+  write_file(base, str(base_jpeg()));
+  const std::string description(100000, 'd');
+  const std::string rights(30000, 'r');
+  const std::string history(20000, 'h');
+  write_file(args,
+      "-XMP-dc:Description=" + description + "\n-XMP-dc:Rights=" + rights +
+          "\n-XMP-photoshop:History=" + history +
+          "\n-XMP-xmp:Label=a label\n");
+  std::error_code ec;
+  std::filesystem::remove(written, ec);
+  std::string said;
+  ASSERT_EQ(ask("exiftool", {"exiftool", "-q", "-o", written, "-@", args, base},
+                &said),
+      0)
+      << said;
+  const Bytes file = bytes_of(read_file(written));
+  ASSERT_FALSE(file.empty());
+
+  // The layout, as ExifTool wrote it.
+  std::vector<Bytes> segs;
+  Bytes rest;
+  cut(file, &segs, &rest);
+  size_t main_at = segs.size();
+  std::string main_p;
+  for (size_t k = 0; k < segs.size(); k++) {
+    const Bytes p(segs[k].begin() + 4, segs[k].end());
+    if (segs[k][1] == 0xE1 && !is_extension(segs[k]) &&
+        str(p).compare(0, 29, std::string("http://ns.adobe.com/xap/1.0/") +
+                                  '\0') == 0) {
+      main_at = k;
+      main_p = str(p).substr(29);
+    }
+  }
+  ASSERT_LT(main_at, segs.size());
+  EXPECT_LE(main_p.size(), kPart3MainMax);
+  char guid_c[33];
+  bool found = false;
+  ASSERT_EQ(gimg_xmp_extended_guid((const unsigned char *)main_p.data(),
+                main_p.size(), guid_c, &found),
+      GIMG_OK);
+  ASSERT_TRUE(found) << "ExifTool split the packet";
+  const std::string guid = guid_c;
+  std::string joined;
+  uint32_t full = 0;
+  size_t n_ext = 0;
+  for (size_t k = main_at + 1; k < segs.size() && is_extension(segs[k]); k++) {
+    const Bytes & seg = segs[k];
+    const std::string g(seg.begin() + 4 + 35, seg.begin() + 4 + 35 + 32);
+    EXPECT_EQ(g, guid);
+    auto be32 = [&](size_t at) {
+      return ((uint32_t)seg[at] << 24) | ((uint32_t)seg[at + 1] << 16) |
+          ((uint32_t)seg[at + 2] << 8) | (uint32_t)seg[at + 3];
+    };
+    full = be32(4 + 67);
+    EXPECT_EQ(be32(4 + 71), (uint32_t)joined.size()) << "in order";
+    const size_t portion = seg.size() - 4 - 75;
+    EXPECT_LE(portion, 65458u);
+    joined.append(seg.begin() + 4 + 75, seg.end());
+    n_ext++;
+  }
+  ASSERT_GE(n_ext, 2u) << "the extension segments follow the main packet";
+  for (const Bytes & seg : segs) {
+    n_ext -= is_extension(seg) ? 1u : 0u;
+  }
+  EXPECT_EQ(n_ext, 0u) << "every extension segment follows the main packet";
+  EXPECT_EQ(joined.size(), (size_t)full);
+  EXPECT_EQ(md5(joined), guid);
+  EXPECT_EQ(joined.find("<?xpacket"), std::string::npos);
+  EXPECT_EQ(main_p.compare(0, 9, "<?xpacket"), 0);
+
+  // And this reader puts it back together.
+  Loaded l;
+  load(file, &l, true);
+  ASSERT_EQ(l.load, GIMG_OK);
+  EXPECT_TRUE(l.said.empty());
+  ASSERT_TRUE(l.has_extended);
+  EXPECT_EQ(str(l.extended), joined);
+  EXPECT_EQ(str(l.main).substr(29), main_p);
+  EXPECT_EQ(l.unknown.size(), 0u) << "no extension segment left unknown";
+  const std::string all = str(l.main) + str(l.extended);
+  for (const std::string & value :
+      {description, rights, history, std::string("a label")}) {
+    EXPECT_EQ(count_of(all, value), 1u) << value.substr(0, 20);
+  }
+  // ExifTool's partitioning, which jpeg.md describes: the two Dublin Core
+  // properties out, photoshop:History kept (Part 3's 1.1.3.2 would move
+  // History first, and mandates nothing).
+  EXPECT_EQ(count_of(str(l.extended), description), 1u);
+  EXPECT_EQ(count_of(str(l.extended), rights), 1u);
+  EXPECT_EQ(count_of(main_p, history), 1u);
 }
 
 int main(int argc, char ** argv) {

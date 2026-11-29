@@ -85,8 +85,9 @@ the GUID that property holds. The extended serialization is cut into
 portions, each in an APP1 of its own: the signature
 `http://ns.adobe.com/xmp/extension/` and a NUL (35 bytes), the GUID (32, no
 NUL), the full length and this portion's offset in it (32-bit unsigned each,
-big-endian, as every number in a JPEG is; Part 3 gives no byte order), then
-the portion, at most 65,458 bytes (65,535 less 2 + 35 + 32 + 4 + 4).
+big-endian, as every number in a JPEG is; Part 3 gives no byte order and
+ExifTool writes them big-endian), then the portion, at most 65,458 bytes
+(65,535 less 2 + 35 + 32 + 4 + 4).
 
 **Reading.** Once every segment is read (a main packet may come after its
 extended segments), the loader reads the main packet's GUID - through the
@@ -96,22 +97,28 @@ asks a reader to tolerate any order). A segment's GUID must be the main
 packet's byte for byte, which is how this reads Part 3's rule that only
 segments whose GUID matches the main packet's are incorporated; a GUID in
 lower case on both sides is therefore taken, and one in lower case on one side
-only is not. It keeps the result under `GIMG_JPEG_RAW_APP1_XMP_EXTENDED` (the
-serialization alone, no segment headers) only when every segment of that GUID
-states the same length, none runs past it, they cover every byte (overlapping
-only where they agree: a repeated segment is harmless), and its MD5 digest is
-the GUID. The segments it was made of then leave the unknown APP segments.
-Anything less is a recovery: a warning (refused under `strict`) and the
-segments stay among the unknown APP segments as they came, so a save writes
-them back unchanged. Each case has its own sentence (see "What a decode or a
-load recovers from" below): extension segments with no main packet, a main
-packet that does not parse or names no GUID, segments of another GUID (or too
-short for their header), a GUID no segment carries, lengths that disagree, a
-portion past its length, a gap, bytes two segments disagree about, a zero
-length, a digest that does not match. The length is held to
-`max_metadata_size` before anything that size is taken (`GIMG_ERR_LIMIT` past
-a cap the caller set; past the built-in guard the segments stay as they came,
-and it is said).
+only is not, which is what ExifTool does. It keeps the result under
+`GIMG_JPEG_RAW_APP1_XMP_EXTENDED` (the serialization alone, no segment
+headers) only when every segment of that GUID states the same length, none
+runs past it, they cover every byte (overlapping only where they agree: a
+repeated segment is harmless), and its MD5 digest is the GUID. The segments it
+was made of then leave the unknown APP segments. Anything less is a recovery:
+a warning (refused under `strict`) and the segments stay among the unknown APP
+segments as they came, so a save writes them back unchanged. Each case has its
+own sentence (see "What a decode or a load recovers from" below): extension
+segments with no main packet, a main packet that does not parse or names no
+GUID, segments of another GUID (or too short for their header), a GUID no
+segment carries, lengths that disagree, a portion past its length, a gap,
+bytes two segments disagree about, a zero length, a digest that does not
+match. The length is held to `max_metadata_size` before anything that size is
+taken (`GIMG_ERR_LIMIT` past a cap the caller set; past the built-in guard the
+segments stay as they came, and it is said).
+
+The digest check is this reader's and not every reader's: ExifTool merges a
+portion whose bytes changed after the digest was taken. Part 3 gives the
+digest as the GUID so that mismatched or modified extended XMP can be
+detected, and a reader that has the digest and does not compare it detects
+nothing.
 
 **The two parts are kept, not merged.** Part 3 has "a JPEG reader" recompose
 the two into a single data model tree and remove `xmpNote:HasExtendedXMP`.
@@ -171,22 +178,31 @@ until 2026-11-29) is **split**:
 formats carry neither part (an extended XMP block is XMP that arrived in JPEG
 form, reported dropped by every other writer, as the main packet is).
 
-What other readers make of this writer's output is checked by
-`tests/codec/test_jpeg_extended_xmp.cpp` against two pinned references:
-ImageMagick reads the main packet byte for byte, and as its `app1` profile
-every extension segment's payload, which says where each segment begins and
-ends; Pillow reads the main packet, and `tests/data/jpeg/check_extended_xmp.py`
-reassembles the segments itself, checks the digest with Python's hashlib and
-parses the main packet, the extended part and the source with expat, comparing
-the properties. Neither reference reassembles extended XMP: no reader of it is
-pinned here, so reading another writer's extended XMP is tested on files
-built from Part 3's layout.
+What other readers make of this writer's output, and this reader of another
+writer's, is checked by `tests/codec/test_jpeg_extended_xmp.cpp` against
+three pinned references. **ExifTool** (13.25) is the one that reads extended
+XMP: it merges what this writer split, every property with its value and no
+warning (`tests/data/jpeg/exiftool_extended_xmp.py`); it writes extended XMP
+of its own, which this reader puts back together; and on ten arrangements
+of one file's segments - as written, reordered, repeated, the GUID in lower
+case on both sides, on one side, another GUID, a portion missing, a length
+changed, a portion's byte changed - the two take the same ones, but for the
+changed byte above. ImageMagick reads the main packet byte for byte, and as
+its `app1` profile every extension segment's payload, which says where each
+segment begins and ends; Pillow reads the main packet, and
+`tests/data/jpeg/check_extended_xmp.py` reassembles the segments itself,
+checks the digest with Python's hashlib and parses the main packet, the
+extended part and the source with expat, comparing the properties.
 
 **Checked against Part 3 itself** (January 2020): the segment layout above
 (1.1.3.1's list and its 65,458), capital A-F in the GUID, no packet wrapper on
 the extended part, order (written in order behind the main packet; read in
-any), the 65,502 bytes of a main packet, and the partitioning order, which
-Part 3 recommends and leaves to the application.
+any), the 65,502 bytes of a main packet, and the partitioning order. ExifTool's
+own output agrees on the layout, the capitals, the order, the 65,458-byte
+portions and the missing wrapper. Its partitioning is its own: given a
+`photoshop:History` and two larger Dublin Core properties, it moved the two
+and kept History, where 1.1.3.2 moves History first; Part 3 mandates no
+procedure, so neither is wrong.
 
 ## Color and sampling
 
