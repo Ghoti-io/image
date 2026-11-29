@@ -657,13 +657,22 @@ static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
       (uint32_t)page->strip_count, counts, offsets_bytes);
   gimg_free(alloc, counts);
 
-  if (page->has_dpi) {
+  // XResolution, YResolution and ResolutionUnit are baseline fields (TIFF
+  // 6.0 section 3 lists all three as required), so they are always written.
+  // A page with no resolution to state - the document has none, or the
+  // policy removed it - says 1/1 with ResolutionUnit 1, "no absolute unit of
+  // measurement": square pixels and no size, which is no information at all.
+  // They used to be left out in that case, which made the file
+  // non-conforming for no gain.
+  {
+    const uint32_t x_res = page->has_dpi ? page->x_dpi : 1u;
+    const uint32_t y_res = page->has_dpi ? page->y_dpi : 1u;
     unsigned char res[8];
-    tiff_put_u32(res, page->x_dpi, be);
+    tiff_put_u32(res, x_res, be);
     tiff_put_u32(res + 4u, 1u, be);
     tiff_add_entry(page, GIMG_TIFF_TAG_X_RESOLUTION,
         GIMG_TIFF_TYPE_RATIONAL, 1u, res, 8u);
-    tiff_put_u32(res, page->y_dpi, be);
+    tiff_put_u32(res, y_res, be);
     tiff_put_u32(res + 4u, 1u, be);
     tiff_add_entry(page, GIMG_TIFF_TAG_Y_RESOLUTION,
         GIMG_TIFF_TYPE_RATIONAL, 1u, res, 8u);
@@ -674,11 +683,10 @@ static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
       scratch, 2u);
   tiff_add_info(page, 3u); // PageName, 285, before ResolutionUnit.
 
-  if (page->has_dpi) {
-    tiff_put_u16(scratch, 2u, be); // Inches.
-    tiff_add_entry(page, GIMG_TIFF_TAG_RESOLUTION_UNIT, GIMG_TIFF_TYPE_SHORT,
-        1u, scratch, 2u);
-  }
+  // Inches for a stated resolution; 1, no absolute unit, for the 1/1 above.
+  tiff_put_u16(scratch, page->has_dpi ? 2u : 1u, be);
+  tiff_add_entry(page, GIMG_TIFF_TAG_RESOLUTION_UNIT, GIMG_TIFF_TYPE_SHORT,
+      1u, scratch, 2u);
   // 305, 306, 315, 316, then the predictor at 317.
   tiff_add_info(page, 4u);
   tiff_add_info(page, 5u);
@@ -874,10 +882,19 @@ GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     }
     // The metadata policy.  This writer used to read none of it, so
     // GIMG_META_DROP_ALL still wrote the description, Artist, Make, Model
-    // and the XMP packet.  The profile and the resolution are not gated:
-    // they say what the samples mean and how large a pixel is.  XMP can
-    // carry a location and is not parsed, so STRIP_GPS leaves it out; this
-    // writer has no Exif or GPS directory to strip.
+    // and the XMP packet.  XMP can carry a location and is not parsed, so
+    // STRIP_GPS leaves it out; this writer has no Exif or GPS directory to
+    // strip.
+    //
+    // The profile and the resolution follow the same two policies the BMP
+    // and PNG writers apply to them: GIMG_META_DROP_ALL and
+    // GIMG_META_KEEP_RAW_ONLY leave them out, the others keep them.  They
+    // used to be written under every policy, so a DROP_ALL TIFF still
+    // carried the source's profile and its DPI - the one writer whose
+    // DROP_ALL output said where and on what the picture was made.  Leaving
+    // the resolution out does not leave the tags out: tiff_build_entries
+    // writes a unit-less 1/1, which baseline TIFF requires and which says
+    // nothing.
     const GIMG_Meta_Policy policy =
         options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
     const bool use_common =
@@ -887,7 +904,7 @@ GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     const bool use_xmp = use_raw && policy != GIMG_META_STRIP_GPS;
     const GCOL_Color_Info * info =
         gimg_raster_color_info_const(page->raster);
-    if (info && info->icc_bytes && info->icc_size > 0u) {
+    if (use_common && info && info->icc_bytes && info->icc_size > 0u) {
       page->icc = (const unsigned char *)info->icc_bytes;
       page->icc_size = info->icc_size;
     }
@@ -895,7 +912,7 @@ GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     if (common) {
       uint32_t x = 0, y = 0;
       gimg_meta_common_dpi(common, &x, &y);
-      if (x > 0u && y > 0u) {
+      if (use_common && x > 0u && y > 0u) {
         page->x_dpi = x;
         page->y_dpi = y;
         page->has_dpi = true;

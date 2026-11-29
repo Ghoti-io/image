@@ -180,18 +180,18 @@ static const uint32_t writes[W_COUNT][P_COUNT] = {
         [P_RAW] = K(GIMG_LOSS_NATIVE),
         [P_COMMON] = K(GIMG_LOSS_RESOLUTION),
     },
-    // TIFF: the resolution is written under every policy; XMP and the text
-    // tags from the writer's own raw blocks; no Exif directory.
+    // TIFF: the resolution (and the profile) where the policy keeps common
+    // metadata, as BMP and PNG do; XMP and the text tags from the writer's
+    // own raw blocks; no Exif directory.
     [W_TIFF] = {
         [P_ALL] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT) |
             K(GIMG_LOSS_RESOLUTION) | K(GIMG_LOSS_DESCRIPTION),
-        [P_DROP] = K(GIMG_LOSS_RESOLUTION),
+        [P_DROP] = 0u,
         [P_GPS] = K(GIMG_LOSS_TEXT) | K(GIMG_LOSS_RESOLUTION) |
             K(GIMG_LOSS_DESCRIPTION),
         [P_NORM] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT) |
             K(GIMG_LOSS_RESOLUTION) | K(GIMG_LOSS_DESCRIPTION),
-        [P_RAW] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT) |
-            K(GIMG_LOSS_RESOLUTION),
+        [P_RAW] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT),
         [P_COMMON] = K(GIMG_LOSS_RESOLUTION) | K(GIMG_LOSS_DESCRIPTION),
     },
     // WebP: ICCP, EXIF and XMP chunks; no resolution, description or text.

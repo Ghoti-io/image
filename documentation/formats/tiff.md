@@ -100,8 +100,10 @@ still round-trips. A save follows `metadata_policy`: `GIMG_META_DROP_ALL`
 writes none of these, `GIMG_META_KEEP_COMMON_ONLY` the description alone,
 `GIMG_META_KEEP_RAW_ONLY` the raw tags and XMP without the description, and
 `GIMG_META_STRIP_GPS` everything but the XMP packet, which can carry a
-location and is not parsed. The ICC profile and the resolution are written
-under every policy: they say what the samples mean and how large a pixel is.
+location and is not parsed. The ICC profile and the resolution follow the
+rule the BMP and PNG writers apply to them: `GIMG_META_DROP_ALL` and
+`GIMG_META_KEEP_RAW_ONLY` leave both out, and the other four policies write
+them.
 The writer reads raw metadata under the format id `"tiff"` only, so Exif, further
 comments and other formats' blocks are not carried (there is no Exif directory
 to write), and a save with `GIMG_Save_Report.diagnostics` set names each kind
@@ -219,7 +221,12 @@ caller's document is not touched), so the colour is divided out before it is
 stored and the tag matches the samples. Reloading gives that straight colour,
 within a level of the original at alpha below full; nothing here stores
 associated alpha.
-Resolution is written when the document carries DPI.
+XResolution, YResolution and ResolutionUnit are on every page, because
+baseline TIFF requires all three. A page with a resolution to state (the
+document carries DPI and the policy keeps it) says that DPI with
+ResolutionUnit 2, inches; any other page says 1/1 with ResolutionUnit 1, "no
+absolute unit", which states square pixels and no size, and which the reader
+does not turn back into a resolution.
 
 Five options, all in @ref api_options "API options": `tiff_compression`
 (none, PackBits, LZW or Deflate), `tiff_predictor` (horizontal differencing),

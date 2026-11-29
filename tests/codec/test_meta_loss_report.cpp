@@ -925,6 +925,11 @@ uint64_t fnv1a(const Bytes & b) {
  * listed: the PNG and GIF writers' output follows the compressor, and the JPEG
  * and WebP encoders' follows the platform's floating point.  Those are held to
  * the equality above instead.
+ *
+ * Two TIFF entries were recorded again, on purpose: GIMG_META_DROP_ALL and
+ * GIMG_META_KEEP_RAW_ONLY no longer write the profile or the DPI (a unit-less
+ * 1/1 takes the DPI's place), which is 280 bytes less and a different file.
+ * The other four policies are the bytes recorded before the report existed.
  */
 TEST(MetaLossReport, TheBytesAreTheOnesWrittenBeforeTheReportExisted) {
   struct Golden {
@@ -934,8 +939,8 @@ TEST(MetaLossReport, TheBytesAreTheOnesWrittenBeforeTheReportExisted) {
   };
   const Golden golden[] = {
       {"tiff",
-       {0x44ace808552f9cadull, 0xb036294128401f31ull, 0x04a4fa4f9b6b3b0eull, 0x44ace808552f9cadull, 0xc345963840d48a92ull, 0x6891f1988df60055ull},
-       {1368, 1196, 1284, 1368, 1324, 1240}},
+       {0x44ace808552f9cadull, 0x8502023efcb4a6c7ull, 0x04a4fa4f9b6b3b0eull, 0x44ace808552f9cadull, 0x4180cce25f5fa6e4ull, 0x6891f1988df60055ull},
+       {1368, 916, 1284, 1368, 1044, 1240}},
       {"bmp",
        {0xb80e2ee90118c2eeull, 0xf81501906c665b2bull, 0xb80e2ee90118c2eeull, 0xb80e2ee90118c2eeull, 0xf81501906c665b2bull, 0xb80e2ee90118c2eeull},
        {458, 246, 458, 458, 246, 458}},
