@@ -75,6 +75,17 @@
  *   Reference levels and coefficients that every check at load lets through
  *   but no writer produces (a range a sliver of one code wide, a LumaGreen of
  *   almost nothing) take the formula past what sixteen fractional bits hold.
+ * - **Gray and RGB from 17 to 32 bits** in both byte orders, chunky and
+ *   planar, BlackIsZero and WhiteIsZero, and RGB with an unassociated alpha.
+ *   Compression 1 stores 16- and 32-bit samples as SHORTs and LONGs in the
+ *   file's byte order and packs every other depth into bytes most
+ *   significant bit first; 24 bits is the exception practice makes (pack()
+ *   says which). A sample is the fraction v / (2^n - 1), which a sixteen-bit
+ *   raster holds to within one code; which code is the library's documented
+ *   choice, floor(v * 65535 / (2^n - 1)), and both are checked.
+ * - **What is refused at 17 to 32 bits**, each by name: a palette, YCbCr,
+ *   separated, CIELab and ICCLab; and depths past 32, and SampleFormat 2
+ *   and 3.
  *
  * L*a*b* (sections 23 and the ICCLab note) is not here: what RGB a Lab
  * sample is depends on a reference white and a conversion the specification
@@ -101,46 +112,58 @@ namespace {
 
 using Bytes = std::vector<uint8_t>;
 
-void put16(Bytes & b, uint32_t v) {
-  b.push_back((uint8_t)v);
-  b.push_back((uint8_t)(v >> 8));
+void put16(Bytes & b, uint32_t v, bool be = false) {
+  if (be) {
+    b.push_back((uint8_t)(v >> 8));
+    b.push_back((uint8_t)v);
+  } else {
+    b.push_back((uint8_t)v);
+    b.push_back((uint8_t)(v >> 8));
+  }
 }
 
-void put32(Bytes & b, uint32_t v) {
-  put16(b, v & 0xFFFFu);
-  put16(b, v >> 16);
+void put32(Bytes & b, uint32_t v, bool be = false) {
+  put16(b, be ? v >> 16 : v & 0xFFFFu, be);
+  put16(b, be ? v & 0xFFFFu : v >> 16, be);
 }
 
+/** A directory entry, kept as values and encoded in the file's byte order
+ * when the file is built. A RATIONAL's values are numerator, denominator. */
 struct Ent {
   uint16_t tag, type;
-  uint32_t count;
-  Bytes raw;
+  std::vector<uint32_t> vals;
+
+  uint32_t count() const { return (uint32_t)(type == 5u ? vals.size() / 2u : vals.size()); }
+
+  Bytes raw(bool be) const {
+    Bytes r;
+    for (uint32_t x : vals) {
+      if (type == 3u) {
+        put16(r, x, be);
+      } else {
+        put32(r, x, be);
+      }
+    }
+    return r;
+  }
 };
 
-Ent shorts(uint16_t tag, const std::vector<uint32_t> & v) {
-  Ent e{tag, 3, (uint32_t)v.size(), {}};
-  for (uint32_t x : v) { put16(e.raw, x); }
-  return e;
-}
+Ent shorts(uint16_t tag, const std::vector<uint32_t> & v) { return Ent{tag, 3, v}; }
 
-Ent longs(uint16_t tag, const std::vector<uint32_t> & v) {
-  Ent e{tag, 4, (uint32_t)v.size(), {}};
-  for (uint32_t x : v) { put32(e.raw, x); }
-  return e;
-}
+Ent longs(uint16_t tag, const std::vector<uint32_t> & v) { return Ent{tag, 4, v}; }
 
 Ent rationals(uint16_t tag, const std::vector<std::pair<uint32_t, uint32_t>> & v) {
-  Ent e{tag, 5, (uint32_t)v.size(), {}};
+  Ent e{tag, 5, {}};
   for (const auto & x : v) {
-    put32(e.raw, x.first);
-    put32(e.raw, x.second);
+    e.vals.push_back(x.first);
+    e.vals.push_back(x.second);
   }
   return e;
 }
 
-/** A classic little-endian TIFF of one directory and these strips, with
- * StripOffsets and StripByteCounts filled in. */
-Bytes build(std::vector<Ent> ents, const std::vector<Bytes> & strips) {
+/** A classic TIFF of one directory and these strips, little-endian ("II") or
+ * big-endian ("MM"), with StripOffsets and StripByteCounts filled in. */
+Bytes build(std::vector<Ent> ents, const std::vector<Bytes> & strips, bool be = false) {
   std::vector<uint32_t> offsets, counts;
   Bytes data;
   for (const Bytes & s : strips) {
@@ -155,40 +178,59 @@ Bytes build(std::vector<Ent> ents, const std::vector<Bytes> & strips) {
   Bytes pool;
   std::vector<uint32_t> where(ents.size(), 0u);
   for (size_t i = 0; i < ents.size(); i++) {
-    if (ents[i].raw.size() > 4u) {
+    const Bytes r = ents[i].raw(be);
+    if (r.size() > 4u) {
       where[i] = (uint32_t)(8u + data.size() + pool.size());
-      pool.insert(pool.end(), ents[i].raw.begin(), ents[i].raw.end());
+      pool.insert(pool.end(), r.begin(), r.end());
       if (pool.size() & 1u) { pool.push_back(0); }
     }
   }
-  Bytes f = {'I', 'I', 42, 0};
-  put32(f, (uint32_t)(8u + data.size() + pool.size()));
+  Bytes f = {(uint8_t)(be ? 'M' : 'I'), (uint8_t)(be ? 'M' : 'I')};
+  put16(f, 42, be);
+  put32(f, (uint32_t)(8u + data.size() + pool.size()), be);
   f.insert(f.end(), data.begin(), data.end());
   f.insert(f.end(), pool.begin(), pool.end());
-  put16(f, (uint32_t)ents.size());
+  put16(f, (uint32_t)ents.size(), be);
   for (size_t i = 0; i < ents.size(); i++) {
-    put16(f, ents[i].tag);
-    put16(f, ents[i].type);
-    put32(f, ents[i].count);
-    if (ents[i].raw.size() <= 4u) {
-      Bytes v = ents[i].raw;
-      v.resize(4u, 0u);
-      f.insert(f.end(), v.begin(), v.end());
+    put16(f, ents[i].tag, be);
+    put16(f, ents[i].type, be);
+    put32(f, ents[i].count(), be);
+    Bytes r = ents[i].raw(be);
+    if (r.size() <= 4u) {
+      // A value that fits sits in the entry, left-justified (section 2).
+      r.resize(4u, 0u);
+      f.insert(f.end(), r.begin(), r.end());
     } else {
-      put32(f, where[i]);
+      put32(f, where[i], be);
     }
   }
-  put32(f, 0);
+  put32(f, 0, be);
   return f;
 }
 
-/** Rows of n-bit samples, most significant bit first, each row starting on
- * a byte (section 3's rule for every depth). @p per_row samples a row. */
-Bytes pack(const std::vector<uint32_t> & s, unsigned bits, size_t per_row) {
+/** Rows of n-bit samples, each row starting on a byte (section 3's rule for
+ * every depth). Compression 1's layout (TIFF 6.0, the Compression field):
+ * sixteen- and thirty-two-bit samples are SHORTs and LONGs in the file's
+ * byte order, and every other depth is packed into BYTEs "as tightly as
+ * possible", most significant bit first, which is a byte order of its own.
+ * Twenty-four bits is the one depth where practice parts from that text:
+ * the spec's BYTE rule reads a sample's bytes most significant first in
+ * either kind of file, while libtiff writes them in the file's byte order
+ * (it swaps them as triples for a host of the other order) and readers
+ * read them so. This packs twenty-four bits in the file's order, which is
+ * the same bytes as the spec's reading in a big-endian file and the
+ * practice in a little-endian one; @p per_row samples a row. */
+Bytes pack(const std::vector<uint32_t> & s, unsigned bits, size_t per_row, bool be = false) {
   Bytes out;
   for (size_t r = 0; r * per_row < s.size(); r++) {
-    if (bits == 16u) {
-      for (size_t i = 0; i < per_row; i++) { put16(out, s[r * per_row + i]); }
+    if (bits == 16u || bits == 24u || bits == 32u) {
+      for (size_t i = 0; i < per_row; i++) {
+        const uint32_t v = s[r * per_row + i];
+        for (unsigned k = 0; k < bits / 8u; k++) {
+          const unsigned byte = be ? bits / 8u - 1u - k : k;
+          out.push_back((uint8_t)(v >> (8u * byte)));
+        }
+      }
       continue;
     }
     uint64_t acc = 0;
@@ -215,6 +257,8 @@ uint32_t lcg(uint32_t & x) {
 struct Decoded {
   bool ok = false;
   std::string why;
+  GIMG_Result result = GIMG_OK;  ///< Of the load, or of the decode after it.
+  std::string first_error;       ///< The first GIMG_DIAG_ERROR's text, if any.
   uint32_t w = 0, h = 0, channels = 0, bits = 0;
   GIMG_Channel_Model model = GIMG_CHANNEL_UNKNOWN;
   std::vector<uint32_t> v;
@@ -235,6 +279,14 @@ Decoded decode(const Bytes & file) {
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.diagnostics = &dd;
     r = gimg_item_decode(gimg_doc_item(doc, 0), &o, &raster);
+  }
+  d.result = r;
+  for (const GIMG_Diagnostics * g : {&ld, &dd}) {
+    for (size_t i = 0; i < g->count && d.first_error.empty(); i++) {
+      if (g->items[i].severity == GIMG_DIAG_ERROR && g->items[i].recommended_action) {
+        d.first_error = g->items[i].recommended_action;
+      }
+    }
   }
   if (r != GIMG_OK) {
     d.why = gimg_result_string(r);
@@ -699,6 +751,182 @@ TEST(TiffPhotometricSpec, YCbCrWhoseArithmeticLeavesSixteenBits) {
     ycbcr_case(thin_green, full, 2, 2, 13, 7, 43, count);
   }
   EXPECT_EQ(count.off_by_one, 0u) << "these are evaluated in double precision";
+}
+
+namespace {
+
+/** The largest sample of @p bits bits, for every depth up to 32. */
+uint32_t max_of(unsigned bits) { return bits >= 32u ? 0xFFFFFFFFu : (1u << bits) - 1u; }
+
+/**
+ * A sample of 1 to 32 bits as the raster holds it. Up to sixteen bits that is
+ * widen(). Above, the specification fixes only the fraction, v / (2^n - 1),
+ * and a sixteen-bit raster cannot hold it exactly; the library takes the code
+ * at or below it, floor(v * 65535 / (2^n - 1)) (tiff.md, the deviations
+ * table: matched to the one reference that reads these depths). Callers also
+ * check the specification's own claim, that the code is within one of the
+ * fraction, so that the choice and the fraction are tested apart.
+ */
+uint32_t sample_out(uint32_t v, unsigned bits) {
+  if (bits <= 16u) { return widen(v, bits); }
+  return (uint32_t)(((uint64_t)v * 65535u) / max_of(bits));
+}
+
+/** |code - fraction * 65535| < 1, the fraction being @p num / max_of(bits). */
+bool within_one_code(uint32_t code, uint64_t num, unsigned bits) {
+  // code - num * 65535 / max in (-1, 1), times max.
+  const int64_t max = (int64_t)max_of(bits);
+  const int64_t diff = (int64_t)code * max - (int64_t)num * 65535;
+  return diff > -max && diff < max;
+}
+
+/** Random samples of @p bits bits, with both ends and their neighbours. */
+std::vector<uint32_t> deep_samples(size_t n, unsigned bits, uint32_t seed) {
+  const uint32_t max = max_of(bits);
+  std::vector<uint32_t> s;
+  for (size_t i = 0; i < n; i++) {
+    const uint32_t r = (lcg(seed) << 8) ^ lcg(seed);
+    s.push_back(i == 0 ? 0u : i == 1 ? max : i == 2 ? 1u : i == 3 ? max - 1u : r & max);
+  }
+  return s;
+}
+
+const char * order_name(bool be) { return be ? "MM" : "II"; }
+
+} // namespace
+
+TEST(TiffPhotometricSpec, GrayFromSeventeenToThirtyTwoBits) {
+  for (unsigned bits = 17; bits <= 32u; bits++) {
+    for (bool be : {false, true}) {
+      for (uint32_t photometric : {1u, 0u}) {
+        SCOPED_TRACE(std::to_string(bits) + " bits, " + order_name(be) + ", " +
+            (photometric ? "BlackIsZero" : "WhiteIsZero"));
+        const uint32_t w = 13, h = 3, max = max_of(bits);
+        const std::vector<uint32_t> s = deep_samples(w * h, bits, bits * 4u + photometric + (be ? 2u : 0u));
+        std::vector<uint32_t> want;
+        for (uint32_t v : s) {
+          // WhiteIsZero is complemented in the raster's width, as below sixteen.
+          const uint32_t code = photometric ? sample_out(v, bits) : 65535u - sample_out(v, bits);
+          ASSERT_TRUE(within_one_code(code, photometric ? v : (uint64_t)max - v, bits))
+              << "the expectation itself, for " << v;
+          want.push_back(code);
+        }
+        expect_samples(decode(build(page(w, h, {bits}, photometric), {pack(s, bits, w, be)}, be)),
+            want, w, h, 1, 16);
+      }
+    }
+  }
+}
+
+TEST(TiffPhotometricSpec, RgbFromSeventeenToThirtyTwoBitsChunkyAndPlanar) {
+  for (unsigned bits = 17; bits <= 32u; bits++) {
+    for (bool be : {false, true}) {
+      for (uint32_t planar : {1u, 2u}) {
+        SCOPED_TRACE(std::to_string(bits) + " bits, " + order_name(be) +
+            ", PlanarConfiguration " + std::to_string(planar));
+        const uint32_t w = 7, h = 4;
+        const std::vector<uint32_t> s = deep_samples(w * h * 3u, bits, bits * 9u + planar + (be ? 1u : 0u));
+        std::vector<Bytes> strips;
+        if (planar == 1u) {
+          strips.push_back(pack(s, bits, (size_t)w * 3u, be));
+        } else {
+          for (unsigned c = 0; c < 3u; c++) {
+            std::vector<uint32_t> plane;
+            for (uint32_t i = 0; i < w * h; i++) { plane.push_back(s[3u * i + c]); }
+            strips.push_back(pack(plane, bits, w, be));
+          }
+        }
+        std::vector<uint32_t> want;
+        for (uint32_t i = 0; i < w * h; i++) {
+          for (unsigned c = 0; c < 3u; c++) { want.push_back(sample_out(s[3u * i + c], bits)); }
+          want.push_back(65535u);
+        }
+        expect_samples(decode(build(page(w, h, {bits, bits, bits}, 2, planar), strips, be)), want,
+            w, h, 4, 16);
+      }
+    }
+  }
+}
+
+TEST(TiffPhotometricSpec, RgbWithAnUnassociatedAlphaAboveSixteenBits) {
+  for (unsigned bits : {17u, 24u, 31u, 32u}) {
+    for (bool be : {false, true}) {
+      for (uint32_t planar : {1u, 2u}) {
+        SCOPED_TRACE(std::to_string(bits) + " bits, " + order_name(be) +
+            ", PlanarConfiguration " + std::to_string(planar));
+        const uint32_t w = 5, h = 3;
+        const std::vector<uint32_t> s = deep_samples(w * h * 4u, bits, bits + planar * 3u + (be ? 7u : 0u));
+        std::vector<Bytes> strips;
+        if (planar == 1u) {
+          strips.push_back(pack(s, bits, (size_t)w * 4u, be));
+        } else {
+          for (unsigned c = 0; c < 4u; c++) {
+            std::vector<uint32_t> plane;
+            for (uint32_t i = 0; i < w * h; i++) { plane.push_back(s[4u * i + c]); }
+            strips.push_back(pack(plane, bits, w, be));
+          }
+        }
+        std::vector<Ent> e = page(w, h, {bits, bits, bits, bits}, 2, planar);
+        e.push_back(shorts(338, {2}));
+        std::vector<uint32_t> want;
+        for (uint32_t v : s) { want.push_back(sample_out(v, bits)); }
+        expect_samples(decode(build(e, strips, be)), want, w, h, 4, 16);
+      }
+    }
+  }
+}
+
+TEST(TiffPhotometricSpec, WhatIsRefusedAboveSixteenBitsIsRefusedByName) {
+  // Every photometric interpretation the decoder does not read at these
+  // depths, each refused as unsupported and named, at every depth from 17
+  // to 32; and the depths past 32 and the sample formats that are not
+  // unsigned integers, at the depths those occur at.
+  struct Refusal {
+    const char * what;
+    uint32_t photometric, spp;
+    const char * says;
+  };
+  const Refusal refusals[] = {
+      {"a palette", 3, 1, "a palette deeper than sixteen bits; not read yet"},
+      {"YCbCr", 6, 3, "YCbCr at a depth other than eight bits"},
+      {"separated", 5, 4, "a separated image at a depth other than 8 or 16 bits; not read yet"},
+      {"CIELab", 8, 3, "Lab at a depth other than eight or sixteen bits"},
+      {"ICCLab", 9, 3, "Lab at a depth other than eight or sixteen bits"},
+  };
+  for (unsigned bits = 17; bits <= 32u; bits++) {
+    for (const Refusal & r : refusals) {
+      SCOPED_TRACE(std::string(r.what) + " at " + std::to_string(bits) + " bits");
+      const uint32_t w = 3, h = 2;
+      const std::vector<uint32_t> s = deep_samples(w * h * r.spp, bits, bits);
+      std::vector<Ent> e = page(w, h, std::vector<uint32_t>(r.spp, bits), r.photometric);
+      if (r.photometric == 3u) {
+        // Not 3 * 2^bits entries, which no file holds; the depth is refused
+        // before the map's length is read.
+        e.push_back(shorts(320, std::vector<uint32_t>(3u * 256u, 0u)));
+      }
+      const Decoded d = decode(build(e, {pack(s, bits, (size_t)w * r.spp)}));
+      EXPECT_FALSE(d.ok);
+      EXPECT_EQ(d.result, GIMG_ERR_UNSUPPORTED) << d.why;
+      EXPECT_EQ(d.first_error, r.says);
+    }
+  }
+  for (unsigned bits : {33u, 48u, 64u}) {
+    SCOPED_TRACE(std::to_string(bits) + " bits");
+    // The samples' bytes as if they were there; the depth is refused first.
+    const Decoded d = decode(build(page(2, 1, {bits}, 1), {Bytes((size_t)bits / 4u + 1u, 0x5Au)}));
+    EXPECT_EQ(d.result, GIMG_ERR_UNSUPPORTED) << d.why;
+    EXPECT_EQ(d.first_error, "a bit depth above thirty-two; not read yet");
+  }
+  for (unsigned bits : {24u, 32u}) {
+    for (uint32_t format : {2u, 3u}) {
+      SCOPED_TRACE(std::to_string(bits) + " bits, SampleFormat " + std::to_string(format));
+      std::vector<Ent> e = page(2, 1, {bits}, 1);
+      e.push_back(shorts(339, {format}));
+      const Decoded d = decode(build(e, {pack({1u, 2u}, bits, 2)}));
+      EXPECT_EQ(d.result, GIMG_ERR_UNSUPPORTED) << d.why;
+      EXPECT_EQ(d.first_error, "SampleFormat names something other than an unsigned integer");
+    }
+  }
 }
 
 int main(int argc, char ** argv) {
