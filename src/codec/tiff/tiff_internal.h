@@ -409,6 +409,65 @@ typedef struct {
 } gimg_tiff_ifd_t;
 
 /**
+ * One sample out of a packed row.
+ *
+ * Two layouts, and which one applies is decided by the depth alone.
+ *
+ * A depth that is a whole number of bytes is stored as those bytes in the
+ * file's own order, so sixteen, twenty-four and thirty-two bits are read
+ * here and not bit by bit. Anything else is packed **most significant bit
+ * first, continuously**: TIFF 6.0 leaves no padding between samples and pads
+ * only the row, so a twelve-bit sample straddles a byte boundary every other
+ * time and a ten-bit one four times in five.
+ *
+ * The byte order applies to the first layout and not to the second, which is
+ * the part worth stating: a bit-packed row is a bit stream and has no
+ * multi-byte words for an order to apply to.
+ */
+static inline uint32_t gimg_tiff_sample(const unsigned char * row,
+    size_t index, unsigned bits, bool big_endian) {
+  switch (bits) {
+  case 8u:
+    return row[index];
+  case 16u: {
+    const unsigned char * p = row + (index * 2u);
+    return big_endian ? (((uint32_t)p[0] << 8) | p[1])
+                      : (((uint32_t)p[1] << 8) | p[0]);
+  }
+  case 24u: {
+    const unsigned char * p = row + (index * 3u);
+    return big_endian
+        ? (((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2])
+        : (((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0]);
+  }
+  case 32u: {
+    const unsigned char * p = row + (index * 4u);
+    return big_endian ? (((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+                            ((uint32_t)p[2] << 8) | p[3])
+                      : (((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) |
+                            ((uint32_t)p[1] << 8) | p[0]);
+  }
+  default: {
+    // The general bit-packed case. It reads a byte at a time rather than
+    // loading a word and shifting, because a sample at the end of a row can
+    // start in the row's last byte and a word load would read past it.
+    size_t bit = index * bits;
+    uint32_t v = 0;
+    for (unsigned left = bits; left > 0u;) {
+      const unsigned in_byte = 8u - (unsigned)(bit & 7u);
+      const unsigned take = left < in_byte ? left : in_byte;
+      const unsigned shift = in_byte - take;
+      const uint32_t mask = (uint32_t)((1u << take) - 1u);
+      v = (v << take) | ((row[bit >> 3] >> shift) & mask);
+      bit += take;
+      left -= take;
+    }
+    return v;
+  }
+  }
+}
+
+/**
  * Bytes one stored row of @p pixels pixels takes, @p samples samples of
  * @p bits bits each, rounded up to a whole byte (TIFF 6.0 section 3 pads
  * every row to a byte boundary).

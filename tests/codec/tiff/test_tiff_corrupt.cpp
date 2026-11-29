@@ -352,12 +352,6 @@ TEST(TiffCorrupt, TheSampleTagsNameWhatTheyCannotDescribe) {
   cases.push_back({"a Predictor the format does not define",
       "Predictor other than 1 or 2", GIMG_ERR_UNSUPPORTED,
       make_tiff(with(good_tags(), {317u, T_SHORT, {7u}}), kPixels)});
-  cases.push_back({"horizontal differencing at four bits",
-      "differencing at a depth it is not defined for", GIMG_ERR_UNSUPPORTED,
-      make_tiff(with(with(with(good_tags(), {258u, T_SHORT, {4u}}),
-                        {317u, T_SHORT, {2u}}),
-                    {259u, T_SHORT, {5u}}),
-          kPixels)});
   cases.push_back({"a PlanarConfiguration of three",
       "PlanarConfiguration is neither 1 nor 2", GIMG_ERR_CORRUPT,
       make_tiff(with(good_tags(), {284u, T_SHORT, {3u}}), kPixels)});

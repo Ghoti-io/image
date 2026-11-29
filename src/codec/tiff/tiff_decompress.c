@@ -129,35 +129,71 @@ GIMG_NODISCARD static GIMG_Result tiff_method_options(uint16_t compression,
   return GIMG_OK;
 }
 
+/** The inverse of gimg_tiff_sample(), for the depths the predictor undoes a
+ * sample at a time: store @p v as sample @p index. */
+static void tiff_row_put(unsigned char * row, size_t index, unsigned bits,
+    bool big_endian, uint32_t v) {
+  if (bits == 24u || bits == 32u) {
+    const size_t n = bits / 8u;
+    unsigned char * p = row + (index * n);
+    for (size_t k = 0; k < n; k++) {
+      p[big_endian ? (n - 1u - k) : k] = (unsigned char)(v >> (8u * k));
+    }
+    return;
+  }
+  size_t bit = (index * bits) + bits;  // One past the sample's last bit.
+  for (unsigned left = bits; left > 0u;) {
+    // From the least significant end: the low bits of v go at the end of
+    // the sample, in the byte that holds its last bit.
+    const unsigned end_in_byte = (unsigned)(((bit - 1u) & 7u) + 1u);
+    const unsigned take = left < end_in_byte ? left : end_in_byte;
+    const unsigned shift = 8u - end_in_byte;
+    const unsigned mask = ((1u << take) - 1u) << shift;
+    unsigned char * byte = row + ((bit - 1u) >> 3);
+    *byte = (unsigned char)((*byte & ~mask) | (((v & ((1u << take) - 1u)) << shift) & mask));
+    v >>= take;
+    bit -= take;
+    left -= take;
+  }
+}
+
 /**
- * Undo horizontal differencing (TIFF Technical Note 2, and section 14).
+ * Undo horizontal differencing (TIFF 6.0 section 14).
  *
  * Each sample after the first pixel of a row was stored as the difference
  * from the sample one pixel to its left in the *same channel*, so the sum
- * runs along the row per channel and wraps at the sample width. With
+ * runs along the row per channel and wraps at the sample width: "normal
+ * two's complement arithmetic", which section 14 says loses nothing. With
  * PlanarConfiguration 2 a row carries one channel, which is why the stride
  * between a sample and its predecessor is a parameter rather than
  * SamplesPerPixel.
  *
- * Only 8 and 16 bits are defined for it; anything else is refused at load
- * rather than silently left undifferenced, which would decode as a gradient
- * of noise that looks like a corrupt file.
+ * Section 14 defines the predictor for every depth - its own worked case is
+ * four-bit samples, unpacked, differenced and packed again - so every depth
+ * the decoder reads is undone here: eight and sixteen bits directly, and the
+ * rest a sample at a time, read and written back the way the row converter
+ * reads it. A row's padding bits may be summed as a sample of their own;
+ * nothing reads them.
  */
 static void tiff_undo_predictor(const gimg_tiff_ifd_t * ifd,
     unsigned char * data, size_t size, size_t row_bytes, size_t channels) {
   if (ifd->predictor != 2u || row_bytes == 0u) {
     return;
   }
+  const unsigned bits = ifd->bits_per_sample;
+  if (bits == 0u || bits > 32u) {
+    return;  // Refused at load; nothing to undo.
+  }
   const size_t rows = size / row_bytes;
   for (size_t y = 0; y < rows; y++) {
     unsigned char * row = data + (y * row_bytes);
-    if (ifd->bits_per_sample == 8u) {
+    if (bits == 8u) {
       const size_t samples = row_bytes;
       for (size_t i = channels; i < samples; i++) {
         row[i] = (unsigned char)(row[i] + row[i - channels]);
       }
     }
-    else if (ifd->bits_per_sample == 16u) {
+    else if (bits == 16u) {
       const size_t samples = row_bytes / 2u;
       for (size_t i = channels; i < samples; i++) {
         // The sum is taken in the file's byte order, because that is the
@@ -179,6 +215,19 @@ static void tiff_undo_predictor(const gimg_tiff_ifd_t * ifd,
           row[a] = (unsigned char)sum;
           row[a + 1u] = (unsigned char)(sum >> 8);
         }
+      }
+    }
+    else {
+      const size_t samples = (row_bytes * 8u) / bits;
+      const uint32_t mask =
+          bits == 32u ? 0xFFFFFFFFu : (uint32_t)((1u << bits) - 1u);
+      for (size_t i = channels; i < samples; i++) {
+        const uint32_t prev =
+            gimg_tiff_sample(row, i - channels, bits, ifd->file_big_endian);
+        const uint32_t here =
+            gimg_tiff_sample(row, i, bits, ifd->file_big_endian);
+        tiff_row_put(row, i, bits, ifd->file_big_endian,
+            (uint32_t)(here + prev) & mask);
       }
     }
   }

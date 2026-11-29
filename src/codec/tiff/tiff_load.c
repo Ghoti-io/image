@@ -1723,15 +1723,6 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
         "a Predictor other than 1 or 2; not read yet");
     return GIMG_ERR_UNSUPPORTED;
   }
-  if (ifd->predictor == 2u && ifd->bits_per_sample != 8u &&
-      ifd->bits_per_sample != 16u) {
-    // Horizontal differencing is defined for whole-byte samples. Leaving it
-    // undone at another depth would decode as a gradient of noise, which
-    // reads as a corrupt file rather than as a missing feature.
-    tiff_diag_page(diag, which, (size_t)ifd->at,
-        "horizontal differencing at a depth it is not defined for");
-    return GIMG_ERR_UNSUPPORTED;
-  }
   if (ifd->planar_config != 1u && ifd->planar_config != 2u) {
     tiff_diag_page(diag, which, (size_t)ifd->at,
         "PlanarConfiguration is neither 1 nor 2 (TIFF 6.0 8)");

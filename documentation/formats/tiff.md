@@ -540,7 +540,7 @@ back is not available, because an output stream here is append-only.
 | FillOrder | 1 and 2, read by the CCITT decoder | Ignored for every other compression, which is defined on whole bytes; libtiff does the same |
 | T4Options / T6Options | Two-dimensional coding, end-of-line codes present or absent, fill bits | Uncompressed mode (bit 1 of either) &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Compression (write) | none, PackBits, LZW, Deflate, with or without Predictor 2 | - |
-| Predictor | 1 and 2, at 8 and 16 bits | 3 (floating point) and any other value &rarr; `GIMG_ERR_UNSUPPORTED` |
+| Predictor | 1, and 2 (horizontal differencing) at every depth the decoder reads: section 14 defines it for any depth, its worked case being four-bit samples, and the sum wraps at the sample width | 3 (floating point) and any other value &rarr; `GIMG_ERR_UNSUPPORTED` |
 | Photometric | 0, 1, 2, 3, 5 (separated: CMYK8/16 for InkSet 1, a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink for InkSet 2), 6 (YCbCr, any subsampling up to 4x4), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth other than 8 or 16, and Lab at a depth other than 8 or 16, are each refused by name |
 | SamplesPerPixel | 1 for grayscale and palette, 3 or 4 for RGB and for Lab, 1 to 255 for separated (four for CMYK) | Anything else &rarr; `GIMG_ERR_UNSUPPORTED`; ExtraSamples beside a separated page's inks &rarr; `GIMG_ERR_UNSUPPORTED`, named |
@@ -623,6 +623,8 @@ off it, and what is left is in **Not implemented** below.
   and planar, BlackIsZero and WhiteIsZero, with and without an unassociated
   alpha, each sample within one code of the fraction the file states and at
   the code the narrowing above chooses;
+  horizontal differencing at every depth from 1 to 32, gray and RGB, chunky
+  and planar, in both byte orders;
   each photometric interpretation refused above 16 bits (palette, YCbCr,
   separated, both Labs), and depths past 32 and SampleFormats 2 and 3,
   refused by name; a palette at 1, 2, 4 and 8 bits, with ColorMap entries that are

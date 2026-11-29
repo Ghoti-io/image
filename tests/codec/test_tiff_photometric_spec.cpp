@@ -83,6 +83,9 @@
  *   says which). A sample is the fraction v / (2^n - 1), which a sixteen-bit
  *   raster holds to within one code; which code is the library's documented
  *   choice, floor(v * 65535 / (2^n - 1)), and both are checked.
+ * - **Horizontal differencing (section 14) at every depth from 1 to 32**,
+ *   gray and RGB, chunky and planar, both byte orders, under Compression 8
+ *   in stored blocks.
  * - **What is refused at 17 to 32 bits**, each by name: a palette, YCbCr,
  *   separated, CIELab and ICCLab; and depths past 32, and SampleFormat 2
  *   and 3.
@@ -97,6 +100,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/image/codec.h>
@@ -245,6 +249,45 @@ Bytes pack(const std::vector<uint32_t> & s, unsigned bits, size_t per_row, bool 
     }
     if (n) { out.push_back((uint8_t)(acc << (8u - n))); }
   }
+  return out;
+}
+
+/** Section 14's horizontal differencing, on samples before they are packed:
+ * each sample after the first @p stride of a row less the one @p stride
+ * before it, modulo 2^bits. */
+std::vector<uint32_t> difference(const std::vector<uint32_t> & s, unsigned bits,
+    size_t per_row, size_t stride) {
+  const uint64_t mod = (uint64_t)1 << bits;
+  std::vector<uint32_t> d = s;
+  for (size_t r = 0; r * per_row < s.size(); r++) {
+    for (size_t i = stride; i < per_row; i++) {
+      const size_t at = r * per_row + i;
+      d[at] = (uint32_t)(((uint64_t)s[at] + mod - s[at - stride]) % mod);
+    }
+  }
+  return d;
+}
+
+/** A zlib stream (RFC 1950) of stored Deflate blocks (RFC 1951 3.2.4), for
+ * Compression 8: no compression to get wrong, and the predictor's output
+ * still has to pass through a decompressor to be undone. */
+Bytes zlib_stored(const Bytes & in) {
+  Bytes out = {0x78, 0x01};
+  size_t at = 0;
+  do {
+    const size_t n = std::min<size_t>(65535u, in.size() - at);
+    out.push_back(at + n == in.size() ? 1u : 0u);
+    put16(out, (uint32_t)n);
+    put16(out, (uint32_t)(~n & 0xFFFFu));
+    out.insert(out.end(), in.begin() + (std::ptrdiff_t)at, in.begin() + (std::ptrdiff_t)(at + n));
+    at += n;
+  } while (at < in.size());
+  uint32_t a = 1, b = 0;
+  for (uint8_t c : in) {
+    a = (a + c) % 65521u;
+    b = (b + a) % 65521u;
+  }
+  put32(out, (b << 16) | a, true);
   return out;
 }
 
@@ -758,6 +801,9 @@ namespace {
 /** The largest sample of @p bits bits, for every depth up to 32. */
 uint32_t max_of(unsigned bits) { return bits >= 32u ? 0xFFFFFFFFu : (1u << bits) - 1u; }
 
+/** The depth a sample of 1 to 32 bits comes back at. */
+unsigned out_depth(unsigned bits) { return bits <= 16u ? out_bits(bits) : 16u; }
+
 /**
  * A sample of 1 to 32 bits as the raster holds it. Up to sixteen bits that is
  * widen(). Above, the specification fixes only the fraction, v / (2^n - 1),
@@ -871,6 +917,56 @@ TEST(TiffPhotometricSpec, RgbWithAnUnassociatedAlphaAboveSixteenBits) {
         std::vector<uint32_t> want;
         for (uint32_t v : s) { want.push_back(sample_out(v, bits)); }
         expect_samples(decode(build(e, strips, be)), want, w, h, 4, 16);
+      }
+    }
+  }
+}
+
+TEST(TiffPhotometricSpec, TheDeflateFramingIsRfc1950s) {
+  // Adler-32 of "Wikipedia", the value RFC 1950's checksum is usually
+  // published with, and a stored stream's framing byte for byte.
+  const Bytes wiki = {'W', 'i', 'k', 'i', 'p', 'e', 'd', 'i', 'a'};
+  const Bytes z = zlib_stored(wiki);
+  const Bytes want = {0x78, 0x01, 0x01, 0x09, 0x00, 0xF6, 0xFF, 'W', 'i', 'k', 'i', 'p', 'e',
+      'd', 'i', 'a', 0x11, 0xE6, 0x03, 0x98};
+  EXPECT_EQ(z, want);
+  EXPECT_EQ((0x78u * 256u + 0x01u) % 31u, 0u) << "FCHECK";
+}
+
+TEST(TiffPhotometricSpec, HorizontalDifferencingAtEveryDepth) {
+  // Section 14 defines the predictor for any depth - its own worked case is
+  // four-bit samples - as differences along a row in each channel, modulo the
+  // sample width. Compression 8 with stored blocks, so that the block passes
+  // through a decompressor and the differences through the predictor.
+  for (unsigned bits = 1; bits <= 32u; bits++) {
+    for (bool be : {false, true}) {
+      for (int layout = 0; layout < 3; layout++) {
+        // 0: gray; 1: RGB, chunky (a stride of three); 2: RGB, planar.
+        SCOPED_TRACE(std::to_string(bits) + " bits, " + order_name(be) + ", " +
+            (layout == 0 ? "gray" : layout == 1 ? "RGB chunky" : "RGB planar"));
+        const uint32_t w = 11, h = 3, spp = layout == 0 ? 1u : 3u;
+        const std::vector<uint32_t> s = deep_samples(w * h * spp, bits, bits * 13u + (uint32_t)layout + (be ? 5u : 0u));
+        std::vector<Bytes> strips;
+        if (layout != 2) {
+          strips.push_back(zlib_stored(pack(difference(s, bits, (size_t)w * spp, spp), bits, (size_t)w * spp, be)));
+        } else {
+          for (unsigned c = 0; c < 3u; c++) {
+            std::vector<uint32_t> plane;
+            for (uint32_t i = 0; i < w * h; i++) { plane.push_back(s[3u * i + c]); }
+            strips.push_back(zlib_stored(pack(difference(plane, bits, w, 1), bits, w, be)));
+          }
+        }
+        std::vector<Ent> e = page(w, h, std::vector<uint32_t>(spp, bits), layout == 0 ? 1u : 2u,
+            layout == 2 ? 2u : 1u);
+        e[3] = shorts(259, {8});
+        e.push_back(shorts(317, {2}));
+        std::vector<uint32_t> want;
+        const unsigned depth = out_depth(bits);
+        for (uint32_t i = 0; i < w * h; i++) {
+          for (unsigned c = 0; c < spp; c++) { want.push_back(sample_out(s[spp * i + c], bits)); }
+          if (spp == 3u) { want.push_back(depth == 8u ? 255u : 65535u); }
+        }
+        expect_samples(decode(build(e, strips, be)), want, w, h, spp == 3u ? 4u : 1u, depth);
       }
     }
   }

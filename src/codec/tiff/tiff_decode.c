@@ -119,75 +119,6 @@ static void tiff_block_rect(
   out->row_bytes = tiff_row_bytes(ifd, ifd->width, out->plane >= 0);
 }
 
-/**
- * One sample out of a packed row.
- *
- * TIFF packs sub-byte samples **most significant bit first** within each
- * byte (section 3), and a row starts on a byte boundary, so sample n of a
- * 4-bit row is the high nibble of byte n/2 when n is even. Sixteen-bit
- * samples are two bytes in the file's own order, which is why this needs to
- * know it: a 16-bit TIFF written on a big-endian machine and read as
- * little-endian is not subtly wrong, it is noise.
- */
-/**
- * One sample out of a packed row.
- *
- * Two layouts, and which one applies is decided by the depth alone.
- *
- * A depth that is a whole number of bytes is stored as those bytes in the
- * file's own order, so sixteen, twenty-four and thirty-two bits are read
- * here and not bit by bit. Anything else is packed **most significant bit
- * first, continuously**: TIFF 6.0 leaves no padding between samples and pads
- * only the row, so a twelve-bit sample straddles a byte boundary every other
- * time and a ten-bit one four times in five.
- *
- * The byte order applies to the first layout and not to the second, which is
- * the part worth stating: a bit-packed row is a bit stream and has no
- * multi-byte words for an order to apply to.
- */
-static uint32_t tiff_sample(const unsigned char * row, size_t index,
-    unsigned bits, bool big_endian) {
-  switch (bits) {
-  case 8u:
-    return row[index];
-  case 16u: {
-    const unsigned char * p = row + (index * 2u);
-    return big_endian ? (((uint32_t)p[0] << 8) | p[1])
-                      : (((uint32_t)p[1] << 8) | p[0]);
-  }
-  case 24u: {
-    const unsigned char * p = row + (index * 3u);
-    return big_endian
-        ? (((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2])
-        : (((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0]);
-  }
-  case 32u: {
-    const unsigned char * p = row + (index * 4u);
-    return big_endian ? (((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-                            ((uint32_t)p[2] << 8) | p[3])
-                      : (((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) |
-                            ((uint32_t)p[1] << 8) | p[0]);
-  }
-  default: {
-    // The general bit-packed case. It reads a byte at a time rather than
-    // loading a word and shifting, because a sample at the end of a row can
-    // start in the row's last byte and a word load would read past it.
-    size_t bit = index * bits;
-    uint32_t v = 0;
-    for (unsigned left = bits; left > 0u;) {
-      const unsigned in_byte = 8u - (unsigned)(bit & 7u);
-      const unsigned take = left < in_byte ? left : in_byte;
-      const unsigned shift = in_byte - take;
-      const uint32_t mask = (uint32_t)((1u << take) - 1u);
-      v = (v << take) | ((row[bit >> 3] >> shift) & mask);
-      bit += take;
-      left -= take;
-    }
-    return v;
-  }
-  }
-}
-
 /** The largest value a sample of @p bits bits can hold. */
 static uint32_t tiff_sample_max(unsigned bits) {
   return (bits >= 32u) ? 0xFFFFFFFFu : ((1u << bits) - 1u);
@@ -426,7 +357,7 @@ static void tiff_convert_row(const gimg_tiff_ifd_t * ifd,
     // a palette image has one sample per pixel, so it has one plane.
     const size_t third = ifd->color_map_count / 3u;
     for (size_t i = 0; i < pixels; i++) {
-      const size_t idx = tiff_sample(src, i, bits, be);
+      const size_t idx = gimg_tiff_sample(src, i, bits, be);
       unsigned char * p = dst + (i * out->bytes);
       if (idx >= third) {
         // An index the map does not reach. Opaque black rather than a read
@@ -464,7 +395,7 @@ static void tiff_convert_row(const gimg_tiff_ifd_t * ifd,
         continue;
       }
       const size_t at = (plane >= 0) ? i : (i * spp) + k;
-      uint32_t v = tiff_sample(src, at, bits, be);
+      uint32_t v = gimg_tiff_sample(src, at, bits, be);
       v = out->wide ? tiff_to_16(v, bits) : tiff_to_8(v, bits);
       if (invert) {
         v = full - v;
@@ -880,16 +811,16 @@ static void tiff_convert_lab_row(const gimg_tiff_ifd_t * ifd,
   const bool be = ifd->file_big_endian;
   const size_t spp = ifd->samples_per_pixel;
   for (size_t i = 0; i < pixels; i++) {
-    const uint32_t s0 = tiff_sample(src, i * spp, bits, be);
-    const uint32_t s1 = tiff_sample(src, i * spp + 1u, bits, be);
-    const uint32_t s2 = tiff_sample(src, i * spp + 2u, bits, be);
+    const uint32_t s0 = gimg_tiff_sample(src, i * spp, bits, be);
+    const uint32_t s1 = gimg_tiff_sample(src, i * spp + 1u, bits, be);
+    const uint32_t s2 = gimg_tiff_sample(src, i * spp + 2u, bits, be);
     uint32_t l = 0;
     int32_t a = 0, b = 0;
     tiff_lab_arguments(ifd, s0, s1, s2, &l, &a, &b);
     unsigned char * p = dst + (i * 4u);
     tiff_lab16_to_rgb(lab, l, a, b, p);
     if (spp >= 4u) {
-      p[3] = tiff_to_8(tiff_sample(src, i * spp + 3u, bits, be), bits);
+      p[3] = tiff_to_8(gimg_tiff_sample(src, i * spp + 3u, bits, be), bits);
     }
   }
 }
@@ -915,7 +846,7 @@ static void tiff_stash_lab_row(const gimg_tiff_ifd_t * ifd, uint16_t * raw,
   for (size_t i = 0; i < pixels; i++) {
     const size_t at =
         (((size_t)y * ifd->width) + (size_t)x + i) * spp + (size_t)plane;
-    raw[at] = (uint16_t)tiff_sample(src, i, bits, be);
+    raw[at] = (uint16_t)gimg_tiff_sample(src, i, bits, be);
   }
 }
 
