@@ -200,6 +200,22 @@ Implementation follows ISO 10918-1 baseline and progressive for 8-bit and 12-bit
 - **Thomas Richter's codec** (the ISO group's reference for T.81) is the only implementation here of hierarchical frames and of SOF11, so it is the oracle for Annex J and for arithmetic lossless. Its IDCT and chroma upsampler are not libjpeg's, so those comparisons carry a small tolerance, justified by single-frame controls decoded through the same path.
 - **Pillow** validates the Python-generated fixtures (`pillow_decode_hash.py`) and the encode output in `tests/out/jpeg/` (`verify_jpeg_output.py`). For CMYK it is *not* the oracle: Pillow inverts Adobe CMYK and libjpeg does not, and matching libjpeg is what this codec does, so those references come from libjpeg directly (`tests/data/jpeg/cmyk_ref.c`).
 
+- **Frames written by T.81 itself, for what no second decoder reads.**
+  `tests/codec/test_jpeg_dct12_spec.cpp` writes its own files from
+  coefficients it chooses, with a Huffman encoder built from the
+  specification (Annex C's code construction, checked against the codes
+  Table K.3 prints), for 12-bit extended sequential frames (SOF1, P = 12:
+  gray and three components, 4:4:4 and subsampled, interleaved and one
+  component a scan, sizes that are not whole blocks, restart intervals, DC
+  categories to 15 and AC to 14, 16-bit quantization entries), with 8-bit
+  SOF0 and SOF1 through the same encoder as the control. A decoded sample
+  must be within one of T.81's reconstruction of the coefficients in double
+  precision (A.3.3), and no more than 6% of them one away, IEEE 1180's
+  figure for an inverse DCT (measured: 1.1% at 8 bits and 3.4% at 12). Each
+  was seen to fail on a planted decoder defect: the sign extension of
+  categories above 12, two zigzag entries swapped, and DC predictions not
+  reset at a restart.
+
 Each oracle has a reach, and past it the tests say so rather than
 pretending.  libjpeg cannot read a frame of more than four components back
 (`jdmarker.c` `get_sos` matches a scan's Cs against only the first
