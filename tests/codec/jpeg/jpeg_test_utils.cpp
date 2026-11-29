@@ -10,9 +10,11 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <ghoti.io/image/raster.h>
 
@@ -104,10 +106,8 @@ void write_jpeg_output(
     const char * filename, const uint8_t * data, size_t size) {
   std::string dir = jpeg_output_dir();
   std::string path = dir + "/" + filename;
-#ifndef _WIN32
-  int mk_ret = std::system(("mkdir -p \"" + dir + "\"").c_str());
-  (void)mk_ret;  /* best-effort; directory may already exist or path may be absolute */
-#endif
+  std::error_code mk_ec;  /* best-effort; the open below says if it failed */
+  std::filesystem::create_directories(dir, mk_ec);
   std::ofstream f(path, std::ios::binary);
   if (f && data && size > 0) {
     f.write(reinterpret_cast<const char *>(data),
@@ -276,48 +276,22 @@ bool rasters_equal_with_tolerance(
 }
 
 /**
- * Wrap a command so that it runs against the pinned reference rather than
- * against whatever this machine has.
- *
  * Every oracle call below used to be a bare `python3 script ...` or a bare
  * path to a compiled dumper, which asks this machine what it happens to have
- * installed. tools/oracle/oracle-exec asks tools/oracle/containers/IMAGES
- * instead, and refuses rather than falling back. See tests/oracle_gate.h for
- * why that matters more than it looks: nothing here had ever failed to find an
- * oracle on the machine it was written on.
+ * installed. They go through oracle_gate::run() now, which asks
+ * tools/oracle/oracle-exec, which asks tools/oracle/containers/IMAGES and
+ * refuses rather than falling back. See tests/oracle_gate.h for why that
+ * matters more than it looks: nothing here had ever failed to find an oracle
+ * on the machine it was written on.
  *
- * @p reference is a name from IMAGES ("pillow", "libjpeg").
- * @p scratch and @p scratch2 are directories the oracle must be able to
- * write, or empty when it only reads. Naming them is the caller's job; a
- * caller that forgets fails on a missing path inside the container instead of
- * writing where nobody reads. There are two because the encode oracle writes
- * its JPEG and its scan dump, and a caller may put them in different places.
- *
- * Returns the empty string when the repository root cannot be found, which
- * every caller turns into "the oracle did not run" - the sentinel tests are
- * what turn that into a failure.
+ * Each call names the directories the reference must be able to write.
+ * Naming them is the caller's job; a caller that forgets fails on a missing
+ * path inside the container instead of writing where nobody reads. The encode
+ * oracle writes its JPEG and its scan dump, and a caller may put them in
+ * different places, so it names two. Every helper returns false when the
+ * oracle did not answer, which every caller turns into "the oracle did not
+ * run" - the sentinel tests are what turn that into a failure.
  */
-static std::string oracle_cmd(const char * reference,
-    const std::string & inner, const std::string & scratch,
-    const std::string & scratch2 = std::string()) {
-  std::string root = oracle_gate::repo_root();
-  if (root.empty()) {
-    return std::string();
-  }
-  std::string cmd = "\"" + root + "/tools/oracle/oracle-exec\"";
-  if (!scratch.empty()) {
-    cmd += " --scratch \"" + scratch + "\"";
-  }
-  if (!scratch2.empty() && scratch2 != scratch) {
-    cmd += " --scratch \"" + scratch2 + "\"";
-  }
-  cmd += " ";
-  cmd += reference;
-  cmd += " -- ";
-  cmd += inner;
-  return cmd;
-}
-
 /** The directory part of a path, for declaring an oracle's writable mount. */
 static std::string dir_of(const std::string & path) {
   size_t slash = path.rfind('/');
@@ -332,21 +306,11 @@ static bool run_pillow_decode_oracle_to_raw(const char * jpeg_path, const char *
   if (!check.good()) {
     return false;
   }
-  std::string cmd = oracle_cmd("pillow",
-      "python3 \"" + script + "\" -o \"" + std::string(raw_path) +
-          "\" \"" + std::string(jpeg_path) + "\"",
-      dir_of(raw_path));
-  if (cmd.empty()) {
-    return false;
-  }
-  cmd += " 2>";
-#ifdef _WIN32
-  cmd += "NUL";
-#else
-  cmd += "/dev/null";
-#endif
-  int ret = std::system(cmd.c_str());
-  return (ret == 0);
+  oracle_gate::Call call;
+  call.reference = "pillow";
+  call.scratch = {dir_of(raw_path)};
+  call.argv = {"python3", script, "-o", raw_path, jpeg_path};
+  return oracle_gate::run(call) == 0;
 }
 
 /**
@@ -380,22 +344,14 @@ static bool run_libjpeg_oracle_to_raw(const std::string & oracle_dir,
 #ifdef _WIN32
   ref += ".exe";
 #endif
-  std::string cmd = oracle_cmd("libjpeg",
-      "\"" + ref + "\" -o \"" + raw_path + "\" \"" + jpeg_path + "\"",
-      dir_of(raw_path));
-  if (cmd.empty()) {
-    return false;
-  }
-#ifdef _WIN32
-  cmd += " 2>NUL";
-#else
-  cmd += " 2>/dev/null";
-#endif
-  int ret = std::system(cmd.c_str());
-  /* Do not re-run without stderr redirect: oracle failures would print to test
-   * output (e.g. libjpeg "Invalid progressive parameters"). Caller can run
-   * the oracle binary manually to see diagnostics. */
-  return (ret == 0);
+  oracle_gate::Call call;
+  call.reference = "libjpeg";
+  call.scratch = {dir_of(raw_path)};
+  call.argv = {ref, "-o", raw_path, jpeg_path};
+  /* Standard error is dropped: oracle failures would print to test output
+   * (e.g. libjpeg "Invalid progressive parameters"). Caller can run the
+   * oracle binary manually to see diagnostics. */
+  return oracle_gate::run(call) == 0;
 }
 
 /** Run the Pillow encode oracle to produce a full JPEG. */
@@ -408,10 +364,8 @@ bool libjpeg_encode_baseline_to_file(const char * jpeg_path,
   size_t slash = out_dir.rfind('/');
   if (slash != std::string::npos && slash > 0) {
     out_dir.resize(slash);
-#ifndef _WIN32
-    int mk = std::system(("mkdir -p \"" + out_dir + "\"").c_str());
-    (void)mk;
-#endif
+    std::error_code mk_ec;
+    std::filesystem::create_directories(out_dir, mk_ec);
   }
   std::string script = resolved_data_dir() + "/encode_oracle_pillow.py";
   std::ifstream check(script);
@@ -428,20 +382,14 @@ bool libjpeg_encode_baseline_to_file(const char * jpeg_path,
    * fails on the one that was not. */
   std::string scratch = dir_of(jpeg_path);
   std::string scan_dir = dir_of(scan_tmp);
-  std::string cmd = oracle_cmd("pillow",
-      "python3 \"" + script + "\" " + w + " " + h + " " + q +
-          " \"" + scan_tmp + "\" 0 \"" + std::string(jpeg_path) + "\"",
-      scratch, scan_dir);
-  if (cmd.empty()) {
-    return false;
+  oracle_gate::Call call;
+  call.reference = "pillow";
+  call.scratch = {scratch};
+  if (scan_dir != scratch) {
+    call.scratch.push_back(scan_dir);
   }
-  cmd += " 2>";
-#ifdef _WIN32
-  cmd += "NUL";
-#else
-  cmd += "/dev/null";
-#endif
-  if (std::system(cmd.c_str()) != 0) {
+  call.argv = {"python3", script, w, h, q, scan_tmp, "0", jpeg_path};
+  if (oracle_gate::run(call) != 0) {
     return false;
   }
   std::ifstream f(jpeg_path, std::ios::binary | std::ios::ate);

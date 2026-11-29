@@ -38,7 +38,17 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iostream>
 #include <string>
+#include <vector>
+
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+#include "oracle_answers.h"
 
 /* Deliberately not including <gtest/gtest.h>. The gtest spellings below live
  * inside a macro body, which is not expanded until a test file uses it, so
@@ -117,7 +127,31 @@ inline bool resolve(const char * reference, std::string * out) {
   std::string root = repo_root();
   std::string answer;
   bool ok = false;
-  if (root.empty()) {
+  const oracle_answers::Mode mode = oracle_answers::mode();
+  const std::string store = oracle_answers::store_dir();
+  if (mode == oracle_answers::Mode::replay) {
+    /* Replay: the recording says whether the reference answered the run that
+     * made it, and with which provenance line. A recording that holds nothing
+     * for this reference is an unreachable reference, and so a failing
+     * sentinel, the same as a missing image is in a live run. */
+    std::string text;
+    const std::string refusal = oracle_answers::replay_refusal(root);
+    if (!refusal.empty()) {
+      answer = "recorded answers cannot be used: " + refusal;
+    } else if (!oracle_answers::read_file(store + "/provenance/" + reference, &text)) {
+      answer = std::string("the recording in ") + store + " holds nothing for " +
+          reference + ": the run that made it never reached that reference";
+    } else {
+      ok = text.compare(0, 3, "ok\n") == 0;
+      text = text.substr(text.find('\n') + 1);
+      while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
+        text.pop_back();
+      }
+      answer = ok ? text + " [replayed: recorded over tree " +
+              oracle_answers::tree_of(root).digest.substr(0, 12) + ", this run's]"
+                  : "unreachable when recorded: " + text;
+    }
+  } else if (root.empty()) {
     answer = "could not find the repository root, so tools/oracle/oracle-exec "
              "could not be run; set GIMG_IMAGE_ROOT";
   } else {
@@ -141,6 +175,15 @@ inline bool resolve(const char * reference, std::string * out) {
       answer = text.empty() ? "oracle_env.py printed nothing" : text;
     } else {
       answer = "could not run tools/oracle/oracle_env.py";
+    }
+    if (mode == oracle_answers::Mode::record) {
+      const std::string changed = oracle_answers::record_tree(root);
+      if (!changed.empty()) {
+        ok = false;
+        answer = "not recorded: " + changed;
+      }
+      oracle_answers::write_file(store + "/provenance/" + reference,
+          std::string(ok ? "ok\n" : "no\n") + answer + "\n");
     }
   }
   if (count < 8) {
@@ -167,6 +210,153 @@ inline std::string provenance(const char * reference) {
   std::string line;
   resolve(reference, &line);
   return line;
+}
+
+using Call = oracle_answers::Call;
+
+/** A path or word as the shell command of a live call spells it, or "" when
+ * it holds a character double quotes would not keep literal. */
+inline std::string quoted(const std::string & word) {
+  for (char ch : word) {
+    if (ch == '"' || ch == '$' || ch == '`' || ch == '\\' || ch == '\n') {
+      return std::string();
+    }
+  }
+  return "\"" + word + "\"";
+}
+
+/** Exit status of a std::system() result: the code, 128 + the signal, or -1. */
+inline int exit_code(int status) {
+  if (status == -1) {
+    return -1;
+  }
+#ifdef _WIN32
+  return status;
+#else
+  if (WIFEXITED(status)) {
+    return WEXITSTATUS(status);
+  }
+  if (WIFSIGNALED(status)) {
+    return 128 + WTERMSIG(status);
+  }
+  return -1;
+#endif
+}
+
+/**
+ * Ask a pinned reference one question: run @p c.argv against @p c.reference
+ * through tools/oracle/oracle-exec, which declares @p c.scratch writable, with
+ * standard input, output and error where the call says.
+ *
+ * Returns the command's exit status (0 when it succeeded), or -1 when it could
+ * not be asked at all, with the reason in @p why. Every comparison against a
+ * reference goes through here, which is what lets a recording stand in for the
+ * reference on a target with no container engine (oracle_answers.h): in a
+ * live run it is the shell command each caller used to build for itself.
+ */
+inline int run(const Call & c, std::string * why = nullptr) {
+  std::string ignored;
+  std::string & reason = why ? *why : ignored;
+  const std::string root = repo_root();
+  if (root.empty()) {
+    reason = "could not find the repository root; set GIMG_IMAGE_ROOT";
+    return -1;
+  }
+  const oracle_answers::Mode mode = oracle_answers::mode();
+  const oracle_answers::Rooted rooted(root);
+
+  auto deliver = [&c](const std::string & out, const std::string & err) {
+    if (!c.stdout_path.empty()) {
+      oracle_answers::write_file(c.stdout_path, out);
+    } else {
+      std::cout << out << std::flush;
+    }
+    if (!c.stderr_path.empty()) {
+      oracle_answers::write_file(c.stderr_path, err);
+    }
+  };
+
+  if (mode == oracle_answers::Mode::replay) {
+    const std::string refusal = oracle_answers::replay_refusal(root);
+    if (!refusal.empty()) {
+      reason = "recorded answers cannot be used: " + refusal;
+      return -1;
+    }
+    const oracle_answers::Replayed got =
+        oracle_answers::replay(c, rooted, oracle_answers::request(c, rooted));
+    if (!got.found) {
+      reason = got.why;
+      std::fprintf(stderr, "oracle replay: %s\n", got.why.c_str());
+      return -1;
+    }
+    deliver(got.out, got.err);
+    return got.status;
+  }
+
+  std::string cmd = quoted(root + "/tools/oracle/oracle-exec");
+  for (const std::string & s : c.scratch) {
+    cmd += " --scratch " + quoted(s);
+  }
+  cmd += " " + c.reference + " --";
+  for (const std::string & a : c.argv) {
+    const std::string q = quoted(a);
+    if (q.empty()) {
+      reason = "an argument holds a character the shell would not keep: " + a;
+      return -1;
+    }
+    cmd += " " + q;
+  }
+  if (!c.stdin_path.empty()) {
+    cmd += " < " + quoted(c.stdin_path);
+  }
+#ifdef _WIN32
+  const std::string null_device = "NUL";
+#else
+  const std::string null_device = "/dev/null";
+#endif
+
+  if (mode == oracle_answers::Mode::live) {
+    if (!c.stdout_path.empty()) {
+      cmd += " > " + quoted(c.stdout_path);
+    }
+    cmd += " 2> " + (c.stderr_path.empty() ? null_device : quoted(c.stderr_path));
+    std::fflush(stdout);
+    return exit_code(std::system(cmd.c_str()));
+  }
+
+  /* Record: the same command, with its output caught so it can be kept, then
+   * handed on to where the call wanted it. The question is taken before the
+   * reference runs, because it may overwrite a file it was asked about. */
+  const std::string store = oracle_answers::store_dir();
+  const std::string changed = oracle_answers::record_tree(root);
+  if (!changed.empty()) {
+    reason = "not recorded: " + changed;
+    return -1;
+  }
+  const std::string req = oracle_answers::request(c, rooted);
+  const oracle_answers::Snapshot before =
+      oracle_answers::snapshot(c.scratch, {c.stdout_path, c.stderr_path});
+  static int serial = 0;
+#ifdef _WIN32
+  const long pid = 0;
+#else
+  const long pid = static_cast<long>(getpid());
+#endif
+  const std::string tmp = store + "/tmp/" + std::to_string(pid) + "-" +
+      std::to_string(serial++);
+  oracle_answers::write_file(tmp + ".out", std::string());
+  cmd += " > " + quoted(tmp + ".out") + " 2> " + quoted(tmp + ".err");
+  std::fflush(stdout);
+  const int status = exit_code(std::system(cmd.c_str()));
+  std::string out;
+  std::string err;
+  oracle_answers::read_file(tmp + ".out", &out);
+  oracle_answers::read_file(tmp + ".err", &err);
+  std::remove((tmp + ".out").c_str());
+  std::remove((tmp + ".err").c_str());
+  oracle_answers::record(c, rooted, req, status, out, err, before);
+  deliver(out, err);
+  return status;
 }
 
 } // namespace oracle_gate

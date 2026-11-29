@@ -55,6 +55,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <filesystem>
 #include <fnmatch.h>
 #include <fstream>
 #include <ghoti.io/image/codec.h>
@@ -69,6 +70,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <vector>
@@ -432,27 +434,33 @@ bool ask(const char * reference, const char * tool, const char * format,
   const std::string root = oracle_gate::repo_root();
   if (root.empty()) { *why = "no repository root"; return false; }
   const std::string dir = out_root() + "/" + tag;
-  if (std::system(("rm -rf \"" + dir + "\" && mkdir -p \"" + dir + "\"").c_str()) != 0) {
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  if (!std::filesystem::create_directories(dir, ec) || ec) {
     *why = "could not make " + dir;
     return false;
   }
   const std::string list = dir + ".list";
   {
-    std::ofstream f(list);
+    std::ofstream f(list, std::ios::binary);
     for (const std::string & n : files) { f << repo() << "/" << n << "\n"; }
   }
   const std::string answers = dir + ".answers";
   const std::string errors = dir + ".stderr";
-  const std::string cmd = "\"" + root + "/tools/oracle/oracle-exec\" --scratch \"" +
-      dir + "\" " + reference + " -- /usr/local/bin/" + tool + " " + format +
-      " \"" + dir + "\" < \"" + list + "\" > \"" + answers + "\" 2> \"" +
-      errors + "\"";
-  const int status = std::system(cmd.c_str());
+  oracle_gate::Call call;
+  call.reference = reference;
+  call.scratch = {dir};
+  call.argv = {std::string("/usr/local/bin/") + tool, format, dir};
+  call.stdin_path = list;
+  call.stdout_path = answers;
+  call.stderr_path = errors;
+  std::string unasked;
+  const int status = oracle_gate::run(call, &unasked);
   if (status != 0) {
     const std::vector<uint8_t> err = slurp(errors);
     *why = std::string(reference) + " did not run (status " +
-        std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1) + "): " +
-        std::string(err.begin(), err.end());
+        std::to_string(status) + "): " +
+        (status == -1 ? unasked : std::string(err.begin(), err.end()));
     return false;
   }
   out->assign(files.size(), Reading());

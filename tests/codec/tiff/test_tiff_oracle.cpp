@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <cstring>
 #include <dirent.h>
+#include <filesystem>
 #include <fstream>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/core.h>
@@ -54,6 +55,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "../../oracle_gate.h"
@@ -286,27 +288,49 @@ std::string flatten(const std::string & name) {
  * almost all was engine startup. The tool's --batch mode reads the paths on
  * stdin and writes one raster per file, so the whole sweep is one run.
  */
+/** libtiff's dumper in one of its batch modes over the files `names` of
+ * `dir`, which a list names on standard input relative to `dir`. Those files are
+ * declared as what the reference reads, since no argument names them: in a
+ * replayed run (tests/oracle_answers.h) the answer is only libtiff's if the
+ * bytes are the ones it was recorded for - which, for the files this library
+ * wrote, is the whole question. */
+oracle_gate::Call libtiff_call(const char * mode, const std::string & dir,
+    const std::vector<std::string> & names, const std::string & list,
+    const std::string & answers) {
+  oracle_gate::Call call;
+  call.reference = "libtiff";
+  call.scratch = {out_dir()};
+  call.argv = {oracle_gate::repo_root() +
+          "/tests/tools/tiff-oracle/build/dump_tiff_pixels_libtiff",
+      mode, dir, out_dir()};
+  for (const std::string & n : names) {
+    call.inputs.push_back(dir + "/" + n);
+  }
+  call.stdin_path = list;
+  call.stdout_path = answers;
+  return call;
+}
+
 std::map<std::string, Reference> ask_libtiff(const std::string & dir,
     const std::vector<std::string> & names) {
   std::map<std::string, Reference> out;
   const std::string root = oracle_gate::repo_root();
   if (root.empty()) { return out; }
-  if (std::system(("mkdir -p \"" + out_dir() + "\"").c_str()) != 0) {
+  std::error_code ec;
+  std::filesystem::create_directories(out_dir(), ec);
+  if (ec) {
     return out;
   }
 
   const std::string list = out_dir() + "/batch.list";
   {
-    std::ofstream f(list);
+    std::ofstream f(list, std::ios::binary);
     for (const std::string & n : names) { f << n << "\n"; }
   }
   const std::string answers = out_dir() + "/batch.answers";
-  const std::string cmd = "\"" + root + "/tools/oracle/oracle-exec\"" +
-      " --scratch \"" + out_dir() + "\" libtiff -- \"" + root +
-      "/tests/tools/tiff-oracle/build/dump_tiff_pixels_libtiff\" --batch \"" +
-      dir + "\" \"" + out_dir() + "\" < \"" + list + "\" > \"" +
-      answers + "\" 2>/dev/null";
-  if (std::system(cmd.c_str()) != 0) { return out; }
+  if (oracle_gate::run(libtiff_call("--batch", dir, names, list, answers)) != 0) {
+    return out;
+  }
 
   std::ifstream f(answers);
   std::string line;
@@ -992,10 +1016,11 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
   };
 
   const std::string written_dir = out_dir() + "/written";
-  ASSERT_EQ(std::system(("rm -rf \"" + written_dir + "\" && mkdir -p \"" +
-                           written_dir + "\"")
-                            .c_str()),
-      0);
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(written_dir, ec);
+    ASSERT_TRUE(std::filesystem::create_directories(written_dir, ec)) << written_dir;
+  }
 
   // Write everything first, then ask libtiff about the lot in one run.
   std::vector<std::string> names;
@@ -1128,16 +1153,13 @@ std::map<std::string, Tree> ask_libtiff_tree(const std::string & dir,
   if (root.empty()) { return out; }
   const std::string list = out_dir() + "/tree.list";
   {
-    std::ofstream f(list);
+    std::ofstream f(list, std::ios::binary);
     for (const std::string & n : names) { f << n << "\n"; }
   }
   const std::string answers = out_dir() + "/tree.answers";
-  const std::string cmd = "\"" + root + "/tools/oracle/oracle-exec\"" +
-      " --scratch \"" + out_dir() + "\" libtiff -- \"" + root +
-      "/tests/tools/tiff-oracle/build/dump_tiff_pixels_libtiff\" --tree \"" +
-      dir + "\" \"" + out_dir() + "\" < \"" + list + "\" > \"" + answers +
-      "\" 2>/dev/null";
-  if (std::system(cmd.c_str()) != 0) { return out; }
+  if (oracle_gate::run(libtiff_call("--tree", dir, names, list, answers)) != 0) {
+    return out;
+  }
   std::ifstream f(answers);
   std::string line;
   while (std::getline(f, line)) {
@@ -1250,10 +1272,11 @@ TEST(TiffOracle, PyramidsWeWriteLibtiffWalksAsPagesAndSubIfds) {
   };
 
   const std::string written_dir = out_dir() + "/pyramids";
-  ASSERT_EQ(std::system(("rm -rf \"" + written_dir + "\" && mkdir -p \"" +
-                           written_dir + "\"")
-                            .c_str()),
-      0);
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(written_dir, ec);
+    ASSERT_TRUE(std::filesystem::create_directories(written_dir, ec)) << written_dir;
+  }
   std::vector<std::string> names;
   std::map<std::string, const Shape *> shape_of;
   std::map<std::string, std::vector<Image>> expected;

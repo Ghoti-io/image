@@ -79,19 +79,18 @@ std::map<std::string, Theirs> ask_libtiff(
     const std::vector<std::string> & paths) {
   std::map<std::string, Theirs> out;
   const std::string root = oracle_gate::repo_root();
-  if (root.empty() ||
-      std::system(("mkdir -p \"" + out_dir() + "\"").c_str()) != 0) {
+  std::error_code ec;
+  if (root.empty() || (std::filesystem::create_directories(out_dir(), ec), ec)) {
     return out;
   }
-  std::string cmd = "\"" + root + "/tools/oracle/oracle-exec\" --scratch \"" +
-      out_dir() + "\" libtiff -- \"" + root +
-      "/tests/tools/tiff-oracle/build/logluv_libtiff\" --dump \"" +
-      out_dir() + "\"";
-  for (const std::string & p : paths) {
-    cmd += " \"" + p + "\"";
-  }
-  cmd += " > \"" + out_dir() + "/answers\" 2>/dev/null";
-  if (std::system(cmd.c_str()) != 0) {
+  oracle_gate::Call call;
+  call.reference = "libtiff";
+  call.scratch = {out_dir()};
+  call.argv = {root + "/tests/tools/tiff-oracle/build/logluv_libtiff", "--dump",
+      out_dir()};
+  call.argv.insert(call.argv.end(), paths.begin(), paths.end());
+  call.stdout_path = out_dir() + "/answers";
+  if (oracle_gate::run(call) != 0) {
     return out;
   }
   std::ifstream answers(out_dir() + "/answers");
