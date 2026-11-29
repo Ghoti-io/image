@@ -204,8 +204,11 @@ TEST(PngDecode, Decode16bitGrayFromFile) {
   const unsigned char * px =
       static_cast<const unsigned char *>(gimg_raster_pixels_const(raster));
   ASSERT_NE(px, nullptr);
-  EXPECT_EQ(px[0], 0x34) << "16-bit gray low byte 0x1234";
-  EXPECT_EQ(px[1], 0x12) << "16-bit gray high byte";
+  // A 16-bit sample is a host-order uint16_t (raster.h); its bytes are in
+  // either order depending on the host, its value in neither.
+  uint16_t sample = 0;
+  std::memcpy(&sample, px, sizeof(sample));
+  EXPECT_EQ(sample, 0x1234u) << "16-bit gray 0x1234";
 
   gimg_raster_destroy(raster);
   gimg_doc_destroy(doc);
