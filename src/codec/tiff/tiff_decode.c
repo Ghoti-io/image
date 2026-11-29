@@ -474,6 +474,26 @@ static void tiff_convert_row(const gimg_tiff_ifd_t * ifd,
   }
 }
 
+/** A converted sample, rounded to nearest and clamped to a code. */
+static unsigned char tiff_ycbcr_clamp(double v) {
+  // Written so that a NaN, which no finite input produces, clamps too.
+  if (!(v >= 0.5)) {
+    return 0u;
+  }
+  if (!(v < 254.5)) {
+    return 255u;
+  }
+  return (unsigned char)floor(v + 0.5);
+}
+
+/** floor(v / 2^32), without shifting a negative number. */
+static int64_t tiff_ycbcr_floor32(int64_t v) {
+  if (v >= 0) {
+    return v >> 32;
+  }
+  return -((-(v + 1)) >> 32) - 1;
+}
+
 /**
  * One YCbCr triple as RGB, by the formula section 21 states.
  *
@@ -506,6 +526,18 @@ static void tiff_convert_row(const gimg_tiff_ifd_t * ifd,
  * multipliers are the file's and have to be computed from it. A file that
  * says something other than CCIR 601-1 - and a scanner's file often does -
  * has no libjpeg constant to borrow.
+ *
+ * **ReferenceBlackWhite is applied first, and its results are not rounded.**
+ * Section 20 expands each code to a full-range value, (code -
+ * ReferenceBlack) * CodingRange / (ReferenceWhite - ReferenceBlack), with
+ * CodingRange 255 for Y and 127 for Cb and Cr, and says the scaling "can be
+ * factored into the YCbCr transform matrix". Carrying the expanded values at
+ * sixteen fractional bits into the products is that: with the full-range
+ * default they are whole numbers and the arithmetic is exactly the 16-bit
+ * form above. Rounding each to a whole code first, as this once did, adds
+ * up to half a code to Y and 0.89 of one to blue through Cb's multiplier,
+ * and puts samples of CCIR 601.1's [15, 235, 128, 240, 128, 240] two away
+ * from the formula; a negative Y also rounded toward zero.
  */
 static void tiff_ycbcr_to_rgb(const gimg_tiff_ifd_t * ifd, unsigned y,
     unsigned cb, unsigned cr, unsigned char * out) {
@@ -516,40 +548,54 @@ static void tiff_ycbcr_to_rgb(const gimg_tiff_ifd_t * ifd, unsigned y,
   const double green =
       ifd->luma_green != 0.0 ? ifd->luma_green : 0.587;
 
-  // FIX(x) is x at sixteen fractional bits, rounded, and ONE_HALF is what is
-  // added before the arithmetic shift so that the shift rounds rather than
-  // floors.
+  // Section 20's expansion, as real numbers.
+  const double ey = ((double)y - ref[0]) * 255.0 / span_y;
+  const double ecb = ((double)cb - ref[2]) * 127.0 / span_cb;
+  const double ecr = ((double)cr - ref[4]) * 127.0 / span_cr;
+
   const double d1 = 2.0 - (2.0 * ifd->luma_red);
   const double d3 = 2.0 - (2.0 * ifd->luma_blue);
-  const int32_t fix_r = (int32_t)((d1 * 65536.0) + 0.5);
-  const int32_t fix_b = (int32_t)((d3 * 65536.0) + 0.5);
-  const int32_t fix_gr =
-      -(int32_t)(((ifd->luma_red / green) * d1 * 65536.0) + 0.5);
-  const int32_t fix_gb =
-      -(int32_t)(((ifd->luma_blue / green) * d3 * 65536.0) + 0.5);
-  const int32_t one_half = 1 << 15;
+  const double m_gr = (ifd->luma_red / green) * d1;
+  const double m_gb = (ifd->luma_blue / green) * d3;
 
-  // The reference levels scale the samples before any of that; with the
-  // defaults this is the identity and Cb and Cr simply lose their 128.
-  const int32_t yy =
-      (int32_t)((((double)y - ref[0]) * 255.0 / span_y) + 0.5);
-  const int32_t cbb =
-      (int32_t)(((double)cb - ref[2]) * 127.0 / span_cb +
-          (((double)cb - ref[2]) < 0.0 ? -0.5 : 0.5));
-  const int32_t crr =
-      (int32_t)(((double)cr - ref[4]) * 127.0 / span_cr +
-          (((double)cr - ref[4]) < 0.0 ? -0.5 : 0.5));
+  // The scaled-integer form below needs every multiplier under 2^13 and
+  // every expanded value under 2^16, so that no product passes 2^61. A
+  // file outside that - a LumaGreen of almost nothing, or a reference range
+  // about one code wide or narrower - is evaluated in double precision
+  // instead. Nothing a writer produces for a picture reaches it.
+  const double big = 65536.0;
+  if (!(fabs(ey) < big && fabs(ecb) < big && fabs(ecr) < big &&
+          m_gr < 8192.0 && m_gb < 8192.0)) {
+    const double r = ey + (d1 * ecr);
+    const double b = ey + (d3 * ecb);
+    const double g = (ey - (ifd->luma_blue * b) - (ifd->luma_red * r)) / green;
+    out[0] = tiff_ycbcr_clamp(r);
+    out[1] = tiff_ycbcr_clamp(g);
+    out[2] = tiff_ycbcr_clamp(b);
+    return;
+  }
 
-  // In 64 bits: the reference levels are the file's, and the products of a
-  // large span and a 16.16 coefficient pass what 32 can hold.
-  const int64_t r64 = (int64_t)yy + (((int64_t)fix_r * crr + one_half) >> 16);
-  const int64_t b64 = (int64_t)yy + (((int64_t)fix_b * cbb + one_half) >> 16);
-  const int64_t g64 = (int64_t)yy +
-      ((((int64_t)fix_gr * crr) + ((int64_t)fix_gb * cbb) + one_half) >> 16);
-  const int32_t r = r64 < -1000 ? -1000 : (r64 > 1000 ? 1000 : (int32_t)r64);
-  const int32_t b = b64 < -1000 ? -1000 : (b64 > 1000 ? 1000 : (int32_t)b64);
-  const int32_t g = g64 < -1000 ? -1000 : (g64 > 1000 ? 1000 : (int32_t)g64);
-  const int32_t v[3] = {r, g, b};
+  // The four multipliers at 16 fractional bits, rounded, and the expanded
+  // values at the same scale.
+  const int64_t fix_r = (int64_t)floor((d1 * 65536.0) + 0.5);
+  const int64_t fix_b = (int64_t)floor((d3 * 65536.0) + 0.5);
+  const int64_t fix_gr = -(int64_t)floor((m_gr * 65536.0) + 0.5);
+  const int64_t fix_gb = -(int64_t)floor((m_gb * 65536.0) + 0.5);
+  const int64_t qy = (int64_t)floor((ey * 65536.0) + 0.5);
+  const int64_t qcb = (int64_t)floor((ecb * 65536.0) + 0.5);
+  const int64_t qcr = (int64_t)floor((ecr * 65536.0) + 0.5);
+
+  // A multiplier times an expanded value has 32 fractional bits; Y is moved
+  // up to match, and half of one is added before the division so that it
+  // rounds. With the default reference levels every expanded value is a
+  // whole number, and this is exactly the 16-bit form libtiff evaluates.
+  const int64_t half = (int64_t)1 << 31;
+  const int64_t y32 = qy * 65536;
+  const int64_t v[3] = {
+      tiff_ycbcr_floor32(y32 + (fix_r * qcr) + half),
+      tiff_ycbcr_floor32(y32 + (fix_gr * qcr) + (fix_gb * qcb) + half),
+      tiff_ycbcr_floor32(y32 + (fix_b * qcb) + half),
+  };
   for (size_t k = 0; k < 3u; k++) {
     // Clamped: the conversion can leave the cube for a chroma pair no
     // encoder would produce from a real colour, and a file may carry one.

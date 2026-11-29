@@ -44,11 +44,10 @@
  *   four planes.
  * - **YCbCr (section 21)** at every subsampling the section allows
  *   (horizontal 1, 2 or 4, vertical 1, 2 or 4 and not more than the
- *   horizontal), at sizes that are and are not a whole number of units, with
- *   the default YCbCrCoefficients and with ITU-R BT.709's, and the default
- *   ReferenceBlackWhite (which leaves Y as stored and Cb, Cr less 128). Each
- *   pixel takes the chroma of the data unit it is in. Its RGB is section 21's
- *   formula in double precision, R = Y + (2 - 2 LumaRed) Cr,
+ *   horizontal), with the default YCbCrCoefficients and with ITU-R BT.709's,
+ *   and the default ReferenceBlackWhite (which leaves Y as stored and Cb, Cr
+ *   less 128). Each pixel takes the chroma of the data unit it is in. Its RGB
+ *   is section 21's formula in double precision, R = Y + (2 - 2 LumaRed) Cr,
  *   B = Y + (2 - 2 LumaBlue) Cb, G = (Y - LumaBlue B - LumaRed R) / LumaGreen,
  *   rounded and clamped to 0..255. The decoder evaluates the same formula
  *   with its four multipliers fixed at 16 fractional bits, as TIFF readers
@@ -57,7 +56,25 @@
  *   (|Cb| + |Cr|) * 2^-17 <= 2^-9 of one, so a sample may differ by one, and
  *   no more than 1% of samples may (twice that margin is 0.4%; the ceiling
  *   leaves room for samples that are not spread evenly). The count is
- *   printed.
+ *   printed. Section 21 constrains ImageWidth and ImageLength to multiples of
+ *   the subsampling; the sizes here that are not (13x7, 1x1, 33x18) are the
+ *   library's reading of such a file, the last unit padded as libtiff writes
+ *   it, and not something the section states.
+ * - **YCbCr with headroom and footroom** (section 20, ReferenceBlackWhite):
+ *   CCIR 601.1's [15, 235, 128, 240, 128, 240], which section 20 lists, and
+ *   sets with fractional levels, a wider range and a narrower one. Section
+ *   20's expansion, FullRangeValue = (code - ReferenceBlack) * CodingRange /
+ *   (ReferenceWhite - ReferenceBlack) with CodingRange 255 for Y and 127 for
+ *   Cb and Cr, comes before the formula, in real numbers; the bound is the
+ *   one above with the expanded values in place of the codes, which can be
+ *   larger, and the ceiling stays 1% (5 of 36,864 measured). The
+ *   transcription is calibrated first: its slopes are JFIF's published
+ *   multipliers for the full range and BT.601's published studio-range ones
+ *   for [16, 235, 128, 240, 128, 240], the latter less the 127/127.5 by which
+ *   section 20's CodingRange differs from BT.601's.
+ *   Reference levels and coefficients that every check at load lets through
+ *   but no writer produces (a range a sliver of one code wide, a LumaGreen of
+ *   almost nothing) take the formula past what sixteen fractional bits hold.
  *
  * L*a*b* (sections 23 and the ICCLab note) is not here: what RGB a Lab
  * sample is depends on a reference white and a conversion the specification
@@ -433,26 +450,126 @@ struct Luma {
   std::pair<uint32_t, uint32_t> r, g, b;  ///< As the RATIONALs of tag 529.
 };
 
-/** Section 21's formula in double precision, rounded and clamped. */
-void ycbcr_reference(const Luma & l, double y, double cb, double cr, uint32_t out[3]) {
-  const double c_b = cb - 128.0, c_r = cr - 128.0;
-  const double r = y + (2.0 - 2.0 * l.red) * c_r;
-  const double b = y + (2.0 - 2.0 * l.blue) * c_b;
-  const double g = (y - l.blue * b - l.red * r) / l.green;
-  const double v[3] = {r, g, b};
+} // namespace
+
+namespace {
+
+/** One ReferenceBlackWhite, as the six RATIONALs of tag 532 and as the
+ * values they state. */
+struct RefBlackWhite {
+  std::vector<std::pair<uint32_t, uint32_t>> raw;
+  double v[6];
+};
+
+RefBlackWhite ref_black_white(const std::vector<std::pair<uint32_t, uint32_t>> & raw) {
+  RefBlackWhite r{raw, {}};
+  for (size_t k = 0; k < 6u; k++) { r.v[k] = (double)raw[k].first / (double)raw[k].second; }
+  return r;
+}
+
+/** Section 20's coding range expansion, then section 21's formula, in double
+ * precision (ycbcr_real), then rounded and clamped (ycbcr_reference). FullRangeValue = (code - ReferenceBlack) *
+ * CodingRange / (ReferenceWhite - ReferenceBlack), with CodingRange
+ * 2^BitsPerSample - 1 = 255 for Y and 127 for Cb and Cr. */
+void ycbcr_real(const Luma & l, const RefBlackWhite & rbw, double y, double cb,
+    double cr, double v[3]) {
+  const double yy = (y - rbw.v[0]) * 255.0 / (rbw.v[1] - rbw.v[0]);
+  const double c_b = (cb - rbw.v[2]) * 127.0 / (rbw.v[3] - rbw.v[2]);
+  const double c_r = (cr - rbw.v[4]) * 127.0 / (rbw.v[5] - rbw.v[4]);
+  const double r = yy + (2.0 - 2.0 * l.red) * c_r;
+  const double b = yy + (2.0 - 2.0 * l.blue) * c_b;
+  const double g = (yy - l.blue * b - l.red * r) / l.green;
+  v[0] = r;
+  v[1] = g;
+  v[2] = b;
+}
+
+void ycbcr_reference(const Luma & l, const RefBlackWhite & rbw, double y, double cb,
+    double cr, uint32_t out[3]) {
+  double v[3];
+  ycbcr_real(l, rbw, y, cb, cr, v);
   for (int k = 0; k < 3; k++) {
     const double x = std::floor(v[k] + 0.5);
     out[k] = x <= 0.0 ? 0u : x >= 255.0 ? 255u : (uint32_t)x;
   }
 }
 
+const Luma kDefault{0.299, 0.587, 0.114, {299, 1000}, {587, 1000}, {114, 1000}};
+const Luma kBt709{0.2126, 0.7152, 0.0722, {2126, 10000}, {7152, 10000}, {722, 10000}};
+
+/** Samples compared, and of those one away and two or more away. */
+struct YccCount {
+  size_t samples = 0, off_by_one = 0, worst = 0;
+};
+
+/** One YCbCr page of these dimensions, coefficients and reference levels,
+ * random samples, every pixel against ycbcr_reference(). */
+void ycbcr_case(const Luma & l, const RefBlackWhite & rbw, uint32_t hs, uint32_t vs,
+    uint32_t w, uint32_t h, uint32_t seed, YccCount & count) {
+  // Data units (section 21): hs * vs luma samples in row order, then one Cb
+  // and one Cr. A size that is not a multiple of the subsampling, which
+  // section 21 does not allow, is padded to whole units.
+  const uint32_t uw = (w + hs - 1u) / hs, uh = (h + vs - 1u) / vs;
+  std::vector<uint32_t> ys((size_t)uw * hs * uh * vs), cbs((size_t)uw * uh), crs((size_t)uw * uh);
+  for (auto & x : ys) { x = lcg(seed) % 256u; }
+  for (auto & x : cbs) { x = lcg(seed) % 256u; }
+  for (auto & x : crs) { x = lcg(seed) % 256u; }
+  // Both ends of every component, so footroom and headroom codes are there.
+  ys[0] = 0u;
+  if (ys.size() > 1u) { ys[1] = 255u; }
+  cbs[0] = 0u;
+  crs[0] = 255u;
+  Bytes strip;
+  for (uint32_t uy = 0; uy < uh; uy++) {
+    for (uint32_t ux = 0; ux < uw; ux++) {
+      for (uint32_t iy = 0; iy < vs; iy++) {
+        for (uint32_t ix = 0; ix < hs; ix++) {
+          strip.push_back((uint8_t)ys[((size_t)(uy * vs + iy) * uw * hs) + ux * hs + ix]);
+        }
+      }
+      strip.push_back((uint8_t)cbs[(size_t)uy * uw + ux]);
+      strip.push_back((uint8_t)crs[(size_t)uy * uw + ux]);
+    }
+  }
+  std::vector<Ent> e = page(w, h, {8, 8, 8}, 6);
+  e[6] = longs(278, {uh * vs});
+  e.push_back(shorts(530, {hs, vs}));
+  e.push_back(rationals(529, {l.r, l.g, l.b}));
+  e.push_back(rationals(532, rbw.raw));
+  const Decoded d = decode(build(e, {strip}));
+  ASSERT_TRUE(d.ok) << d.why;
+  ASSERT_EQ(d.w, w);
+  ASSERT_EQ(d.h, h);
+  ASSERT_EQ(d.channels, 4u);
+  ASSERT_EQ(d.bits, 8u);
+  for (uint32_t y = 0; y < h; y++) {
+    for (uint32_t x = 0; x < w; x++) {
+      uint32_t want[3];
+      const size_t unit = (size_t)(y / vs) * uw + x / hs;
+      ycbcr_reference(l, rbw, ys[(size_t)y * uw * hs + x], cbs[unit], crs[unit], want);
+      for (unsigned c = 0; c < 3u; c++) {
+        const uint32_t got = d.v[((size_t)y * w + x) * 4u + c];
+        const uint32_t delta = got > want[c] ? got - want[c] : want[c] - got;
+        count.samples++;
+        if (delta == 1u) { count.off_by_one++; }
+        count.worst = std::max(count.worst, (size_t)delta);
+        ASSERT_LE(delta, 1u) << "channel " << c << " of " << x << "," << y << " (Y "
+                             << ys[(size_t)y * uw * hs + x] << ", Cb " << cbs[unit]
+                             << ", Cr " << crs[unit] << "): " << got
+                             << ", sections 20 and 21 give " << want[c];
+      }
+      ASSERT_EQ(d.v[((size_t)y * w + x) * 4u + 3u], 255u);
+    }
+  }
+}
+
 } // namespace
 
 TEST(TiffPhotometricSpec, YCbCrAtEverySubsampling) {
-  const Luma kDefault{0.299, 0.587, 0.114, {299, 1000}, {587, 1000}, {114, 1000}};
-  const Luma kBt709{0.2126, 0.7152, 0.0722, {2126, 10000}, {7152, 10000}, {722, 10000}};
+  const RefBlackWhite full =
+      ref_black_white({{0, 1}, {255, 1}, {128, 1}, {255, 1}, {128, 1}, {255, 1}});
   const std::pair<uint32_t, uint32_t> subs[] = {{1, 1}, {2, 1}, {2, 2}, {4, 1}, {4, 2}, {4, 4}};
-  size_t samples = 0, off_by_one = 0;
+  YccCount count;
   for (const Luma * l : {&kDefault, &kBt709}) {
     for (const auto & sub : subs) {
       for (const auto & size : {std::pair<uint32_t, uint32_t>{8, 8},
@@ -462,59 +579,126 @@ TEST(TiffPhotometricSpec, YCbCrAtEverySubsampling) {
         SCOPED_TRACE("YCbCrSubSampling " + std::to_string(hs) + "," + std::to_string(vs) +
             ", " + std::to_string(w) + "x" + std::to_string(h) +
             (l == &kDefault ? ", default coefficients" : ", BT.709 coefficients"));
-        // Data units cover the picture padded to whole units (section 21):
-        // hs * vs luma samples in row order, then one Cb and one Cr.
-        const uint32_t uw = (w + hs - 1u) / hs, uh = (h + vs - 1u) / vs;
-        std::vector<uint32_t> ys((size_t)uw * hs * uh * vs), cbs((size_t)uw * uh), crs((size_t)uw * uh);
-        uint32_t seed = hs * 100u + vs * 10u + w + (l == &kDefault ? 0u : 7u);
-        for (auto & x : ys) { x = lcg(seed) % 256u; }
-        for (auto & x : cbs) { x = lcg(seed) % 256u; }
-        for (auto & x : crs) { x = lcg(seed) % 256u; }
-        Bytes strip;
-        for (uint32_t uy = 0; uy < uh; uy++) {
-          for (uint32_t ux = 0; ux < uw; ux++) {
-            for (uint32_t iy = 0; iy < vs; iy++) {
-              for (uint32_t ix = 0; ix < hs; ix++) {
-                strip.push_back((uint8_t)ys[((size_t)(uy * vs + iy) * uw * hs) + ux * hs + ix]);
-              }
-            }
-            strip.push_back((uint8_t)cbs[(size_t)uy * uw + ux]);
-            strip.push_back((uint8_t)crs[(size_t)uy * uw + ux]);
-          }
-        }
-        std::vector<Ent> e = page(w, h, {8, 8, 8}, 6);
-        e[6] = longs(278, {uh * vs});
-        e.push_back(shorts(530, {hs, vs}));
-        e.push_back(rationals(529, {l->r, l->g, l->b}));
-        e.push_back(rationals(532, {{0, 1}, {255, 1}, {128, 1}, {255, 1}, {128, 1}, {255, 1}}));
-        const Decoded d = decode(build(e, {strip}));
-        ASSERT_TRUE(d.ok) << d.why;
-        ASSERT_EQ(d.w, w);
-        ASSERT_EQ(d.h, h);
-        ASSERT_EQ(d.channels, 4u);
-        ASSERT_EQ(d.bits, 8u);
-        for (uint32_t y = 0; y < h; y++) {
-          for (uint32_t x = 0; x < w; x++) {
-            uint32_t want[3];
-            const size_t unit = (size_t)(y / vs) * uw + x / hs;
-            ycbcr_reference(*l, ys[(size_t)y * uw * hs + x], cbs[unit], crs[unit], want);
-            for (unsigned c = 0; c < 3u; c++) {
-              const uint32_t got = d.v[((size_t)y * w + x) * 4u + c];
-              const uint32_t delta = got > want[c] ? got - want[c] : want[c] - got;
-              samples++;
-              if (delta == 1u) { off_by_one++; }
-              ASSERT_LE(delta, 1u) << "channel " << c << " of " << x << "," << y
-                                   << ": " << got << ", section 21 gives " << want[c];
-            }
-            ASSERT_EQ(d.v[((size_t)y * w + x) * 4u + 3u], 255u);
-          }
-        }
+        ycbcr_case(*l, full, hs, vs, w, h, hs * 100u + vs * 10u + w + (l == &kDefault ? 0u : 7u),
+            count);
+        if (HasFatalFailure()) { return; }
       }
     }
   }
   std::printf("YCbCr: %zu of %zu samples one away from the double-precision "
-      "formula (ceiling 1%%)\n", off_by_one, samples);
-  EXPECT_LE(off_by_one * 100u, samples) << "more samples one away than the multipliers' error allows";
+      "formula (ceiling 1%%)\n", count.off_by_one, count.samples);
+  EXPECT_LE(count.off_by_one * 100u, count.samples)
+      << "more samples one away than the multipliers' error allows";
+}
+
+TEST(TiffPhotometricSpec, YCbCrWithHeadroomAndFootroom) {
+  // Section 20's two "useful" sets are the full range above and CCIR 601.1's
+  // [15, 235, 128, 240, 128, 240]; then reference levels that are not whole
+  // codes and differ between Cb and Cr, a range wider than the codes (which
+  // compresses), and a narrow one (which expands until most samples clamp).
+  const RefBlackWhite sets[] = {
+      ref_black_white({{15, 1}, {235, 1}, {128, 1}, {240, 1}, {128, 1}, {240, 1}}),
+      ref_black_white({{33, 2}, {471, 2}, {255, 2}, {961, 4}, {513, 4}, {1919, 8}}),
+      ref_black_white({{0, 1}, {510, 1}, {128, 1}, {382, 1}, {64, 1}, {320, 1}}),
+      ref_black_white({{64, 1}, {192, 1}, {128, 1}, {160, 1}, {120, 1}, {136, 1}}),
+  };
+  const std::pair<uint32_t, uint32_t> subs[] = {{1, 1}, {2, 2}, {4, 2}};
+  YccCount count;
+  int which = 0;
+  for (const RefBlackWhite & rbw : sets) {
+    for (const Luma * l : {&kDefault, &kBt709}) {
+      for (const auto & sub : subs) {
+        SCOPED_TRACE("ReferenceBlackWhite set " + std::to_string(which) +
+            ", YCbCrSubSampling " + std::to_string(sub.first) + "," +
+            std::to_string(sub.second) +
+            (l == &kDefault ? ", default coefficients" : ", BT.709 coefficients"));
+        ycbcr_case(*l, rbw, sub.first, sub.second, 32, 16,
+            (uint32_t)which * 1000u + sub.first * 10u + sub.second + (l == &kDefault ? 0u : 5u),
+            count);
+        if (HasFatalFailure()) { return; }
+      }
+    }
+    which++;
+  }
+  std::printf("YCbCr with ReferenceBlackWhite: %zu of %zu samples one away from "
+      "the double-precision formula (ceiling 1%%)\n", count.off_by_one, count.samples);
+  EXPECT_LE(count.off_by_one * 100u, count.samples)
+      << "more samples one away than the multipliers' error allows";
+}
+
+TEST(TiffPhotometricSpec, TheReferenceFormulaAgreesWithPublishedMatrices) {
+  // The transcription of sections 20 and 21 above, checked against the
+  // published YCbCr-to-RGB multipliers it should reduce to: the slope of
+  // each output in each input, by differences, since the formula is linear.
+  struct Published {
+    const char * what;
+    RefBlackWhite rbw;
+    double chroma_scale;  ///< Published chroma range over section 20's 127.
+    double y, r_cr, g_cr, g_cb, b_cb;
+  };
+  const Published cases[] = {
+      // JFIF 1.02 section 7 (full range): R = Y + 1.402 (Cr - 128),
+      // G = Y - 0.34414 (Cb - 128) - 0.71414 (Cr - 128), B = Y + 1.772 (Cb - 128).
+      {"full range, as JFIF", ref_black_white({{0, 1}, {255, 1}, {128, 1}, {255, 1}, {128, 1}, {255, 1}}),
+          1.0, 1.0, 1.402, -0.71414, -0.34414, 1.772},
+      // ITU-R BT.601's studio range, Y 16..235 and Cb, Cr 16..240 about 128,
+      // as the conversion is usually published: R = 1.164 (Y - 16) + 1.596
+      // (Cr - 128), G = 1.164 (Y - 16) - 0.813 (Cr - 128) - 0.392 (Cb - 128),
+      // B = 1.164 (Y - 16) + 2.017 (Cb - 128). Those chroma multipliers
+      // scale 112 codes to 127.5; section 20 states a CodingRange of 127, so
+      // its slopes are 127/127.5 of the published ones, and they are compared
+      // with that ratio taken out.
+      {"BT.601 studio range", ref_black_white({{16, 1}, {235, 1}, {128, 1}, {240, 1}, {128, 1}, {240, 1}}),
+          127.5 / 127.0, 1.164, 1.596, -0.813, -0.392, 2.017},
+  };
+  for (const Published & p : cases) {
+    SCOPED_TRACE(p.what);
+    double base[3], dy[3], dcb[3], dcr[3];
+    ycbcr_real(kDefault, p.rbw, 100.0, 128.0, 128.0, base);
+    ycbcr_real(kDefault, p.rbw, 101.0, 128.0, 128.0, dy);
+    ycbcr_real(kDefault, p.rbw, 100.0, 129.0, 128.0, dcb);
+    ycbcr_real(kDefault, p.rbw, 100.0, 128.0, 129.0, dcr);
+    for (int c = 0; c < 3; c++) {
+      EXPECT_NEAR(dy[c] - base[c], p.y, 0.0005) << "Y's slope in channel " << c;
+    }
+    EXPECT_NEAR((dcr[0] - base[0]) * p.chroma_scale, p.r_cr, 0.0005);
+    EXPECT_NEAR((dcr[1] - base[1]) * p.chroma_scale, p.g_cr, 0.0005);
+    EXPECT_NEAR((dcb[1] - base[1]) * p.chroma_scale, p.g_cb, 0.0005);
+    EXPECT_NEAR((dcb[2] - base[2]) * p.chroma_scale, p.b_cb, 0.0005);
+    EXPECT_NEAR(dcb[0] - base[0], 0.0, 1e-9) << "Cb moved red";
+    EXPECT_NEAR(dcr[2] - base[2], 0.0, 1e-9) << "Cr moved blue";
+    // The reference codes themselves: black and white, and no chroma.
+    double black[3], white[3];
+    ycbcr_real(kDefault, p.rbw, p.rbw.v[0], p.rbw.v[2], p.rbw.v[4], black);
+    ycbcr_real(kDefault, p.rbw, p.rbw.v[1], p.rbw.v[2], p.rbw.v[4], white);
+    for (int c = 0; c < 3; c++) {
+      EXPECT_NEAR(black[c], 0.0, 1e-9);
+      EXPECT_NEAR(white[c], 255.0, 1e-9);
+    }
+  }
+}
+
+TEST(TiffPhotometricSpec, YCbCrWhoseArithmeticLeavesSixteenBits) {
+  // Values every check at load lets through and no writer produces for a
+  // picture: a reference range a sliver of one code wide, which expands Y
+  // past anything a 32-bit integer holds, and a LumaGreen of almost nothing,
+  // whose green multipliers do the same. Every sample is still section 21's
+  // formula, rounded and clamped.
+  YccCount count;
+  const RefBlackWhite sliver =
+      ref_black_white({{0, 1}, {1, 4294967295u}, {128, 1}, {255, 1}, {128, 1}, {255, 1}});
+  const RefBlackWhite full =
+      ref_black_white({{0, 1}, {255, 1}, {128, 1}, {255, 1}, {128, 1}, {255, 1}});
+  const Luma thin_green{0.299, 1.0 / 4294967295.0, 0.114, {299, 1000}, {1, 4294967295u}, {114, 1000}};
+  {
+    SCOPED_TRACE("Y's range one 4294967295th of a code");
+    ycbcr_case(kDefault, sliver, 1, 1, 13, 7, 41, count);
+  }
+  {
+    SCOPED_TRACE("LumaGreen 1/4294967295");
+    ycbcr_case(thin_green, full, 2, 2, 13, 7, 43, count);
+  }
+  EXPECT_EQ(count.off_by_one, 0u) << "these are evaluated in double precision";
 }
 
 int main(int argc, char ** argv) {

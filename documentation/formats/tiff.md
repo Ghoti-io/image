@@ -188,7 +188,14 @@ way out. The multipliers are computed from the file's own `YCbCrCoefficients`
 rather than borrowed from JPEG's rounded constants, and the arithmetic is the
 scaled-integer form every implementation uses - which is what makes it agree
 with libtiff sample for sample rather than by one on the green channel. See
-the deviations table.
+the deviations table. ReferenceBlackWhite (section 20) is applied first:
+each code is expanded to (code - ReferenceBlack) * CodingRange /
+(ReferenceWhite - ReferenceBlack), CodingRange 255 for Y and 127 for Cb and
+Cr, and the expanded values enter the products at sixteen fractional bits
+rather than rounded to whole codes, which with the full-range default is the
+same arithmetic as above. Reference levels or coefficients that would take
+that arithmetic past 64 bits (a range about one code wide or narrower, a
+LumaGreen of almost nothing) are evaluated in double precision instead.
 
 **Colour.** Grayscale (photometric 0 and 1) comes back as GRAY8 or GRAY16.
 WhiteIsZero is complemented on the way out. RGB and a palette come back as
@@ -563,6 +570,7 @@ sample agrees.** The three differences below are the whole of the rest.
 | Old-style JPEG in YCbCr | The JPEG's own colour conversion, as JFIF defines it, because the payload is a JPEG datastream written by a JPEG encoder | **Section 21's conversion, with ReferenceBlackWhite** - but only for compression 6. Measured with a minimal pair: rewriting that tag from the full-range default to CCIR 601's studio range changes libtiff's answer for a compression-6 file and does not change it at all for a compression-7 one | Deliberately not matched, and the asymmetry is libtiff's: it routes old-style JPEG through its generic YCbCr path and new-style through libjpeg. This codec agrees with libtiff exactly on every compression-7 file, YCbCr included. What stands in place of a comparison for the two old-style YCbCr files is three grayscale fixtures - the same JPEG cut three ways - where there is no colour model to disagree about and libtiff agrees with all three |
 | A block that ends before its geometry does | The rows that arrived are kept and the rest stay as the raster was created | **The previous strip's rows.** libtiff decodes into a reused buffer and leaves what a short strip did not reach. Measured on `text.tif`, whose last strip declares 39 rows and encodes 36: libtiff's rows 357 and 358 come back byte-identical to its own rows 293 and 294 | Deliberately not matched. The sweep states the condition rather than the file name - every differing row is, on libtiff's side, an exact copy of an earlier row of its own output - so it stops applying if libtiff stops doing it |
 | Widening a sample to sixteen bits | `v * 65535 / max`, **rounded** below sixteen bits and **truncated** above | The same, and this is ImageMagick rather than libtiff - libtiff's RGBA reader refuses those depths. Measured over all 3,139 samples of one picture at each depth: rounding agrees on 3,139 at 10, 12 and 14 bits where truncating agrees on 1,587; truncating agrees on 3,139 at 24 and 32 where rounding agrees on 535 | **Match**, inconsistency and all. The alternative is disagreeing with the only reference that reads these depths |
+| YCbCr with a ReferenceBlackWhite other than full range | Section 20's expansion in real numbers, carried into section 21's formula: within one of the formula evaluated in double precision, on at most 1% of samples (`test_tiff_photometric_spec.cpp`; 5 of 36,864) | **Off by up to three**, and by one on 7% to 39% of samples by set, over the same test's 24 files (CCIR 601.1's levels: 29%; fractional levels, a wide and a narrow range). With the full-range default it agrees exactly on that test's 48 files but four: 4x4 subsampling at 1x1 and 33x18, sizes section 21 does not allow, where it reads the padded unit differently | **Not matched.** Section 20 states the expansion, and libtiff's answer is further from it than the 16-bit multipliers allow |
 | A file with no PhotometricInterpretation | Refused, `GIMG_ERR_CORRUPT`, named | Read; it supplies a default | Deliberately not matched. Section 8 gives that field no default, so a file without one has not said what its samples mean, and guessing is a worse answer than saying so |
 | CIE L\*a\*b\* | Photometric 8, interleaved, at 8 and 16 bits and in both byte orders, with tag 318 omitted or set, agrees sample for sample. Photometric 9, planar Lab, and Lab with an alpha sample decode to that same raster | libtiff's RGBA reader opens photometric 8 only, three samples, contiguous, at 8 or 16 bits. Measured against 4.7.0 on 2026-10-04: the four files it opens agree, and it does not open the other six | Agreed where it reads the file. The six are not a tolerance. `LabEncodingsOfOnePictureMatch` requires them to equal the photometric-8 twin |
 
@@ -616,7 +624,12 @@ off it, and what is left is in **Not implemented** below.
   subsampling section 21 allows, at sizes that are and are not whole units,
   with the default coefficients and with BT.709's, against section 21's
   formula in double precision (one sample may be one away, where the 16-bit
-  multipliers' error meets a half, and no more than 1% may: 3 of 27,000 are).
+  multipliers' error meets a half, and no more than 1% may: 3 of 27,000 are),
+  and with ReferenceBlackWhite at CCIR 601.1's levels and three other sets
+  (5 of 36,864 one away), the formula's transcription first checked against
+  JFIF's and BT.601's published multipliers. Sizes that are not a multiple of
+  the subsampling, which section 21 does not allow, are read with the last
+  unit padded.
   Each was seen to fail on a planted decoder defect.
 - **Each page's metadata**, in `tests/codec/test_tiff_page_metadata.cpp`, on a
   six-page file built byte by byte whose pages keep different descriptions,
