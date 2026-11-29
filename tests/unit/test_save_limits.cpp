@@ -35,6 +35,7 @@
  * a remembered one are told apart without a two-gibibyte picture.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -159,7 +160,11 @@ struct Installed {
   }
 };
 
-constexpr size_t kHuge = static_cast<size_t>(1) << 40;
+// A cap that binds nothing here: 1 TiB, or half the address space where that
+// is less. 2^40 does not fit a 32-bit size_t, and the shift that made it was
+// an error there, so the file did not compile for a 32-bit target.
+constexpr size_t kHuge = static_cast<size_t>(
+    std::min<uint64_t>(uint64_t(1) << 40, uint64_t(SIZE_MAX / 2)));
 constexpr size_t kMiB = static_cast<size_t>(1) << 20;
 constexpr size_t kGiB = static_cast<size_t>(1) << 30;
 

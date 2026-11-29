@@ -43,6 +43,7 @@
  * limits the operations take themselves are test_ops_limits.cpp.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -191,7 +192,11 @@ struct Subject {
  * TIFF hand their bytes over as they go), so its peak is not the peak of the
  * same save under a cap, which is what the sweeps compare.
  */
-constexpr size_t kHuge = static_cast<size_t>(1) << 40;
+// A cap that binds nothing here: 1 TiB, or half the address space where that
+// is less. 2^40 does not fit a 32-bit size_t, and the shift that made it was
+// an error there, so the file did not compile for a 32-bit target.
+constexpr size_t kHuge = static_cast<size_t>(
+    std::min<uint64_t>(uint64_t(1) << 40, uint64_t(SIZE_MAX / 2)));
 
 const GIMG_Pixel_Format & rgba8() {
   return GIMG_PIXEL_RGBA8;
