@@ -1582,7 +1582,7 @@ TEST(SecondReference, TiffAgreesWithImageRs) {
 
 TEST(SecondReference, GifAgreesWithImageRs) {
   run_sweep(lossless_sweep("imagers", "ref-image-rs", "gif",
-      {{"tests/data/gif", false}}, {".gif"}, Items::All, 15));
+      {{"tests/data/gif", false}}, {".gif"}, Items::All, 67));
 }
 
 TEST(SecondReference, BmpAgreesWithImageRs) {

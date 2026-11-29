@@ -907,7 +907,7 @@ and refused correctly.
 
 ## Tested scope
 
-- **Fixtures**: fourteen files from `tests/data/gif/generate.py`. Pillow writes
+- **Fixtures**: sixteen files from `tests/data/gif/generate.py`. Pillow writes
   the two ordinary ones; the rest are assembled byte by byte, because the
   cases a decoder gets wrong are the ones common writers never produce - no
   Global Color Table, an index past the end of the palette, extensions that
@@ -918,6 +918,32 @@ and refused correctly.
   `generate.py`**, rather than taken from a library, so that a fixture does
   not depend on the code it checks. giflib decodes all of them exactly, at
   every minimum code size from 2 to 8.
+
+- **Fifty-two fixtures whose expected pixels come from the specification**,
+  `tests/data/gif/spec_*.gif`, from `tests/data/gif/generate_spec.py`, which
+  imports nothing but Python's standard library. It writes each file from
+  index arrays it chooses, with its own LZW encoder (89a 22, Appendix F), and
+  writes beside it the canvas every frame must decode to under both
+  `gif_background` settings, composed by its own reading of 89a 18, 20 and 23
+  - so no decoder produced any expectation. They cover every minimum code
+  size from 2 to 8 and one larger than its table needs; the code table
+  filling with the Clear sent at once, deferred for good, and deferred and
+  then sent, at code sizes 8 and 2; Clears after every code and every 50;
+  the KwKwK case; padding codes and bytes after the end code; codes
+  straddling sub-blocks of 1, 2, 7, 254 and mixed sizes; interlacing at every
+  height from 1 to 9 and at 17, and inside an animation; every disposal 0 to
+  3, disposal 3 on the first frame and in a chain, 24 frames cycling through
+  all four; transparent indices 0, 255 and unused, over the empty screen,
+  and named with the flag clear; Local Color Tables of 2, 4 and 256 entries
+  with and without a Global one; the background restored by disposal 2; an
+  87a file; and frames flush with every edge.
+  `tests/codec/gif/test_gif_spec_fixtures.cpp` requires every frame of every
+  one to be exactly the expected canvas, decoded forward and backward, with
+  no diagnostic, and the manifest to name every fixture; `make
+  check-spec-fixtures` (part of every test target) requires the committed
+  files to be byte for byte what the generator writes. They are in the
+  directory the image-rs comparison reads, and image-rs agrees with this
+  decoder on all 52, frame by frame.
 
 - **Three oracles, each asked only what it is good for.**
   **giflib** is authoritative for LZW expansion, the interlace order, the

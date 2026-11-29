@@ -521,7 +521,7 @@ CXXFLAGS += $(GTEST_CFLAGS)
 # $(APP_DIR)/$(TARGET), which the ASan targets do not build; making it a
 # dependency there would link a release library as a side effect of asking for
 # an instrumented run, to re-check exactly what `make test` already checked.
-TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-test-run check-hardening check-tool-answers
+TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-spec-fixtures check-test-run check-hardening check-tool-answers
 
 
 # Valgrind flags (exclude "still reachable" as it's not a leak)
@@ -1240,7 +1240,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 ####################################################################
 
 # General commands
-.PHONY: clean clean-test-out cloc docs docs-pdf examples coverage check-symbols check-vp8-tables
+.PHONY: clean clean-test-out cloc docs docs-pdf examples coverage check-symbols check-vp8-tables check-spec-fixtures
 .PHONY: fuzz fuzz-clean fuzz-png fuzz-png-encode fuzz-jpeg fuzz-jpeg-encode fuzz-bmp fuzz-bmp-encode fuzz-gif fuzz-gif-encode fuzz-tiff fuzz-tiff-encode fuzz-ico fuzz-ico-encode fuzz-webp fuzz-webp-encode
 .PHONY: fuzz-run-png_load fuzz-run-png_encode fuzz-run-jpeg_load fuzz-run-jpeg_encode
 .PHONY: fuzz-run-bmp_load fuzz-run-bmp_encode fuzz-run-gif_load fuzz-run-gif_encode
@@ -1535,6 +1535,23 @@ endif
 # The committed include is what the library compiles. This fails when it is
 # not byte-identical to what tools/webp/gen_vp8_tables.py emits from the
 # pinned RFC 6386 text, which is how a hand edit of the numbers is caught.
+check-spec-fixtures: ## Fail if a committed spec-derived fixture is not what its generator writes
+# The GIF fixtures whose expectations come from GIF89a (tests/data/gif/spec_*)
+# are committed, and the test compares the decoder with the committed
+# expectations - so a generator changed without regenerating, or a fixture
+# edited by hand, would leave the test checking something nobody wrote down.
+# The generator imports nothing but the standard library and rebuilds every
+# file in memory with --check.
+	@if ! command -v python3 >/dev/null 2>&1; then \
+		printf "\033[0;31m\n### python3 is required to check the spec fixtures ###\033[0m\n" >&2; \
+		exit 1; \
+	fi; \
+	if ! python3 -I $(CURDIR)/tests/data/gif/generate_spec.py --check; then \
+		printf "\033[0;31m\n### The committed GIF spec fixtures are stale ###\033[0m\n" >&2; \
+		printf "Regenerate with:\n  python3 -I tests/data/gif/generate_spec.py\n" >&2; \
+		exit 1; \
+	fi
+
 check-vp8-tables: ## Fail if the VP8 tables are not what the RFC 6386 generator produces
 	@rfc=$(CURDIR)/third_party/rfc6386/rfc6386.txt; \
 	if [ ! -f "$$rfc" ]; then \

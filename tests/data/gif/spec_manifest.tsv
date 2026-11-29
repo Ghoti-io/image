@@ -1,0 +1,53 @@
+# name	frames	width	height	clause	what
+spec_codesize_2	1	32	16	89a 22	minimum code size 2, a Global Color Table of 4 entries, every index used
+spec_codesize_3	1	32	16	89a 22	minimum code size 3, a Global Color Table of 8 entries, every index used
+spec_codesize_4	1	32	16	89a 22	minimum code size 4, a Global Color Table of 16 entries, every index used
+spec_codesize_5	1	32	16	89a 22	minimum code size 5, a Global Color Table of 32 entries, every index used
+spec_codesize_6	1	32	16	89a 22	minimum code size 6, a Global Color Table of 64 entries, every index used
+spec_codesize_7	1	32	16	89a 22	minimum code size 7, a Global Color Table of 128 entries, every index used
+spec_codesize_8	1	32	16	89a 22	minimum code size 8, a Global Color Table of 256 entries, every index used
+spec_codesize_8_small_table	1	16	8	89a 22	minimum code size 8 over a 4-entry table: the code size is set independently of the table
+spec_codesize_2_two_colors	1	13	7	89a 22	a 2-entry table at minimum code size 2, the smallest the format allows
+spec_lzw_full_clear	1	128	96	89a 22, Appendix F	the code table fills (4096 entries) and a Clear follows at once, repeatedly
+spec_lzw_full_deferred	1	128	96	89a 22, Appendix F	the code table fills and the encoder never sends a Clear: every later code is 12 bits and adds nothing
+spec_lzw_full_deferred_then_clear	1	128	96	89a 22, Appendix F	the table fills, 300 codes follow at 12 bits adding nothing, then a Clear
+spec_lzw_full_deferred_code_size_2	1	192	160	89a 22, Appendix F	the table fills at minimum code size 2 (codes grow from 3 bits to 12) and the Clear is deferred
+spec_lzw_clear_every_50	1	40	30	89a 22	a Clear after every 50 codes, two at the start
+spec_lzw_clear_every_1	1	9	5	89a 22	a Clear after every code: no entry is ever used
+spec_lzw_kwkwk	1	64	16	89a 22, Appendix F	long runs of one index, so codes name the entry being defined (the KwKwK case of Appendix F)
+spec_lzw_padding_codes	1	10	6	89a 22	codes past the last pixel before the end code: padding, as the image already holds every pixel
+spec_lzw_bytes_after_end	1	10	6	89a 22	bytes after the End of Information code, inside the data: nothing past it is read
+spec_subblocks_1	1	30	20	89a 15, 22	the code stream cut into data sub-blocks of 1 bytes, so codes straddle the cuts
+spec_subblocks_2	1	30	20	89a 15, 22	the code stream cut into data sub-blocks of 2 bytes, so codes straddle the cuts
+spec_subblocks_7	1	30	20	89a 15, 22	the code stream cut into data sub-blocks of 7 bytes, so codes straddle the cuts
+spec_subblocks_254	1	30	20	89a 15, 22	the code stream cut into data sub-blocks of 254 bytes, so codes straddle the cuts
+spec_subblocks_1_255_3_128_2_64	1	30	20	89a 15, 22	the code stream cut into data sub-blocks of 1, 255, 3, 128, 2, 64 bytes, so codes straddle the cuts
+spec_interlace_h1	1	5	1	89a 20, Appendix E	an interlaced image 1 rows tall, each row its own
+spec_interlace_h2	1	5	2	89a 20, Appendix E	an interlaced image 2 rows tall, each row its own
+spec_interlace_h3	1	5	3	89a 20, Appendix E	an interlaced image 3 rows tall, each row its own
+spec_interlace_h4	1	5	4	89a 20, Appendix E	an interlaced image 4 rows tall, each row its own
+spec_interlace_h5	1	5	5	89a 20, Appendix E	an interlaced image 5 rows tall, each row its own
+spec_interlace_h6	1	5	6	89a 20, Appendix E	an interlaced image 6 rows tall, each row its own
+spec_interlace_h7	1	5	7	89a 20, Appendix E	an interlaced image 7 rows tall, each row its own
+spec_interlace_h8	1	5	8	89a 20, Appendix E	an interlaced image 8 rows tall, each row its own
+spec_interlace_h9	1	5	9	89a 20, Appendix E	an interlaced image 9 rows tall, each row its own
+spec_interlace_h17	1	5	17	89a 20, Appendix E	an interlaced image 17 rows tall, each row its own
+spec_interlace_in_animation	2	12	12	89a 20, 23	an interlaced frame at an offset over a progressive one
+spec_disposal_0	3	10	8	89a 23	a patch with transparent pixels disposed of by method 0, then another frame over it
+spec_disposal_1	3	10	8	89a 23	a patch with transparent pixels disposed of by method 1, then another frame over it
+spec_disposal_2	3	10	8	89a 23	a patch with transparent pixels disposed of by method 2, then another frame over it
+spec_disposal_3	3	10	8	89a 23	a patch with transparent pixels disposed of by method 3, then another frame over it
+spec_disposal_3_first_frame	2	9	7	89a 23	disposal 3 on the first frame: the canvas goes back to the screen before anything was drawn
+spec_disposal_3_chain	5	8	8	89a 23	three frames each disposed of by method 3: each restores the canvas before itself
+spec_disposal_2_then_transparent	3	8	6	89a 23	disposal 2, then a frame mostly transparent over the hole it left
+spec_disposal_mixed_24	24	12	10	89a 23	24 frames cycling through disposals 0 to 3, at random places, most with a transparent index
+spec_transparent_index_0	2	8	8	89a 23	transparent index 0 over a frame below
+spec_transparent_index_255	2	8	8	89a 23	transparent index 255 in a 256-entry table
+spec_transparent_index_unused	1	6	4	89a 23	a transparent index no pixel uses: every pixel is drawn
+spec_transparent_on_empty_screen	1	6	5	89a 18, 23	transparent pixels in the first frame show the screen: transparent, or painted
+spec_gce_index_without_flag	1	6	4	89a 23	a control extension naming index 2 with the transparency flag clear: index 2 is drawn
+spec_local_tables	5	10	10	89a 18, 20	frames alternating between the Global Color Table and Local ones of 4, 256 and 2 entries
+spec_local_tables_no_global	2	8	6	89a 18	no Global Color Table, every frame its own, with disposal 2: no background to paint
+spec_background_disposal_2	3	9	9	89a 18, 23	disposal 2 restores the background: transparent, or the colour index 5 names
+spec_87a_two_images	2	7	5	87a, 89a 20	an 87a file of two images and no extensions, the second over the first
+spec_frames_at_every_edge	5	11	9	89a 20	patches flush with each edge of the screen and one a single pixel
