@@ -158,6 +158,16 @@ unless its field says otherwise, and still writes nothing and says why.
 (`jpeg_progressive`, `bmp_top_down`, `webp_exact`, `tiff_big_endian`, ...)
 accepts 0 and 1 only; 2 is not a stronger yes.
 
+**The operations' options too.** **GIMG_Resize_Options** (a `filter` or
+`space` past its enum), **GIMG_Quantize_Options** (`max_colors` above 256, a
+`method` or `dither` past its enum), **GIMG_Color_Transform_Options** (an
+`intent` past `GCOL_INTENT_COUNT`, a `flags` bit libs/color does not define),
+and the arguments of the same kind - `gimg_ops_palette_from_raster()`'s
+`max_colors`, `gimg_ops_palette_apply()`'s palette `count` and `dither` - are
+`GIMG_ERR_INVALID` before anything is read. Until 2026-11 these were
+`GIMG_ERR_UNSUPPORTED` (resize), `GIMG_ERR_INTERNAL` (quantize, apply) or,
+for a `max_colors` above 256, read as 256.
+
 **Not checked:** the `_reserved` bytes, which no call in the library reads,
 and the fields whose every value is defined - `jpeg_restart_interval`,
 `gif_loop_count`, `tiff_rows_per_strip` (a count at least a page's height

@@ -17,6 +17,7 @@
 #include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/raster.h>
 #include <cstring>
+#include <string>
 #include <gtest/gtest.h>
 #include <set>
 #include <vector>
@@ -332,16 +333,18 @@ TEST(Palette, OnePaletteForSeveralFrames) {
   gimg_raster_destroy(b);
 }
 
-// The colour budget is clamped at both ends.
+// The colour budget: zero means as many as a palette holds, and more than
+// that is refused.
 //
 // gimg_ops_palette_from_raster() builds the exact palette and refuses when
 // the image has more colours than asked for, so max_colors is a ceiling on
 // what it will accept.  Zero means "as many as a palette holds" rather than
-// "none" - a table of no entries is not a thing anyone can want - and asking
-// for more than GIMG_PALETTE_MAX_ENTRIES is the same request as asking for
-// exactly that many, because a GIMG_Palette holds no more.  Neither clamp
-// had run: every caller in the suite asks for a number between 2 and 256.
-TEST(Palette, AskingForNoColoursOrTooManyMeansAsManyAsAPaletteHolds) {
+// "none" - a table of no entries is not a thing anyone can want.  A count
+// above GIMG_PALETTE_MAX_ENTRIES was read as that many until 2026-11, a clamp
+// the header never stated; it is GIMG_ERR_INVALID now, like every value an
+// argument does not define, so that a caller who asked for 1000 hears that a
+// palette holds 256 rather than getting 256 and not knowing.
+TEST(Palette, AskingForNoColoursMeansAsManyAsAPaletteHoldsAndMoreIsRefused) {
   GIMG_Raster * r = make(12, 8, four);
   ASSERT_NE(r, nullptr);
   GIMG_Palette at_max;
@@ -350,33 +353,27 @@ TEST(Palette, AskingForNoColoursOrTooManyMeansAsManyAsAPaletteHolds) {
       GIMG_OK);
   ASSERT_EQ(at_max.count, 4u);
 
-  for (uint16_t asked : {(uint16_t)0u,
-           (uint16_t)(GIMG_PALETTE_MAX_ENTRIES + 1u), (uint16_t)1000u,
-           (uint16_t)65535u}) {
+  GIMG_Palette p;
+  ASSERT_EQ(gimg_ops_palette_from_raster(r, 0u, &p), GIMG_OK);
+  EXPECT_EQ(p.count, at_max.count);
+  EXPECT_EQ(entries_of(p), entries_of(at_max))
+      << "the same palette, not merely the same count";
+  for (uint16_t asked : {(uint16_t)(GIMG_PALETTE_MAX_ENTRIES + 1u),
+           (uint16_t)1000u, (uint16_t)65535u}) {
     SCOPED_TRACE(asked);
-    GIMG_Palette p;
-    ASSERT_EQ(gimg_ops_palette_from_raster(r, asked, &p), GIMG_OK);
-    EXPECT_EQ(p.count, at_max.count);
-    EXPECT_EQ(entries_of(p), entries_of(at_max))
-        << "the same palette, not merely the same count";
+    EXPECT_EQ(gimg_ops_palette_from_raster(r, asked, &p), GIMG_ERR_INVALID);
   }
   gimg_raster_destroy(r);
 
   // And the ceiling is real: an image with more colours than a palette holds
-  // is refused however the budget was spelled, rather than being quantized
-  // behind the caller's back.  That is what says 0 and 65535 were clamped to
-  // 256 and not to something larger.
+  // is refused for a budget of 0, rather than being quantized behind the
+  // caller's back.  That is what says 0 means 256 and not something larger.
   GIMG_Raster * big = make(32, 32, ramp);
   ASSERT_NE(big, nullptr);
   size_t distinct = 0;
   ASSERT_EQ(gimg_ops_count_colors(big, 0, &distinct, nullptr), GIMG_OK);
   ASSERT_GT(distinct, GIMG_PALETTE_MAX_ENTRIES);
-  for (uint16_t asked : {(uint16_t)0u, (uint16_t)65535u}) {
-    GIMG_Palette p;
-    EXPECT_EQ(gimg_ops_palette_from_raster(big, asked, &p),
-        GIMG_ERR_UNSUPPORTED)
-        << "budget " << asked;
-  }
+  EXPECT_EQ(gimg_ops_palette_from_raster(big, 0u, &p), GIMG_ERR_UNSUPPORTED);
   gimg_raster_destroy(big);
 }
 
@@ -491,6 +488,9 @@ TEST(Palette, AColourPaletteOnAGrayscaleRasterIsRefused) {
   gimg_raster_destroy(r);
 }
 
+// A palette's count is 1 to 256: an empty one, or one claiming more entries
+// than the table holds, is the caller's argument being wrong (it was
+// GIMG_ERR_INTERNAL until 2026-11). So is a dither the enum does not define.
 TEST(Palette, AnEmptyPaletteIsRefused) {
   GIMG_Raster * r = make(4, 4, four);
   ASSERT_NE(r, nullptr);
@@ -498,7 +498,74 @@ TEST(Palette, AnEmptyPaletteIsRefused) {
   memset(&p, 0, sizeof(p));
   GIMG_Raster * out = nullptr;
   EXPECT_EQ(gimg_ops_palette_apply(r, &p, GIMG_DITHER_NONE, &out),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
+  EXPECT_EQ(out, nullptr);
+  p.count = 257u;
+  EXPECT_EQ(gimg_ops_palette_apply(r, &p, GIMG_DITHER_NONE, &out),
+      GIMG_ERR_INVALID);
+  EXPECT_EQ(out, nullptr);
+  // The nearest valid counts, and the last dither, are accepted.
+  for (uint16_t n : {(uint16_t)1u, (uint16_t)256u}) {
+    p.count = n;
+    EXPECT_EQ(gimg_ops_palette_apply(r, &p, GIMG_DITHER_FLOYD_STEINBERG, &out),
+        GIMG_OK)
+        << n;
+    gimg_raster_destroy(out);
+    out = nullptr;
+  }
+  for (int d : {(int)GIMG_DITHER_COUNT, 9, -1}) {
+    p.count = 4u;
+    EXPECT_EQ(gimg_ops_palette_apply(r, &p, (GIMG_Dither)d, &out),
+        GIMG_ERR_INVALID)
+        << d;
+    EXPECT_EQ(out, nullptr);
+  }
+  gimg_raster_destroy(r);
+}
+
+// max_colors is 1 to 256, 0 meaning 256. Until 2026-11 a larger count was
+// read as 256; it is refused now, by every call that takes it, and so is a
+// dither past its enum, before anything is read.
+TEST(Palette, AMaxColorsAbove256IsRefusedNotReadAs256) {
+  GIMG_Raster * r = make(8, 8, ramp);
+  ASSERT_NE(r, nullptr);
+  const GIMG_Raster * frames[1] = {r};
+  for (unsigned n : {0u, 1u, 256u}) {
+    SCOPED_TRACE("max_colors " + std::to_string(n));
+    GIMG_Quantize_Options q;
+    gimg_quantize_options_default(&q);
+    q.max_colors = (uint16_t)n;
+    GIMG_Palette p;
+    EXPECT_EQ(gimg_ops_palette_build(frames, 1u, &q, &p), GIMG_OK);
+    GIMG_Raster * out = nullptr;
+    EXPECT_EQ(gimg_ops_quantize(r, &q, &out, nullptr), GIMG_OK);
+    gimg_raster_destroy(out);
+    // The ramp has more than one colour, so one entry is a defined count it
+    // cannot have exactly: GIMG_ERR_UNSUPPORTED, and not the refusal below.
+    EXPECT_EQ(gimg_ops_palette_from_raster(r, (uint16_t)n, &p),
+        n == 1u ? GIMG_ERR_UNSUPPORTED : GIMG_OK);
+  }
+  for (unsigned n : {257u, 300u, 65535u}) {
+    SCOPED_TRACE("max_colors " + std::to_string(n));
+    GIMG_Quantize_Options q;
+    gimg_quantize_options_default(&q);
+    q.max_colors = (uint16_t)n;
+    GIMG_Palette p;
+    EXPECT_EQ(gimg_ops_palette_build(frames, 1u, &q, &p), GIMG_ERR_INVALID);
+    GIMG_Raster * out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_quantize(r, &q, &out, nullptr), GIMG_ERR_INVALID);
+    EXPECT_EQ(out, nullptr);
+    EXPECT_EQ(gimg_ops_palette_from_raster(r, (uint16_t)n, &p),
+        GIMG_ERR_INVALID);
+  }
+  for (int d : {(int)GIMG_DITHER_COUNT, -1}) {
+    GIMG_Quantize_Options q;
+    gimg_quantize_options_default(&q);
+    q.dither = (GIMG_Dither)d;
+    GIMG_Raster * out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_quantize(r, &q, &out, nullptr), GIMG_ERR_INVALID) << d;
+    EXPECT_EQ(out, nullptr);
+  }
   gimg_raster_destroy(r);
 }
 
@@ -582,7 +649,10 @@ TEST(Palette, AQuantizeMethodOutsideTheEnumIsRefused) {
     q.method = (GIMG_Quantize_Method)bad;
     GIMG_Palette out;
     memset(&out, 0xAB, sizeof(out));
-    EXPECT_EQ(gimg_ops_palette_build(frames, 1u, &q, &out), GIMG_ERR_INTERNAL);
+    EXPECT_EQ(gimg_ops_palette_build(frames, 1u, &q, &out), GIMG_ERR_INVALID);
+    GIMG_Raster * reduced = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_quantize(r, &q, &reduced, nullptr), GIMG_ERR_INVALID);
+    EXPECT_EQ(reduced, nullptr);
   }
   gimg_raster_destroy(r);
 }

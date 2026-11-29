@@ -17,6 +17,7 @@
 #include <ghoti.io/image/raster.h>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <gtest/gtest.h>
 #include <vector>
 
@@ -756,14 +757,35 @@ TEST(Resize, WhatIsRefused) {
 
   GIMG_Resize_Options o;
   gimg_resize_options_default(&o);
-  o.filter = GIMG_FILTER_COUNT;
-  dst = nullptr;
-  EXPECT_EQ(gimg_ops_resize(src, 4, 4, &o, &dst), GIMG_ERR_UNSUPPORTED);
-
+  // A filter or a space the enum does not define is the caller's argument
+  // being wrong: GIMG_ERR_INVALID, and the last of each enum is accepted.
+  for (int f : {(int)GIMG_FILTER_COUNT, (int)GIMG_FILTER_COUNT + 1, 255, -1}) {
+    SCOPED_TRACE("filter " + std::to_string(f));
+    gimg_resize_options_default(&o);
+    o.filter = (GIMG_Resample_Filter)f;
+    dst = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_resize(src, 4, 4, &o, &dst), GIMG_ERR_INVALID);
+    EXPECT_EQ(dst, nullptr);
+  }
   gimg_resize_options_default(&o);
-  o.space = (GIMG_Resample_Space)77;
+  o.filter = (GIMG_Resample_Filter)((int)GIMG_FILTER_COUNT - 1);
   dst = nullptr;
-  EXPECT_EQ(gimg_ops_resize(src, 4, 4, &o, &dst), GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(gimg_ops_resize(src, 4, 4, &o, &dst), GIMG_OK);
+  gimg_raster_destroy(dst);
+
+  for (int sp : {(int)GIMG_RESAMPLE_SPACE_LINEAR + 1, 77, -1}) {
+    SCOPED_TRACE("space " + std::to_string(sp));
+    gimg_resize_options_default(&o);
+    o.space = (GIMG_Resample_Space)sp;
+    dst = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_resize(src, 4, 4, &o, &dst), GIMG_ERR_INVALID);
+    EXPECT_EQ(dst, nullptr);
+  }
+  gimg_resize_options_default(&o);
+  o.space = GIMG_RESAMPLE_SPACE_LINEAR;
+  dst = nullptr;
+  EXPECT_EQ(gimg_ops_resize(src, 4, 4, &o, &dst), GIMG_OK);
+  gimg_raster_destroy(dst);
 
   // Linear light applies sRGB's curve, which says something about light. Ink
   // amounts and unnamed channels are not light, so they are refused rather

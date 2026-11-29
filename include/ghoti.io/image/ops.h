@@ -373,7 +373,9 @@ GIMG_API void gimg_resize_options_init(
  * @param out_raster On success, a new raster; the caller owns it. Set to NULL
  *   on every failure.
  * @return GIMG_OK; GIMG_ERR_INTERNAL for a null argument or a zero
- *   dimension; GIMG_ERR_UNSUPPORTED for a format or option outside the above;
+ *   dimension; GIMG_ERR_INVALID, before anything is read, for @p options not
+ *   made by its initialiser or a `filter` or `space` its enum does not
+ *   define; GIMG_ERR_UNSUPPORTED for a format outside the above;
  *   GIMG_ERR_LIMIT if the coefficient table overflows or @a options->limits
  *   refuses the result or its working set; GIMG_ERR_OOM.
  */
@@ -616,8 +618,11 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * @param src Source raster.
  * @param options Destination and intent; NULL is refused (no implied sRGB).
  * @param out_raster On success, a new raster; set to NULL on every failure.
- * @return GIMG_ERR_LIMIT when @a options->limits refuses the result or its
- *   working set.
+ * @return GIMG_ERR_INVALID, before anything is read, for @p options not made
+ *   by its initialiser, an `intent` past GCOL_INTENT_COUNT or a `flags` bit
+ *   other than ::GCOL_TRANSFORM_CLIP, ::GCOL_TRANSFORM_BPC and
+ *   ::GCOL_TRANSFORM_TONE_MAP; GIMG_ERR_LIMIT when @a options->limits refuses
+ *   the result or its working set.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,
     const GIMG_Color_Transform_Options * options, GIMG_Raster ** out_raster);
@@ -744,7 +749,9 @@ typedef enum {
 typedef struct {
   uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
   uint32_t struct_magic; ///< Header: ::GIMG_QUANTIZE_OPTIONS_MAGIC.
-  /** Entries the palette may use, 1 to 256.  0 means 256. */
+  /** Entries the palette may use, 1 to 256.  0 means 256.  A larger count is
+   * GIMG_ERR_INVALID, as is a `method` or a `dither` its enum does not
+   * define, before anything is read; nothing is clamped. */
   uint16_t max_colors;
   GIMG_Quantize_Method method; ///< How to choose them.
   GIMG_Dither dither;          ///< What to do with the rounding error.
@@ -836,7 +843,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_count_colors_with_limits(const GIMG
  * @param max_colors 1 to 256; 0 means 256.
  * @param out_palette Filled on success.
  * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (too many colours, or another pixel
- *   format), or GIMG_ERR_OOM.
+ *   format), GIMG_ERR_INVALID for a @p max_colors above 256, or
+ *   GIMG_ERR_OOM.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster(
     const GIMG_Raster * src, uint16_t max_colors, GIMG_Palette * out_palette);
@@ -872,7 +880,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster_with_limits(
  *   histogram to max_memory; the rasters are the caller's and are not counted.
  * @param out_palette Filled on success.
  * @return GIMG_OK, GIMG_ERR_UNSUPPORTED for an unsupported pixel format or
- *   rasters that disagree about it, GIMG_ERR_OOM, GIMG_ERR_LIMIT when
+ *   rasters that disagree about it, GIMG_ERR_INVALID for @a options out of
+ *   range (see GIMG_Quantize_Options), GIMG_ERR_OOM, GIMG_ERR_LIMIT when
  *   @a options->limits refuses the histogram, or GIMG_ERR_INTERNAL.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_build(const GIMG_Raster * const * src,
@@ -898,7 +907,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_build(const GIMG_Raster * c
  * @param out_raster On success, a new raster in @a src's format and size;
  *   caller owns it.  It carries @a src's GCOL_Color_Info: rounding a sample to
  *   a nearby one does not change what the samples mean.
- * @return GIMG_OK, GIMG_ERR_UNSUPPORTED, GIMG_ERR_INTERNAL, or GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_UNSUPPORTED, GIMG_ERR_INVALID for a palette
+ *   whose `count` is not 1 to 256 or a @p dither its enum does not define,
+ *   GIMG_ERR_INTERNAL for a null argument, or GIMG_ERR_OOM.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply(const GIMG_Raster * src,
     const GIMG_Palette * palette, GIMG_Dither dither,
@@ -942,7 +953,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply_with_limits(const GIM
  *   call, both steps, to one max_memory and the result to max_decoded_pixels.
  * @param out_raster On success, a new raster; caller owns it.
  * @param out_palette Optional: the table that was chosen.
- * @return GIMG_OK, GIMG_ERR_UNSUPPORTED, GIMG_ERR_OOM, or GIMG_ERR_LIMIT
+ * @return GIMG_OK, GIMG_ERR_UNSUPPORTED, GIMG_ERR_INVALID for @a options out
+ *   of range (see GIMG_Quantize_Options), GIMG_ERR_OOM, or GIMG_ERR_LIMIT
  *   when @a options->limits refuses it (@a out_raster is NULL and
  *   @a out_palette is not written).
  */

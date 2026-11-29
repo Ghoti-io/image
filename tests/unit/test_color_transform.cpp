@@ -8,6 +8,7 @@
 
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/color/icc.h>
+#include <ghoti.io/color/transform.h>
 #include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/raster.h>
 #include <cmath>
@@ -256,6 +257,48 @@ TEST(ColorTransform, UntaggedRgbIsRefused) {
   GIMG_Raster * out = (GIMG_Raster *)0x1;
   EXPECT_EQ(gimg_ops_transform_color(src, &opts, &out), GIMG_ERR_UNSUPPORTED);
   EXPECT_EQ(out, nullptr);
+  gimg_raster_destroy(src);
+}
+
+// An intent past the enum, or a flag bit libs/color does not define, is
+// GIMG_ERR_INVALID before anything is read. Until 2026-11 an unknown flag was
+// passed on and ignored there, and an unknown intent was whatever the
+// transform made of it. The defined values beside them are accepted.
+TEST(ColorTransform, AnIntentOrFlagItsEnumDoesNotDefineIsRefused) {
+  GIMG_Raster * src = make_rgba8(1, 1);
+  ASSERT_NE(src, nullptr);
+  GCOL_Color_Info ci;
+  gcol_color_info_default(&ci);
+  ASSERT_TRUE(gcol_color_info_set_gamut(&ci, GCOL_PRIMARIES_DISPLAY_P3));
+  ci.transfer = GCOL_TRANSFER_SRGB;
+  ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
+
+  GIMG_Color_Transform_Options opts;
+  gimg_color_transform_options_srgb(&opts);
+  opts.intent = GCOL_INTENT_ABSOLUTE_COLORIMETRIC;
+  opts.flags = GCOL_TRANSFORM_CLIP | GCOL_TRANSFORM_BPC |
+      GCOL_TRANSFORM_TONE_MAP;
+  GIMG_Raster * out = nullptr;
+  ASSERT_EQ(gimg_ops_transform_color(src, &opts, &out), GIMG_OK)
+      << "the last intent and every defined flag together";
+  gimg_raster_destroy(out);
+
+  for (int intent : {(int)GCOL_INTENT_COUNT, 99, -1}) {
+    gimg_color_transform_options_srgb(&opts);
+    opts.intent = (GCOL_Rendering_Intent)intent;
+    out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_transform_color(src, &opts, &out), GIMG_ERR_INVALID)
+        << "intent " << intent;
+    EXPECT_EQ(out, nullptr);
+  }
+  for (uint32_t flags : {8u, 0x80000000u, 0xFFFFFFFFu}) {
+    gimg_color_transform_options_srgb(&opts);
+    opts.flags = flags;
+    out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_transform_color(src, &opts, &out), GIMG_ERR_INVALID)
+        << "flags " << flags;
+    EXPECT_EQ(out, nullptr);
+  }
   gimg_raster_destroy(src);
 }
 

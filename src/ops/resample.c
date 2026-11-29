@@ -747,13 +747,6 @@ GIMG_NODISCARD static GIMG_Result ops_resize(const GIMG_Raster * src, uint32_t d
     gimg_resize_options_default(&defaults);
     options = &defaults;
   }
-  if (options->filter < 0 || options->filter >= GIMG_FILTER_COUNT) {
-    return GIMG_ERR_UNSUPPORTED;
-  }
-  if (options->space != GIMG_RESAMPLE_SPACE_ENCODED &&
-      options->space != GIMG_RESAMPLE_SPACE_LINEAR) {
-    return GIMG_ERR_UNSUPPORTED;
-  }
   const GIMG_Resample_Filter filter = gimg_resample_resolve(options->filter);
 
   const GIMG_Pixel_Format * fmt = gimg_raster_format(src);
@@ -894,6 +887,15 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
   }
   if (options && !GIMG_STRUCT_VALID(options, GIMG_Resize_Options,
                      GIMG_RESIZE_OPTIONS_MAGIC)) {
+    *out_raster = NULL;
+    return GIMG_ERR_INVALID;
+  }
+  // A filter or a space its enum does not define is the caller's argument
+  // being wrong, refused before anything is read (GIMG_ERR_UNSUPPORTED until
+  // 2026-11, as though it named a feature not written yet).
+  if (options && ((unsigned)options->filter >= (unsigned)GIMG_FILTER_COUNT ||
+                     (options->space != GIMG_RESAMPLE_SPACE_ENCODED &&
+                         options->space != GIMG_RESAMPLE_SPACE_LINEAR))) {
     *out_raster = NULL;
     return GIMG_ERR_INVALID;
   }

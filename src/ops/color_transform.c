@@ -625,6 +625,15 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster *
           GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC)) {
     return GIMG_ERR_INVALID;
   }
+  // An intent past the enum, or a flag bit libs/color does not define, is
+  // refused rather than handed on: until 2026-11 an unknown flag was ignored
+  // there, and an unknown intent came back as whatever the transform made of
+  // it.
+  if ((unsigned)options->intent >= (unsigned)GCOL_INTENT_COUNT ||
+      (options->flags & ~(GCOL_TRANSFORM_CLIP | GCOL_TRANSFORM_BPC |
+                            GCOL_TRANSFORM_TONE_MAP)) != 0u) {
+    return GIMG_ERR_INVALID;
+  }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, options->limits) != GIMG_OK) {
     return GIMG_ERR_INVALID;

@@ -584,12 +584,26 @@ GIMG_NODISCARD static GIMG_Result pal_make_output(
 // Public API
 // ---------------------------------------------------------------------------
 
+/** The entries asked for, 0 meaning GIMG_PALETTE_MAX_ENTRIES. A count past
+ * that was refused at the entry point (pal_options_in_range). */
 static uint16_t pal_max_colors(const GIMG_Quantize_Options * options) {
   const uint16_t want = options ? options->max_colors : 0u;
-  if (want == 0u || want > GIMG_PALETTE_MAX_ENTRIES) {
-    return (uint16_t)GIMG_PALETTE_MAX_ENTRIES;
-  }
-  return want;
+  return want == 0u ? (uint16_t)GIMG_PALETTE_MAX_ENTRIES : want;
+}
+
+/**
+ * Whether every field of @p options holds a value it defines: max_colors 0
+ * to 256, a method and a dither of their enums. Any other value is
+ * GIMG_ERR_INVALID before anything is read, as for the codecs' options;
+ * nothing is clamped (a max_colors of 300 was read as 256 until 2026-11, and
+ * an unknown method or dither returned GIMG_ERR_INTERNAL). NULL is the
+ * defaults.
+ */
+static bool pal_options_in_range(const GIMG_Quantize_Options * options) {
+  return !options ||
+      (options->max_colors <= GIMG_PALETTE_MAX_ENTRIES &&
+          (unsigned)options->method < (unsigned)GIMG_QUANTIZE_METHOD_COUNT &&
+          (unsigned)options->dither < (unsigned)GIMG_DITHER_COUNT);
 }
 
 GIMG_NODISCARD static GIMG_Result pal_count_colors(const GIMG_Raster * src, size_t limit,
@@ -644,7 +658,7 @@ GIMG_NODISCARD static GIMG_Result pal_from_raster(
   if (!channels) {
     return GIMG_ERR_UNSUPPORTED;
   }
-  if (max_colors == 0u || max_colors > GIMG_PALETTE_MAX_ENTRIES) {
+  if (max_colors == 0u) {
     max_colors = (uint16_t)GIMG_PALETTE_MAX_ENTRIES;
   }
   pal_hist_t hist;
@@ -676,6 +690,10 @@ GIMG_NODISCARD static GIMG_Result pal_from_raster(
 GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster_with_limits(const GIMG_Raster * src,
     uint16_t max_colors, GIMG_Palette * out_palette,
     const GIMG_Limits * limits) {
+  // 1 to 256, 0 meaning 256; a larger count is refused, not read as 256.
+  if (max_colors > GIMG_PALETTE_MAX_ENTRIES) {
+    return GIMG_ERR_INVALID;
+  }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
     return GIMG_ERR_INVALID;
@@ -693,10 +711,6 @@ GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster(
 GIMG_NODISCARD static GIMG_Result pal_build(const GIMG_Raster * const * src, size_t count,
     const GIMG_Quantize_Options * options, GIMG_Palette * out_palette) {
   if (!src || count == 0u || !out_palette) {
-    return GIMG_ERR_INTERNAL;
-  }
-  if (options && (options->method < 0 ||
-                     options->method >= GIMG_QUANTIZE_METHOD_COUNT)) {
     return GIMG_ERR_INTERNAL;
   }
   const uint16_t max_colors = pal_max_colors(options);
@@ -940,6 +954,9 @@ GIMG_NODISCARD GIMG_Result gimg_ops_palette_build(const GIMG_Raster * const * sr
                      GIMG_QUANTIZE_OPTIONS_MAGIC)) {
     return GIMG_ERR_INVALID;
   }
+  if (!pal_options_in_range(options)) {
+    return GIMG_ERR_INVALID;
+  }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, options ? options->limits : NULL) != GIMG_OK) {
     return GIMG_ERR_INVALID;
@@ -955,12 +972,6 @@ GIMG_NODISCARD static GIMG_Result pal_apply(const GIMG_Raster * src,
     return GIMG_ERR_INTERNAL;
   }
   *out_raster = NULL;
-  if (palette->count == 0u || palette->count > GIMG_PALETTE_MAX_ENTRIES) {
-    return GIMG_ERR_INTERNAL;
-  }
-  if (dither < 0 || dither >= GIMG_DITHER_COUNT) {
-    return GIMG_ERR_INTERNAL;
-  }
   const uint8_t channels = pal_channels(src);
   if (!channels) {
     return GIMG_ERR_UNSUPPORTED;
@@ -992,6 +1003,13 @@ GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply_with_limits(const GIMG_Raster 
     GIMG_Raster ** out_raster, const GIMG_Limits * limits) {
   if (!src || !palette || !out_raster) {
     return GIMG_ERR_INTERNAL;
+  }
+  // A palette of 1 to 256 entries and a dither of the enum's, or the caller's
+  // argument is wrong (these were GIMG_ERR_INTERNAL until 2026-11).
+  if (palette->count == 0u || palette->count > GIMG_PALETTE_MAX_ENTRIES ||
+      (unsigned)dither >= (unsigned)GIMG_DITHER_COUNT) {
+    *out_raster = NULL;
+    return GIMG_ERR_INVALID;
   }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
@@ -1025,6 +1043,9 @@ GIMG_NODISCARD GIMG_Result gimg_ops_quantize(const GIMG_Raster * src,
   *out_raster = NULL;
   if (options && !GIMG_STRUCT_VALID(options, GIMG_Quantize_Options,
                      GIMG_QUANTIZE_OPTIONS_MAGIC)) {
+    return GIMG_ERR_INVALID;
+  }
+  if (!pal_options_in_range(options)) {
     return GIMG_ERR_INVALID;
   }
   // One scope for the build and the apply together: they are one call, and
