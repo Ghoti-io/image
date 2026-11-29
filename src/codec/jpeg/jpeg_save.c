@@ -3676,7 +3676,7 @@ static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
   if (r != GIMG_OK) {
     return r;
   }
-have_scan:
+have_scan:;
   // Use progressive image body when we have coefficient buffer (8-bit progressive, or 12/16-bit
   // which use coef path for both baseline and progressive).
   bool use_progressive_body = (coef_buffer != NULL) && !non_interleaved;

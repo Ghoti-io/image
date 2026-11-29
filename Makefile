@@ -1340,10 +1340,23 @@ ifeq ($(OS_NAME), Linux)
 		printf "silently empty. Guards mirror the path: GHOTI_IO_GIMG_<PATH>_H.\n" >&2; \
 		exit 1; \
 	fi
+	@# C17 5.1.1.2: a source file that is not empty shall end in a new-line.
+	@# GCC says nothing; clang -pedantic-errors refuses the file, which is how
+	@# jpeg_entropy.c was found. Swept here so no compiler has to be the one.
+	@noeol=$$(find include src -name '*.[ch]' | while read -r f; do \
+		if [ -s "$$f" ] && [ -n "$$(tail -c 1 "$$f")" ]; then printf '%s\n' "$$f"; fi; \
+	done); \
+	if [ -n "$$noeol" ]; then \
+		printf "\033[0;31m\n### Sources that do not end in a newline ###\033[0m\n" >&2; \
+		printf "%s\n" "$$noeol" >&2; \
+		printf "\nC17 requires one (5.1.1.2), and clang -pedantic-errors refuses the file.\n" >&2; \
+		exit 1; \
+	fi
 	@printf "\033[0;32mEvery exported symbol carries the $(LIBVER_SYMBOL)_ namespace.\033[0m\n"
 	@printf "\033[0;32mEvery public declaration carries GIMG_API.\033[0m\n"
 	@printf "\033[0;32mEvery header includes macros.h.\033[0m\n"
 	@printf "\033[0;32mEvery include guard is unique and correctly prefixed.\033[0m\n"
+	@printf "\033[0;32mEvery source ends in a newline.\033[0m\n"
 else
 	@printf "check-symbols: skipped (Linux only)\n"
 endif
