@@ -156,7 +156,12 @@ WhiteIsZero is complemented on the way out. RGB and a palette come back as
 RGBA8 or RGBA16, which is what the BMP and GIF decoders also hand back at
 eight bits. A ColorMap is expanded with the rounding PNG 13.12 states, which
 is what this library uses for every other depth conversion. A separated image
-is CMYK at 8 or 16 bits. YCbCr and Lab are ways of storing colour rather than
+is CMYK at 8 or 16 bits, and its raster says `GCOL_CMYK_POLARITY_REFLECTION`:
+section 16 gives DotRange's default as 0 for the 0% dot and full scale for the
+100% dot, so 0 is no ink - the reverse of a JPEG's Adobe samples, which say
+`GCOL_CMYK_POLARITY_INK`. A conversion to RGB and a colour transform read the
+polarity, and refuse a CMYK raster that does not state one. DotRange itself
+and InkSet are not read. YCbCr and Lab are ways of storing colour rather than
 rasters this library carries; both are described below and both come back as
 RGBA8.
 

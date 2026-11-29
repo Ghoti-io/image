@@ -65,7 +65,7 @@ imagers	png	tests/data/png/png_apng_*	differs	3	max=1	reference	APNG_BLEND_OP_OV
 imagers	png	tests/data/png/png_gray_forbidden_palette.png	ours-refuses	1	load: format error	extra	a PLTE in a grayscale image: PNG 11.2.3 forbids it for colour types 0 and 4; this library and Go refuse the file, image-rs ignores the chunk
 imagers	png	tests/data/png/png_zlib_bad_adler.png	ours-refuses	1	corrupt data	extra	a zlib stream whose Adler-32 does not match (RFC 1950 2.2, which PNG 10.1 adopts): this library and Go refuse it, image-rs does not check
 goimage	tiff	tests/data/tiff*	ref-refuses	30	BitsPerSample of	gap	sample depths other than 1, 8 and 16 (TIFF 6.0 allows any): not implemented by golang.org/x/image/tiff
-goimage	tiff	tests/data/tiff*	ref-refuses	17	unsupported feature: color model	gap	separated (CMYK), YCbCr, CIELab and ICCLab photometric interpretations, and JPEG-in-TIFF's YCbCr: not implemented by golang.org/x/image/tiff
+goimage	tiff	tests/data/tiff*	ref-refuses	22	unsupported feature: color model	gap	separated (CMYK), YCbCr, CIELab and ICCLab photometric interpretations, and JPEG-in-TIFF's YCbCr: not implemented by golang.org/x/image/tiff
 goimage	tiff	tests/data/tiff*	ref-refuses	6	unsupported feature: compression value	gap	CCITT modified Huffman (2), old- and new-style JPEG (6, 7): not implemented by golang.org/x/image/tiff
 goimage	tiff	tests/data/tiff*	ref-refuses	4	not enough pixel data	reference	PlanarConfiguration 2 (TIFF 6.0 section 8) at 8 and 16 bits: Go calls every such file in the corpus invalid, three of them pictures whose chunky twins (tiff_4x4_rgb.tif, flower-rgb-contig-08 and -16) it decodes; libtiff and this library read all four
 goimage	tiff	tests/data/tiff*	ref-refuses	3	malformed header	reference	BigTIFF (header magic 43): golang.org/x/image/tiff calls the header malformed; libtiff and this library read these files
@@ -83,6 +83,7 @@ imagers	tiff	tests/data/tiff*	ref-refuses	8	Photometric interpretation RGBPalett
 imagers	tiff	tests/data/tiff*	ref-refuses	8	Photometric interpretation CIELab	gap	CIELab (photometric 8): not implemented by image's TIFF reader
 imagers	tiff	tests/data/tiff*	ref-refuses	3	Unhandled TIFF sample format 1 for 24 bits	gap	24-bit integer samples: not implemented by the tiff crate
 imagers	tiff	tests/data/tiff*	ref-refuses	2	float samples	gap	32-bit integer samples, which image hands back as floating point: this comparison does not convert them
+imagers	tiff	tests/data/tiff*	ref-refuses	2	Planar TIFF with CMYK color type	gap	planar separated images: not implemented by the tiff crate
 imagers	tiff	tests/data/tiff*	ref-refuses	9	compression method Fax3	gap	CCITT Group 3 (compression 3): not implemented by the tiff crate
 imagers	tiff	tests/data/tiff*	ref-refuses	3	compression method Huffman	gap	CCITT modified Huffman (compression 2): not implemented by the tiff crate
 imagers	tiff	tests/data/tiff*	ref-refuses	2	compression method JPEG	gap	old-style JPEG (compression 6): not implemented by the tiff crate
@@ -92,7 +93,6 @@ imagers	tiff	tests/data/tiff-fax/fax_g4_lsb.tif	ref-refuses	1	failed to fill who
 imagers	tiff	tests/data/tiff/tiff_4x4_rgba_associated.tif	differs	1	max=204	reference	associated alpha (ExtraSamples 1, TIFF 6.0 section 18): image hands back the file's premultiplied samples in an Rgba8, whose colour image defines as straight; this library divides the alpha back out as tiff.md says (75 at alpha 17 is stored as 5, and 5 is what image returns)
 imagers	tiff	tests/data/tiff-corpus/strike.tif	differs	1	max=254	reference	associated alpha (ExtraSamples 1, TIFF 6.0 section 18): image hands back the file's premultiplied samples in an Rgba8, whose colour image defines as straight; this library divides the alpha back out as tiff.md says (75 at alpha 17 is stored as 5, and 5 is what image returns)
 imagers	tiff	tests/data/tiff/tiff_jpeg_gray.tif	differs	1	max=1	open	JPEG-in-TIFF (compression 7) decoded by zune-jpeg: T.81 A.3.3 defines the inverse DCT exactly and leaves its integer approximation to the decoder, and the two differ by one in 2220 of 1228800 samples
-imagers	tiff	tests/data/tiff*	not-comparable	3	CMYK of unstated polarity	ours	a separated page decodes to a CMYK raster that does not say which way round its samples are, so neither a conversion to RGB nor this comparison can read it; TIFF 6.0 section 16 gives DotRange's default as 0 for the 0% dot, so 0 is no ink (GCOL_CMYK_POLARITY_REFLECTION)
 imagers	bmp	*	ref-refuses	11	Unknown bitmap header type	gap	OS/2 2.x headers (16- and 64-byte), with their RLE24 and Huffman 1D compressions: not implemented by image's BMP reader
 imagers	bmp	*	ref-refuses	5	PNG compression	gap	BI_PNG (5), a PNG inside a BMP: not implemented by image's BMP reader
 imagers	bmp	*	ref-refuses	2	JPEG compression	gap	BI_JPEG (4), a JPEG inside a BMP: not implemented by image's BMP reader

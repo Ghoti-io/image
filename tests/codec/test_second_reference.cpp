@@ -1200,7 +1200,7 @@ TEST(SecondReference, TiffAgreesWithImageRs) {
   run_sweep(lossless_sweep("imagers", "ref-image-rs", "tiff",
       {{"tests/data/tiff", false}, {"tests/data/tiff-corpus", true},
        {"tests/data/tiff-fax", false}, {"tests/data/tiff-logluv", false}},
-      {".tif", ".tiff"}, Items::First, 51));
+      {".tif", ".tiff"}, Items::First, 54));
 }
 
 TEST(SecondReference, GifAgreesWithImageRs) {

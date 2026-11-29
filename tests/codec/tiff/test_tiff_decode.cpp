@@ -30,6 +30,7 @@
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/image/doc.h>
 #include <ghoti.io/image/meta.h>
+#include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/image/stream.h>
 #include <gtest/gtest.h>
@@ -390,6 +391,39 @@ TEST(TiffDecode, ASeparatedImageComesBackAsInk) {
     EXPECT_EQ(p[i * 4 + 1], (uint8_t)(y * 255 / 3)) << "magenta at " << i;
     EXPECT_EQ(p[i * 4 + 3], 16u) << "black at " << i;
   }
+}
+
+TEST(TiffDecode, ASeparatedImageSaysZeroIsNoInk) {
+  // TIFF 6.0 section 16: DotRange defaults to 0 for the 0% dot and
+  // 2^BitsPerSample - 1 for the 100% dot, so a separated page's 0 is no ink -
+  // GCOL_CMYK_POLARITY_REFLECTION, the reverse of a JPEG's Adobe samples. The
+  // raster said nothing, and the two readings are negatives of each other, so
+  // every operation that has to know refused it: no RGB conversion, no colour
+  // transform. Found by the image-rs comparison in test_second_reference.cpp,
+  // which could not put this file beside its reference for the same reason.
+  Loaded img;
+  ASSERT_EQ(img.load("tiff_4x4_cmyk.tif"), GIMG_OK) << img.reasons();
+  ASSERT_FALSE(img.pixels().empty());
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(img.raster());
+  ASSERT_NE(ci, nullptr);
+  EXPECT_EQ(ci->cmyk_polarity, GCOL_CMYK_POLARITY_REFLECTION);
+
+  GIMG_Raster * rgb = nullptr;
+  ASSERT_EQ(gimg_ops_convert_pixel_format(img.raster(), &GIMG_PIXEL_RGBA8, &rgb),
+      GIMG_OK);
+  ASSERT_NE(rgb, nullptr);
+  // Cyan x*255/3 across, magenta y*255/3 down, yellow (x+y)*255/6, black 16:
+  // with 0 as no ink each channel is (255 - ink)(255 - K)/255, rounded. The
+  // top-left pixel carries no colourant and comes out as the paper under 16
+  // of black; the top-right carries full cyan and half yellow.
+  const uint8_t * px = (const uint8_t *)gimg_raster_pixels_const(rgb);
+  const uint8_t top_left[4] = {239, 239, 239, 255};
+  const uint8_t top_right[4] = {0, 239, 120, 255};
+  EXPECT_EQ(std::memcmp(px, top_left, 4), 0)
+      << (int)px[0] << " " << (int)px[1] << " " << (int)px[2];
+  EXPECT_EQ(std::memcmp(px + 12, top_right, 4), 0)
+      << (int)px[12] << " " << (int)px[13] << " " << (int)px[14];
+  gimg_raster_destroy(rgb);
 }
 
 TEST(TiffDecode, EveryCompressionIsTheSamePicture) {

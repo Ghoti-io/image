@@ -1268,6 +1268,29 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
     (void)gimg_raster_set_color_info(raster, &info);
   }
 
+  // A separated page holds ink amounts with 0 for no ink: TIFF 6.0 section 16
+  // gives DotRange's default as 0 for the 0% dot and 2^BitsPerSample - 1 for
+  // the 100% dot. The raster says so, because the two readings of CMYK
+  // samples are negatives of each other and nothing else on the raster tells
+  // them apart: with the polarity unstated, gimg_ops_convert_pixel_format and
+  // gimg_ops_transform_color refuse the raster rather than guess. (The JPEG
+  // decoder states the Adobe convention, the other way round, on every
+  // four-component frame.)
+  if (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK) {
+    GCOL_Color_Info info;
+    gcol_color_info_default(&info);
+    const GCOL_Color_Info * existing = gimg_raster_color_info_const(raster);
+    if (existing) {
+      info = *existing;
+    }
+    info.cmyk_polarity = GCOL_CMYK_POLARITY_REFLECTION;
+    GIMG_Result cr = gimg_raster_set_color_info(raster, &info);
+    if (cr != GIMG_OK) {
+      gimg_raster_destroy(raster);
+      return cr;
+    }
+  }
+
   // The document's orientation is the first page's, and the generic decode
   // turns every item by it.  A page of a multi-page file has its own tag, so
   // there each page is turned by that here and the document states none.
