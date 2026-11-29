@@ -1685,6 +1685,16 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
   // is; and under a compression this codec does not know, as before. Where
   // none applies, its value would be ignored whatever it was, so the entry is
   // ignored with a warning of its own, which a strict load refuses.
+  //
+  // Judged here, once the whole directory has been read, so every entry
+  // after the damaged one has been read first, and what the directory
+  // refuses on its own - a damaged tag that decides how the samples are read,
+  // a value past a limit - is the refusal reported, wherever its entry stands:
+  // that refuses the page whatever the Predictor says, and this refuses it
+  // only where a Predictor applies. The warnings of the entries read on the
+  // way come before this refusal. The test
+  // TiffPredictor.ADamagedEntryUnderDeflateYieldsToWhatTheDirectoryRefuses
+  // pins the order.
   if (ifd->predictor_damage) {
     if (gimg_tiff_predictor_applies(ifd->compression) ||
         !(gimg_tiff_compression_known(ifd->compression) ||

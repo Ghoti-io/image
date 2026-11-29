@@ -292,7 +292,8 @@ struct Read {
   Bytes pixels;  ///< Every row's bytes, the stride taken out.
 };
 
-Read read(const Bytes & file, bool strict = false) {
+Read read(const Bytes & file, bool strict = false,
+    const GIMG_Limits * limits = nullptr) {
   Read out;
   GIMG_Stream * s = nullptr;
   if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) {
@@ -300,6 +301,7 @@ Read read(const Bytes & file, bool strict = false) {
   }
   GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.strict = strict ? 1u : 0u;
+  lo.limits = limits;
   GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT, dd = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   out.load = gimg_doc_load(s, &lo, &ld, &doc);
@@ -686,6 +688,165 @@ TEST(TiffPredictor, ADamagedEntryRefusesThePageWhereAReaderAppliesOne) {
           EXPECT_EQ(d.offset, (size_t)get32(file, 4, be));
         }
       }
+    }
+  }
+}
+
+namespace {
+
+/** Where the entry for @p tag is in @p file's first directory, or 0. */
+size_t entry_of(const Bytes & file, uint32_t tag) {
+  const bool be = file[0] == 'M';
+  const size_t ifd = get32(file, 4, be);
+  const size_t n = get16(file, ifd, be);
+  for (size_t i = 0; i < n; i++) {
+    const size_t at = ifd + 2u + (12u * i);
+    if (get16(file, at, be) == tag) { return at; }
+  }
+  return 0;
+}
+
+/** @p file (little-endian, from build()) with the entry for @p tag given
+ * @p type and @p count, its value or value offset left as it was. */
+Bytes with_type(Bytes file, uint32_t tag, uint32_t type, uint32_t count) {
+  const size_t at = entry_of(file, tag);
+  EXPECT_NE(at, 0u) << "no entry " << tag;
+  if (at == 0u) { return file; }
+  file[at + 2u] = (uint8_t)type;
+  file[at + 3u] = (uint8_t)(type >> 8);
+  for (unsigned k = 0; k < 4u; k++) {
+    file[at + 4u + k] = (uint8_t)(count >> (8u * k));
+  }
+  return file;
+}
+
+/** As with_type(), and the four value bytes set to @p value. */
+Bytes with_entry(Bytes file, uint32_t tag, uint32_t type, uint32_t count,
+    uint32_t value) {
+  file = with_type(file, tag, type, count);
+  const size_t at = entry_of(file, tag);
+  for (unsigned k = 0; at != 0u && k < 4u; k++) {
+    file[at + 8u + k] = (uint8_t)(value >> (8u * k));
+  }
+  return file;
+}
+
+const char kUnreadable[] =
+    "a tag has a type this codec cannot size or values outside the file; "
+    "it was skipped";
+
+} // namespace
+
+/*
+ * Which refusal a damaged Predictor under LZW or Deflate yields to.
+ *
+ * Since 6bc128eb such an entry is judged once the whole directory has been
+ * read, because the Compression that decides whether a Predictor applies may
+ * come after it. So every later entry is read first, and what one of them
+ * says comes before it. That order is the rule rather than a side effect: the
+ * directory's own refusals - a damaged tag that decides how the samples are
+ * read, a value past a limit - refuse the page whatever its Predictor says,
+ * while the Predictor's damage refuses it only under LZW and Deflate. The
+ * refusal that holds unconditionally is the one reported, wherever its entry
+ * stands, before the Predictor's or after it; and the warnings of the entries
+ * read on the way are kept, ahead of the Predictor's refusal. Before 6bc128eb
+ * the first damaged entry in directory order refused the page on the spot.
+ */
+TEST(TiffPredictor, ADamagedEntryUnderDeflateYieldsToWhatTheDirectoryRefuses) {
+  const Bytes gray = samples(6u * 3u, 11u);
+  auto file_with = [&](std::vector<Ent> extra) {
+    std::vector<Ent> e = page(6, 3, {8u}, 8u, 1u);
+    e.insert(e.end(), extra.begin(), extra.end());
+    return with_damaged_predictor(build(e, zlib_stored(gray), 2),
+        Damage::UnknownType);
+  };
+  const Bytes alone = file_with({});
+  const size_t directory = get32(alone, 4, false);
+
+  // The control: the damaged Predictor alone refuses the page, as
+  // ADamagedEntryRefusesThePageWhereAReaderAppliesOne shows.
+  for (bool strict : {false, true}) {
+    const Read r = read(alone, strict);
+    EXPECT_EQ(r.load, GIMG_ERR_CORRUPT);
+    ASSERT_EQ(r.load_diags.size(), 1u) << listed(r.load_diags);
+    EXPECT_EQ(r.load_diags[0].text, kDecisiveDamaged);
+    EXPECT_EQ(r.load_diags[0].offset, directory);
+  }
+
+  // A SampleFormat (339, after 317) holding a value wider than its field: a
+  // tag that decides how the samples are read, refused whatever the
+  // Predictor. Its refusal, at its entry, is the one reported.
+  {
+    const Bytes file = with_entry(file_with({{339, 3, {1u}}}), 339, 4u, 1u,
+        65538u);
+    for (bool strict : {false, true}) {
+      SCOPED_TRACE(strict ? "SampleFormat, strict" : "SampleFormat");
+      const Read r = read(file, strict);
+      EXPECT_EQ(r.load, GIMG_ERR_CORRUPT);
+      ASSERT_EQ(r.load_diags.size(), 1u) << listed(r.load_diags);
+      EXPECT_EQ(r.load_diags[0].severity, GIMG_DIAG_ERROR);
+      EXPECT_EQ(r.load_diags[0].text, kDecisiveWide);
+      EXPECT_EQ(r.load_diags[0].offset, entry_of(file, 339));
+    }
+  }
+
+  // The same damage in BitsPerSample (258, before 317): the same answer, so
+  // where the entry stands does not decide which refusal is reported.
+  {
+    const Bytes file = with_entry(file_with({}), 258, 4u, 1u, 65538u);
+    for (bool strict : {false, true}) {
+      SCOPED_TRACE(strict ? "BitsPerSample, strict" : "BitsPerSample");
+      const Read r = read(file, strict);
+      EXPECT_EQ(r.load, GIMG_ERR_CORRUPT);
+      ASSERT_EQ(r.load_diags.size(), 1u) << listed(r.load_diags);
+      EXPECT_EQ(r.load_diags[0].text, kDecisiveWide);
+      EXPECT_EQ(r.load_diags[0].offset, entry_of(file, 258));
+    }
+  }
+
+  // A Copyright (33432, after 317) of sixteen bytes under a four-byte
+  // max_metadata_size: GIMG_ERR_LIMIT at its entry, not the Predictor's
+  // GIMG_ERR_CORRUPT.
+  {
+    // Four LONGs are sixteen bytes in the value pool; read as ASCII they
+    // are a sixteen-byte notice.
+    const Bytes fixed = with_type(
+        file_with({{33432, 4, {0x6c6c6f50u, 0x6c6c6f50u, 0x6c6c6f50u, 0x6c6fu}}}),
+        33432, 2u, 16u);
+    GIMG_Limits limits = GIMG_LIMITS_INIT;
+    limits.max_metadata_size = 4u;
+    const Read plain = read(fixed);
+    EXPECT_EQ(plain.load, GIMG_ERR_CORRUPT)
+        << "without the limit the Predictor refuses the page";
+    for (bool strict : {false, true}) {
+      SCOPED_TRACE(strict ? "metadata limit, strict" : "metadata limit");
+      const Read r = read(fixed, strict, &limits);
+      EXPECT_EQ(r.load, GIMG_ERR_LIMIT);
+      ASSERT_EQ(r.load_diags.size(), 1u) << listed(r.load_diags);
+      EXPECT_EQ(r.load_diags[0].severity, GIMG_DIAG_ERROR);
+      EXPECT_EQ(r.load_diags[0].text, "increase max_metadata_size");
+      EXPECT_EQ(r.load_diags[0].offset, entry_of(fixed, 33432));
+    }
+  }
+
+  // A Copyright that cannot be read (type 99): skipped with a warning, which
+  // comes first, and then the Predictor refuses the page.
+  {
+    const Bytes file = with_entry(file_with({{33432, 4, {7u}}}), 33432, 99u,
+        1u, 7u);
+    for (bool strict : {false, true}) {
+      SCOPED_TRACE(strict ? "unreadable Copyright, strict"
+                          : "unreadable Copyright");
+      const Read r = read(file, strict);
+      EXPECT_EQ(r.load, GIMG_ERR_CORRUPT);
+      ASSERT_EQ(r.load_diags.size(), 2u) << listed(r.load_diags);
+      EXPECT_EQ(r.load_diags[0].severity, GIMG_DIAG_WARNING);
+      EXPECT_EQ(r.load_diags[0].tag, 33432u);
+      EXPECT_EQ(r.load_diags[0].text, kUnreadable);
+      EXPECT_EQ(r.load_diags[0].offset, entry_of(file, 33432));
+      EXPECT_EQ(r.load_diags[1].severity, GIMG_DIAG_ERROR);
+      EXPECT_EQ(r.load_diags[1].text, kDecisiveDamaged);
+      EXPECT_EQ(r.load_diags[1].offset, directory);
     }
   }
 }
