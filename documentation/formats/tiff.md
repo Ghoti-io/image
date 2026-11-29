@@ -402,7 +402,24 @@ is right. The reader still accepts both.
 
 Written: grayscale at 8 and 16 bits, RGB and RGBA at 8 and 16, and CMYK at 8
 and 16, always interleaved (PlanarConfiguration 1) and always in strips of
-about eight kilobytes. `ExtraSamples` says *unassociated* for an RGBA raster,
+about eight kilobytes.
+
+**CMYK is written in TIFF's polarity, whatever the raster's.** A separated
+page's samples are coverage, 0 for no ink and full scale for a solid, which is
+DotRange's default (section 16); the writer writes no DotRange, so that is what
+every page it writes means. A raster that states `GCOL_CMYK_POLARITY_INK` - 0
+is full ink, the Adobe convention every JPEG CMYK load states - is
+complemented on the way out, so a JPEG's CMYK saved as a TIFF and read back is
+the same picture (the reload states `GCOL_CMYK_POLARITY_REFLECTION` over the
+complemented samples). It used to be written as it stood, which every TIFF
+reader, this one included, read as a photographic negative. A raster that
+states `GCOL_CMYK_POLARITY_REFLECTION` is written as it stands. A raster that
+states **no** polarity is taken to hold the file's own convention and is
+written as it stands, as the JPEG writer takes an unstated one to be JPEG's:
+a caller building CMYK samples for a TIFF builds them the way a TIFF holds
+them, and refusing would make every CMYK raster built without colour info
+unwritable while gaining nothing for a raster that came from a file, because
+both readers here state the polarity on every CMYK raster they produce. `ExtraSamples` says *unassociated* for an RGBA raster,
 because that is what this library's RGBA means and because libtiff's guess
 for a fourth sample it was not told about is "unspecified" rather than alpha.
 A premultiplied raster never reaches the writer as one: `gimg_doc_save`

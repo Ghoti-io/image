@@ -88,6 +88,12 @@ struct Decoded {
   uint8_t channels = 0;
   uint8_t bits = 0;
   std::vector<uint8_t> pixels; ///< Row-major, stride padding removed.
+  /** A CMYK raster's samples as coverage, 0 for no ink, whichever polarity
+   * it stated; empty for any other raster. A JPEG's CMYK is 0 for full ink
+   * and a TIFF's 0 for none, so one picture is complementary samples in the
+   * two files, and the TIFF writer complements on the way out: comparing the
+   * raw samples asserted the negative it used to write. */
+  std::vector<uint8_t> coverage;
 };
 
 bool decode_bytes(const std::vector<uint8_t> & bytes, Decoded & out) {
@@ -118,6 +124,25 @@ bool decode_bytes(const std::vector<uint8_t> & bytes, Decoded & out) {
   out.pixels.resize(row * out.height);
   for (uint32_t y = 0; y < out.height; y++) {
     memcpy(out.pixels.data() + (size_t)y * row, p + (size_t)y * stride, row);
+  }
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
+  if (fmt->channel_model == GIMG_CHANNEL_CMYK) {
+    out.coverage = out.pixels;
+    if (ci && ci->cmyk_polarity == GCOL_CMYK_POLARITY_INK) {
+      if (out.bits > 8u) {
+        for (size_t i = 0; i + 1u < out.coverage.size(); i += 2u) {
+          uint16_t v;
+          memcpy(&v, out.coverage.data() + i, sizeof v);
+          v = (uint16_t)(0xFFFFu - v);
+          memcpy(out.coverage.data() + i, &v, sizeof v);
+        }
+      }
+      else {
+        for (uint8_t & v : out.coverage) {
+          v = (uint8_t)(0xFFu - v);
+        }
+      }
+    }
   }
   gimg_raster_destroy(raster);
   gimg_doc_destroy(doc);
@@ -328,6 +353,11 @@ TEST(ConversionMatrix, EveryFixtureSurvivesEveryFormatThatCanHoldIt) {
                   << "a visible pixel changed at byte " << (i + k);
             }
           }
+          continue;
+        }
+        if (!before.coverage.empty() && !after.coverage.empty()) {
+          EXPECT_TRUE(after.coverage == before.coverage)
+              << "CMYK survived the trip, so the ink coverage must too";
           continue;
         }
         EXPECT_TRUE(after.pixels == before.pixels)

@@ -86,7 +86,10 @@ holds the complement, and writing those samples as they stand produced a
 photographic negative of the picture the caller had labelled; such a raster is
 complemented on the way out. An **unstated** polarity is written as it stands
 rather than refused: a caller building CMYK samples for a JPEG is building
-them the way a JPEG holds them.
+them the way a JPEG holds them. The TIFF writer applies the same rule the
+other way round (a TIFF's separated samples are 0 for no ink, so it
+complements an `INK` raster and takes an unstated one to be TIFF's), so a
+raster that states its polarity is the same picture in either file.
 
 To turn a CMYK raster into RGB - the only route into a PNG or a BMP, neither
 of which has CMYK - use `gimg_ops_convert_pixel_format`; see

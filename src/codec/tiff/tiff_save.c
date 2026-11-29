@@ -94,6 +94,10 @@ typedef struct {
   uint16_t bits;           ///< BitsPerSample, the same for every sample.
   uint16_t photometric;
   bool has_alpha;
+  /** The raster states GCOL_CMYK_POLARITY_INK - 0 is full ink, a JPEG's
+   * convention - so every sample is written as full scale minus itself:
+   * a separated TIFF says 0 is no ink (section 16, DotRange's default). */
+  bool complement;
   /** A reduced-resolution item (not the first): NewSubfileType bit 0, and a
    * SubIFD of `parent` rather than a directory in the main chain. */
   bool is_level;
@@ -322,13 +326,21 @@ static void tiff_pack_strip(const tiff_page_t * page, const uint8_t * pixels,
     const uint8_t * src = pixels + ((size_t)(first_row + y) * stride);
     unsigned char * dst = out + ((size_t)y * row_bytes);
     if (page->bits == 8u) {
-      memcpy(dst, src, row_bytes);
+      if (!page->complement) {
+        memcpy(dst, src, row_bytes);
+        continue;
+      }
+      for (size_t i = 0; i < row_bytes; i++) {
+        dst[i] = (unsigned char)(0xFFu - src[i]);
+      }
       continue;
     }
     const uint16_t * wide = (const uint16_t *)(const void *)src;
     const size_t samples = (size_t)page->width * page->samples;
     for (size_t i = 0; i < samples; i++) {
-      tiff_put_u16(dst + (i * 2u), wide[i], be);
+      const uint16_t v = page->complement ? (uint16_t)(0xFFFFu - wide[i])
+                                          : wide[i];
+      tiff_put_u16(dst + (i * 2u), v, be);
     }
   }
 }
@@ -458,8 +470,8 @@ GIMG_NODISCARD static GIMG_Result tiff_build_strips(const GIMG_Allocator * alloc
   // rows are contiguous when the stride is the row length. Pointing at them
   // keeps a multi-gigabyte page from being held twice, which is the
   // difference between a file past 4 GiB fitting in memory and it not.
-  if (!method && predictor == 0u && page->bits == 8u && pixels &&
-      stride == row_bytes) {
+  if (!method && predictor == 0u && page->bits == 8u && !page->complement &&
+      pixels && stride == row_bytes) {
     page->strips_borrowed = true;
     for (size_t s = 0; s < page->strip_count; s++) {
       const uint32_t first = (uint32_t)(s * rows);
@@ -995,6 +1007,20 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     const bool use_xmp = use_raw && policy != GIMG_META_STRIP_GPS;
     const GCOL_Color_Info * info =
         gimg_raster_color_info_const(page->raster);
+    // **Ink polarity.** A separated page's samples mean coverage, 0 for no
+    // ink and full scale for a solid: that is DotRange's default (section
+    // 16), and this writer writes no DotRange. A raster that says the other
+    // thing - GCOL_CMYK_POLARITY_INK, which is what every JPEG CMYK load
+    // states - is complemented on the way out; written as it stood, it was a
+    // photographic negative to every TIFF reader, this library's included.
+    // An unstated polarity is taken to be the file's own convention and
+    // written as it stands, as the JPEG writer takes it to be JPEG's: a
+    // caller building ink samples for a TIFF builds them the way a TIFF
+    // holds them, and both readers here state the polarity, so a raster that
+    // came from a file is never unstated.
+    page->complement =
+        page->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK && info &&
+        info->cmyk_polarity == GCOL_CMYK_POLARITY_INK;
     if (use_common && info && info->icc_bytes && info->icc_size > 0u) {
       page->icc = (const unsigned char *)info->icc_bytes;
       page->icc_size = info->icc_size;
