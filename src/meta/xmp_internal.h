@@ -24,10 +24,11 @@
  * What this library reads of an XMP packet, and how it splits one for JPEG.
  *
  * XMP is otherwise carried as bytes and never parsed. Two things need more:
- * a JPEG holds at most 65,504 bytes of packet in its one APP1 segment (65,533
- * bytes of payload after the 29-byte namespace signature), and a larger one is
- * stored as a main packet plus *extended XMP* (Adobe XMP Specification Part 3,
- * "Storage in files", JPEG). The main packet names the extended part with the
+ * a JPEG's one APP1 segment holds 65,504 bytes of packet (65,533 bytes of
+ * payload after the 29-byte namespace signature), Adobe XMP Specification Part
+ * 3 ("Storage in files", 1.1.3.1) allows a packet of at most 65,502 there, and
+ * a larger one is stored as a main packet plus *extended XMP*. The main packet
+ * names the extended part with the
  * property xmpNote:HasExtendedXMP (namespace http://ns.adobe.com/xmp/note/),
  * whose value is the GUID: the MD5 digest of the extended serialization, as
  * 32 hexadecimal digits. The extended serialization is a whole XMP tree of its
@@ -46,8 +47,11 @@
  * Splitting keeps the packet's own x:xmpmeta and rdf:RDF start tags (and so
  * every declaration in them), keeps each rdf:Description's start tag
  * declarations, xml:lang and rdf:about, and copies each property byte for
- * byte. The properties stay in the main packet, largest moved to the extended
- * part first, until the main packet fits; a property is never cut in two.
+ * byte. The properties stay in the main packet and are moved to the extended
+ * part, in the order Part 3's 1.1.3.2 recommends, until the main packet fits:
+ * xmp:Thumbnails (which Part 3 deletes and this moves), then every property in
+ * the Camera Raw namespace, then photoshop:History, then the rest largest
+ * first. A property is never cut in two.
  * Comments and processing instructions inside the tree, the packet's padding
  * and its original wrapper are not carried: the main packet gets a fresh
  * wrapper (`<?xpacket begin="..." id="W5M0MpCehiHzreSzNTczkc9d"?>` and
@@ -71,9 +75,12 @@
 extern "C" {
 #endif
 
-/** The most packet one JPEG APP1 holds: 65,533 bytes of payload less the
- * 29 of "http://ns.adobe.com/xap/1.0/" and its NUL. */
-#define GIMG_XMP_JPEG_MAIN_MAX 65504u
+/** The most packet a split puts in the main APP1: Part 3, 1.1.3.1 and its
+ * Table 6, "at most 65502 bytes". One APP1 has room for 65,504 (65,533 bytes
+ * of payload less the 29 of "http://ns.adobe.com/xap/1.0/" and its NUL); Part
+ * 3 counts the marker's two bytes in the 65,535 as well, and a writer that
+ * keeps to the smaller figure is read by both arithmetics. */
+#define GIMG_XMP_JPEG_MAIN_MAX 65502u
 
 /**
  * Whether the packet's main tree names extended XMP, and the GUID it names.

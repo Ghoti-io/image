@@ -79,6 +79,11 @@ std::string md5(const std::string & s) {
 }
 
 const std::string kRdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+/** The most packet Part 3 lets the main APP1 hold (1.1.3.1 and Table 6),
+ * written out here rather than taken from the library, whose figure is
+ * what is under test. */
+constexpr size_t kPart3MainMax = 65502;
 const std::string kWrapBegin =
     "<?xpacket begin=\"\xEF\xBB\xBF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>";
 const std::string kWrapEnd = "<?xpacket end=\"w\"?>";
@@ -644,6 +649,123 @@ TEST(JpegExtendedXmp, APacketThatFitsOnceItsPaddingIsGoneIsNotSplit) {
   EXPECT_EQ(main_p.find("HasExtendedXMP"), std::string::npos);
 }
 
+// Part 3, 1.1.3.2: what leaves the main packet first is xmp:Thumbnails
+// (Part 3 deletes it; this split never drops a property, so it moves it),
+// then every Camera Raw property, then photoshop:History, and only then the
+// rest, largest first. The packet is made so that the order can be seen: the
+// one large ordinary property would make the main packet fit alone, and it
+// stays, while the three groups go even where one of them is a few bytes.
+TEST(JpegExtendedXmp, ASplitMovesWhatPartThreeNamesBeforeTheLargest) {
+  const std::string crs = "http://ns.adobe.com/camera-raw-settings/1.0/";
+  const std::string ps = "http://ns.adobe.com/photoshop/1.0/";
+  const std::string xmpns = "http://ns.adobe.com/xap/1.0/";
+  const std::string small_crs = "crs:Exposure=\"+0.50\"";
+  const std::string big_crs =
+      "<crs:ToneCurve>" + std::string(3000, 'c') + "</crs:ToneCurve>";
+  const std::string thumbs = "<xmp:Thumbnails rdf:parseType=\"Resource\">"
+                             "<xmp:image>" +
+      std::string(5000, 't') + "</xmp:image></xmp:Thumbnails>";
+  const std::string history =
+      "<photoshop:History>" + std::string(4000, 'h') + "</photoshop:History>";
+  const std::string large =
+      "<o:Large>" + std::string(60000, 'L') + "</o:Large>";
+  const std::string filler =
+      "<o:Filler>" + std::string(4000, 'f') + "</o:Filler>";
+  // A photoshop property that is not History stays with the ordinary ones.
+  const std::string other_ps = "photoshop:City=\"Somewhere\"";
+  const std::string src = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+                          "xmlns:rdf=\"" +
+      kRdf + "\"><rdf:Description rdf:about=\"\" xmlns:crs=\"" + crs +
+      "\" xmlns:photoshop=\"" + ps + "\" xmlns:xmp=\"" + xmpns +
+      "\" xmlns:o=\"http://example.com/o/\" " + small_crs + " " + other_ps +
+      ">" + large + thumbs + big_crs + history + filler +
+      "</rdf:Description></rdf:RDF></x:xmpmeta>";
+  ASSERT_GT(src.size(), (size_t)GIMG_XMP_JPEG_MAIN_MAX);
+  unsigned char * m = nullptr;
+  unsigned char * e = nullptr;
+  size_t ml = 0, el = 0;
+  const char * why = nullptr;
+  ASSERT_EQ(gimg_xmp_split(nullptr, (const unsigned char *)src.data(),
+                src.size(), GIMG_XMP_JPEG_MAIN_MAX, &m, &ml, &e, &el, &why),
+      GIMG_OK)
+      << (why ? why : "");
+  ASSERT_NE(e, nullptr);
+  const std::string main_p((const char *)m, ml);
+  const std::string ext((const char *)e, el);
+  std::free(m);
+  std::free(e);
+  EXPECT_LE(main_p.size(), (size_t)GIMG_XMP_JPEG_MAIN_MAX);
+  for (const std::string & moved : {thumbs, small_crs, big_crs, history}) {
+    EXPECT_EQ(count_of(ext, moved), 1u) << moved.substr(0, 40);
+    EXPECT_EQ(count_of(main_p, moved), 0u) << moved.substr(0, 40);
+  }
+  for (const std::string & kept : {large, filler, other_ps}) {
+    EXPECT_EQ(count_of(main_p, kept), 1u) << kept.substr(0, 40);
+    EXPECT_EQ(count_of(ext, kept), 0u) << kept.substr(0, 40);
+  }
+}
+
+// Part 3 gives the main packet at most 65,502 bytes (1.1.3.1 and Table 6),
+// two fewer than one APP1 holds. A splittable packet of 65,502 is written
+// whole and one of 65,503 is split; one of 65,503 that cannot be split still
+// fits an APP1 and is written whole rather than refused.
+TEST(JpegExtendedXmp, TheMainPacketIsHeldToPartThreesFigure) {
+  const std::string head = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+                           "xmlns:rdf=\"" +
+      kRdf + "\"><rdf:Description rdf:about=\"\" "
+             "xmlns:o=\"http://example.com/o/\"><o:a>";
+  const std::string mid = "</o:a><o:b>";
+  const std::string tail = "</o:b></rdf:Description></rdf:RDF></x:xmpmeta>";
+  auto packet_of = [&](size_t n) {
+    const size_t body = n - head.size() - mid.size() - tail.size();
+    return head + std::string(body / 2, 'a') + mid +
+        std::string(body - body / 2, 'b') + tail;
+  };
+  EXPECT_EQ((size_t)GIMG_XMP_JPEG_MAIN_MAX, kPart3MainMax);
+  for (size_t n : {size_t(65502), size_t(65503), size_t(65504)}) {
+    SCOPED_TRACE(n);
+    const std::string src = packet_of(n);
+    ASSERT_EQ(src.size(), n);
+    GIMG_Doc * doc = doc_with_xmp(main_segment(src));
+    Bytes out;
+    ASSERT_EQ(save(doc, &out), GIMG_OK);
+    gimg_doc_destroy(doc);
+    const std::vector<Bytes> got = app1s(out);
+    if (n <= kPart3MainMax) {
+      ASSERT_EQ(got.size(), 1u);
+      EXPECT_EQ(got[0], main_segment(src)) << "written as it is";
+      continue;
+    }
+    ASSERT_GE(got.size(), 2u) << "split";
+    EXPECT_LE(got[0].size(), 29u + kPart3MainMax);
+    Loaded l;
+    load(out, &l, true);
+    ASSERT_EQ(l.load, GIMG_OK);
+    ASSERT_TRUE(l.has_extended);
+    // Each of the two properties once, whole, in one part or the other.
+    const size_t body = n - head.size() - mid.size() - tail.size();
+    const std::string all = str(l.main) + str(l.extended);
+    const std::string a = "<o:a>" + std::string(body / 2, 'a') + "</o:a>";
+    const std::string b =
+        "<o:b>" + std::string(body - body / 2, 'b') + "</o:b>";
+    EXPECT_EQ(count_of(all, a), 1u);
+    EXPECT_EQ(count_of(all, b), 1u);
+    EXPECT_EQ(count_of(all, "<o:a>") + count_of(all, "<o:b>"), 2u);
+  }
+  // Not an XMP tree, so not splittable, and still one APP1.
+  const std::string odd = "<not xml " + std::string(65503 - 9, 'v');
+  ASSERT_EQ(odd.size(), 65503u);
+  GIMG_Doc * doc = doc_with_xmp(main_segment(odd));
+  Bytes out;
+  std::vector<std::string> said;
+  ASSERT_EQ(save(doc, &out, &said), GIMG_OK);
+  gimg_doc_destroy(doc);
+  EXPECT_TRUE(said.empty());
+  const std::vector<Bytes> got = app1s(out);
+  ASSERT_EQ(got.size(), 1u);
+  EXPECT_EQ(got[0], main_segment(odd));
+}
+
 TEST(JpegExtendedXmp, APacketOfAShapeASplitCannotKeepIsRefused) {
   const std::string pad(70000, 'v');
   const std::string rdf = "<rdf:RDF xmlns:rdf=\"" + kRdf + "\">";
@@ -988,7 +1110,7 @@ TEST(JpegExtendedXmp, APacketTooLargeForOneSegmentIsSplitOnSave) {
   ASSERT_TRUE(l.has_extended);
   ASSERT_GT(l.main.size(), 29u);
   const std::string main_p(l.main.begin() + 29, l.main.end());
-  EXPECT_LE(main_p.size(), (size_t)GIMG_XMP_JPEG_MAIN_MAX);
+  EXPECT_LE(main_p.size(), kPart3MainMax);
   const std::string ext = str(l.extended);
   for (const std::string & p : props) {
     EXPECT_EQ(count_of(main_p, p) + count_of(ext, p), 1u) << p.substr(0, 60);

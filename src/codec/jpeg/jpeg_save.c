@@ -287,16 +287,21 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_main_xmp(GIMG_Stream * stream,
  * @p xmp is the main segment's payload as the raw block holds it (signature
  * and packet), @p ext the extended serialization or NULL.
  *
- * - A main payload that fits one APP1, with no extended part: written whole,
+ * - A main packet of at most Part 3's 65,502 bytes, or any payload that fits
+ *   one APP1 and is not an XMP packet, with no extended part: written whole,
  *   as it always was.
- * - With an extended part: written behind the main packet when the main
- *   packet names it by its digest; otherwise the main packet goes out alone
- *   and the extended part is reported dropped, since a reader would ignore
- *   segments of a GUID the main packet does not name.
- * - A main payload too large for one APP1 (it used to refuse the save): split
- *   into a main packet that fits and an extended part, which the main packet
- *   names (xmp_internal.h). One that is not an XMP packet, cannot be split,
- *   or comes with an extended part of its own, refuses the save with
+ * - With an extended part: the main payload written whole if it fits one
+ *   APP1 (it came from a file and cannot be split again), and the extended
+ *   part behind it when the main packet names it by its digest; otherwise the
+ *   main packet goes out alone and the extended part is reported dropped,
+ *   since a reader would ignore segments of a GUID the main packet does not
+ *   name.
+ * - A main packet past 65,502 bytes (it used to refuse the save once past one
+ *   APP1): split into a main packet of at most 65,502 and an extended part,
+ *   which the main packet names (xmp_internal.h). One of 65,503 or 65,504
+ *   bytes that cannot be split still fits one APP1 and is written whole. One
+ *   too large for an APP1 that is not an XMP packet, cannot be split, or
+ *   comes with an extended part of its own, refuses the save with
  *   GIMG_ERR_LIMIT and a sentence saying why.
  */
 GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
@@ -304,7 +309,11 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
     const unsigned char * ext, size_t ext_size, size_t * out_n) {
   const bool signed_packet = xmp_size >= GIMG_JPEG_XMP_SIGNATURE_LEN &&
       memcmp(xmp, GIMG_JPEG_XMP_SIGNATURE, GIMG_JPEG_XMP_SIGNATURE_LEN) == 0;
-  if (xmp_size <= GIMG_JPEG_MAX_APP_PAYLOAD) {
+  const bool has_ext = ext && ext_size > 0u;
+  const bool fits_app1 = xmp_size <= GIMG_JPEG_MAX_APP_PAYLOAD;
+  const bool fits_part3 = !signed_packet ||
+      xmp_size - GIMG_JPEG_XMP_SIGNATURE_LEN <= GIMG_XMP_JPEG_MAIN_MAX;
+  if (fits_app1 && (fits_part3 || has_ext)) {
     GIMG_Result r = jpeg_write_app_segment(
         stream, GIMG_JPEG_MARKER_APP1, xmp, xmp_size, out_n);
     if (r != GIMG_OK || !ext || ext_size == 0u) {
@@ -336,7 +345,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
         "name by its digest (xmpNote:HasExtendedXMP)");
     return GIMG_OK;
   }
-  if (ext && ext_size > 0u) {
+  if (has_ext) {
     gimg_save_refuse(GIMG_ERR_LIMIT,
         "XMP not written: a main XMP packet larger than one JPEG APP1 segment "
         "beside extended XMP of its own; the two cannot be split again");
@@ -356,6 +365,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
   GIMG_Result r = gimg_xmp_split(alloc, xmp + GIMG_JPEG_XMP_SIGNATURE_LEN,
       xmp_size - GIMG_JPEG_XMP_SIGNATURE_LEN, GIMG_XMP_JPEG_MAIN_MAX,
       &main_packet, &main_len, &split_ext, &split_len, &why);
+  if ((r == GIMG_ERR_UNSUPPORTED || r == GIMG_ERR_LIMIT) && fits_app1) {
+    // Past Part 3's figure by at most two bytes and not splittable: still one
+    // valid APP1, so written as it is rather than refused.
+    return jpeg_write_app_segment(
+        stream, GIMG_JPEG_MARKER_APP1, xmp, xmp_size, out_n);
+  }
   if (r == GIMG_ERR_UNSUPPORTED || r == GIMG_ERR_LIMIT) {
     // why is one of xmp.c's sentences, which say what in the packet stops it.
     gimg_save_refuse(GIMG_ERR_LIMIT, why);

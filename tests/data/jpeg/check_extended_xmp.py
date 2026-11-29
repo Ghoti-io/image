@@ -77,8 +77,10 @@ def main() -> int:
         print("FAIL Pillow reads no XMP")
         return 1
     print(f"main packet {len(main_packet)} bytes (Pillow)")
-    if len(main_packet) > 65504:
-        print("FAIL the main packet is larger than one APP1 holds")
+    # Part 3, 1.1.3.1 and Table 6: at most 65,502 bytes, two fewer than one
+    # APP1 has room for.
+    if len(main_packet) > 65502:
+        print("FAIL the main packet is larger than Part 3's 65,502 bytes")
         bad = 1
     main_tree = ET.fromstring(main_packet)
     print("main packet parsed (expat)")

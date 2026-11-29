@@ -112,7 +112,7 @@ extern const unsigned char gimg_jpeg_signature[GIMG_JPEG_SIGNATURE_LEN];
  * reassembled from its APP1 segments, without their headers. The loader keeps
  * it only when every byte of it arrived and its MD5 digest is the GUID the
  * main packet names; the writer cuts it into segments again behind the main
- * packet, and splits a main packet too large for one APP1 into the two.
+ * packet, and splits a main packet past Part 3's 65,502 bytes into the two.
  */
 #define GIMG_JPEG_RAW_APP1_XMP_EXTENDED 0xE102u
 /** The signature of an extended XMP segment: the namespace and its NUL. */

@@ -9,7 +9,7 @@ is bounded rather than absent. The library's format index is
 ## Normative references
 
 - **Specification:** ISO/IEC 10918-1 (ITU-T T.81) — Information technology – Digital compression and coding of continuous-tone still images: Requirements and guidelines.
-- **XMP in JPEG:** Adobe XMP Specification Part 3, Storage in Files (the APP1 main packet and extended XMP); see @ref jpeg_extended_xmp "Extended XMP".
+- **XMP in JPEG:** Adobe XMP Specification Part 3, Storage in Files (January 2020), 1.1.3 "JPEG" (the APP1 main packet, Table 6), 1.1.3.1 "Extended XMP in JPEG" and 1.1.3.2 "Partitioning XMP"; see @ref jpeg_extended_xmp "Extended XMP".
 
 The JPEG codec uses the document/codec allocator for all codec-owned
 allocations.
@@ -73,44 +73,63 @@ All fourteen frame headers of T.81 Table B.1 are read: sequential (SOF0, SOF1), 
 @anchor jpeg_extended_xmp
 ## Extended XMP
 
-One APP1 segment holds 65,533 bytes of payload, so a main XMP packet holds at
-most 65,504 (the namespace signature takes 29). Part 3 stores a larger one as
-two: a main packet, which names the rest through the property
+One APP1 segment holds 65,533 bytes of payload, so a main XMP packet behind
+the 29-byte namespace signature has room for 65,504; Part 3 (1.1.3.1 and
+Table 6) allows it **at most 65,502**, counting the marker's two bytes in the
+65,535 as well. Part 3 stores a larger one as two: a main packet
+(StandardXMP), which names the rest through the property
 `xmpNote:HasExtendedXMP` (namespace `http://ns.adobe.com/xmp/note/`), and the
 **extended XMP**, a whole XMP tree of its own written without a packet
-wrapper, whose MD5 digest, as 32 hexadecimal digits, is the GUID that property
-holds. The extended serialization is cut into portions, each in an APP1 of its
-own: the signature `http://ns.adobe.com/xmp/extension/` and a NUL (35 bytes),
-the GUID (32), the full length and this portion's offset in it (32-bit
-big-endian each), then the portion, at most 65,458 bytes.
+wrapper, whose MD5 digest, as 32 hexadecimal digits with A-F in capitals, is
+the GUID that property holds. The extended serialization is cut into
+portions, each in an APP1 of its own: the signature
+`http://ns.adobe.com/xmp/extension/` and a NUL (35 bytes), the GUID (32, no
+NUL), the full length and this portion's offset in it (32-bit unsigned each,
+big-endian, as every number in a JPEG is; Part 3 gives no byte order), then
+the portion, at most 65,458 bytes (65,535 less 2 + 35 + 32 + 4 + 4).
 
 **Reading.** Once every segment is read (a main packet may come after its
 extended segments), the loader reads the main packet's GUID - through the
 packet's namespace declarations, in attribute or element form - and puts back
-together the segments that carry it, by their offsets, in any order. It keeps
-the result under `GIMG_JPEG_RAW_APP1_XMP_EXTENDED` (the serialization alone, no
-segment headers) only when every segment of that GUID states the same length,
-none runs past it, they cover every byte (overlapping only where they agree:
-a repeated segment is harmless), and its MD5 digest is the GUID. The segments
-it was made of then leave the unknown APP segments. Anything less is a
-recovery: a warning (refused under `strict`) and the segments stay among the
-unknown APP segments as they came, so a save writes them back unchanged.
-Each case has its own sentence (see "What a decode or a load recovers from"
-below): extension segments with
-no main packet, a main packet that does not parse or names no GUID, segments
-of another GUID (or too short for their header), a GUID no segment carries,
-lengths that disagree, a portion past its length, a gap, bytes two segments
-disagree about, a zero length, a digest that does not match. The length is
-held to `max_metadata_size` before anything that size is taken
-(`GIMG_ERR_LIMIT` past a cap the caller set; past the built-in guard the
-segments stay as they came, and it is said).
+together the segments that carry it, by their offsets, in any order (Part 3
+asks a reader to tolerate any order). A segment's GUID must be the main
+packet's byte for byte, which is how this reads Part 3's rule that only
+segments whose GUID matches the main packet's are incorporated; a GUID in
+lower case on both sides is therefore taken, and one in lower case on one side
+only is not. It keeps the result under `GIMG_JPEG_RAW_APP1_XMP_EXTENDED` (the
+serialization alone, no segment headers) only when every segment of that GUID
+states the same length, none runs past it, they cover every byte (overlapping
+only where they agree: a repeated segment is harmless), and its MD5 digest is
+the GUID. The segments it was made of then leave the unknown APP segments.
+Anything less is a recovery: a warning (refused under `strict`) and the
+segments stay among the unknown APP segments as they came, so a save writes
+them back unchanged. Each case has its own sentence (see "What a decode or a
+load recovers from" below): extension segments with no main packet, a main
+packet that does not parse or names no GUID, segments of another GUID (or too
+short for their header), a GUID no segment carries, lengths that disagree, a
+portion past its length, a gap, bytes two segments disagree about, a zero
+length, a digest that does not match. The length is held to
+`max_metadata_size` before anything that size is taken (`GIMG_ERR_LIMIT` past
+a cap the caller set; past the built-in guard the segments stay as they came,
+and it is said).
 
-**Writing.** A main packet that fits one APP1 is written as it is. An extended
-part beside it is written behind it - cut afresh into portions of 65,458 bytes,
-in order - when the main packet names it by its digest; otherwise only the
-main packet is written and the save report says the extended XMP was dropped,
-since a reader ignores segments of a GUID the main packet does not name. A
-packet too large for one APP1 (which refused the save with `GIMG_ERR_LIMIT`
+**The two parts are kept, not merged.** Part 3 has "a JPEG reader" recompose
+the two into a single data model tree and remove `xmpNote:HasExtendedXMP`.
+This library does not hold XMP as a data model - XMP is carried as bytes and
+parsed only to find the GUID and to split - so the document holds the main
+packet as it came and the extended serialization beside it, and recomposing
+the tree is the caller's, with the main packet's `HasExtendedXMP` telling
+which extended block belongs to it. Other formats carry neither part (below).
+
+**Writing.** A main packet of at most 65,502 bytes is written as it is. An
+extended part beside it is written immediately behind it - cut afresh into
+portions of 65,458 bytes, in order, as Part 3 says a writer should - when the
+main packet names it by its digest; otherwise only the main packet is written
+and the save report says the extended XMP was dropped, since a reader ignores
+segments of a GUID the main packet does not name. A main packet that came
+from a file with its extended part, and is 65,503 or 65,504 bytes, still fits
+one APP1 and is written as it is: it cannot be split again. A packet past
+65,502 bytes (which refused the save with `GIMG_ERR_LIMIT` once past one APP1
 until 2026-11-29) is **split**:
 
 - The packet is read as an XMP tree: an optional `x:xmpmeta` (or `x:xapmeta`)
@@ -121,13 +140,20 @@ until 2026-11-29) is **split**:
   keeps its `rdf:about`, its own declarations and its `xml:` attributes in
   whichever part it has properties.
 - Every property - an attribute of a Description or a child element of one -
-  is copied byte for byte, whole, into one part. All start in the main packet,
-  and the largest move to the extended part first, until the main packet
-  fits. The main packet gets one more Description naming the extended part's
-  digest; a stale `xmpNote:HasExtendedXMP` in the source is dropped.
+  is copied byte for byte, whole, into one part. All start in the main packet
+  and are moved to the extended part in the order of Part 3's 1.1.3.2 until
+  the main packet fits: `xmp:Thumbnails`, then every property in the Camera
+  Raw namespace (`http://ns.adobe.com/camera-raw-settings/1.0/`), then
+  `photoshop:History`, then the rest, largest first. Part 3 deletes
+  `xmp:Thumbnails` rather than moving it; this writer drops no property, so it
+  moves it out first instead. The size of the main packet is measured with
+  its `HasExtendedXMP` in place, as 1.1.3.1 asks. The main packet gets one more
+  Description naming the extended part's digest; a stale
+  `xmpNote:HasExtendedXMP` in the source is dropped.
 - The main packet gets a fresh wrapper (`<?xpacket begin="..."
   id="W5M0MpCehiHzreSzNTczkc9d"?>` ... `<?xpacket end="w"?>`) and no padding;
-  the extended part none. Comments and processing instructions inside the
+  the extended part none (1.1.3.1 gives the wrapper to the standard portion
+  alone). Comments and processing instructions inside the
   tree, and the source's padding, are not carried. A packet that fits once
   that padding is gone is written as one packet, naming no extended part.
 - Refused with `GIMG_ERR_LIMIT`, and a sentence in the save report saying why:
@@ -138,7 +164,8 @@ until 2026-11-29) is **split**:
   or puts `rdf:RDF` in the default namespace; a main packet that does not fit
   even with every property moved out (its `rdf:RDF` or `x:xmpmeta` start tag is
   larger than the room); and an oversized packet beside an extended part of
-  its own, which cannot be split again.
+  its own, which cannot be split again. A packet of 65,503 or 65,504 bytes
+  that cannot be split is written whole instead, since it fits one APP1.
 
 `GIMG_META_STRIP_GPS` leaves both parts out, as it does the main packet. Other
 formats carry neither part (an extended XMP block is XMP that arrived in JPEG
@@ -155,11 +182,11 @@ the properties. Neither reference reassembles extended XMP: no reader of it is
 pinned here, so reading another writer's extended XMP is tested on files
 built from Part 3's layout.
 
-**Not confirmed against Part 3 itself**, which is not in this repository: the
-layout above is the one Part 3 is commonly quoted as giving, and the writer's
-policy (largest properties out first, the fresh wrapper, no padding) is this
-library's choice, which Part 3 leaves to the writer as far as is known here.
-Hexadecimal digits are written in upper case and read in either.
+**Checked against Part 3 itself** (January 2020): the segment layout above
+(1.1.3.1's list and its 65,458), capital A-F in the GUID, no packet wrapper on
+the extended part, order (written in order behind the main packet; read in
+any), the 65,502 bytes of a main packet, and the partitioning order, which
+Part 3 recommends and leaves to the application.
 
 ## Color and sampling
 

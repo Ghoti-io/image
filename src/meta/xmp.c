@@ -38,6 +38,9 @@
 static const char xmp_ns_rdf[] = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 static const char xmp_ns_meta[] = "adobe:ns:meta/";
 static const char xmp_ns_note[] = "http://ns.adobe.com/xmp/note/";
+static const char xmp_ns_xmp[] = "http://ns.adobe.com/xap/1.0/";
+static const char xmp_ns_crs[] = "http://ns.adobe.com/camera-raw-settings/1.0/";
+static const char xmp_ns_photoshop[] = "http://ns.adobe.com/photoshop/1.0/";
 
 /** The wrapper a main packet gets (XMP Part 1, 7.3: the begin attribute holds
  * a byte-order mark, U+FEFF in UTF-8; the id is the fixed one). */
@@ -486,6 +489,7 @@ typedef struct {
   bool is_attr;
   bool stale; ///< An xmpNote:HasExtendedXMP; the split writes its own.
   int part;   ///< 0 the main packet, 1 the extended part.
+  int order;  ///< Which group of Part 3's partitioning it is moved out with.
 } xmp_prop;
 
 typedef struct {
@@ -587,8 +591,28 @@ static bool xmp_named_at(const xmp_tree * t, const xmp_tag * child,
       !is_xml && xmp_is(uri, ns) && xmp_is(xmp_local(qname), local);
 }
 
+/**
+ * The group a property leaves the main packet with, earliest first: Part 3,
+ * 1.1.3.2 ("Partitioning XMP") moves the Camera Raw namespace out first, then
+ * photoshop:History, then every other property largest first. Before all
+ * three it deletes xmp:Thumbnails; a split here never drops a property, so the
+ * thumbnail is moved out first instead.
+ */
+static int xmp_order(xmp_range uri, xmp_range local) {
+  if (xmp_is(uri, xmp_ns_xmp) && xmp_is(local, "Thumbnails")) {
+    return 0;
+  }
+  if (xmp_is(uri, xmp_ns_crs)) {
+    return 1;
+  }
+  if (xmp_is(uri, xmp_ns_photoshop) && xmp_is(local, "History")) {
+    return 2;
+  }
+  return 3;
+}
+
 static GIMG_Result xmp_add_prop(
-    xmp_tree * t, xmp_range raw, bool is_attr, bool stale) {
+    xmp_tree * t, xmp_range raw, bool is_attr, bool stale, int order) {
   if (!t->collect) {
     return GIMG_OK;
   }
@@ -611,6 +635,7 @@ static GIMG_Result xmp_add_prop(
   p->is_attr = is_attr;
   p->stale = stale;
   p->part = 0;
+  p->order = order;
   t->desc[t->ndesc - 1u].nprops++;
   return GIMG_OK;
 }
@@ -770,7 +795,8 @@ static GIMG_Result xmp_parse(xmp_tree * t, const unsigned char * s, size_t len) 
       if (note) {
         xmp_note_guid(t, a.value);
       }
-      GIMG_Result r = xmp_add_prop(t, a.raw, true, note);
+      GIMG_Result r = xmp_add_prop(
+          t, a.raw, true, note, xmp_order(uri, xmp_local(a.name)));
       if (r != GIMG_OK) {
         return r;
       }
@@ -819,6 +845,7 @@ static GIMG_Result xmp_parse(xmp_tree * t, const unsigned char * s, size_t len) 
       }
       const bool note = xmp_named_at(t, &c, dscope, nd, c.name, xmp_ns_note,
           "HasExtendedXMP");
+      int order = 3;
       if (!note) {
         xmp_range uri;
         bool is_xml = false;
@@ -827,6 +854,7 @@ static GIMG_Result xmp_parse(xmp_tree * t, const unsigned char * s, size_t len) 
             is_xml) {
           return GIMG_ERR_CORRUPT;
         }
+        order = xmp_order(uri, xmp_local(c.name));
       }
       else if (!c.empty) {
         const xmp_range body = {s + start + c.raw.n,
@@ -835,8 +863,8 @@ static GIMG_Result xmp_parse(xmp_tree * t, const unsigned char * s, size_t len) 
           xmp_note_guid(t, xmp_trim(body));
         }
       }
-      GIMG_Result r =
-          xmp_add_prop(t, (xmp_range){s + start, i - start}, false, note);
+      GIMG_Result r = xmp_add_prop(
+          t, (xmp_range){s + start, i - start}, false, note, order);
       if (r != GIMG_OK) {
         return r;
       }
@@ -1035,6 +1063,7 @@ static size_t xmp_part_size(xmp_tree * t, int part, bool with_note) {
 }
 
 typedef struct {
+  int order;
   size_t size;
   size_t index;
 } xmp_rank;
@@ -1042,6 +1071,9 @@ typedef struct {
 static int xmp_rank_cmp(const void * a, const void * b) {
   const xmp_rank * x = (const xmp_rank *)a;
   const xmp_rank * y = (const xmp_rank *)b;
+  if (x->order != y->order) {
+    return x->order < y->order ? -1 : 1; // Part 3's groups, in its order
+  }
   if (x->size != y->size) {
     return x->size > y->size ? -1 : 1; // largest first
   }
@@ -1120,6 +1152,7 @@ GIMG_NODISCARD GIMG_Result gimg_xmp_split(const GIMG_Allocator * alloc,
     size_t m = 0;
     for (size_t k = 0; k < t.nprop; k++) {
       if (!t.prop[k].stale) {
+        rank[m].order = t.prop[k].order;
         rank[m].size = t.prop[k].raw.n + (t.prop[k].is_attr ? 1u : 0u);
         rank[m].index = k;
         m++;
