@@ -712,7 +712,7 @@ std::vector<int> library_samples(const Bytes & file, int precision, int comps, s
   if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) { return out; }
   GIMG_Doc * doc = nullptr;
   GIMG_Raster * r = nullptr;
-  GIMG_Diagnostics ld = {}, dd = {};
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT, dd = GIMG_DIAGNOSTICS_INIT;
   GIMG_Result res = gimg_doc_load(s, nullptr, &ld, &doc);
   if (res == GIMG_OK) {
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;

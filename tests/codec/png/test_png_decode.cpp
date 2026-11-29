@@ -720,8 +720,7 @@ TEST(PngDecode, LimitEnforcedMaxFrameCountFillsDiagnostics) {
   GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   opts.limits = &limits;
 
-  GIMG_Diagnostics diag = {nullptr, 0, 0, nullptr};
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
 
   GIMG_Doc * doc = nullptr;
   r = gimg_doc_load(s, &opts, &diag, &doc);
@@ -2587,7 +2586,7 @@ std::string refusal_reason(
   if (gimg_stream_create_memory(png.data(), png.size(), &s) != GIMG_OK) {
     return "<no stream>";
   }
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   const GIMG_Result r = gimg_doc_load(s, nullptr, &diag, &doc);
   if (out_result) {

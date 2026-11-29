@@ -211,7 +211,7 @@ Decoded decode(const Bytes & file) {
     return d;
   }
   GIMG_Doc * doc = nullptr;
-  GIMG_Diagnostics ld = {}, dd = {};
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT, dd = GIMG_DIAGNOSTICS_INIT;
   GIMG_Result r = gimg_doc_load(s, nullptr, &ld, &doc);
   GIMG_Raster * raster = nullptr;
   if (r == GIMG_OK) {

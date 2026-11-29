@@ -381,9 +381,7 @@ GIMG_Doc * load(const Bytes & file, GIMG_Stream ** keep) {
 
 Result decode(const GIMG_Doc * doc, size_t item) {
   Result out;
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof(d));
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Decode_Options o;
   gimg_decode_options_default(&o);
   o.diagnostics = &d;

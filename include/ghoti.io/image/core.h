@@ -59,7 +59,9 @@ typedef enum {
  * Every options or limits struct a caller fills in and hands to the library
  * (GIMG_Limits, GIMG_Load_Options, GIMG_Decode_Options, GIMG_Save_Options,
  * GIMG_Save_Report, GIMG_Resize_Options, GIMG_Color_Transform_Options,
- * GIMG_Quantize_Options) starts with the same two fields:
+ * GIMG_Quantize_Options), and the two the library fills in or calls back
+ * through for the caller (GIMG_Diagnostics, GIMG_Stream_Callbacks), starts
+ * with the same two fields:
  *
  * - `struct_size`: `sizeof` the struct as the caller's code was compiled,
  * - `struct_magic`: a constant naming the struct's type.
@@ -149,38 +151,69 @@ typedef struct {
 /**
  * @brief Diagnostics payload (list of diagnostics; no silent truncation).
  *
- * Optional allocator: if non-NULL, used for growing the list and for clear/destroy.
- * If NULL (e.g. zero-initialized or after destroy), the default allocator is used.
- * Call gimg_diagnostics_init() to set an allocator; call gimg_diagnostics_clear()
- * or gimg_diagnostics_destroy() when done to avoid leaks.
+ * Made by its initialiser like every options struct (see
+ * \ref GIMG_STRUCT_HEADER_INIT): `GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;`
+ * or gimg_diagnostics_default(&d). Every call that takes one -
+ * gimg_doc_load(), a decode through GIMG_Decode_Options.diagnostics, a save
+ * through GIMG_Save_Report.diagnostics, gimg_diagnostics_append() - refuses a
+ * list its initialiser did not make with GIMG_ERR_INVALID, having read nothing
+ * else in it, so that a list left uninitialised or zeroed by hand is not
+ * appended to through a garbage pointer.
+ *
+ * The list grows through @a allocator, NULL meaning the default. Set it after
+ * initialising and before the first entry is appended: clear and destroy free
+ * the entries through the allocator the struct names when they run. Call
+ * gimg_diagnostics_clear() or gimg_diagnostics_destroy() when done.
  */
 typedef struct {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_DIAGNOSTICS_MAGIC.
   GIMG_Diagnostic * items;        ///< The diagnostics, in the order they were appended.
   size_t count;                   ///< Number of diagnostics in use.
   size_t capacity;                ///< Number of diagnostics @a items has room for.
   const GIMG_Allocator * allocator; ///< Allocator for the list, or NULL for the default.
 } GIMG_Diagnostics;
 
+/** GIMG_Diagnostics.struct_magic. */
+#define GIMG_DIAGNOSTICS_MAGIC 0x47494D09u
+
 /**
- * @brief Initialize diagnostics with an optional allocator.
- * @param d Diagnostics to initialize (may be zero-initialized).
- * @param allocator Allocator for list growth and for clear/destroy; NULL = default.
- * Append and clear/destroy use this allocator. Safe to call on already-initialized
- * diagnostics (overwrites allocator only; does not clear existing items).
+ * @brief A GIMG_Diagnostics initialiser, for a declaration: the header set,
+ * the list empty, the allocator the default. Set the allocator afterwards if
+ * the list is to grow through another.
  */
-GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d,
-    const GIMG_Allocator * allocator);
+#define GIMG_DIAGNOSTICS_INIT                                                  \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Diagnostics, GIMG_DIAGNOSTICS_MAGIC)
+
+/**
+ * @brief Initialise an empty diagnostics list: the header, no entries and the
+ * default allocator. Whatever @p d held is overwritten, not freed: clear or
+ * destroy a list that holds entries first.
+ *
+ * A call handed a GIMG_Diagnostics not made by this or by
+ * GIMG_DIAGNOSTICS_INIT returns GIMG_ERR_INVALID (see
+ * \ref GIMG_STRUCT_HEADER_INIT).
+ * @param d List to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *d` as the caller compiled it; the
+ *   gimg_diagnostics_default() macro passes it.
+ */
+GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d, size_t struct_size);
+
+/** @brief gimg_diagnostics_init() with the caller's `sizeof`. */
+#define gimg_diagnostics_default(d) gimg_diagnostics_init((d), sizeof *(d))
 
 /**
  * @brief Append one diagnostic (grows the list using the diagnostics' allocator).
- * @param diagnostics Diagnostics to append to (may be zero-initialized; uses default allocator if init was not called).
+ * @param diagnostics The list, made by its initialiser.
  * @param codec_name Codec name (e.g. "png"); stored by reference.
  * @param offset Stream offset when relevant (e.g. chunk start).
  * @param chunk_or_tag_id Chunk type or tag (e.g. PNG 4-byte type as uint32_t).
  * @param severity Warning or error.
  * @param recommended_action Optional message (e.g. "increase max_chunk_size");
  *   stored by reference, may be NULL.
- * @return GIMG_OK or GIMG_ERR_OOM if realloc failed.
+ * @return GIMG_OK; GIMG_ERR_OOM if the list could not grow; GIMG_ERR_INVALID
+ *   for a NULL list or one its initialiser did not make, which is left as it
+ *   was.
  *
  * The appended diagnostic's item_index and part_index are GIMG_DIAG_NO_INDEX.
  */
@@ -189,14 +222,17 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * d
     GIMG_Diag_Severity severity, const char * recommended_action);
 
 /**
- * @brief Free the diagnostics list and set count/capacity to zero. Idempotent if already empty.
- * Uses the allocator stored in d (or default if never initialized). After clear, append may be used again.
+ * @brief Free the entries and set count and capacity to zero, keeping the
+ * header and the allocator, so the list can be appended to again. Idempotent.
+ * A list its initialiser did not make is left untouched: its pointers cannot
+ * be trusted to free.
  */
 GIMG_API void gimg_diagnostics_clear(GIMG_Diagnostics * d);
 
 /**
- * @brief Free the diagnostics list and zero the whole struct. Same as clear plus zeroing allocator.
- * After destroy, the struct may be discarded or reused (e.g. with gimg_diagnostics_init again).
+ * @brief Free the entries and zero the whole struct, header included, so that
+ * a destroyed list is refused until it is initialised again. A list its
+ * initialiser did not make is left untouched.
  */
 GIMG_API void gimg_diagnostics_destroy(GIMG_Diagnostics * d);
 

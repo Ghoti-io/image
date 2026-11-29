@@ -289,9 +289,7 @@ TEST_P(WebpProfile, SavingAsAnotherFormatCarriesItWithoutAWarning) {
     }
     GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.metadata_policy = GIMG_META_PRESERVE_ALL;
-    GIMG_Diagnostics diag;
-    std::memset(&diag, 0, sizeof(diag));
-    gimg_diagnostics_init(&diag, nullptr);
+    GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
     GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
     report.diagnostics = &diag;
     const Bytes out = save_doc(l.doc, targets[t], &opts, &report);
@@ -323,9 +321,7 @@ TEST_P(WebpProfile, SavingAsWebPAgainWritesTheOneChunk) {
   opts.webp_lossless =
       c.lossy ? GIMG_WEBP_COMPRESS_LOSSY : GIMG_WEBP_COMPRESS_LOSSLESS;
   opts.webp_effort = 1;
-  GIMG_Diagnostics diag;
-  std::memset(&diag, 0, sizeof(diag));
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   report.diagnostics = &diag;
   const Bytes out = save_doc(l.doc, "webp", &opts, &report);

@@ -138,7 +138,7 @@ void sweep(const std::string & dir, std::map<std::string, Tally> & by_format) {
     if (gimg_stream_create_memory(bytes.data(), bytes.size(), &s) != GIMG_OK) {
       continue;
     }
-    GIMG_Diagnostics diag = {};
+    GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
     GIMG_Doc * doc = nullptr;
     const GIMG_Result r = gimg_doc_load(s, nullptr, &diag, &doc);
     long errors = 0;

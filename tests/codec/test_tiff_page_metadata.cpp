@@ -86,9 +86,7 @@ Saved save(const GIMG_Doc * doc,
   GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
   o.metadata_policy = policy;
   GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof d);
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   rep.diagnostics = &d;
   out.result = gimg_doc_save(doc, s, format, &o, &rep);
   const void * buf = nullptr;
@@ -566,9 +564,7 @@ void load(const Bytes & file, Load & l, int strict = 0) {
       GIMG_OK);
   GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.strict = (uint8_t)strict;
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof d);
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   l.result = gimg_doc_load(s, &lo, &d, &l.doc);
   for (size_t i = 0; i < d.count; i++) {
     l.diags.push_back(d.items[i]);

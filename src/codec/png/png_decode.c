@@ -790,8 +790,8 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
       // its colour description (an iCCP is inflated for it).  The checkpoints
       // the frames took could be what any of it runs out of memory for.
       for (;;) {
-        memset(&local, 0, sizeof(local));
-        gimg_diagnostics_init(&local, a);
+        gimg_diagnostics_default(&local);
+        local.allocator = a;
         if (options) {
           lopt = *options;
         }

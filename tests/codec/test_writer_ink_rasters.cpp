@@ -68,9 +68,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
     return out;
   }
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof d);
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   report.diagnostics = &d;
   out.result = gimg_doc_save(doc, s, format, opts, &report);
   const void * buf = nullptr;

@@ -861,8 +861,7 @@ TEST(BmpLoad, ReportsDiagnosticsOnFailure) {
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(bytes.data(), bytes.size(), &s), GIMG_OK);
 
-  GIMG_Diagnostics diags = {};
-  gimg_diagnostics_init(&diags, nullptr);
+  GIMG_Diagnostics diags = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, &diags, &doc);
   EXPECT_NE(r, GIMG_OK);
@@ -1536,7 +1535,7 @@ std::string refusal_reason(const char * name, GIMG_Result * out_r) {
   if (gimg_stream_create_memory(bytes.data(), bytes.size(), &s) != GIMG_OK) {
     return "(no stream)";
   }
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   *out_r = gimg_doc_load(s, nullptr, &diag, &doc);
   std::string why;

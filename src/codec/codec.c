@@ -298,10 +298,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
   *out_doc = NULL;
   // The header first: until it is known to be the caller's initialised
   // struct, no other field of it means anything.
-  if (options &&
-      (!GIMG_STRUCT_VALID(
-           options, GIMG_Load_Options, GIMG_LOAD_OPTIONS_MAGIC) ||
-          !gimg_limits_valid(options->limits))) {
+  if ((options &&
+          (!GIMG_STRUCT_VALID(
+               options, GIMG_Load_Options, GIMG_LOAD_OPTIONS_MAGIC) ||
+              !gimg_limits_valid(options->limits))) ||
+      !gimg_diagnostics_valid(diagnostics)) {
     return GIMG_ERR_INVALID;
   }
   if (options && options->strict > 1u) {
@@ -361,11 +362,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
   // made in either list first: the first recovery is then recorded whatever
   // the allocator does later, and it is the only one strict looks at.
   const bool strict = options && options->strict != 0u;
-  GIMG_Diagnostics own;
-  memset(&own, 0, sizeof(own));
+  GIMG_Diagnostics own = GIMG_DIAGNOSTICS_INIT;
   GIMG_Diagnostics * d = diagnostics;
   if (strict && !d) {
-    gimg_diagnostics_init(&own, NULL);
     d = &own;
   }
   const size_t mark = d ? d->count : 0u;
@@ -570,8 +569,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
                options, GIMG_Save_Options, GIMG_SAVE_OPTIONS_MAGIC) ||
               !gimg_limits_valid(options->limits))) ||
       (report &&
-          !GIMG_STRUCT_VALID(
-              report, GIMG_Save_Report, GIMG_SAVE_REPORT_MAGIC))) {
+          (!GIMG_STRUCT_VALID(
+               report, GIMG_Save_Report, GIMG_SAVE_REPORT_MAGIC) ||
+              !gimg_diagnostics_valid(report->diagnostics)))) {
     return GIMG_ERR_INVALID;
   }
   // The report is optional.  Every writer used to decide that for itself, and
@@ -776,7 +776,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
   if (options &&
       (!GIMG_STRUCT_VALID(
            options, GIMG_Decode_Options, GIMG_DECODE_OPTIONS_MAGIC) ||
-          !gimg_limits_valid(options->limits))) {
+          !gimg_limits_valid(options->limits) ||
+          !gimg_diagnostics_valid(options->diagnostics))) {
     return GIMG_ERR_INVALID;
   }
   if (options &&
@@ -895,7 +896,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_decoded(
   if (options &&
       (!GIMG_STRUCT_VALID(
            options, GIMG_Decode_Options, GIMG_DECODE_OPTIONS_MAGIC) ||
-          !gimg_limits_valid(options->limits))) {
+          !gimg_limits_valid(options->limits) ||
+          !gimg_diagnostics_valid(options->diagnostics))) {
     return GIMG_ERR_INVALID;
   }
   if (item->raster) {

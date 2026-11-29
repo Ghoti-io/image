@@ -192,9 +192,7 @@ Decoded decode(const Bytes & file, const GIMG_Limits * limits) {
     if (mc && gimg_meta_common_description(mc)) {
       d.description = gimg_meta_common_description(mc);
     }
-    GIMG_Diagnostics diag;
-    std::memset(&diag, 0, sizeof diag);
-    gimg_diagnostics_init(&diag, nullptr);
+    GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.limits = limits;
     o.diagnostics = &diag;

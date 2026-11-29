@@ -116,7 +116,7 @@ private:
   GIMG_Stream * stream_ = nullptr;
   GIMG_Doc * doc_ = nullptr;
   GIMG_Raster * raster_ = nullptr;
-  GIMG_Diagnostics diag_ = {};
+  GIMG_Diagnostics diag_ = GIMG_DIAGNOSTICS_INIT;
 };
 
 /** The gradient tests/data/tiff/generate.py writes, recomputed here. */
@@ -860,14 +860,14 @@ TEST(TiffDecode, AStripOffsetPastFourGigabytesIsRead) {
 
   SparseFile file = {&head, pixels, sizeof(pixels), strip_at,
       strip_at + sizeof(pixels), 0u};
-  GIMG_Stream_Callbacks cb = {};
+  GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
   cb.read = sparse_read;
   cb.seek = sparse_seek;
   cb.size = sparse_size;
   cb.ctx = &file;
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_callbacks(&cb, &s), GIMG_OK);
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   // A file past four gigabytes is past the default memory cap by design, so
   // this caller says it wants none.
@@ -1139,7 +1139,7 @@ TEST(TiffDecode, AStreamThatCannotSayHowLongItIsIsRefused) {
   ASSERT_EQ(
       gimg_stream_create_memory_no_seek(bytes.data(), bytes.size(), &s),
       GIMG_OK);
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_load(s, nullptr, &diag, &doc), GIMG_ERR_UNSUPPORTED);
   bool said = false;

@@ -21,8 +21,9 @@
 /**
  * @file
  *
- * The struct header of every public options and limits struct
- * (GIMG_STRUCT_HEADER_INIT in core.h): what the initialisers write, and that
+ * The struct header of every public options and limits struct, the
+ * diagnostics list and the stream callbacks (GIMG_STRUCT_HEADER_INIT in
+ * core.h): what the initialisers write, and that
  * every call reading such a struct refuses one its initialiser did not make,
  * with GIMG_ERR_INVALID and before it reads any other field or does anything
  * else.
@@ -229,6 +230,22 @@ TEST(StructHeaders, TheMacroAndTheFunctionMakeTheSameStruct) {
     expect_made(a, GIMG_QUANTIZE_OPTIONS_MAGIC, "GIMG_QUANTIZE_OPTIONS_INIT");
     expect_made(b, GIMG_QUANTIZE_OPTIONS_MAGIC, "gimg_quantize_options_default");
   }
+  {
+    GIMG_Diagnostics a = GIMG_DIAGNOSTICS_INIT;
+    GIMG_Diagnostics b;
+    std::memset(&b, 0xA5, sizeof b);
+    gimg_diagnostics_default(&b);
+    expect_made(a, GIMG_DIAGNOSTICS_MAGIC, "GIMG_DIAGNOSTICS_INIT");
+    expect_made(b, GIMG_DIAGNOSTICS_MAGIC, "gimg_diagnostics_default");
+  }
+  {
+    GIMG_Stream_Callbacks a = GIMG_STREAM_CALLBACKS_INIT;
+    GIMG_Stream_Callbacks b;
+    std::memset(&b, 0xA5, sizeof b);
+    gimg_stream_callbacks_default(&b);
+    expect_made(a, GIMG_STREAM_CALLBACKS_MAGIC, "GIMG_STREAM_CALLBACKS_INIT");
+    expect_made(b, GIMG_STREAM_CALLBACKS_MAGIC, "gimg_stream_callbacks_default");
+  }
 }
 
 // A struct with static storage, which is what a macro is for that a function
@@ -323,6 +340,12 @@ TEST(StructHeaders, EveryInitialiserRefusesASizeItDoesNotKnow) {
   GIMG_Color_Transform_Options c2;
   gimg_color_transform_options_init_srgb(&c2, sizeof c2 + 4u);
   EXPECT_EQ(c2.struct_magic, 0u);
+  GIMG_Diagnostics d;
+  gimg_diagnostics_init(&d, sizeof d - 8u);
+  EXPECT_EQ(d.struct_magic, 0u);
+  GIMG_Stream_Callbacks cb;
+  gimg_stream_callbacks_init(&cb, sizeof cb + 8u);
+  EXPECT_EQ(cb.struct_magic, 0u);
 }
 
 // ------------------------------------------------------------- load / decode
@@ -706,6 +729,204 @@ TEST(StructHeaders, EveryCallTakingLimitsRefusesLimitsTheirInitialiserDidNotMake
   }
   gimg_doc_destroy(doc);
   gimg_raster_destroy(src);
+}
+
+// ------------------------------------------- diagnostics and stream callbacks
+
+namespace {
+
+/** A list its initialiser made, turned into @p shape. For the garbage shape
+ * every pointer in it is 0xA5A5..., so a list that was appended to, freed or
+ * read through faults rather than passing. */
+GIMG_Diagnostics bad_diagnostics(Shape shape) {
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  return spoil(d, shape);
+}
+
+bool same_bytes(const GIMG_Diagnostics & a, const GIMG_Diagnostics & b) {
+  return std::memcmp(&a, &b, sizeof a) == 0;
+}
+
+} // namespace
+
+TEST(StructHeaders, TheDiagnosticsCallsRefuseAListItsInitialiserDidNotMake) {
+  {
+    GIMG_Diagnostics good = GIMG_DIAGNOSTICS_INIT;
+    ASSERT_EQ(gimg_diagnostics_append(&good, "png", 0u, 0u, GIMG_DIAG_WARNING,
+                  nullptr),
+        GIMG_OK)
+        << "control";
+    EXPECT_EQ(good.count, 1u);
+    gimg_diagnostics_destroy(&good);
+  }
+  EXPECT_EQ(gimg_diagnostics_append(nullptr, "png", 0u, 0u, GIMG_DIAG_WARNING,
+                nullptr),
+      GIMG_ERR_INVALID);
+  for (Shape s : kShapes) {
+    GIMG_Diagnostics d = bad_diagnostics(s);
+    const GIMG_Diagnostics before = d;
+    EXPECT_EQ(gimg_diagnostics_append(
+                  &d, "png", 0u, 0u, GIMG_DIAG_WARNING, nullptr),
+        GIMG_ERR_INVALID)
+        << shape_name(s);
+    EXPECT_TRUE(same_bytes(d, before)) << shape_name(s) << ": append wrote";
+    // Neither may free through a pointer the list cannot vouch for.
+    gimg_diagnostics_clear(&d);
+    EXPECT_TRUE(same_bytes(d, before)) << shape_name(s) << ": clear wrote";
+    gimg_diagnostics_destroy(&d);
+    EXPECT_TRUE(same_bytes(d, before)) << shape_name(s) << ": destroy wrote";
+  }
+}
+
+TEST(StructHeaders, ALoadRefusesDiagnosticsTheirInitialiserDidNotMake) {
+  const Bytes file = png_file();
+  {
+    GIMG_Diagnostics good = GIMG_DIAGNOSTICS_INIT;
+    GIMG_Stream * st = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &st), GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(st, nullptr, &good, &doc), GIMG_OK) << "control";
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(st);
+    gimg_diagnostics_destroy(&good);
+  }
+  for (Shape s : kShapes) {
+    for (int strict = 0; strict < 2; strict++) {
+      GIMG_Diagnostics d = bad_diagnostics(s);
+      const GIMG_Diagnostics before = d;
+      GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+      o.strict = (uint8_t)strict;
+      GIMG_Stream * st = nullptr;
+      ASSERT_EQ(
+          gimg_stream_create_memory(file.data(), file.size(), &st), GIMG_OK);
+      GIMG_Doc * doc = reinterpret_cast<GIMG_Doc *>(0x1);
+      EXPECT_EQ(gimg_doc_load(st, &o, &d, &doc), GIMG_ERR_INVALID)
+          << shape_name(s) << (strict ? ", strict" : "");
+      EXPECT_EQ(doc, nullptr);
+      EXPECT_EQ(gimg_stream_tell(st), 0u) << "the stream was read";
+      EXPECT_TRUE(same_bytes(d, before)) << shape_name(s) << ": the list was written";
+      gimg_stream_destroy(st);
+    }
+  }
+}
+
+TEST(StructHeaders, ADecodeRefusesDiagnosticsTheirInitialiserDidNotMake) {
+  const Bytes file = png_file();
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(load(file, nullptr, &doc), GIMG_OK);
+  GIMG_Item * item = gimg_doc_item(doc, 0);
+  {
+    GIMG_Diagnostics good = GIMG_DIAGNOSTICS_INIT;
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+    o.diagnostics = &good;
+    GIMG_Raster * r = nullptr;
+    ASSERT_EQ(gimg_item_decode(item, &o, &r), GIMG_OK) << "control";
+    gimg_raster_destroy(r);
+    gimg_diagnostics_destroy(&good);
+  }
+  for (Shape s : kShapes) {
+    GIMG_Diagnostics d = bad_diagnostics(s);
+    const GIMG_Diagnostics before = d;
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+    o.diagnostics = &d;
+    GIMG_Raster * r = reinterpret_cast<GIMG_Raster *>(0x1);
+    EXPECT_EQ(gimg_item_decode(item, &o, &r), GIMG_ERR_INVALID) << shape_name(s);
+    EXPECT_EQ(r, nullptr);
+    EXPECT_EQ(gimg_item_ensure_decoded(item, &o), GIMG_ERR_INVALID)
+        << shape_name(s);
+    EXPECT_EQ(gimg_item_raster(item), nullptr) << "nothing attached";
+    EXPECT_TRUE(same_bytes(d, before)) << shape_name(s) << ": the list was written";
+  }
+  gimg_doc_destroy(doc);
+}
+
+TEST(StructHeaders, ASaveRefusesAReportWhoseDiagnosticsTheirInitialiserDidNotMake) {
+  GIMG_Raster * r = rgba(6, 5);
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_from_raster(r, &doc), GIMG_OK);
+  gimg_raster_destroy(r);
+  {
+    GIMG_Diagnostics good = GIMG_DIAGNOSTICS_INIT;
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
+    rep.diagnostics = &good;
+    const SaveOutcome control = save(doc, nullptr, &rep);
+    ASSERT_EQ(control.r, GIMG_OK) << "control";
+    ASSERT_GT(control.written, 0u);
+    gimg_diagnostics_destroy(&good);
+  }
+  for (Shape s : kShapes) {
+    GIMG_Diagnostics d = bad_diagnostics(s);
+    const GIMG_Diagnostics before = d;
+    GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
+    rep.diagnostics = &d;
+    rep.bytes_written = 777u;
+    const SaveOutcome got = save(doc, nullptr, &rep);
+    EXPECT_EQ(got.r, GIMG_ERR_INVALID) << shape_name(s);
+    EXPECT_EQ(got.written, 0u) << "nothing written";
+    EXPECT_EQ(rep.bytes_written, 777u) << "the report was written to";
+    EXPECT_TRUE(same_bytes(d, before)) << shape_name(s) << ": the list was written";
+  }
+  gimg_doc_destroy(doc);
+}
+
+namespace {
+
+struct Src {
+  const Bytes * bytes;
+  size_t at;
+  int closed;
+};
+
+GIMG_Result src_read(void * ctx, void * buf, size_t n, size_t * got) {
+  Src * s = static_cast<Src *>(ctx);
+  const size_t left = s->bytes->size() - s->at;
+  const size_t k = n < left ? n : left;
+  std::memcpy(buf, s->bytes->data() + s->at, k);
+  s->at += k;
+  *got = k;
+  return GIMG_OK;
+}
+
+void src_close(void * ctx) { static_cast<Src *>(ctx)->closed++; }
+
+} // namespace
+
+TEST(StructHeaders, ACallbackStreamRefusesCallbacksTheirInitialiserDidNotMake) {
+  const Bytes file = png_file();
+  {
+    Src src{&file, 0, 0};
+    GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
+    cb.read = src_read;
+    cb.close = src_close;
+    cb.ctx = &src;
+    GIMG_Stream * st = nullptr;
+    ASSERT_EQ(gimg_stream_create_callbacks(&cb, &st), GIMG_OK) << "control";
+    GIMG_Doc * doc = nullptr;
+    EXPECT_EQ(gimg_doc_load(st, nullptr, nullptr, &doc), GIMG_OK) << "control";
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(st);
+    EXPECT_EQ(src.closed, 1);
+  }
+  for (Shape s : kShapes) {
+    GIMG_Stream_Callbacks good = GIMG_STREAM_CALLBACKS_INIT;
+    GIMG_Stream_Callbacks cb = spoil(good, s);
+    // A read and nothing else, so that the direction check alone would pass:
+    // what is refused is the header. In the garbage shape the other pointers,
+    // and the context, are 0xA5A5..., so a stream made from them faults when
+    // it seeks, asks for the size, or is closed.
+    cb.read = src_read;
+    cb.write = nullptr;
+    for (int with_allocator = 0; with_allocator < 2; with_allocator++) {
+      GIMG_Stream * st = reinterpret_cast<GIMG_Stream *>(0x1);
+      const GIMG_Result r = with_allocator
+          ? gimg_stream_create_callbacks_with_allocator(nullptr, &cb, &st)
+          : gimg_stream_create_callbacks(&cb, &st);
+      EXPECT_EQ(r, GIMG_ERR_INVALID) << shape_name(s);
+      if (r == GIMG_OK) {
+        gimg_stream_destroy(st);
+      }
+    }
+  }
 }
 
 int main(int argc, char ** argv) {

@@ -13,7 +13,7 @@
 #include <cstdint>
 
 TEST(Diagnostics, ZeroInitAppendUsesDefaultAllocator) {
-  GIMG_Diagnostics d = {};
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Result r = gimg_diagnostics_append(&d, "png", 0u, 0x49454E44u,
       GIMG_DIAG_ERROR, "fix crc");
   EXPECT_EQ(r, GIMG_OK);
@@ -24,8 +24,7 @@ TEST(Diagnostics, ZeroInitAppendUsesDefaultAllocator) {
 }
 
 TEST(Diagnostics, InitNullUsesDefaultAllocator) {
-  GIMG_Diagnostics d = {};
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Result r = gimg_diagnostics_append(&d, "png", 8u, 0x49484452u,
       GIMG_DIAG_WARNING, nullptr);
   EXPECT_EQ(r, GIMG_OK);
@@ -34,7 +33,7 @@ TEST(Diagnostics, InitNullUsesDefaultAllocator) {
 }
 
 TEST(Diagnostics, ClearFreesListAndResetsCount) {
-  GIMG_Diagnostics d = {};
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   (void)gimg_diagnostics_append(&d, "png", 0u, 0u, GIMG_DIAG_ERROR, nullptr);
   EXPECT_EQ(d.count, 1u);
   EXPECT_NE(d.items, nullptr);
@@ -46,7 +45,7 @@ TEST(Diagnostics, ClearFreesListAndResetsCount) {
 }
 
 TEST(Diagnostics, ClearIdempotentWhenEmpty) {
-  GIMG_Diagnostics d = {};
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   gimg_diagnostics_clear(&d);
   gimg_diagnostics_clear(&d);
   EXPECT_EQ(d.count, 0u);
@@ -54,20 +53,27 @@ TEST(Diagnostics, ClearIdempotentWhenEmpty) {
 }
 
 TEST(Diagnostics, DestroyZerosStruct) {
-  GIMG_Diagnostics d = {};
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   (void)gimg_diagnostics_append(&d, "png", 0u, 0u, GIMG_DIAG_ERROR, nullptr);
   gimg_diagnostics_destroy(&d);
   EXPECT_EQ(d.items, nullptr);
   EXPECT_EQ(d.count, 0u);
   EXPECT_EQ(d.capacity, 0u);
   EXPECT_EQ(d.allocator, nullptr);
+  // The header too, so a destroyed list is refused until it is initialised
+  // again.
+  EXPECT_EQ(d.struct_size, 0u);
+  EXPECT_EQ(d.struct_magic, 0u);
+  EXPECT_EQ(gimg_diagnostics_append(&d, "png", 0u, 0u, GIMG_DIAG_ERROR, nullptr),
+      GIMG_ERR_INVALID);
+  EXPECT_EQ(d.count, 0u);
 }
 
 TEST(Diagnostics, ReuseAfterDestroy) {
-  GIMG_Diagnostics d = {};
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   (void)gimg_diagnostics_append(&d, "a", 0u, 0u, GIMG_DIAG_WARNING, nullptr);
   gimg_diagnostics_destroy(&d);
-  gimg_diagnostics_init(&d, nullptr);
+  gimg_diagnostics_default(&d);
   GIMG_Result r = gimg_diagnostics_append(&d, "b", 1u, 1u, GIMG_DIAG_ERROR, nullptr);
   EXPECT_EQ(r, GIMG_OK);
   EXPECT_EQ(d.count, 1u);
@@ -104,8 +110,8 @@ TEST(Diagnostics, AppendGrowsAndUsesStoredAllocator) {
 
   g_diag_realloc_count = 0;
   g_diag_realloc_ctx = nullptr;
-  GIMG_Diagnostics d = {};
-  gimg_diagnostics_init(&d, &custom);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  d.allocator = &custom;
   for (int i = 0; i < 8; i++) {
     GIMG_Result r = gimg_diagnostics_append(&d, "png", (size_t)i, (uint32_t)i,
         GIMG_DIAG_WARNING, nullptr);
@@ -121,7 +127,7 @@ TEST(Diagnostics, AppendGrowsAndUsesStoredAllocator) {
 }
 
 TEST(Diagnostics, DestroyNullSafe) {
-  gimg_diagnostics_init(nullptr, nullptr);
+  gimg_diagnostics_init(nullptr, sizeof(GIMG_Diagnostics));
   gimg_diagnostics_clear(nullptr);
   gimg_diagnostics_destroy(nullptr);
 }

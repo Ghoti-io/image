@@ -21,8 +21,9 @@
 /**
  * @file
  *
- * The initialisers of the public options and limits structs whose defaults
- * are all zero. GIMG_Color_Transform_Options, whose default destination is
+ * The initialisers of the public structs with a header whose defaults are
+ * all zero: the options and limits structs, the diagnostics list and the
+ * stream callbacks. GIMG_Color_Transform_Options, whose default destination is
  * libs/color's, has its own in ops/color_transform.c.
  */
 
@@ -48,6 +49,8 @@ GIMG_HEADER_AT_START(GIMG_Save_Report);
 GIMG_HEADER_AT_START(GIMG_Resize_Options);
 GIMG_HEADER_AT_START(GIMG_Color_Transform_Options);
 GIMG_HEADER_AT_START(GIMG_Quantize_Options);
+GIMG_HEADER_AT_START(GIMG_Diagnostics);
+GIMG_HEADER_AT_START(GIMG_Stream_Callbacks);
 
 GIMG_API void gimg_limits_init(GIMG_Limits * limits, size_t struct_size) {
   (void)gimg_struct_init(
@@ -89,4 +92,16 @@ GIMG_API void gimg_quantize_options_init(
     GIMG_Quantize_Options * options, size_t struct_size) {
   (void)gimg_struct_init(options, struct_size, sizeof(GIMG_Quantize_Options),
       GIMG_QUANTIZE_OPTIONS_MAGIC);
+}
+
+GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d, size_t struct_size) {
+  // Empty, and the default allocator: NULL is the default.
+  (void)gimg_struct_init(
+      d, struct_size, sizeof(GIMG_Diagnostics), GIMG_DIAGNOSTICS_MAGIC);
+}
+
+GIMG_API void gimg_stream_callbacks_init(
+    GIMG_Stream_Callbacks * callbacks, size_t struct_size) {
+  (void)gimg_struct_init(callbacks, struct_size,
+      sizeof(GIMG_Stream_Callbacks), GIMG_STREAM_CALLBACKS_MAGIC);
 }

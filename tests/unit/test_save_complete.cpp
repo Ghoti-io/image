@@ -91,9 +91,7 @@ Saved save(const char * codec_name, const GIMG_Doc * doc,
   codec->allocator = &f.a;
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof d);
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
   rep.diagnostics = &d;
   s.r = gimg_doc_save(doc, out, codec_name, options, &rep);

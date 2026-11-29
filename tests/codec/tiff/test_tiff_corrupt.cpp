@@ -210,7 +210,7 @@ void run_case(const Case & c) {
       GIMG_OK);
   GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   if (c.use_limits) { opts.limits = &c.limits; }
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   const GIMG_Result r =
       gimg_doc_load(s, c.use_limits ? &opts : nullptr, &diag, &doc);
@@ -244,7 +244,7 @@ TEST(TiffCorrupt, TheBaseFixtureThisFileMutatesActuallyLoads) {
   ASSERT_EQ(gimg_stream_create_memory(bytes.data(), bytes.size(), &s),
       GIMG_OK);
   GIMG_Doc * doc = nullptr;
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   EXPECT_EQ(gimg_doc_load(s, nullptr, &diag, &doc), GIMG_OK);
   EXPECT_NE(doc, nullptr);
   gimg_diagnostics_destroy(&diag);

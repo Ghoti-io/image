@@ -296,7 +296,7 @@ SaveRun save_doc(const Subject & s, const GIMG_Limits * limits,
   else {
     probing.sizes = probe_sizes;
     probing.result = &run.probes;
-    GIMG_Stream_Callbacks cb = {};
+    GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
     cb.write = probe_write;
     cb.ctx = &probing;
     EXPECT_EQ(

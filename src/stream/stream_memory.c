@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "../core/alloc_internal.h"
+#include "../core/struct_header_internal.h"
 #include "stream_internal.h"
 
 #define OUTPUT_INITIAL_CAP 4096
@@ -242,6 +243,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Stream_Callbacks * callbacks,
     GIMG_Stream ** out_stream) {
   if (!callbacks || !out_stream) {
+    return GIMG_ERR_INVALID;
+  }
+  // The header first: until it is known to be the caller's initialised
+  // struct, its function pointers are not known to be functions.
+  if (!GIMG_STRUCT_VALID(
+          callbacks, GIMG_Stream_Callbacks, GIMG_STREAM_CALLBACKS_MAGIC)) {
     return GIMG_ERR_INVALID;
   }
   // One direction or the other, never both: a stream that is read and written

@@ -532,8 +532,8 @@ GIMG_NODISCARD GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item *
   uint8_t * saved = NULL;
   GIMG_Result r;
   for (;;) {
-    memset(&local, 0, sizeof(local));
-    gimg_diagnostics_init(&local, alloc);
+    gimg_diagnostics_default(&local);
+    local.allocator = alloc;
     GIMG_Decode_Options lopt;
     if (options) {
       lopt = *options;

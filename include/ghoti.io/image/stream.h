@@ -142,8 +142,16 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_error(const GIMG_Stream * stream
  *
  * The callbacks are called from the thread that called the library function
  * and never from two at once on one stream.
+ *
+ * Made by its initialiser like every options struct (see
+ * \ref GIMG_STRUCT_HEADER_INIT), then filled in:
+ * `GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT; cb.read = ...;`.
+ * gimg_stream_create_callbacks() refuses a struct its initialiser did not make
+ * with GIMG_ERR_INVALID, before it reads any function pointer in it.
  */
 typedef struct GIMG_Stream_Callbacks {
+  uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
+  uint32_t struct_magic; ///< Header: ::GIMG_STREAM_CALLBACKS_MAGIC.
   /** Read up to @p size bytes; set @p out_read (zero at end of stream). */
   GIMG_Result (*read)(
       void * ctx, void * buffer, size_t size, size_t * out_read);
@@ -160,13 +168,40 @@ typedef struct GIMG_Stream_Callbacks {
   void * ctx;
 } GIMG_Stream_Callbacks;
 
+/** GIMG_Stream_Callbacks.struct_magic. */
+#define GIMG_STREAM_CALLBACKS_MAGIC 0x47494D0Au
+
+/**
+ * @brief A GIMG_Stream_Callbacks initialiser, for a declaration: the header
+ * set, every callback and the context NULL. Set the ones you have afterwards.
+ */
+#define GIMG_STREAM_CALLBACKS_INIT                                             \
+  GIMG_STRUCT_HEADER_INIT(GIMG_Stream_Callbacks, GIMG_STREAM_CALLBACKS_MAGIC)
+
+/**
+ * @brief Initialise a callbacks struct: the header, every callback and the
+ * context NULL. gimg_stream_create_callbacks() handed a GIMG_Stream_Callbacks
+ * not made by this or by GIMG_STREAM_CALLBACKS_INIT returns GIMG_ERR_INVALID
+ * (see \ref GIMG_STRUCT_HEADER_INIT).
+ * @param callbacks Struct to initialise, or NULL (nothing is done).
+ * @param struct_size `sizeof *callbacks` as the caller compiled it; the
+ *   gimg_stream_callbacks_default() macro passes it.
+ */
+GIMG_API void gimg_stream_callbacks_init(
+    GIMG_Stream_Callbacks * callbacks, size_t struct_size);
+
+/** @brief gimg_stream_callbacks_init() with the caller's `sizeof`. */
+#define gimg_stream_callbacks_default(callbacks)                               \
+  gimg_stream_callbacks_init((callbacks), sizeof *(callbacks))
+
 /** The most gimg_stream_peek() can return from a stream of the caller's. */
 #define GIMG_STREAM_PEEK_MAX 64u
 
 /**
  * @brief Create a stream from the caller's callbacks (copied).
- * @return GIMG_OK, GIMG_ERR_INVALID when neither @a read nor @a write is set
- *   (or both are), or GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_INVALID when @p callbacks was not made by its
+ *   initialiser or when neither @a read nor @a write is set (or both are), or
+ *   GIMG_ERR_OOM.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks(
     const GIMG_Stream_Callbacks * callbacks, GIMG_Stream ** out_stream);

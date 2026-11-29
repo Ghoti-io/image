@@ -160,9 +160,7 @@ Outcome run(const Input & in, Failing & f, bool decode) {
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(in.bytes.data(), in.bytes.size(), &s),
       GIMG_OK);
-  GIMG_Diagnostics ld;
-  std::memset(&ld, 0, sizeof ld);
-  gimg_diagnostics_init(&ld, nullptr);
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   o.load = gimg_doc_load(s, nullptr, &ld, &doc);
   o.after_load = f.attempts;
@@ -172,9 +170,7 @@ Outcome run(const Input & in, Failing & f, bool decode) {
   if (o.load == GIMG_OK) {
     o.doc = gimg_test::doc_summary(doc);
     for (size_t i = 0; decode && i < gimg_doc_item_count(doc); i++) {
-      GIMG_Diagnostics dd;
-      std::memset(&dd, 0, sizeof dd);
-      gimg_diagnostics_init(&dd, nullptr);
+      GIMG_Diagnostics dd = GIMG_DIAGNOSTICS_INIT;
       GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
       opts.diagnostics = &dd;
       GIMG_Raster * r = nullptr;
@@ -466,9 +462,7 @@ TEST(ResultsAreKept, ALoadWhoseDiagnosticsCannotBeRecordedFails) {
   {
     GIMG_Stream * s = nullptr;
     ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
-    GIMG_Diagnostics d;
-    std::memset(&d, 0, sizeof d);
-    gimg_diagnostics_init(&d, nullptr);
+    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
     GIMG_Doc * doc = nullptr;
     ASSERT_EQ(gimg_doc_load(s, nullptr, &d, &doc), GIMG_OK) << "control";
     ASSERT_EQ(gimg_test::warning_count(d), 1u)
@@ -483,9 +477,8 @@ TEST(ResultsAreKept, ALoadWhoseDiagnosticsCannotBeRecordedFails) {
   f.fail_at = 1;
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof d);
-  gimg_diagnostics_init(&d, &f.a);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  d.allocator = &f.a;
   GIMG_Doc * doc = reinterpret_cast<GIMG_Doc *>(0x1);
   EXPECT_EQ(gimg_doc_load(s, nullptr, &d, &doc), GIMG_ERR_OOM);
   EXPECT_EQ(doc, nullptr);
@@ -524,9 +517,8 @@ TEST(ResultsAreKept, ASaveWhoseReportCannotBeRecordedFailsBeforeWriting) {
     Failing f;
     init(f);
     f.fail_at = with_failure ? 1 : -1;
-    GIMG_Diagnostics d;
-    std::memset(&d, 0, sizeof d);
-    gimg_diagnostics_init(&d, &f.a);
+    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+    d.allocator = &f.a;
     GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
     rep.diagnostics = &d;
     GIMG_Stream * out = nullptr;

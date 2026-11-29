@@ -370,7 +370,7 @@ std::vector<uint16_t> decode_frame(const Bytes & png, size_t k, std::string * wh
     return out;
   }
   GIMG_Doc * doc = nullptr;
-  GIMG_Diagnostics ld = {}, dd = {};
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT, dd = GIMG_DIAGNOSTICS_INIT;
   GIMG_Result r = gimg_doc_load(s, nullptr, &ld, &doc);
   GIMG_Raster * raster = nullptr;
   if (r == GIMG_OK && k >= gimg_doc_item_count(doc)) {

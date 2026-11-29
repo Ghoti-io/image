@@ -640,9 +640,7 @@ TEST_P(AnimCost, ACapAtTheColdDecodesFloorStillDecodesEveryOrder) {
     // A list of the caller's, which a decode fills inside the same cap
     // after the frames are drawn (these fixtures recover from nothing; see
     // AnimRecoveries for one that does).
-    GIMG_Diagnostics list;
-    memset(&list, 0, sizeof(list));
-    gimg_diagnostics_init(&list, nullptr);
+    GIMG_Diagnostics list = GIMG_DIAGNOSTICS_INIT;
     o.diagnostics = &list;
     Walk w(c.format, bytes);
     if (!w.doc) {
@@ -752,9 +750,7 @@ std::vector<std::string> diag_lines(const GIMG_Diagnostics & d) {
  * and the list as text. */
 std::pair<std::vector<uint8_t>, std::vector<std::string>> decode_reporting(
     GIMG_Doc * doc, size_t i, GIMG_Decode_Options o, GIMG_Result * out = nullptr) {
-  GIMG_Diagnostics list;
-  memset(&list, 0, sizeof(list));
-  gimg_diagnostics_init(&list, nullptr);
+  GIMG_Diagnostics list = GIMG_DIAGNOSTICS_INIT;
   o.diagnostics = &list;
   GIMG_Raster * r = nullptr;
   const GIMG_Result res = gimg_item_decode(gimg_doc_item(doc, i), &o, &r);

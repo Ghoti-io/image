@@ -255,7 +255,7 @@ void load_and_decode(const Bytes & file, Decoded & d, bool strict = false,
       GIMG_OK);
   GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.strict = strict ? 1u : 0u;
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   d.load = gimg_doc_load(s, &lo, &diag, &d.doc);
   for (size_t i = 0; i < diag.count; i++) {
     d.load_diags.push_back(diag.items[i]);
@@ -267,7 +267,7 @@ void load_and_decode(const Bytes & file, Decoded & d, bool strict = false,
   }
   GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
   o.strict = decode_strict ? 1u : 0u;
-  GIMG_Diagnostics dd = {};
+  GIMG_Diagnostics dd = GIMG_DIAGNOSTICS_INIT;
   o.diagnostics = decode_diagnostics ? &dd : nullptr;
   d.decode = gimg_item_decode(gimg_doc_item(d.doc, 0), &o, &d.raster);
   for (size_t i = 0; i < dd.count; i++) {
@@ -614,9 +614,7 @@ TEST(TiffInks, CmykInkNamesAreKept) {
   gimg_save_options_default(&opts);
   GIMG_Save_Report report;
   gimg_save_report_default(&report);
-  GIMG_Diagnostics sd;
-  std::memset(&sd, 0, sizeof(sd));
-  gimg_diagnostics_init(&sd, nullptr);
+  GIMG_Diagnostics sd = GIMG_DIAGNOSTICS_INIT;
   report.diagnostics = &sd;
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);

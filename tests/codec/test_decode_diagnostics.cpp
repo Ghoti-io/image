@@ -194,8 +194,7 @@ Decoded decode(const Bytes & file, bool with_diags, bool strict = false,
   if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) {
     return d;
   }
-  GIMG_Diagnostics ld;
-  memset(&ld, 0, sizeof(ld));
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   d.load = gimg_doc_load(s, nullptr, &ld, &doc);
   gimg_stream_destroy(s);
@@ -206,8 +205,7 @@ Decoded decode(const Bytes & file, bool with_diags, bool strict = false,
   if (d.load != GIMG_OK) {
     return d;
   }
-  GIMG_Diagnostics dd;
-  memset(&dd, 0, sizeof(dd));
+  GIMG_Diagnostics dd = GIMG_DIAGNOSTICS_INIT;
   GIMG_Decode_Options o;
   gimg_decode_options_default(&o);
   o.strict = strict ? 1 : 0;
@@ -336,8 +334,7 @@ TEST(DecodeDiagCore, OptionValuesOutOfRangeAreRefused) {
 }
 
 TEST(DecodeDiagCore, AnAppendedDiagnosticNamesNoItemOrPart) {
-  GIMG_Diagnostics d;
-  memset(&d, 0, sizeof(d));
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   ASSERT_EQ(gimg_diagnostics_append(&d, "x", 7, 9, GIMG_DIAG_WARNING, "y"),
       GIMG_OK);
   ASSERT_EQ(d.count, 1u);
@@ -359,8 +356,7 @@ TEST(DecodeDiagCore, ADecodeAppendsAfterWhatTheListHolds) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_load(st, nullptr, nullptr, &doc), GIMG_OK);
   gimg_stream_destroy(st);
-  GIMG_Diagnostics d;
-  memset(&d, 0, sizeof(d));
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   ASSERT_EQ(gimg_diagnostics_append(&d, "mine", 1, 2, GIMG_DIAG_ERROR, "kept"),
       GIMG_OK);
   GIMG_Decode_Options o;
@@ -400,9 +396,8 @@ TEST(DecodeDiagCore, AListThatCannotGrowFailsTheDecode) {
   refusing.calloc_fn = jpeg_diag::refuse_calloc;
   refusing.realloc_fn = jpeg_diag::refuse_realloc;
   refusing.free_fn = jpeg_diag::free_nothing;
-  GIMG_Diagnostics d;
-  memset(&d, 0, sizeof(d));
-  gimg_diagnostics_init(&d, &refusing);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  d.allocator = &refusing;
   GIMG_Decode_Options o;
   gimg_decode_options_default(&o);
   o.diagnostics = &d;
@@ -652,8 +647,7 @@ TEST(DecodeDiagJpeg, AThumbnailThatCannotBeReadIsDroppedWithAWarning) {
   const Bytes f = jpeg_diag::with_thumbnail(main, thumb);
   GIMG_Stream * st = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(f.data(), f.size(), &st), GIMG_OK);
-  GIMG_Diagnostics ld;
-  memset(&ld, 0, sizeof(ld));
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_load(st, nullptr, &ld, &doc), GIMG_OK);
   gimg_stream_destroy(st);
@@ -1011,7 +1005,7 @@ Decoded decode(const Bytes & file, size_t item, Mode mode,
   if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) {
     return d;
   }
-  GIMG_Diagnostics ld = {};
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   d.load = gimg_doc_load(s, nullptr, &ld, &doc);
   for (size_t i = 0; i < ld.count; i++) {
@@ -1019,7 +1013,7 @@ Decoded decode(const Bytes & file, size_t item, Mode mode,
   }
   gimg_diagnostics_destroy(&ld);
   if (d.load == GIMG_OK) {
-    GIMG_Diagnostics dd = {};
+    GIMG_Diagnostics dd = GIMG_DIAGNOSTICS_INIT;
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.jpeg_chroma_upsampling = chroma;
     o.strict = (mode == kStrictDiag || mode == kStrict) ? 1 : 0;
@@ -1485,7 +1479,7 @@ std::vector<GIMG_Diagnostic> load_diag(const Bytes & file, GIMG_Result * r,
     size_t * pages = nullptr) {
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
-  GIMG_Diagnostics d = {};
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   *r = gimg_doc_load(s, nullptr, &d, &doc);
   std::vector<GIMG_Diagnostic> out(d.items, d.items + d.count);
@@ -1760,9 +1754,7 @@ struct Loaded {
 void load(const Bytes & file, Loaded & out) {
   ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &out.stream),
       GIMG_OK);
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof(d));
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   out.result = gimg_doc_load(out.stream, nullptr, &d, &out.doc);
   out.diags.assign(d.items, d.items + d.count);
   gimg_diagnostics_destroy(&d);
@@ -1776,9 +1768,7 @@ Decoded decode(const GIMG_Doc * doc, size_t item, Mode mode,
   GIMG_Decode_Options o;
   gimg_decode_options_default(&o);
   o.gif_background = gif_background;
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof(d));
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   if (mode == Mode::kDiagnostics || mode == Mode::kStrict) {
     o.diagnostics = &d;
   }
@@ -2415,11 +2405,8 @@ bool read_file(const std::string & path, Bytes & out) {
 
 /** Owns a list of diagnostics for the length of a test. */
 struct Diags {
-  GIMG_Diagnostics d;
-  Diags() {
-    std::memset(&d, 0, sizeof(d));
-    gimg_diagnostics_init(&d, nullptr);
-  }
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  Diags() = default;
   ~Diags() { gimg_diagnostics_destroy(&d); }
   Diags(const Diags &) = delete;
   Diags & operator=(const Diags &) = delete;

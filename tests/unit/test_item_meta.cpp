@@ -367,9 +367,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
   GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
   o.metadata_policy = policy;
   GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof d);
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   rep.diagnostics = &d;
   out.result = gimg_doc_save(doc, s, format, &o, &rep);
   const void * buf = nullptr;

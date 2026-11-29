@@ -72,7 +72,7 @@ GIMG_NODISCARD static GIMG_Result ico_forward_nested_load(const GIMG_Decode_Opti
     }
     else if (ico_diag(options)) {
       GIMG_Diagnostics one;
-      memset(&one, 0, sizeof(one));
+      gimg_diagnostics_default(&one);
       one.items = (GIMG_Diagnostic *)e;
       one.count = 1u;
       one.capacity = 1u;
@@ -112,7 +112,7 @@ GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, si
   }
   GIMG_Diagnostics * diag = ico_diag(options);
   GIMG_Diagnostics nested;
-  memset(&nested, 0, sizeof(nested));
+  gimg_diagnostics_default(&nested);
   GIMG_Doc * doc = NULL;
   r = png->load_cb(png, stream, &load_opts, &nested, &doc);
   gimg_stream_destroy(stream);
@@ -215,7 +215,7 @@ GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
   }
   GIMG_Doc * dib_doc = NULL;
   GIMG_Diagnostics nested;
-  memset(&nested, 0, sizeof(nested));
+  gimg_diagnostics_default(&nested);
   r = gimg_bmp_load_dib(
       bmp_codec, stream, real_height, &load_opts, &nested, &dib_doc);
   size_t after_xor = gimg_stream_tell(stream);

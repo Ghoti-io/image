@@ -74,7 +74,7 @@ GIMG_Result save_to(const GIMG_Doc * doc, const char * format,
     const GIMG_Save_Options * opts, Recorder & rec,
     GIMG_Result (*write)(void *, const void *, size_t, size_t *) =
         record_write) {
-  GIMG_Stream_Callbacks cb = {};
+  GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
   cb.write = write;
   cb.ctx = &rec;
   GIMG_Stream * s = nullptr;

@@ -231,7 +231,7 @@ TEST(PngChunk, BadCrcFillsDiagnostics) {
 
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, &diag, &doc);
   gimg_stream_destroy(s);
@@ -348,8 +348,7 @@ TEST(PngChunk, ChunkLongerThanTheFileIsRefusedBeforeAllocating) {
 
     GIMG_Stream * s = nullptr;
     ASSERT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
-    GIMG_Diagnostics diag = {};
-    gimg_diagnostics_init(&diag, nullptr);
+    GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
     GIMG_Doc * doc = nullptr;
     EXPECT_EQ(gimg_doc_load(s, nullptr, &diag, &doc), GIMG_ERR_LIMIT)
         << "a chunk longer than the file must be refused, not allocated";

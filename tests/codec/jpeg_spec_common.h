@@ -214,13 +214,13 @@ inline void check(const Bytes & file, const Frame & f, Result * res) {
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
-  GIMG_Diagnostics ld = {};
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT;
   ASSERT_EQ(gimg_doc_load(s, nullptr, &ld, &doc), GIMG_OK);
   EXPECT_EQ(ld.count, 0u);
   gimg_diagnostics_destroy(&ld);
   GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
   o.jpeg_chroma_upsampling = GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE;
-  GIMG_Diagnostics dd = {};
+  GIMG_Diagnostics dd = GIMG_DIAGNOSTICS_INIT;
   o.diagnostics = &dd;
   GIMG_Raster * r = nullptr;
   ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &o, &r), GIMG_OK);

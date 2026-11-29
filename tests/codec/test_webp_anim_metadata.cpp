@@ -254,9 +254,7 @@ TEST(WebpAnimMetadata, ASingleFrameAnimationIsOneImageThatStillCarriesIt) {
   // Saved again it is a still image, which has nowhere to put the loop count,
   // and the save report says so.
   ASSERT_EQ(gimg_item_ensure_decoded(gimg_doc_item(l.doc, 0), nullptr), GIMG_OK);
-  GIMG_Diagnostics diag;
-  std::memset(&diag, 0, sizeof(diag));
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   report.diagnostics = &diag;
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;

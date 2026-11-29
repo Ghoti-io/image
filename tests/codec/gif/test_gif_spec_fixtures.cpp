@@ -188,7 +188,7 @@ bool load(const std::string & path, Doc * d, std::string * why) {
     *why = "could not read it";
     return false;
   }
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   const GIMG_Result r = gimg_doc_load(d->stream, nullptr, &diag, &d->doc);
   const size_t n = diag.count;
   std::string first = n ? (diag.items[0].recommended_action
@@ -211,7 +211,7 @@ bool load(const std::string & path, Doc * d, std::string * why) {
  * returns "" when it is the expected canvas, else what differs. */
 std::string check_frame(const Doc & d, uint32_t k, int mode,
     const std::vector<uint8_t> & want, uint32_t w, uint32_t h) {
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   const GIMG_Decode_Options o = options(mode, &diag);
   GIMG_Raster * r = nullptr;
   const GIMG_Result res = gimg_item_decode(gimg_doc_item(d.doc, k), &o, &r);

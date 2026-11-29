@@ -32,19 +32,12 @@
 #include "alloc_internal.h"
 #include "budget_internal.h"
 #include "diagnostics_internal.h"
+#include "struct_header_internal.h"
 
 #define DIAG_GROW 4
 
 static const GIMG_Allocator * diag_alloc(const GIMG_Diagnostics * d) {
   return d->allocator ? d->allocator : gimg_allocator_default();
-}
-
-GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d,
-    const GIMG_Allocator * allocator) {
-  if (!d) {
-    return;
-  }
-  d->allocator = allocator;
 }
 
 GIMG_NODISCARD GIMG_Result gimg_diag_reserve(GIMG_Diagnostics * diagnostics, size_t n) {
@@ -116,13 +109,18 @@ void gimg_diag_add(GIMG_Diagnostics * diagnostics, const char * codec_name,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * diagnostics,
     const char * codec_name, size_t offset, uint32_t chunk_or_tag_id,
     GIMG_Diag_Severity severity, const char * recommended_action) {
+  // The header first: until it is known to be a list its initialiser made,
+  // its items pointer and its allocator mean nothing.
+  if (!diagnostics || !gimg_diagnostics_valid(diagnostics)) {
+    return GIMG_ERR_INVALID;
+  }
   return gimg_diag_append_located(diagnostics, codec_name, GIMG_DIAG_NO_INDEX,
       GIMG_DIAG_NO_INDEX, offset, chunk_or_tag_id, severity,
       recommended_action);
 }
 
 GIMG_API void gimg_diagnostics_clear(GIMG_Diagnostics * d) {
-  if (!d) {
+  if (!d || !gimg_diagnostics_valid(d)) {
     return;
   }
   if (d->items) {
@@ -134,9 +132,9 @@ GIMG_API void gimg_diagnostics_clear(GIMG_Diagnostics * d) {
 }
 
 GIMG_API void gimg_diagnostics_destroy(GIMG_Diagnostics * d) {
-  if (!d) {
+  if (!d || !gimg_diagnostics_valid(d)) {
     return;
   }
   gimg_diagnostics_clear(d);
-  d->allocator = NULL;
+  memset(d, 0, sizeof(*d));
 }

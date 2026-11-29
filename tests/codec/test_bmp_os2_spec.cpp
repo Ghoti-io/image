@@ -579,7 +579,7 @@ std::vector<Bytes> decode(const Bytes & file, std::string * why) {
     return out;
   }
   GIMG_Doc * doc = nullptr;
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Result r = gimg_doc_load(s, nullptr, &diag, &doc);
   if (r != GIMG_OK) {
     *why = std::string("load: ") + gimg_result_string(r);
@@ -591,7 +591,7 @@ std::vector<Bytes> decode(const Bytes & file, std::string * why) {
   gimg_diagnostics_destroy(&diag);
   for (size_t k = 0; r == GIMG_OK && k < gimg_doc_item_count(doc); k++) {
     GIMG_Raster * raster = nullptr;
-    GIMG_Diagnostics dd = {};
+    GIMG_Diagnostics dd = GIMG_DIAGNOSTICS_INIT;
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.diagnostics = &dd;
     r = gimg_item_decode(gimg_doc_item(doc, k), &o, &raster);

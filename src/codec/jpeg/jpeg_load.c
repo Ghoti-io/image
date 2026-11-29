@@ -633,8 +633,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
   r = gimg_jpeg_load_nested(stream, options, diagnostics, &thumb_doc);
   gimg_stream_destroy(stream);
   GIMG_Diagnostics recovered;
-  memset(&recovered, 0, sizeof(recovered));
-  gimg_diagnostics_init(&recovered, alloc);
+  gimg_diagnostics_default(&recovered);
+  recovered.allocator = alloc;
   if (r == GIMG_OK && thumb_doc && gimg_doc_item_count(thumb_doc) >= 1) {
     GIMG_Decode_Options dopts;
     gimg_decode_options_default(&dopts);

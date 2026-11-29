@@ -1124,8 +1124,7 @@ TEST(JpegLoad, InvalidMarkerDiagnostics) {
   };
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(buf, sizeof(buf), &s), GIMG_OK);
-  GIMG_Diagnostics diag = {};
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, &diag, &doc);
   EXPECT_NE(r, GIMG_OK);
@@ -4755,8 +4754,7 @@ TEST(JpegLoad, ScanHeaderLimitsAreEnforcedWhereTheyBelong) {
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(bad.data(), bad.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
-  GIMG_Diagnostics diag = {};
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Result r = gimg_doc_load(s, nullptr, &diag, &doc);
   EXPECT_EQ(r, GIMG_ERR_FORMAT)
       << "a scan naming five components breaks T.81 B.2.3";
@@ -5706,8 +5704,7 @@ TEST(JpegLoad, TheStuffZeroRecoveryOptionDecodesATruncatedScan) {
            "there is nothing here for it to recover and this fixture would "
            "pass without exercising it";
 
-    GIMG_Diagnostics diags;
-    memset(&diags, 0, sizeof(diags));
+    GIMG_Diagnostics diags = GIMG_DIAGNOSTICS_INIT;
     GIMG_Decode_Options zero_fill;
     gimg_decode_options_default(&zero_fill);
     zero_fill.jpeg_zero_fill_truncated_scans = 1;
@@ -7288,8 +7285,7 @@ std::string refusal_reason(const std::vector<uint8_t> & bytes) {
   if (gimg_stream_create_memory(bytes.data(), bytes.size(), &s) != GIMG_OK) {
     return std::string();
   }
-  GIMG_Diagnostics diag = {};
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   const GIMG_Result r = gimg_doc_load(s, nullptr, &diag, &doc);
   gimg_stream_destroy(s);
@@ -7720,7 +7716,7 @@ Refusal try_load(const std::vector<uint8_t> & bytes) {
     out.load = GIMG_ERR_INTERNAL;
     return out;
   }
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   out.load = gimg_doc_load(s, nullptr, &diag, &doc);
   GIMG_Raster * raster = nullptr;

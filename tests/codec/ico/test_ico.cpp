@@ -231,8 +231,7 @@ TEST(Ico, CurHotspot) {
 }
 
 TEST(Ico, DirMismatchStillLoads) {
-  GIMG_Diagnostics diag = {};
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(load_doc("ico_dir_mismatch.ico", &doc, &diag), GIMG_OK);
   EXPECT_GE(diag.count, 1u);

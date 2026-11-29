@@ -412,9 +412,7 @@ TEST(PixelAspectConvention, TiffRatioPastThirtyTwoBitsIsIgnoredAndSaidSo) {
   const Bytes f = tiff_with_resolution(1, 4294967279u, 4294967291u, 1, 1);
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(f.data(), f.size(), &s), GIMG_OK);
-  GIMG_Diagnostics diag;
-  std::memset(&diag, 0, sizeof(diag));
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_load(s, nullptr, &diag, &doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_pixel_aspect_ratio(doc, nullptr, nullptr), 0);
@@ -552,9 +550,7 @@ TEST(PixelAspectConvention, WebpCannotCarryARatioAndSaysSo) {
   gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Diagnostics diag;
-  std::memset(&diag, 0, sizeof(diag));
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Save_Report report;
   gimg_save_report_default(&report);
   report.diagnostics = &diag;

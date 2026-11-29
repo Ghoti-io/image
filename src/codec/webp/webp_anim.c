@@ -549,8 +549,8 @@ GIMG_NODISCARD GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_
   int last_key = 0;
   GIMG_Result r;
   for (;;) {
-    memset(&local, 0, sizeof(local));
-    gimg_diagnostics_init(&local, st->allocator);
+    gimg_diagnostics_default(&local);
+    local.allocator = st->allocator;
     GIMG_Decode_Options local_options;
     gimg_decode_options_default(&local_options);
     if (options) {

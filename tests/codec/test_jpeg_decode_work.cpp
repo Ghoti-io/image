@@ -165,7 +165,7 @@ static Bytes encode_gray(unsigned w, unsigned h, int mode, bool arith) {
   o.jpeg_arithmetic = arith ? 1 : 0;
   o.jpeg_quality = 90;
   Bytes out;
-  GIMG_Stream_Callbacks cb = {};
+  GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
   cb.write = [](void * ctx, const void * buf, size_t n, size_t * wr) {
     auto * v = static_cast<Bytes *>(ctx);
     auto * q = static_cast<const uint8_t *>(buf);
@@ -349,7 +349,7 @@ TEST(JpegDecodeWork, HierarchicalPyramidStillLoads) {
       o.jpeg_hierarchical_levels = (uint8_t)levels;
       o.jpeg_arithmetic = (uint8_t)arith;
       Bytes out;
-      GIMG_Stream_Callbacks cb = {};
+      GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
       cb.write = [](void * ctx, const void * buf, size_t len, size_t * wr) {
         auto * v = static_cast<Bytes *>(ctx);
         auto * q = static_cast<const uint8_t *>(buf);

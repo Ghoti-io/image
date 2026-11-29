@@ -311,7 +311,7 @@ void run_case(const Case & c) {
   GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   if (c.use_limits) { opts.limits = &c.limits; }
 
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   GIMG_Result r =
       gimg_doc_load(s, c.use_limits ? &opts : nullptr, &diag, &doc);
@@ -788,7 +788,7 @@ TEST(Corrupt, ABmpResolverCannotHandBackMoreThanTheCodecAccepts) {
   GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
   opts.icc_resolver = oversized_resolver;
   opts.icc_resolver_user = &huge;
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   // The image is not wrong, so it loads; the profile is refused, and says so.
   EXPECT_EQ(gimg_doc_load(st, &opts, &diag, &doc), GIMG_OK);

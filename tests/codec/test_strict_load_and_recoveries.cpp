@@ -194,9 +194,7 @@ Load load(const Bytes & file, uint8_t strict, bool list = true) {
   GIMG_Load_Options o;
   gimg_load_options_default(&o);
   o.strict = strict;
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof(d));
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   EXPECT_EQ(gimg_diagnostics_append(&d, "caller", 7u, 9u, GIMG_DIAG_WARNING,
                 "already there"),
       GIMG_OK);
@@ -280,9 +278,7 @@ Decoded decode(const Bytes & file, uint8_t strict) {
     gimg_stream_destroy(s);
     return out;
   }
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof(d));
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Decode_Options o;
   gimg_decode_options_default(&o);
   o.strict = strict;
@@ -455,9 +451,7 @@ TEST(JpegRefineEobRun, AnEobRunCutShortInTheLastBlockIsRecovered) {
     scan.file_offset = 100u;
     scan.file_end = 101u;
     scan.file_index = 2u;
-    GIMG_Diagnostics d;
-    std::memset(&d, 0, sizeof(d));
-    gimg_diagnostics_init(&d, nullptr);
+    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
     GIMG_Decode_Options o;
     gimg_decode_options_default(&o);
     o.diagnostics = &d;
@@ -615,9 +609,7 @@ GIMG_Result decode_png_color(const Bytes & file, uint8_t strict,
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
-  GIMG_Diagnostics d;
-  std::memset(&d, 0, sizeof(d));
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Decode_Options o;
   gimg_decode_options_default(&o);
   o.strict = strict;

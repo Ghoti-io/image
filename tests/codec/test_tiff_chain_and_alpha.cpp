@@ -113,7 +113,7 @@ static Bytes build(const std::vector<Page> & pages) {
 
 struct Loaded {
   GIMG_Doc * doc = nullptr;
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Result r = GIMG_ERR_INTERNAL;
   Bytes keep;
   ~Loaded() {

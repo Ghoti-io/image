@@ -683,8 +683,7 @@ Bytes tiny_gif(bool trailer) {
 size_t warnings_loading(const Bytes & file, GIMG_Result * r) {
   GIMG_Stream * s = nullptr;
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
-  GIMG_Diagnostics d = {};
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   *r = gimg_doc_load(s, nullptr, &d, &doc);
   size_t n = 0;
@@ -1110,8 +1109,7 @@ GIMG_Result load_jpeg(const Bytes & file, const GIMG_Limits * limits,
   GIMG_Load_Options o;
   gimg_load_options_default(&o);
   o.limits = limits;
-  GIMG_Diagnostics d = {};
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   const GIMG_Result r = gimg_doc_load(s, &o, &d, &doc);
   if (diagnostics_text) {
@@ -1502,8 +1500,7 @@ TEST(HostileInput, ABmpOnAStreamThatCannotSeekIsRefusedAndSaysWhy) {
 
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_no_seek(f.data(), f.size(), &s), GIMG_OK);
-  GIMG_Diagnostics d = {};
-  gimg_diagnostics_init(&d, nullptr);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_load(s, nullptr, &d, &doc), GIMG_ERR_UNSUPPORTED);
   bool said = false;
@@ -2276,7 +2273,7 @@ void src_close(void * ctx) {
 TEST(HostileInput, ACallerSuppliedForwardOnlyStreamLoadsAPng) {
   const Bytes png = gray_png(Bytes{0, 0x80});
   Source src{&png};
-  GIMG_Stream_Callbacks cb = {};
+  GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
   cb.read = src_read;
   cb.close = src_close;
   cb.ctx = &src;
@@ -2298,7 +2295,7 @@ TEST(HostileInput, ACallerSuppliedForwardOnlyStreamLoadsAPng) {
 TEST(HostileInput, ACallerSuppliedSeekableStreamLoadsAFormatThatNeedsOne) {
   const Bytes tiff = rgb_tiff(2, 2, 12);
   Source src{&tiff};
-  GIMG_Stream_Callbacks cb = {};
+  GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
   cb.read = src_read;
   cb.seek = src_seek;
   cb.size = src_size;
@@ -2338,7 +2335,7 @@ TEST(HostileInput, ACallerSuppliedOutputStreamReceivesTheSameBytesAsMemory) {
   gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
 
   Sink sink;
-  GIMG_Stream_Callbacks cb = {};
+  GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
   cb.write = sink_write;
   cb.ctx = &sink;
   GIMG_Stream * out = nullptr;
@@ -2358,12 +2355,12 @@ TEST(HostileInput, ACallerSuppliedOutputStreamReceivesTheSameBytesAsMemory) {
   gimg_doc_destroy(doc);
 
   // A callback set that names both directions, or neither, is not a stream.
-  GIMG_Stream_Callbacks both = {};
+  GIMG_Stream_Callbacks both = GIMG_STREAM_CALLBACKS_INIT;
   both.read = src_read;
   both.write = sink_write;
   GIMG_Stream * none = nullptr;
   EXPECT_EQ(gimg_stream_create_callbacks(&both, &none), GIMG_ERR_INVALID);
-  GIMG_Stream_Callbacks neither = {};
+  GIMG_Stream_Callbacks neither = GIMG_STREAM_CALLBACKS_INIT;
   EXPECT_EQ(gimg_stream_create_callbacks(&neither, &none), GIMG_ERR_INVALID);
 }
 

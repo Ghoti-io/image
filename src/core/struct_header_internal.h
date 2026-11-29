@@ -21,8 +21,8 @@
 /**
  * @file
  *
- * The struct header every public options and limits struct starts with
- * (internal): the check each entry point makes before it reads such a struct,
+ * The struct header every public options and limits struct, the diagnostics
+ * list and the stream callbacks start with (internal): the check each entry point makes before it reads such a struct,
  * and the initialiser the public `_init` functions share.
  *
  * The public side, and why the header exists, is at GIMG_STRUCT_HEADER_INIT
@@ -58,6 +58,12 @@ extern "C" {
 /** Whether @p limits is NULL or made by its initialiser. */
 static inline bool gimg_limits_valid(const GIMG_Limits * limits) {
   return !limits || GIMG_STRUCT_VALID(limits, GIMG_Limits, GIMG_LIMITS_MAGIC);
+}
+
+/** Whether @p d is NULL or a list its initialiser made. */
+static inline bool gimg_diagnostics_valid(const GIMG_Diagnostics * d) {
+  return !d ||
+      GIMG_STRUCT_VALID(d, GIMG_Diagnostics, GIMG_DIAGNOSTICS_MAGIC);
 }
 
 /**

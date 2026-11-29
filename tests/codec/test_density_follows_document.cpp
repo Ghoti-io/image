@@ -162,9 +162,7 @@ struct Loaded {
   explicit Loaded(const Bytes & file) {
     EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &stream),
         GIMG_OK);
-    GIMG_Diagnostics diag;
-    std::memset(&diag, 0, sizeof(diag));
-    gimg_diagnostics_init(&diag, nullptr);
+    GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
     result = gimg_doc_load(stream, nullptr, &diag, &doc);
     for (size_t i = 0; i < diag.count; i++) {
       warnings.push_back(diag.items[i].recommended_action
@@ -239,9 +237,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
   GIMG_Save_Options opts;
   gimg_save_options_default(&opts);
   opts.metadata_policy = policy;
-  GIMG_Diagnostics diag;
-  std::memset(&diag, 0, sizeof(diag));
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Save_Report report;
   gimg_save_report_default(&report);
   report.diagnostics = &diag;

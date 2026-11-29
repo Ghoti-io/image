@@ -159,7 +159,7 @@ struct Loaded {
 void load_stream(GIMG_Stream * s, const GIMG_Limits * limits, Loaded & l) {
   GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.limits = limits;
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   l.r = gimg_doc_load(s, &lo, &diag, &l.doc);
   for (size_t i = 0; i < diag.count; i++) {
     l.diags.push_back(diag.items[i]);
@@ -178,7 +178,7 @@ void load_bytes(const Bytes & file, const GIMG_Limits * limits, Loaded & l) {
 void load_sparse(const Bytes & head, const Bytes & tail, uint64_t size,
     const GIMG_Limits * limits, Loaded & l) {
   SparseFile f = {&head, &tail, size - tail.size(), size, 0u};
-  GIMG_Stream_Callbacks cb = {};
+  GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
   cb.read = sparse_read;
   cb.seek = sparse_seek;
   cb.size = sparse_size;
@@ -212,7 +212,7 @@ bool says(const std::vector<GIMG_Diagnostic> & d, const char * text) {
 /** The first page decoded, or nullptr. */
 GIMG_Raster * decode0(const GIMG_Doc * doc, const GIMG_Limits * limits,
     GIMG_Result * out_r, std::vector<GIMG_Diagnostic> * out_diags = nullptr) {
-  GIMG_Diagnostics diag = {};
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
   o.limits = limits;
   o.diagnostics = &diag;

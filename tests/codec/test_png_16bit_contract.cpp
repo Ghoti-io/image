@@ -538,7 +538,7 @@ GIMG_Result sink_write(
 
 GIMG_Result write_chunk_to(Sink & sink, gimg_png_chunk_type_t type,
     const unsigned char * payload, size_t size) {
-  GIMG_Stream_Callbacks cb = {};
+  GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
   cb.write = sink_write;
   cb.ctx = &sink;
   GIMG_Stream * s = nullptr;

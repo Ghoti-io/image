@@ -671,8 +671,7 @@ TEST(CallbackStreams, OnePerThreadForLoadAndForSave) {
       const size_t i = ((size_t)t + (size_t)iter) % files.size();
       const bool seekable = ((t + iter) & 1) == 0;
       Source src{&files[i], 0, false};
-      GIMG_Stream_Callbacks cb;
-      std::memset(&cb, 0, sizeof(cb));
+      GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
       cb.read = src_read;
       cb.ctx = &src;
       cb.close = src_close;
@@ -699,8 +698,7 @@ TEST(CallbackStreams, OnePerThreadForLoadAndForSave) {
         }
         // Save it back through a write callback owned by this thread.
         Bytes sink;
-        GIMG_Stream_Callbacks wcb;
-        std::memset(&wcb, 0, sizeof(wcb));
+        GIMG_Stream_Callbacks wcb = GIMG_STREAM_CALLBACKS_INIT;
         wcb.write = sink_write;
         wcb.ctx = &sink;
         GIMG_Stream * out = nullptr;

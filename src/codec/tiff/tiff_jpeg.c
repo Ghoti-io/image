@@ -185,8 +185,8 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st
   // reported - and refused under strict - here.  What it refused needs no
   // restating: the page fails with the load's code.
   GIMG_Diagnostics loaded;
-  memset(&loaded, 0, sizeof(loaded));
-  gimg_diagnostics_init(&loaded, st->allocator);
+  gimg_diagnostics_default(&loaded);
+  loaded.allocator = st->allocator;
   r = gimg_jpeg_load_nested(stream, &opts, &loaded, &doc);
   if (r == GIMG_OK && doc) {
     for (size_t i = 0; i < loaded.count && r == GIMG_OK; i++) {

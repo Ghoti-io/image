@@ -14,9 +14,11 @@ question and why the default does not change with the scale.
 Every options or limits struct a caller fills in and hands to the library -
 **GIMG_Limits**, **GIMG_Load_Options**, **GIMG_Decode_Options**,
 **GIMG_Save_Options**, **GIMG_Save_Report**, **GIMG_Resize_Options**,
-**GIMG_Color_Transform_Options** and **GIMG_Quantize_Options** - begins with a
-header of two fields, `struct_size` and `struct_magic`, and only the struct's
-initialiser writes them:
+**GIMG_Color_Transform_Options** and **GIMG_Quantize_Options** - and the two
+the library writes into or calls through for the caller, **GIMG_Diagnostics**
+and **GIMG_Stream_Callbacks**, begins with a header of two fields,
+`struct_size` and `struct_magic`, and only the struct's initialiser writes
+them:
 
 ```c
 GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;   /* a declaration, static storage included */
@@ -26,25 +28,35 @@ GIMG_Decode_Options dec;
 gimg_decode_options_default(&dec);                 /* a struct that already exists */
 ```
 
-Each type has both forms (`GIMG_LIMITS_INIT` and `gimg_limits_default()`, and
-so on), except **GIMG_Color_Transform_Options**, whose default destination is
+Each type has both forms (`GIMG_LIMITS_INIT` and `gimg_limits_default()`,
+`GIMG_DIAGNOSTICS_INIT` and `gimg_diagnostics_default()`,
+`GIMG_STREAM_CALLBACKS_INIT` and `gimg_stream_callbacks_default()`, and so on),
+except **GIMG_Color_Transform_Options**, whose default destination is
 the colour library's and only a call can fill in:
 `gimg_color_transform_options_default()` or
 `gimg_color_transform_options_srgb()`. Every field past the header starts at
 zero, which is each field's default.
 
 **A struct made any other way is refused.** Every call that reads one of these
-structs - `gimg_doc_load()`, `gimg_item_decode()`, `gimg_item_ensure_decoded()`,
-`gimg_doc_save()` (its options and its report), the operations that take
-options, and every `_with_limits` call - checks the header first, and the
-`limits` an options struct points to as well, and returns `GIMG_ERR_INVALID`
+structs - `gimg_doc_load()` (its options and its diagnostics),
+`gimg_item_decode()` and `gimg_item_ensure_decoded()` (the options and the
+diagnostics they point to), `gimg_doc_save()` (its options, its report and the
+report's diagnostics), `gimg_diagnostics_append()`, `gimg_stream_create_callbacks()`,
+the operations that take options, and every `_with_limits` call - checks the
+header first, and the `limits` an options struct points to as well, and returns
+`GIMG_ERR_INVALID`
 having done nothing else when it is not the header its initialiser writes: no
 other field read, nothing allocated, no stream touched, no output written
 (a refused report keeps what the caller left in it). So a struct left
 uninitialised, zeroed by hand (`= {0}`, `memset`) or filled in field by field
 is refused, rather than having stack garbage read as a pointer, an allocator
 or a policy. Until 2026-11 a zeroed struct was the documented way to ask for
-the defaults, and a struct that was not zeroed was silently misread.
+the defaults, and a struct that was not zeroed was silently misread; a
+diagnostics list or a callbacks struct that was not zeroed was appended to
+through, or called through, whatever its pointers held.
+`gimg_diagnostics_clear()` and `gimg_diagnostics_destroy()` leave a list their
+initialiser did not make untouched, since its pointers cannot be trusted to
+free.
 
 **Why a size and a magic.** The magic, a constant per type, is what makes a
 garbage struct detectable: stack contents that happen to spell it are not
@@ -674,16 +686,16 @@ strictest and whose third level ("more heuristics") had no defined meaning.
 ## Result and diagnostics
 
 - **GIMG_Result** — Result codes (e.g. `GIMG_OK`, `GIMG_ERR_FORMAT`, `GIMG_ERR_LIMIT`, `GIMG_ERR_CORRUPT`). See `ghoti.io/image/core.h`.
-- **GIMG_Diagnostics** — List of **GIMG_Diagnostic** items (codec name, offset, chunk/tag id, severity, recommended action, and the item and part concerned - `item_index`, `part_index`, `GIMG_DIAG_NO_INDEX` where they do not apply). Filled by `gimg_doc_load()` (the rules a refused file broke, and the recoveries it made), by `gimg_item_decode()` through `GIMG_Decode_Options.diagnostics` (the recoveries a decode made, see @ref api_options_decode_diagnostics) and by `gimg_doc_save()` through `GIMG_Save_Report.diagnostics` (the metadata a save could not carry). See @ref api_options_decode_diagnostics. **A list is never left short.** A load or a decode that would succeed but could not append a diagnostic (the list's allocator refused to grow it) fails with `GIMG_ERR_OOM` and returns nothing; a save makes room for every metadata-loss warning it could append before its writer runs, so a list that cannot grow refuses the save before a byte is written. A call that fails for its own reason keeps that result, and its list may then lack the reason. Until 2026-11 the loaders dropped such a diagnostic and succeeded. **Lifecycle:** Call `gimg_diagnostics_init(d, allocator)` to set an optional allocator (NULL = default). Append uses this allocator for realloc. When done, call `gimg_diagnostics_clear(d)` to free the list and reset count/capacity, or `gimg_diagnostics_destroy(d)` to free and zero the whole struct. Callers must call clear or destroy to avoid leaks; the same allocator is used for growth and for release.
+- **GIMG_Diagnostics** — List of **GIMG_Diagnostic** items (codec name, offset, chunk/tag id, severity, recommended action, and the item and part concerned - `item_index`, `part_index`, `GIMG_DIAG_NO_INDEX` where they do not apply). Filled by `gimg_doc_load()` (the rules a refused file broke, and the recoveries it made), by `gimg_item_decode()` through `GIMG_Decode_Options.diagnostics` (the recoveries a decode made, see @ref api_options_decode_diagnostics) and by `gimg_doc_save()` through `GIMG_Save_Report.diagnostics` (the metadata a save could not carry). See @ref api_options_decode_diagnostics. **A list is never left short.** A load or a decode that would succeed but could not append a diagnostic (the list's allocator refused to grow it) fails with `GIMG_ERR_OOM` and returns nothing; a save makes room for every metadata-loss warning it could append before its writer runs, so a list that cannot grow refuses the save before a byte is written. A call that fails for its own reason keeps that result, and its list may then lack the reason. Until 2026-11 the loaders dropped such a diagnostic and succeeded. **Lifecycle:** Make the list with `GIMG_DIAGNOSTICS_INIT` or `gimg_diagnostics_default(d)` (see @ref api_options_struct_header); a list made any other way is refused with `GIMG_ERR_INVALID` by every call it is passed to. To grow it through an allocator of your own, set its `allocator` field before the first append (NULL is the default); growth and release use the same one. When done, call `gimg_diagnostics_clear(d)` to free the entries and keep the list usable, or `gimg_diagnostics_destroy(d)` to free them and zero the whole struct, header included, after which it must be initialised again before it is used. Callers must call clear or destroy to avoid leaks.
 
 @subsection api_options_diagnostics_functions Diagnostics API (lifecycle)
 
 | Function | Description |
 |----------|-------------|
-| `gimg_diagnostics_init(d, allocator)` | Set allocator for list growth and for clear/destroy; NULL = default. Safe to call on zero-initialized or already-initialized struct. |
-| `gimg_diagnostics_append(d, ...)` | Append one diagnostic, with `item_index` and `part_index` set to `GIMG_DIAG_NO_INDEX`; grows list using d's allocator. Returns GIMG_OK or GIMG_ERR_OOM. |
-| `gimg_diagnostics_clear(d)` | Free the list, set count/capacity to 0. Idempotent if empty. Allocator unchanged so append can be used again. |
-| `gimg_diagnostics_destroy(d)` | Same as clear, then zero the whole struct (including allocator). Struct can be discarded or re-initialized with init. |
+| `GIMG_DIAGNOSTICS_INIT`, `gimg_diagnostics_default(d)` | Make an empty list: the header, no entries, the default allocator. The function form overwrites what `d` held without freeing it. Until 2026-11 `gimg_diagnostics_init(d, allocator)` took the allocator and a zeroed struct was a valid list; now `gimg_diagnostics_init(d, size)` is what the macro calls, and the allocator is the `allocator` field. |
+| `gimg_diagnostics_append(d, ...)` | Append one diagnostic, with `item_index` and `part_index` set to `GIMG_DIAG_NO_INDEX`; grows list using d's allocator. Returns GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INVALID for a NULL list or one its initialiser did not make. |
+| `gimg_diagnostics_clear(d)` | Free the entries, set count/capacity to 0. Idempotent if empty. Header and allocator unchanged so append can be used again. A list its initialiser did not make is left untouched. |
+| `gimg_diagnostics_destroy(d)` | Same as clear, then zero the whole struct, header and allocator included. The struct can be discarded, or initialised again to be reused. |
 
 @subsection api_options_error_handling Error handling
 
@@ -1024,9 +1036,11 @@ the document to themselves.
 
 The library never opens a file or a socket; it reads from and writes to a
 `GIMG_Stream`. `gimg_stream_create_memory()` and its relatives wrap a buffer.
-`gimg_stream_create_callbacks()` wraps anything else: fill in a
-`GIMG_Stream_Callbacks` with a `read` (or a `write`) and, if the source can
-do them, `seek`, `size` and `close`.
+`gimg_stream_create_callbacks()` wraps anything else: make a
+`GIMG_Stream_Callbacks` with `GIMG_STREAM_CALLBACKS_INIT` or
+`gimg_stream_callbacks_default()` (a struct made any other way is refused with
+`GIMG_ERR_INVALID`, see @ref api_options_struct_header), then fill in a `read`
+(or a `write`) and, if the source can do them, `seek`, `size` and `close`.
 
 A source with no `seek` is read forward only, like a pipe: formats that find
 their data by offset (BMP, TIFF) are refused on it with `GIMG_ERR_UNSUPPORTED`,

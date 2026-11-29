@@ -98,9 +98,7 @@ Result decode(const Bytes & file, uint8_t strict) {
   GIMG_Doc * doc = nullptr;
   res.load = gimg_doc_load(s, nullptr, nullptr, &doc);
   if (res.load == GIMG_OK) {
-    GIMG_Diagnostics d;
-    std::memset(&d, 0, sizeof d);
-    gimg_diagnostics_init(&d, nullptr);
+    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.diagnostics = &d;
     o.strict = strict;

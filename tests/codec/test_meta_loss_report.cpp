@@ -322,9 +322,7 @@ Saved save(const GIMG_Doc * doc, const char * format, GIMG_Meta_Policy policy,
   opts.metadata_policy = policy;
   GIMG_Save_Report report;
   gimg_save_report_default(&report);
-  GIMG_Diagnostics diag;
-  std::memset(&diag, 0, sizeof(diag));
-  gimg_diagnostics_init(&diag, nullptr);
+  GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
   if (with_diagnostics) {
     report.diagnostics = &diag;
   }
