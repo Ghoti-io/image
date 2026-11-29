@@ -780,6 +780,35 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
     raster_owned = true;
   }
 
+  // BI_JPEG is "a JPEG image, as specified in [JFIF]" ([MS-WMF] 2.1.1.7), and
+  // JFIF 1.02 has one gray or three YCbCr components and nothing else. The
+  // JPEG writer stores a CMYK raster, and channels of no meaning, as
+  // components JFIF does not describe (with an Adobe marker and no JFIF one),
+  // so the payload would not be the stream BI_JPEG names; and the header has
+  // no word for inks, which GDI gives compression values of their own
+  // (BI_CMYK, BI_CMYKRLE8, BI_CMYKRLE4), none of them JPEG. Refused, as the
+  // plain BMP and the PNG wrapper refuse them, rather than written as a file
+  // whose header and payload disagree about what the samples are.
+  if (options && options->bmp_wrapper == GIMG_BMP_WRAPPER_JPEG) {
+    const GIMG_Channel_Model model = gimg_raster_format(raster)->channel_model;
+    if (model == GIMG_CHANNEL_CMYK || model == GIMG_CHANNEL_UNKNOWN) {
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          model == GIMG_CHANNEL_CMYK
+              ? "A BMP's BI_JPEG payload is JFIF, which has gray and YCbCr "
+                "components only: convert a CMYK raster to RGBA with "
+                "gimg_ops_convert_pixel_format, which reads its "
+                "cmyk_polarity, or save it as JPEG or TIFF"
+              : "A BMP's BI_JPEG payload is JFIF, which has gray and YCbCr "
+                "components only: save a GIMG_CHANNEL_UNKNOWN raster as TIFF "
+                "when it states a cmyk_polarity (its channels are inks), or "
+                "as JPEG when it states none");
+      if (raster_owned) {
+        gimg_raster_destroy(raster);
+      }
+      return GIMG_ERR_UNSUPPORTED;
+    }
+  }
+
   // A deeper raster than this format can hold is restated at 8 bits rather
   // than refused; the conversion carries the color info across with it.
   if (bmp_format_narrowable(gimg_raster_format(raster))) {

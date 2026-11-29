@@ -345,6 +345,7 @@ those counts carry by convention, with the samples unchanged (see
 | JPEG | A `GIMG_CHANNEL_UNKNOWN` raster that states a `cmyk_polarity`: inks other than CMYK, of any count | JPEG's only ink statement is the Adobe marker's CMYK; four such inks would read back as Adobe CMYK, one as gray, any other count as components of no meaning. Save them as TIFF (InkSet 2). |
 | PNG, WebP, GIF, BMP, ICO (and a BMP wrapping PNG) | A CMYK raster | None of these formats has ink samples. Convert it to RGBA with `gimg_ops_convert_pixel_format`, which reads its `cmyk_polarity`, or save it as JPEG or TIFF. |
 | PNG, WebP, GIF, BMP, ICO | A `GIMG_CHANNEL_UNKNOWN` raster | None has a form for channels other than gray, color and alpha. Save it as TIFF when it states a `cmyk_polarity` (its channels are inks), or as JPEG when it states none. |
+| BMP wrapping JPEG (`bmp_wrapper` `GIMG_BMP_WRAPPER_JPEG`) | A CMYK or `GIMG_CHANNEL_UNKNOWN` raster | `BI_JPEG` is a JPEG image as JFIF specifies it ([MS-WMF] 2.1.1.7), and JFIF has one gray or three YCbCr components only; the JPEG writer would store these as components JFIF does not describe. Convert a CMYK raster to RGBA, or save either as JPEG or TIFF as above. |
 | TIFF | A `GIMG_CHANNEL_UNKNOWN` raster that states no `cmyk_polarity` | A separated page says its samples are inks; such a raster claims nothing, and TIFF has no photometric interpretation for channels without a meaning. State the polarity (each channel an ink's coverage) to write it as an InkSet 2 page. |
 
 ## Decode options

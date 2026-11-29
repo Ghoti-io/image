@@ -33,7 +33,9 @@
  *   through a save and a reload, or refuses with GIMG_ERR_UNSUPPORTED and an
  *   error saying why. GIF used to take any four 8-bit channels for RGBA, so a
  *   CMYK8 raster became a GIF of its ink amounts as colours; the other
- *   writers refused such rasters without a word.
+ *   writers refused such rasters without a word. A BMP wrapping JPEG
+ *   (BI_JPEG, which is JFIF) refuses them too; it used to write the JPEG
+ *   writer's CMYK and Adobe-marked streams, which JFIF does not describe.
  */
 
 #include <cstdint>
@@ -487,8 +489,10 @@ GIMG_Channel_Model jpeg_reading(uint8_t n) {
 /** Whether a writer can hold a raster of this kind, and so must write it. */
 bool writes(const Writer & w, const Kind & k) {
   const std::string f = w.format;
-  const bool jpeg = f == "jpeg" ||
-      (f == "bmp" && std::string(w.label) == "bmp wrapping jpeg");
+  // A BMP wrapping JPEG is not JPEG here: BI_JPEG is JFIF, which has gray and
+  // YCbCr components only, so it refuses CMYK and channels of no meaning as
+  // the plain BMP does.
+  const bool jpeg = f == "jpeg";
   if (k.model == GIMG_CHANNEL_CMYK) {
     return jpeg || f == "tiff";
   }
