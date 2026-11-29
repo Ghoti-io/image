@@ -305,6 +305,18 @@ fails later, on its own: `gimg_item_decode` for that item returns
 `GIMG_ERR_CORRUPT` (a strip that yields no bytes at all) and every other
 item decodes as before, in any order and after the failure.
 
+**A decompressor that runs out of memory fails the page with
+`GIMG_ERR_OOM`.** The LZW, Deflate and PackBits decoders (Ghoti.io Compress)
+take their working memory from the document's allocator and count against
+the decode's `max_memory`, as the strip's own buffer does; so do the stream,
+the tables and the nested load of a JPEG strip. A refusal anywhere in a
+block is `GIMG_ERR_OOM` (`GIMG_ERR_LIMIT` when the cap refused it), however
+much of the block was written first: it says nothing about the file. Until
+2026-11-29 the decompressors used the compress library's default allocator,
+and a refusal there came out as `GIMG_ERR_CORRUPT` when nothing had been
+written and, after a partial write, as a short block - zero rows and the
+warning below - with `GIMG_OK`.
+
 **What a page decode recovers from, and how it says so.** A strip that
 yields some bytes and then stops is not a failure: the rows that arrived are
 kept and the rest are zero. A CCITT or ThunderScan block expands to its full

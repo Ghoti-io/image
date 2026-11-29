@@ -41,6 +41,7 @@
 #include <stdbool.h>
 
 #include "../../core/alloc_internal.h"
+#include "../shared/gcomp_alloc_internal.h"
 #include "tiff_internal.h"
 
 bool gimg_tiff_compression_known(uint16_t compression) {
@@ -113,23 +114,28 @@ static bool tiff_lzw_is_reversed(const unsigned char * stored, size_t size) {
   return size >= 2u && stored[0] == 0u && (stored[1] & 1u) != 0u;
 }
 
-GIMG_NODISCARD static GIMG_Result tiff_method_options(uint16_t compression,
-    const unsigned char * stored, size_t stored_size,
+GIMG_NODISCARD static GIMG_Result tiff_method_options(gimg_gcomp_t * g,
+    uint16_t compression, const unsigned char * stored, size_t stored_size,
     gcomp_options_t ** out_opts) {
   *out_opts = NULL;
   if (compression != GIMG_TIFF_COMPRESSION_LZW) {
     return GIMG_OK;
   }
   gcomp_options_t * opts = NULL;
-  if (gcomp_options_create(&opts) != GCOMP_OK) {
-    return GIMG_ERR_OOM;
+  const GIMG_Result r = gimg_gcomp_options(g, &opts);
+  if (r != GIMG_OK) {
+    return r;
   }
   const char * format =
       tiff_lzw_is_reversed(stored, stored_size) ? "gif" : "tiff";
-  if (gcomp_options_set_string(opts, "lzw.format", format) != GCOMP_OK ||
-      gcomp_options_set_uint64(opts, "lzw.lit_width", 8u) != GCOMP_OK) {
+  // Setting a value copies it into the options, which can be refused too.
+  gcomp_status_t set = gcomp_options_set_string(opts, "lzw.format", format);
+  if (set == GCOMP_OK) {
+    set = gcomp_options_set_uint64(opts, "lzw.lit_width", 8u);
+  }
+  if (set != GCOMP_OK) {
     gcomp_options_destroy(opts);
-    return GIMG_ERR_INTERNAL;
+    return set == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
   *out_opts = opts;
   return GIMG_OK;
@@ -351,17 +357,35 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * s
     *out_state = GIMG_TIFF_BLOCK_SPARSE;
     return GIMG_OK;
   }
-  GIMG_Result r =
-      tiff_method_options(ifd->compression, stored, stored_size, &opts);
+  // The decompressor's own blocks come from the document's allocator, like
+  // the strip's (gcomp_alloc_internal.h).
+  gimg_gcomp_t g;
+  GIMG_Result r = gimg_gcomp_open(&g, st->allocator, method);
   if (r != GIMG_OK) {
     gimg_free(st->allocator, room);
     return r;
   }
+  r = tiff_method_options(&g, ifd->compression, stored, stored_size, &opts);
+  if (r != GIMG_OK) {
+    gimg_gcomp_close(&g);
+    gimg_free(st->allocator, room);
+    return r;
+  }
   size_t written = 0;
-  const gcomp_status_t gs = gcomp_decode_buffer(gcomp_registry_default(),
-      method, opts, stored, stored_size, room, want, &written);
+  const gcomp_status_t gs = gcomp_decode_buffer(
+      g.registry, method, opts, stored, stored_size, room, want, &written);
   if (opts) {
     gcomp_options_destroy(opts);
+  }
+  gimg_gcomp_close(&g);
+  // A decompressor refused the memory it needed has said nothing about the
+  // block, however much it wrote first: the page fails with GIMG_ERR_OOM.
+  // This was not looked for, so the refusal came out as GIMG_ERR_CORRUPT
+  // when nothing had been written yet and, after a partial write, as a short
+  // block - rows of zeros, a warning that the file was damaged, GIMG_OK.
+  if (gs == GCOMP_ERR_MEMORY) {
+    gimg_free(st->allocator, room);
+    return GIMG_ERR_OOM;
   }
   // A block that expands to less than its geometry says is truncated data
   // rather than a reason to refuse the picture - the rows that arrived are

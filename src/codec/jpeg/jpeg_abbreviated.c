@@ -68,11 +68,17 @@ GIMG_NODISCARD static GIMG_Result jpeg_tables_read_u16(GIMG_Stream * stream, uin
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_load(
     GIMG_Stream * stream, GIMG_JPEG_Tables ** out_tables) {
+  return gimg_jpeg_tables_load_with_allocator(NULL, stream, out_tables);
+}
+
+GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_load_with_allocator(
+    const GIMG_Allocator * allocator, GIMG_Stream * stream,
+    GIMG_JPEG_Tables ** out_tables) {
   if (!stream || !out_tables) {
     return GIMG_ERR_INTERNAL;
   }
   *out_tables = NULL;
-  const GIMG_Allocator * alloc = gimg_alloc_or_default(NULL);
+  const GIMG_Allocator * alloc = gimg_alloc_or_default(allocator);
   GIMG_Result r = gimg_jpeg_verify_soi(stream);
   if (r != GIMG_OK) {
     return r;

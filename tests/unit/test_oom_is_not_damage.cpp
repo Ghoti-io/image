@@ -46,8 +46,8 @@
  *
  * Every codec's allocator is swapped for the failing one, not only the
  * codec that owns the file: a TIFF's JPEG strips are decoded by the JPEG
- * codec, and a GIF's LZW frames by Ghoti.io Compress, which the library hands
- * its own allocator (gimg_gcomp_open()).  Before that, the
+ * codec, and its LZW, Deflate and PackBits strips by Ghoti.io Compress, which
+ * the library hands its own allocator (gimg_gcomp_open()).  Before that, the
  * decompressors' allocations went to the compress library's default
  * allocator, and no sweep could refuse one.
  */
@@ -399,7 +399,8 @@ size_t decode_bytes(const std::string & path) {
 /**
  * The LZW decoder's dictionary is taken from the caller's allocator.
  *
- * GIF codes up to 12 bits (GIF89a appendix F), so a decoder holds a table of 4,096 codes, each at least a prefix and a
+ * Both formats code up to 12 bits (GIF89a appendix F, TIFF 6.0 section 13),
+ * so a decoder holds a table of 4,096 codes, each at least a prefix and a
  * byte: 8 KiB at the least.  The pictures are a few dozen pixels, so what
  * the codecs take for themselves is far below that, and a decode that asks
  * the allocator for less has had its dictionary from somewhere else - which
@@ -409,7 +410,7 @@ size_t decode_bytes(const std::string & path) {
 TEST(OutOfMemory, TheLzwDictionaryComesFromTheCallersAllocator) {
   const std::string root = std::string(GIMG_TEST_DATA_JPEG) + "/..";
   const size_t dictionary = 4096u * 2u;
-  for (const char * f : {"/gif/gif_4x4_87a.gif"}) {
+  for (const char * f : {"/gif/gif_4x4_87a.gif", "/tiff/tiff_16x8_lzw.tif"}) {
     const size_t taken = decode_bytes(root + f);
     EXPECT_GE(taken, dictionary)
         << f << ": the decode asked the allocator for " << taken

@@ -1151,6 +1151,15 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_load_nested(GIMG_Stream * stream,
     GIMG_Doc ** out_doc);
 
 /**
+ * gimg_jpeg_tables_load() on @p alloc (NULL: the default), which the tables
+ * keep for gimg_jpeg_tables_destroy(): a TIFF's JPEGTables, read on the
+ * TIFF document's allocator like the rest of its page.
+ */
+GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_load_with_allocator(
+    const GIMG_Allocator * alloc, GIMG_Stream * stream,
+    GIMG_JPEG_Tables ** out_tables);
+
+/**
  * Reassemble the file's extended XMP (Adobe XMP Specification Part 3) from the
  * unknown APP segments the loader set aside, once every segment has been read.
  *

@@ -638,7 +638,7 @@ test's table gives every path and the reason for each figure):
 | JPEG hierarchical | 24 | the loader's check, 8 bytes a sample per component |
 | PNG | 17 to 24 | at one column, a raster row padded to 16 bytes and the scanlines; square, 8 for RGBA8 and 16 for RGBA16 |
 | Animated PNG | 52 | at one column, the canvas, the saved canvas and the frame, 16 each; square, 16 |
-| TIFF | 4 to 32 | 32 for a one-column page of 32-bit RGBA in one strip: a raster of 16 and the expanded strip of 16 |
+| TIFF | 4 to 33 | 32.3 for a one-column page of 32-bit RGBA in one Deflate strip: a raster of 16, the expanded strip of 16 and the decoder's own 41 KiB |
 | TIFF LogLuv | 20 | an RGBAF32 raster, 16, and the block's codes, 4 |
 | WebP | 6 to 11 | the raster, the YUV planes or the ARGB image, and for an animation the canvas |
 | GIF | 8 | the raster, the index plane and the canvas |
@@ -648,7 +648,8 @@ test's table gives every path and the reason for each figure):
 
 The figures carry a margin of 2^(1/3) where the peak grows in steps, and fixed
 costs counted at 2^16 to 2^18 pixels, so they are bounds rather than exact
-costs.
+costs. One fixed cost is the decompressor's own working memory (41 KiB for
+Deflate), which has been counted since 2026-11-29.
 
 A raster's rows are padded to 16 bytes, so a picture one pixel wide costs 16
 bytes a pixel in its raster alone whatever its format; that is why the

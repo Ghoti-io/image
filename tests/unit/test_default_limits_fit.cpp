@@ -911,7 +911,8 @@ std::vector<Path> paths() {
             o.tiff_rows_per_strip = 0xFFFFFFFFu;
           }),
       kNone, kTiffMax, kTiffMax, 22,
-      "20.0 at one column: raster 16 and the expanded strip 4"});
+      "20.3 at one column: raster 16, the expanded strip 4 and the Deflate "
+      "decoder's own 41 KiB"});
   v.push_back({"tiff rgba16 lzw one strip", "tiff",
       saver("tiff", &GIMG_PIXEL_RGBA16, Content::kNoiseAlpha,
           [](O & o) {
@@ -919,8 +920,8 @@ std::vector<Path> paths() {
             o.tiff_rows_per_strip = 0xFFFFFFFFu;
           }),
       kNone, kTiffMax, kTiffMax, 26,
-      "24.0 at one column: raster 16 and the expanded strip 8; load 11.1 x1.26 "
-      "(LZW makes noise larger)"});
+      "24.1 at one column: raster 16, the expanded strip 8 and the LZW "
+      "decoder's dictionary; load 11.1 x1.26 (LZW makes noise larger)"});
   v.push_back({"tiff rgba16 packbits strips", "tiff",
       saver("tiff", &GIMG_PIXEL_RGBA16, Content::kNoiseAlpha,
           [](O & o) { o.tiff_compression = GIMG_TIFF_COMPRESS_PACKBITS; }),
@@ -928,18 +929,21 @@ std::vector<Path> paths() {
       "16.1 at one column: raster 16 and one strip at a time"});
   v.push_back({"tiff rgba32 deflate one strip", "tiff", tiff_rgba32_deflate,
       kNone, kTiffMax, kTiffMax, 35,
-      "32.0 at one column: RGBA16 raster 16 and the expanded 32-bit strip 16"});
+      "32.3 at one column: RGBA16 raster 16, the expanded 32-bit strip 16 "
+      "and the Deflate decoder's own 41 KiB"});
   v.push_back({"tiff rgb8 planar deflate", "tiff", tiff_rgb8_planar_deflate,
-      kNone, kTiffMax, kTiffMax, 19,
-      "17.0 at one column: raster 16 and one expanded plane 1"});
+      kNone, kTiffMax, kTiffMax, 22,
+      "17.3 at one column: raster 16, one expanded plane 1, and the Deflate "
+      "decoder's own 41 KiB, a fixed cost the step margin is applied to"});
   v.push_back({"tiff lab8+alpha planar", "tiff", tiff_lab8_planar, kNone,
       kTiffMax, kTiffMax, 28,
       "25.1 at one column: raster 16, the planes gathered at 16 bits (8) and "
       "one plane 1"});
   v.push_back({"tiff ycbcr 2x2 deflate", "tiff", tiff_ycbcr22_deflate, kNone,
-      kTiffMax, kTiffMax, 21,
-      "19.0 at one column: raster 16 and the expanded units 3 (6 bytes a 2x2 "
-      "unit, padded)"});
+      kTiffMax, kTiffMax, 25,
+      "19.3 at one column: raster 16, the expanded units 3 (6 bytes a 2x2 "
+      "unit, padded), and the Deflate decoder's own 41 KiB, a fixed cost the "
+      "step margin is applied to"});
   {
     Path t{"tiff tiled rgba8", "tiff",
         [](uint32_t w, uint32_t h) { return tiff_tiled_rgba8(w, h, false); },
@@ -951,7 +955,9 @@ std::vector<Path> paths() {
   {
     Path t{"tiff tiled rgba8 deflate", "tiff",
         [](uint32_t w, uint32_t h) { return tiff_tiled_rgba8(w, h, true); },
-        kNone, kTiffMax, kTiffMax, 5, "4.1: raster 4 and one expanded tile"};
+        kNone, kTiffMax, kTiffMax, 6,
+        "4.4: raster 4, one expanded tile, and the Deflate decoder's own "
+        "41 KiB, a fixed cost the step margin is applied to"};
     t.unit = 64;
     v.push_back(t);
   }
@@ -972,7 +978,7 @@ std::vector<Path> paths() {
       "(raster 4, planes 3), x1.26"});
   v.push_back({"tiff rgba32 deflate, turned", "tiff", tiff_rgba32_deflate,
       kTurn, kTiffMax, kTiffMax, 35,
-      "32.0, as unturned: at one column the turned raster, 8, fits beside the "
+      "32.3, as unturned: at one column the turned raster, 8, fits beside the "
       "freed strip"});
   // WebP
   v.push_back({"webp lossy", "webp",

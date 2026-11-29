@@ -145,12 +145,18 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st
   GIMG_JPEG_Tables * tables = NULL;
   if (ifd->jpeg_tables && ifd->jpeg_tables_size &&
       ifd->compression == GIMG_TIFF_COMPRESSION_JPEG) {
+    // The stream and the tables are taken from the document's allocator, as
+    // the rest of the page is; they went to the default one, past every
+    // sweep that refuses an allocation to see what the decoder does.
     GIMG_Stream * ts = NULL;
-    if (gimg_stream_create_memory(
-            ifd->jpeg_tables, ifd->jpeg_tables_size, &ts) != GIMG_OK) {
-      return GIMG_ERR_OOM;
+    const GIMG_Result sr = gimg_stream_create_memory_with_allocator(
+        st->allocator, ifd->jpeg_tables, ifd->jpeg_tables_size, &ts);
+    if (sr != GIMG_OK) {
+      gimg_free(st->allocator, assembled);
+      return sr;
     }
-    const GIMG_Result tr = gimg_jpeg_tables_load(ts, &tables);
+    const GIMG_Result tr =
+        gimg_jpeg_tables_load_with_allocator(st->allocator, ts, &tables);
     gimg_stream_destroy(ts);
     if (tr != GIMG_OK) {
       // A JPEGTables that is not a table-specification stream is a file
@@ -163,7 +169,8 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st
   }
 
   GIMG_Stream * stream = NULL;
-  GIMG_Result r = gimg_stream_create_memory(bytes, byte_count, &stream);
+  GIMG_Result r = gimg_stream_create_memory_with_allocator(
+      st->allocator, bytes, byte_count, &stream);
   if (r != GIMG_OK) {
     gimg_jpeg_tables_destroy(tables);
     gimg_free(st->allocator, assembled);
