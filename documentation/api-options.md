@@ -321,6 +321,7 @@ those counts carry by convention, with the samples unchanged (see
 
 | Writer | Refused | Why |
 |--------|---------|-----|
+| JPEG | A raster wider or taller than 65535 | T.81 B.2.2 gives the frame header's X and Y sixteen bits. Save a larger picture as PNG or TIFF. |
 | JPEG | A `GIMG_CHANNEL_UNKNOWN` raster that states a `cmyk_polarity`: inks other than CMYK, of any count | JPEG's only ink statement is the Adobe marker's CMYK; four such inks would read back as Adobe CMYK, one as gray, any other count as components of no meaning. Save them as TIFF (InkSet 2). |
 | PNG, WebP, GIF, BMP, ICO (and a BMP wrapping PNG) | A CMYK raster | None of these formats has ink samples. Convert it to RGBA with `gimg_ops_convert_pixel_format`, which reads its `cmyk_polarity`, or save it as JPEG or TIFF. |
 | PNG, WebP, GIF, BMP, ICO | A `GIMG_CHANNEL_UNKNOWN` raster | None has a form for channels other than gray, color and alpha. Save it as TIFF when it states a `cmyk_polarity` (its channels are inks), or as JPEG when it states none. |

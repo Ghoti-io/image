@@ -3243,6 +3243,21 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     raster_owned = 1;
   }
 
+  // T.81 B.2.2: a frame's X and Y are sixteen bits, so 65535 is the widest
+  // and tallest picture any process can write. Refused here, once, with the
+  // reason, rather than by each process's own check (which stand behind it).
+  if (gimg_raster_width(raster) > GIMG_JPEG_MAX_DIMENSION ||
+      gimg_raster_height(raster) > GIMG_JPEG_MAX_DIMENSION) {
+    if (raster_owned) {
+      gimg_raster_destroy(raster);
+    }
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "JPEG holds at most 65535 samples a side (T.81 B.2.2: the frame "
+        "header's X and Y are sixteen bits); save a larger picture as PNG or "
+        "TIFF");
+    return GIMG_ERR_UNSUPPORTED;
+  }
+
   // **Inks that are not CMYK have no JPEG form.** A GIMG_CHANNEL_UNKNOWN
   // raster that states a polarity is a page of inks (a TIFF InkSet 2 page
   // decodes to one; raster.h). T.81 gives components no meaning, and the only

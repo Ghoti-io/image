@@ -150,9 +150,9 @@ GIMG_NODISCARD GIMG_Result jpeg_parse_sof(const unsigned char * payload, size_t 
   if (width == 0) {
     return GIMG_ERR_FORMAT;
   }
-  if (height > GIMG_JPEG_MAX_DIMENSION || width > GIMG_JPEG_MAX_DIMENSION) {
-    return GIMG_ERR_LIMIT;
-  }
+  // Sixteen bits each, so any value is a size T.81 allows; what a frame may
+  // cost is GIMG_Limits' to bound, at load. (A cap of 32768 used to refuse the
+  // rest with GIMG_ERR_LIMIT whatever the limits said.)
   size_t need = 6 + (size_t)num_components * 3;
   if (len < need) {
     return GIMG_ERR_FORMAT;

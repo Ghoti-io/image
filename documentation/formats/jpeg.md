@@ -347,7 +347,7 @@ A small file can ask for a great deal of decoding.  This is what bounds it, and 
 
 Nothing of T.81 is known to be missing. What is bounded rather than absent, and why: a DCT frame is written at 8 or 12 bits, which is all Table B.2 allows; a hierarchical sequence is built at 8 (its reconstruction would need its own pass at 12) and at up to four components (see the checklist — no oracle exists for a wider one, and a self-consistent round trip is not evidence). A lossless frame writes any precision from 2 to 16 and any component count.
 
-Two bounds of this library's own, not of T.81: a frame wider or taller than 32768 is refused with `GIMG_ERR_LIMIT` whatever the caller's limits say (T.81 allows 65535; every writer here refuses the same size, so what it writes it can read), and a frame whose working set - pixels times components times the bytes a sample takes in the decoder's buffers - is more than `max_memory` is refused at load.
+Frames of every size T.81 allows are read and written: X and Y are sixteen bits (B.2.2), so up to 65535 a side, through every process. A raster wider or taller than that is refused by the writer with `GIMG_ERR_UNSUPPORTED` and an error in the save report saying why. (Both directions used to stop at 32768, a cap of this library's own that nothing in the decoder or encoder needed: the reader returned `GIMG_ERR_LIMIT` whatever the caller's limits said, and the writer refused a 65535-wide raster of any process with `GIMG_ERR_UNSUPPORTED` and no reason.) One bound of this library's own remains, and the caller's limits set it: a frame whose working set - pixels times components times the bytes a sample takes in the decoder's buffers - is more than `max_memory` is refused at load.
 
 ---
 

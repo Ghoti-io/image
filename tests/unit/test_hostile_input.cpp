@@ -1185,14 +1185,15 @@ TEST(HostileInput, ACommentRightAfterAScansDataIsKept) {
 }
 
 TEST(HostileInput, EveryJpegWriterRefusesASizeItsOwnReaderRefuses) {
-  // 32769 is past what the reader accepts and, for the others, the frame
-  // header would have held it modulo 65536 only from 65536 up; either way the
-  // file written was one this library cannot read.
+  // 65536 is the first width a frame header cannot hold (T.81 B.2.2 gives X
+  // sixteen bits): written, it would be 0 modulo 65536, a file this library
+  // cannot read. (The bound was 32768, this library's own, and the width
+  // tried 32769, until both directions took every size T.81 allows.)
   GIMG_Raster * ras = nullptr;
-  ASSERT_EQ(gimg_raster_create(32769, 1, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED,
+  ASSERT_EQ(gimg_raster_create(65536, 1, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED,
                 nullptr, 0, &ras),
       GIMG_OK);
-  memset(gimg_raster_pixels(ras), 0x40, 32769);
+  memset(gimg_raster_pixels(ras), 0x40, 65536);
   struct Mode {
     const char * name;
     uint8_t precision, predictor, levels;
@@ -1204,10 +1205,10 @@ TEST(HostileInput, EveryJpegWriterRefusesASizeItsOwnReaderRefuses) {
     ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
     ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
     GIMG_Raster * copy = nullptr;
-    ASSERT_EQ(gimg_raster_create(32769, 1, &GIMG_PIXEL_GRAY8,
+    ASSERT_EQ(gimg_raster_create(65536, 1, &GIMG_PIXEL_GRAY8,
                   GIMG_RASTER_OWNED, nullptr, 0, &copy),
         GIMG_OK);
-    memcpy(gimg_raster_pixels(copy), gimg_raster_pixels(ras), 32769);
+    memcpy(gimg_raster_pixels(copy), gimg_raster_pixels(ras), 65536);
     gimg_item_set_raster(gimg_doc_item(doc, 0), copy);
     GIMG_Save_Options o;
     gimg_save_options_default(&o);

@@ -122,11 +122,18 @@ extern const unsigned char gimg_jpeg_signature[GIMG_JPEG_SIGNATURE_LEN];
 // RST0..RST7 0xD0..0xD7 have no length/payload.
 
 /**
- * Max image dimension (width or height). Rationale: avoid overflow in MCU and
- * buffer calculations. JPEG spec allows up to 65535; we use a lower cap for
- * safety and to make the limit check effective (uint16_t can hold 65535).
+ * The widest and tallest frame: T.81 B.2.2 gives X and Y sixteen bits each
+ * (X from 1 to 65535; Y from 1, or 0 for a DNL segment to say later).
+ *
+ * This was 32768, a bound of this library's own "to avoid overflow in MCU and
+ * buffer calculations", and every writer path and the frame-header parser
+ * refused past it; nothing in those calculations needed it (every size is
+ * held in 32 bits or wider and every product of two is taken in size_t or
+ * through the checked multiplies), which a 65535-wide frame through every
+ * process, under the sanitizers, is the test of. The memory a frame may cost
+ * is bounded where it always was, by GIMG_Limits.
  */
-#define GIMG_JPEG_MAX_DIMENSION 32768u
+#define GIMG_JPEG_MAX_DIMENSION 65535u
 
 /**
  * Max segment payload size when GIMG_Limits.max_chunk_size is not set.
@@ -723,7 +730,7 @@ typedef struct {
  * Upper bound on frames in one hierarchical sequence (T.81 B.3.1).
  *
  * The standard sets no limit.  Each frame at least doubles a dimension when it
- * expands, so a pyramid reaching the 32768-sample cap needs 16 frames; the
+ * expands, so a pyramid from one sample to 65535 needs 17 frames; the
  * rest of the allowance covers sequences that refine at constant resolution.
  * A bound is needed at all because each frame owns a scan array, and a file
  * that repeats SOF forever would otherwise allocate without end.

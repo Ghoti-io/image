@@ -479,7 +479,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_apply_dnl(gimg_jpeg_doc_state_t * state,
     return GIMG_ERR_FORMAT;
   }
   uint16_t dnl_lines = (uint16_t)((payload[0] << 8) | payload[1]);
-  if (dnl_lines == 0 || dnl_lines > GIMG_JPEG_MAX_DIMENSION) {
+  if (dnl_lines == 0) {
     *out_why = "DNL number of lines out of range";
     return GIMG_ERR_FORMAT;
   }
