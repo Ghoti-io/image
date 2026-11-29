@@ -1204,10 +1204,18 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
           gimg_meta_raw_get(raw, "tiff", GIMG_TIFF_TAG_XMP, NULL,
               &xmp_size) == GIMG_OK &&
           xmp_size > 0u) {
+        // A copy that cannot be had fails the save, as every other block
+        // this writer carries does. It used to leave the packet out and go
+        // on: a file without the document's XMP, and GIMG_OK.
         page->xmp_copy = (unsigned char *)gimg_malloc(alloc, xmp_size);
-        if (page->xmp_copy &&
-            gimg_meta_raw_get(raw, "tiff", GIMG_TIFF_TAG_XMP, page->xmp_copy,
-                &xmp_size) == GIMG_OK) {
+        if (!page->xmp_copy) {
+          r = GIMG_ERR_OOM;
+        }
+        else if (gimg_meta_raw_get(raw, "tiff", GIMG_TIFF_TAG_XMP,
+                     page->xmp_copy, &xmp_size) != GIMG_OK) {
+          r = GIMG_ERR_INTERNAL; // Its size was just read.
+        }
+        else {
           page->xmp = page->xmp_copy;
           page->xmp_size = xmp_size;
         }

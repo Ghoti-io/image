@@ -31,8 +31,10 @@
  * without it, and to an Exif with none of the file's own tags when the copy
  * of those failed. The PNG writer left out an iCCP chunk, a tEXt Description
  * or an eXIf for the same reason, and WebP fell back from a compressed alpha
- * plane to a raw one. Each was a file that decodes, written in place of the
- * one asked for, with GIMG_OK.
+ * plane to a raw one. The TIFF writer left out the XMP packet when its copy
+ * could not be had, which the sweep did not see while no configuration gave a
+ * TIFF one. Each was a file that decodes, written in place of the one asked
+ * for, with GIMG_OK.
  *
  * The sweep fails every allocation each writer configuration makes, one at a
  * time, and holds every save that still succeeds to the bytes and the report
@@ -162,6 +164,28 @@ void attach_thumbnail(GIMG_Doc * doc) {
   gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0);
 }
 
+/** What a TIFF carries as raw metadata: an XMP packet (700) and two of the
+ * informational strings, Artist (315) and Copyright (33432), beside a
+ * description and a resolution. The TIFF writer copies each raw block before
+ * it lays the file out, so each copy is an allocation the sweep can fail. */
+void attach_tiff_metadata(GIMG_Doc * doc) {
+  gimg_test::attach_common(doc);
+  GIMG_Meta_Raw * raw = nullptr;
+  ASSERT_EQ(gimg_doc_ensure_meta_raw(doc, &raw), GIMG_OK);
+  static const char xmp[] =
+      "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf="
+      "'http://www.w3.org/1999/02/22-rdf-syntax-ns#'/></x:xmpmeta>";
+  static const char artist[] = "An Artist";
+  static const char copyright[] = "Copyright notice";
+  ASSERT_EQ(gimg_meta_raw_attach(raw, "tiff", 700u, xmp, sizeof(xmp) - 1u),
+      GIMG_OK);
+  ASSERT_EQ(gimg_meta_raw_attach(raw, "tiff", 315u, artist, sizeof(artist)),
+      GIMG_OK);
+  ASSERT_EQ(gimg_meta_raw_attach(
+                raw, "tiff", 33432u, copyright, sizeof(copyright)),
+      GIMG_OK);
+}
+
 /** The shared save cases, and the ones whose preserved data is what this
  * sweep is about and the shared list does not carry. */
 std::vector<SaveCase> cases() {
@@ -178,6 +202,10 @@ std::vector<SaveCase> cases() {
   add("jpeg icc profile", "jpeg", none, attach_profile);
   add("webp icc profile", "webp", none, attach_profile);
   add("tiff icc profile", "tiff", none, attach_profile);
+  add("tiff xmp and text tags", "tiff", none, attach_tiff_metadata);
+  add("tiff xmp and text tags, deflate", "tiff",
+      [](GIMG_Save_Options & o) { o.tiff_compression = GIMG_TIFF_COMPRESS_DEFLATE; },
+      attach_tiff_metadata);
   add("webp lossy with alpha", "webp",
       [](GIMG_Save_Options & o) { o.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY; },
       nullptr);
