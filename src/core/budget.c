@@ -221,6 +221,30 @@ bool gimg_budget_allows_realloc(const void * old, size_t size) {
   return true;
 }
 
+bool gimg_budget_would_allow(const void * old, size_t size) {
+  if (!tracking()) {
+    return true;
+  }
+  const size_t before = held(old);
+  if (size <= before) {
+    return true;
+  }
+  const size_t room = gimg_budget_cap -
+      (gimg_budget_live < gimg_budget_cap ? gimg_budget_live
+                                          : gimg_budget_cap);
+  return size - before <= room;
+}
+
+bool gimg_budget_refused(void) {
+  return gimg_budget_depth != 0 && gimg_budget_hit;
+}
+
+void gimg_budget_set_refused(bool refused) {
+  if (gimg_budget_depth != 0) {
+    gimg_budget_hit = refused;
+  }
+}
+
 void gimg_budget_took(void * ptr, size_t size) {
   if (ptr && tracking()) {
     record(ptr, size);

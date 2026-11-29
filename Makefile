@@ -1827,9 +1827,12 @@ TSAN_FLAGS := -fsanitize=thread -g -O1 -fPIC
 # document, the lazily built tables and the per-thread memory cap. The third
 # is the animation caches with recoveries in them: the logs of what the frames
 # under a cached canvas recovered from, replayed by every decode that starts
-# from it.
+# from it. The fourth decodes one WebP of lossy inter frames from four threads:
+# the VP8 sequence state the cache's head hands from one decode to the next,
+# and the copies its checkpoints keep and give out.
 TSAN_TESTS := tests/unit/test_threads.cpp tests/unit/test_threads_shared.cpp \
-	tests/codec/test_threads_recovery_logs.cpp
+	tests/codec/test_threads_recovery_logs.cpp \
+	tests/codec/test_webp_inter_frames.cpp
 
 test-tsan: ## Build the concurrency test under ThreadSanitizer and run it (Linux only)
 ifeq ($(OS_NAME), Linux)

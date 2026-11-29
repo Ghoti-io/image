@@ -384,136 +384,37 @@ static int webp_frame_is_vp8_inter(
   return (st->file_bytes[fr->vp8_payload_off] & 1u) != 0u;
 }
 
-/**
- * Record the canvas frame @p index + 1 starts from, which is the picture frame
- * @p index returned, and with it @p seq, the VP8 sequence state that frame
- * left (reference pictures, probabilities, segment map) when frame @p index + 1
- * is a lossy inter frame and needs it.  Failing to is not a decode failure;
- * only the head start for the next frame is lost.  The cache only moves
- * forward, except that frame 0 always replaces it: a looping player starts over
- * there, and a cache left at the end of the last pass would make every frame of
- * the next one replay all those before it.
- *
- * @p seq is the decoder's own sequence, which is finished with, so it is
- * handed over rather than copied: the cache holds it and not a second copy of
- * the references.
- *
- * @return Whether @p seq was taken.  When not, it is still the caller's.
- */
-static int webp_cache_store(gimg_webp_doc_state_t * st, size_t index,
-    const uint8_t * canvas, size_t stride, size_t bytes, int key,
-    gimg_vp8_seq * seq, const GIMG_Diagnostics * recovered) {
-  GCU_MUTEX_LOCK(st->cache_lock);
-  const bool worth_taking = !st->cache_canvas || st->cache_bytes != bytes ||
-      st->cache_next <= index || index == 0u;
-  GCU_MUTEX_UNLOCK(st->cache_lock);
-  if (!worth_taking) {
-    return 0;
-  }
-  uint8_t * snapshot = (uint8_t *)gimg_malloc(st->allocator, bytes);
-  if (!snapshot) {
-    return 0;
-  }
-  memcpy(snapshot, canvas, bytes);
-  // The recoveries go with the canvas they shaped; a log that cannot be
-  // kept means no canvas is kept either.
-  gimg_recovery_log_t log = {NULL, 0u};
-  if (gimg_recovery_log_set(&log, st->allocator, recovered, 0u) != GIMG_OK) {
-    gimg_free(st->allocator, snapshot);
-    return 0;
-  }
-  int taken = 0;
-  gimg_vp8_seq * displaced = NULL;
-  GCU_MUTEX_LOCK(st->cache_lock);
-  if (!st->cache_canvas || st->cache_bytes != bytes ||
-      st->cache_next <= index || index == 0u) {
-    gimg_free(st->allocator, st->cache_canvas);
-    displaced = st->cache_seq;
-    st->cache_canvas = snapshot;
-    st->cache_bytes = bytes;
-    st->cache_stride = stride;
-    st->cache_next = index + 1u;
-    st->cache_prev_key = key;
-    st->cache_seq = seq;
-    gimg_recovery_log_t old = st->cache_log;
-    st->cache_log = log;
-    log = old;
-    taken = seq != NULL;
-    snapshot = NULL;
-  }
-  GCU_MUTEX_UNLOCK(st->cache_lock);
-  gimg_recovery_log_free(&log, st->allocator);
-  gimg_free(st->allocator, snapshot);
-  gimg_vp8_seq_destroy(st->allocator, displaced);
-  return taken;
+/** Whether a canvas kept as the input to frame @p next is enough to start
+ * there, or the VP8 sequence state must come with it. */
+static int webp_resume_needs(const void * ctx, size_t next) {
+  const gimg_webp_doc_state_t * st = (const gimg_webp_doc_state_t *)ctx;
+  return webp_frame_starts_fresh(st, next) ? GIMG_ANIM_FROM_CANVAS
+                                           : GIMG_ANIM_FROM_SEQ;
 }
 
 /**
- * The frames' recoveries: frames [0, index] are drawn into one canvas, so each
- * is reported under its own item, and a decode that starts from the cache
- * replays the log kept with it.  Everything is collected in @p local, which
- * goes to the cache with the canvas; the caller's list gets a copy at the end.
+ * Composite frames up to @p index onto a new canvas: from the latest canvas
+ * the cache holds at or below it, or from transparent black.  What a kept
+ * canvas is: the picture frame `next - 1` returned, with whether that frame
+ * was a key frame, and - when frame `next` is not one that starts fresh (a
+ * lossy inter frame) - the VP8 sequence state it continues from (reference
+ * pictures, probabilities, segment map).  The checkpoints this decode draws
+ * through are taken when @p pass may, each with a copy of that state when its
+ * frame needs it.
+ *
+ * On GIMG_OK, @p out_canvas is the canvas, @p out_seq the sequence state the
+ * last frame left (the caller's), and @p out_last_key whether that frame was
+ * a key frame.
  */
-/** Copy @p src into @p dst (emptied first). */
-static GIMG_Result webp_log_copy(gimg_recovery_log_t * dst,
-    const GIMG_Allocator * alloc, const gimg_recovery_log_t * src) {
-  GIMG_Diagnostics view;
-  memset(&view, 0, sizeof(view));
-  view.items = src->items;
-  view.count = src->count;
-  view.capacity = src->count;
-  return gimg_recovery_log_set(dst, alloc, &view, 0u);
-}
-
-static GIMG_Result webp_decode_animation_frame_into(
-    const gimg_webp_doc_state_t * st, size_t index,
-    const GIMG_Decode_Options * local_options, GIMG_Diagnostics * local,
-    GIMG_Raster ** out_raster);
-
-GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
-    size_t index, const GIMG_Decode_Options * options,
-    GIMG_Raster ** out_raster) {
-  if (!st || !out_raster) {
-    return GIMG_ERR_INTERNAL;
-  }
-  *out_raster = NULL;
-  if (index >= st->frame_count) {
-    return GIMG_ERR_UNSUPPORTED;
-  }
-  GIMG_Diagnostics local;
-  memset(&local, 0, sizeof(local));
-  gimg_diagnostics_init(&local, st->allocator);
-  GIMG_Decode_Options local_options;
-  memset(&local_options, 0, sizeof(local_options));
-  if (options) {
-    local_options = *options;
-  }
-  local_options.diagnostics = &local;
-  GIMG_Result r = webp_decode_animation_frame_into(
-      st, index, &local_options, &local, out_raster);
-  // Strict refusals land in `local` too; the caller sees them either way.
-  if (options && options->diagnostics &&
-      gimg_diag_forward(options->diagnostics, &local) != GIMG_OK &&
-      r == GIMG_OK) {
-    r = GIMG_ERR_OOM;
-  }
-  gimg_diagnostics_destroy(&local);
-  if (r != GIMG_OK && *out_raster) {
-    gimg_raster_destroy(*out_raster);
-    *out_raster = NULL;
-  }
-  return r;
-}
-
-static GIMG_Result webp_decode_animation_frame_into(
-    const gimg_webp_doc_state_t * st, size_t index,
-    const GIMG_Decode_Options * local_options, GIMG_Diagnostics * local,
-    GIMG_Raster ** out_raster) {
-
+static GIMG_Result webp_draw(const gimg_webp_doc_state_t * st,
+    gimg_anim_pass_t * pass, size_t index, const GIMG_Decode_Options * lopt,
+    GIMG_Raster ** out_canvas, gimg_vp8_seq ** out_seq, int * out_last_key) {
+  *out_canvas = NULL;
+  *out_seq = NULL;
+  *out_last_key = 0;
   const uint32_t canvas_w = st->canvas_width;
   const uint32_t canvas_h = st->canvas_height;
   GIMG_Raster * canvas = NULL;
-  gimg_vp8_seq * seq = NULL;
   GIMG_Result r = gimg_raster_create_with_allocator(st->allocator, canvas_w,
       canvas_h, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL, 0, &canvas);
   if (r != GIMG_OK) {
@@ -521,67 +422,45 @@ static GIMG_Result webp_decode_animation_frame_into(
   }
   uint8_t * canvas_px = (uint8_t *)gimg_raster_pixels(canvas);
   const size_t canvas_stride = gimg_raster_stride_bytes(canvas);
-  memset(canvas_px, 0, canvas_stride * (size_t)canvas_h);
-
-  // The cache is the one mutable thing in the document state, and decode is
-  // handed it as const.  `codec_private` is a plain `void *`, so the const is
-  // on this view of the state and not on the state, and the lock is what makes
-  // writing through it safe.  A one-frame file has nobody to hand a head start
-  // to.
-  gimg_webp_doc_state_t * cache_st =
-      (st->frame_count > 1u && st->cache_lock_ready)
-      ? (gimg_webp_doc_state_t *)st
-      : NULL;
   const size_t canvas_bytes = canvas_stride * (size_t)canvas_h;
-  int prev_was_key_frame = 0;
+  memset(canvas_px, 0, canvas_bytes);
+
+  const gimg_anim_view_t view = {canvas_px, canvas_bytes, canvas_stride, NULL,
+      0u, webp_resume_needs, st};
   size_t start = 0;
-  gimg_recovery_log_t replay = {NULL, 0u};
-  if (cache_st) {
-    GCU_MUTEX_LOCK(cache_st->cache_lock);
-    if (cache_st->cache_canvas && cache_st->cache_next <= index &&
-        cache_st->cache_bytes == canvas_bytes &&
-        cache_st->cache_stride == canvas_stride) {
-      const int fresh = webp_frame_starts_fresh(st, cache_st->cache_next);
-      // A lossy inter frame continues from the sequence state the frame before
-      // it left, which the cache holds when that frame was the one it was
-      // taken at.  Another decode may have the state out at the moment (it is
-      // lent, not copied), and then this one replays, which is slower and
-      // gives the same pixels.
-      // The log is copied under the lock with the canvas it belongs to.
-      if ((fresh || cache_st->cache_seq) &&
-          webp_log_copy(&replay, st->allocator, &cache_st->cache_log) ==
-              GIMG_OK) {
-        memcpy(canvas_px, cache_st->cache_canvas, canvas_bytes);
-        start = cache_st->cache_next;
-        prev_was_key_frame = cache_st->cache_prev_key;
-        if (!fresh) {
-          seq = cache_st->cache_seq;
-          cache_st->cache_seq = NULL;
-        }
-      }
-    }
-    GCU_MUTEX_UNLOCK(cache_st->cache_lock);
+  int prev_was_key_frame = 0;
+  void * resumed = NULL;
+  r = gimg_anim_cache_resume(
+      pass, index, &view, lopt, &start, &prev_was_key_frame, &resumed);
+  gimg_vp8_seq * seq = (gimg_vp8_seq *)resumed;
+  if (r == GIMG_OK && !seq) {
+    r = gimg_vp8_seq_create(st->allocator, &seq);
   }
-  r = gimg_recovery_log_replay(local_options, &replay, GIMG_DIAG_NO_INDEX);
-  gimg_recovery_log_free(&replay, st->allocator);
   if (r != GIMG_OK) {
     gimg_vp8_seq_destroy(st->allocator, seq);
     gimg_raster_destroy(canvas);
     return r;
   }
-  if (!seq) {
-    r = gimg_vp8_seq_create(st->allocator, &seq);
-    if (r != GIMG_OK) {
-      gimg_raster_destroy(canvas);
-      return r;
-    }
-  }
+  // The last frame's picture is kept as a reference only for the head, and
+  // only when the frame after it reads it.
+  const bool keeps = pass->cache && pass->store;
   int last_key = 0;
   for (size_t i = start; i <= index; ++i) {
     const gimg_webp_frame_t * fr = &st->frames[i];
+    if (i > start) {
+      // The input to frame i: the picture frame i - 1 returned, worth keeping
+      // at a checkpoint's frame, with a copy of the sequence state when
+      // frame i continues from it.
+      const bool fresh = webp_frame_starts_fresh(st, i);
+      if (gimg_anim_cache_wants(pass, i, &view,
+              canvas_bytes + (fresh ? 0u : gimg_vp8_seq_bytes(seq)))) {
+        gimg_anim_cache_checkpoint(
+            pass, i, prev_was_key_frame, &view, false, fresh ? NULL : seq);
+      }
+    }
     const int key = webp_is_key_frame(st, i, prev_was_key_frame);
     if (key) {
-      memset(canvas_px, 0, canvas_stride * (size_t)canvas_h);
+      memset(canvas_px, 0, canvas_bytes);
     }
     else if (i > 0u) {
       const gimg_webp_frame_t * prev = &st->frames[i - 1u];
@@ -592,37 +471,28 @@ static GIMG_Result webp_decode_animation_frame_into(
     }
     if ((uint64_t)fr->x + fr->width > canvas_w ||
         (uint64_t)fr->y + fr->height > canvas_h) {
-      gimg_vp8_seq_destroy(st->allocator, seq);
-      gimg_raster_destroy(canvas);
-      return GIMG_ERR_CORRUPT;
+      r = GIMG_ERR_CORRUPT;
+      break;
     }
     GIMG_Raster * frame_ras = NULL;
     // Keep this frame's picture as a reference only when the frame after it
-    // will read it.  The last frame asked for is kept for the cache's sake.
+    // will read it.
     gimg_vp8_seq_keep_refs(
-        seq, (i < index || cache_st) && webp_frame_is_vp8_inter(st, i + 1u));
+        seq, (i < index || keeps) && webp_frame_is_vp8_inter(st, i + 1u));
     gimg_webp_vp8_dry_t dry;
     r = webp_decode_one_frame(st, fr, seq, &dry, &frame_ras);
     if (r == GIMG_OK) {
-      r = gimg_webp_report_dry(
-          local_options, (uint32_t)i, fr->vp8_payload_off, &dry);
-      if (r != GIMG_OK) {
-        gimg_raster_destroy(frame_ras);
-      }
-    }
-    if (r != GIMG_OK) {
-      gimg_vp8_seq_destroy(st->allocator, seq);
-      gimg_raster_destroy(canvas);
-      return r;
+      r = gimg_webp_report_dry(lopt, (uint32_t)i, fr->vp8_payload_off, &dry);
     }
     // Frame bitstream size must match the ANMF rectangle; otherwise the blit
     // would read past the decoded buffer or leave an incomplete patch.
-    if (gimg_raster_width(frame_ras) != fr->width ||
-        gimg_raster_height(frame_ras) != fr->height) {
+    if (r == GIMG_OK && (gimg_raster_width(frame_ras) != fr->width ||
+                            gimg_raster_height(frame_ras) != fr->height)) {
+      r = GIMG_ERR_CORRUPT;
+    }
+    if (r != GIMG_OK) {
       gimg_raster_destroy(frame_ras);
-      gimg_vp8_seq_destroy(st->allocator, seq);
-      gimg_raster_destroy(canvas);
-      return GIMG_ERR_CORRUPT;
+      break;
     }
     // Keyframes and ANMF "do not blend" replace the rectangle. Otherwise
     // alpha-blend over the (possibly disposed) canvas, matching libwebp's
@@ -637,12 +507,91 @@ static GIMG_Result webp_decode_animation_frame_into(
     prev_was_key_frame = key;
     last_key = key;
   }
-
-  if (!cache_st ||
-      !webp_cache_store(cache_st, index, canvas_px, canvas_stride,
-          canvas_bytes, last_key,
-          webp_frame_is_vp8_inter(st, index + 1u) ? seq : NULL, local)) {
+  if (r != GIMG_OK) {
     gimg_vp8_seq_destroy(st->allocator, seq);
+    gimg_raster_destroy(canvas);
+    return r;
+  }
+  *out_canvas = canvas;
+  *out_seq = seq;
+  *out_last_key = last_key;
+  return GIMG_OK;
+}
+
+/**
+ * The frames' recoveries: frames [0, index] are drawn into one canvas, so each
+ * is reported under its own item, and a decode that starts from a kept canvas
+ * replays those of the frames under it from the cache's log.  Everything is
+ * collected in `local`, which extends the log; the caller's list gets a copy.
+ */
+GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
+    size_t index, const GIMG_Decode_Options * options,
+    GIMG_Raster ** out_raster) {
+  if (!st || !out_raster) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out_raster = NULL;
+  if (index >= st->frame_count) {
+    return GIMG_ERR_UNSUPPORTED;
+  }
+  // The cache is the one mutable thing in the document state, and decode is
+  // handed it as const.  `codec_private` is a plain `void *`, so the const is
+  // on this view of the state and not on the state, and the cache's lock is
+  // what makes writing through it safe.  A one-frame file has nobody to hand
+  // a head start to (the pass comes back without a cache).
+  gimg_webp_doc_state_t * cache_st = (gimg_webp_doc_state_t *)st;
+  gimg_anim_pass_t pass;
+  gimg_anim_pass_begin(
+      &pass, &cache_st->cache, options ? options->limits : NULL);
+  GIMG_Diagnostics local;
+  GIMG_Raster * canvas = NULL;
+  gimg_vp8_seq * seq = NULL;
+  int last_key = 0;
+  GIMG_Result r;
+  for (;;) {
+    memset(&local, 0, sizeof(local));
+    gimg_diagnostics_init(&local, st->allocator);
+    GIMG_Decode_Options local_options;
+    memset(&local_options, 0, sizeof(local_options));
+    if (options) {
+      local_options = *options;
+    }
+    local_options.diagnostics = &local;
+    r = webp_draw(st, &pass, index, &local_options, &canvas, &seq, &last_key);
+    if (r == GIMG_OK || !gimg_anim_pass_retry(&pass, r)) {
+      break;
+    }
+    // The checkpoints this attempt took may be what it ran out of memory
+    // for; they are gone now, and it is made again without them.
+    gimg_diagnostics_destroy(&local);
+  }
+  // Strict refusals land in `local` too; the caller sees them either way.
+  if (options && options->diagnostics &&
+      gimg_anim_pass_forward(&pass, options->diagnostics, &local) !=
+          GIMG_OK &&
+      r == GIMG_OK) {
+    r = GIMG_ERR_OOM;
+  }
+  if (r == GIMG_OK) {
+    // Last, once nothing can fail: the log and the head.  The decoder's own
+    // sequence state goes with the head when the next frame reads it, handed
+    // over rather than copied.
+    const size_t stride = gimg_raster_stride_bytes(canvas);
+    const gimg_anim_view_t view = {(unsigned char *)gimg_raster_pixels(canvas),
+        stride * (size_t)st->canvas_height, stride, NULL, 0u, NULL, NULL};
+    const bool hand_over =
+        pass.cache && pass.store && webp_frame_is_vp8_inter(st, index + 1u);
+    gimg_anim_cache_finish(&pass, index, last_key, &view, false, NULL, NULL,
+        hand_over ? seq : NULL, &local);
+    if (hand_over) {
+      seq = NULL;
+    }
+  }
+  gimg_vp8_seq_destroy(st->allocator, seq);
+  gimg_diagnostics_destroy(&local);
+  if (r != GIMG_OK) {
+    gimg_raster_destroy(canvas);
+    return r;
   }
   *out_raster = canvas;
   return GIMG_OK;

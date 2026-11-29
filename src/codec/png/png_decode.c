@@ -539,84 +539,132 @@ static void gimg_png_apng_blend_frame(unsigned char * canvas,
   }
 }
 
-/**
- * Record the canvas that frame `index + 1` starts from.
- *
- * What that frame starts from is the canvas as frame `index` left it, before
- * frame `index`'s own disposal, which is applied at the top of the next
- * iteration from the frame's control block alone.  The saved rectangle is
- * only read back when `index` disposes to the previous content, and was
- * written during that very frame, so it is kept for that case and dropped
- * otherwise.
- *
- * Failing to take the snapshot is not a decode failure: the answer is
- * computed, and what is lost is the head start for the next frame.  The cache
- * only moves forward, except that frame 0 always replaces it, so that a
- * second pass of a looping player starts from the beginning cheaply instead of
- * replaying the whole file for every frame, and so that two walks in opposite
- * directions do not take turns dragging it back.
- */
-static void gimg_png_apng_cache_store(gimg_png_doc_state_t * state, size_t index,
-    const unsigned char * canvas, const unsigned char * prev_rect,
-    size_t canvas_bytes, const GIMG_Diagnostics * recovered) {
-  const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
-  // Asked first because the answer is usually no and the work below is a
-  // canvas-sized copy; asked again under the same lock as the write.
-  GCU_MUTEX_LOCK(state->cache_lock);
-  const bool worth_taking = !state->cache_canvas ||
-      state->cache_bytes != canvas_bytes || state->cache_next <= index ||
-      index == 0u;
-  GCU_MUTEX_UNLOCK(state->cache_lock);
-  if (!worth_taking) {
+/** The rectangle of @p fctl on a @p canvas_w x @p canvas_h canvas, clipped
+ * to it: the frames' own writes go through it, so a rectangle past the edge
+ * would be a write past the end of the buffer.  The loader refuses such a
+ * frame; this is the second line of that defense and not a substitute. */
+static void apng_clip(const gimg_png_fctl_t * fctl, uint32_t canvas_w,
+    uint32_t canvas_h, uint32_t * x, uint32_t * y, uint32_t * w,
+    uint32_t * h) {
+  *x = fctl->x_offset;
+  *y = fctl->y_offset;
+  *w = fctl->width;
+  *h = fctl->height;
+  if (*x >= canvas_w || *y >= canvas_h) {
+    *w = *h = 0;
     return;
   }
-  unsigned char * snapshot = (unsigned char *)gimg_malloc(alloc, canvas_bytes);
-  unsigned char * saved = NULL;
-  if (snapshot) {
-    memcpy(snapshot, canvas, canvas_bytes);
-    if (state->frames[index].fctl.dispose_op == 2) {
-      saved = (unsigned char *)gimg_malloc(alloc, canvas_bytes);
-      if (saved) {
-        memcpy(saved, prev_rect, canvas_bytes);
-      }
-      else {
-        gimg_free(alloc, snapshot);
-        snapshot = NULL;
+  if (*w > canvas_w - *x) {
+    *w = canvas_w - *x;
+  }
+  if (*h > canvas_h - *y) {
+    *h = canvas_h - *y;
+  }
+}
+
+/**
+ * Draw APNG frames up to @p index on @p view's canvas: from the latest canvas
+ * the cache holds at or below it, or from transparent black.  `view->aux` is
+ * the saved rectangle for DISPOSE_PREVIOUS.  What a kept canvas is: the
+ * canvas as frame `next - 1` left it, *before* that frame's own disposal,
+ * which is applied at the top of the next iteration from the frame's control
+ * block alone, with the rectangle that frame saved when it disposes to the
+ * previous content (only that frame's rectangle is ever read back).  The
+ * checkpoints this decode draws through are taken when @p pass may.
+ */
+static GIMG_Result apng_draw(gimg_png_doc_state_t * state,
+    gimg_anim_pass_t * pass, const GIMG_Allocator * a, const GIMG_Limits * lim,
+    size_t index, const GIMG_Pixel_Format * fmt, size_t bpp_out,
+    const gimg_anim_view_t * view, const GIMG_Decode_Options * lopt) {
+  const gimg_png_ihdr_t * ihdr = &state->ihdr;
+  const uint32_t canvas_w = ihdr->width;
+  const uint32_t canvas_h = ihdr->height;
+  unsigned char * canvas = view->canvas;
+  unsigned char * prev_rect = view->aux;
+  const size_t canvas_stride = view->stride;
+  const size_t canvas_bytes = view->canvas_bytes;
+  memset(canvas, 0, canvas_bytes);
+  memset(prev_rect, 0, canvas_bytes);
+  size_t start = 0;
+  int flag = 0;
+  void * no_seq = NULL;
+  GIMG_Result ar =
+      gimg_anim_cache_resume(pass, index, view, lopt, &start, &flag, &no_seq);
+  if (ar != GIMG_OK) {
+    return ar;
+  }
+  // APNG canvas loop: for each frame up to the requested index, apply
+  // previous frame's dispose (BACKGROUND or PREVIOUS), then save rect for
+  // PREVIOUS if needed, decode this frame, and blend onto canvas.
+  for (size_t i = start; i <= index; i++) {
+    const gimg_png_fctl_t * fctl = &state->frames[i].fctl;
+    if (i > start) {
+      // The input to frame i: worth keeping at a checkpoint's frame, with the
+      // rectangle frame i - 1 saved when it disposes to it.
+      const bool with_rect = state->frames[i - 1].fctl.dispose_op == 2;
+      if (gimg_anim_cache_wants(pass, i, view,
+              with_rect ? 2u * canvas_bytes : canvas_bytes)) {
+        gimg_anim_cache_checkpoint(pass, i, 0, view, with_rect, NULL);
       }
     }
+    uint32_t fx, fy, fw, fh;
+    apng_clip(fctl, canvas_w, canvas_h, &fx, &fy, &fw, &fh);
+    if (i > 0) {
+      const gimg_png_fctl_t * prev_fctl = &state->frames[i - 1].fctl;
+      uint32_t px, py, pw, ph;
+      apng_clip(prev_fctl, canvas_w, canvas_h, &px, &py, &pw, &ph);
+      if (prev_fctl->dispose_op == 1) {
+        // BACKGROUND: clear previous frame rect to transparent black.
+        for (uint32_t y = 0; y < ph; y++) {
+          unsigned char * row = canvas + (size_t)(py + y) * canvas_stride +
+              (size_t)px * bpp_out;
+          memset(row, 0, (size_t)pw * bpp_out);
+        }
+      }
+      else if (prev_fctl->dispose_op == 2) {
+        // PREVIOUS: restore previous frame rect from prev_rect.
+        for (uint32_t y = 0; y < ph; y++) {
+          unsigned char * dst = canvas + (size_t)(py + y) * canvas_stride +
+              (size_t)px * bpp_out;
+          const unsigned char * src = prev_rect +
+              (size_t)(py + y) * canvas_stride + (size_t)px * bpp_out;
+          memcpy(dst, src, (size_t)pw * bpp_out);
+        }
+      }
+    }
+    if (fctl->dispose_op == 2) {
+      // Save current canvas content at this frame's rect before we draw.
+      for (uint32_t y = 0; y < fh; y++) {
+        const unsigned char * src = canvas +
+            (size_t)(fy + y) * canvas_stride + (size_t)fx * bpp_out;
+        unsigned char * dst = prev_rect + (size_t)(fy + y) * canvas_stride +
+            (size_t)fx * bpp_out;
+        memcpy(dst, src, (size_t)fw * bpp_out);
+      }
+    }
+    void * frame_pixels = NULL;
+    size_t frame_stride = 0;
+    uint32_t dec_fw = 0, dec_fh = 0;
+    bool bad_index = false;
+    GIMG_Result dr = gimg_png_decode_one_apng_frame(state, ihdr, i, fmt, a,
+        lim, &frame_pixels, &frame_stride, &dec_fw, &dec_fh, &bad_index);
+    if (dr == GIMG_OK && bad_index) {
+      dr = gimg_decode_recovered(lopt, "png", (uint32_t)i, GIMG_DIAG_NO_INDEX,
+          state->frames[i].data_offset, (uint32_t)state->frames[i].data_type,
+          kPngBadIndex);
+      if (dr != GIMG_OK) {
+        gimg_free(a, frame_pixels);
+      }
+    }
+    if (dr != GIMG_OK) {
+      return dr;
+    }
+    gimg_png_apng_blend_frame(canvas, canvas_stride, canvas_w, canvas_h,
+        (const unsigned char *)frame_pixels, frame_stride, fx, fy, dec_fw,
+        dec_fh, bpp_out, (state->frames[i].fctl.blend_op == 1) ? 1 : 0);
+    gimg_free(a, frame_pixels);
   }
-  if (!snapshot) {
-    return;
-  }
-  // The canvas is only as good as the account of how it was made: without
-  // its recoveries a later decode from it would report less than one from
-  // nothing, so a log that cannot be kept means no snapshot either.
-  gimg_recovery_log_t log = {NULL, 0};
-  if (gimg_recovery_log_set(&log, alloc, recovered, 0u) != GIMG_OK) {
-    gimg_free(alloc, snapshot);
-    gimg_free(alloc, saved);
-    return;
-  }
-  GCU_MUTEX_LOCK(state->cache_lock);
-  if (!state->cache_canvas || state->cache_bytes != canvas_bytes ||
-      state->cache_next <= index || index == 0u) {
-    gimg_free(alloc, state->cache_canvas);
-    gimg_free(alloc, state->cache_prev);
-    gimg_recovery_log_free(&state->cache_log, alloc);
-    state->cache_canvas = snapshot;
-    state->cache_prev = saved;
-    state->cache_log = log;
-    state->cache_bytes = canvas_bytes;
-    state->cache_next = index + 1u;
-    snapshot = NULL;
-    saved = NULL;
-    log.items = NULL;
-    log.count = 0;
-  }
-  GCU_MUTEX_UNLOCK(state->cache_lock);
-  gimg_free(alloc, snapshot);
-  gimg_free(alloc, saved);
-  gimg_recovery_log_free(&log, alloc);
+  return GIMG_OK;
 }
 
 GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
@@ -713,198 +761,119 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
       if (!gcu_safe_mul_size(canvas_stride, (size_t)canvas_h, &canvas_bytes)) {
         return GIMG_ERR_LIMIT;
       }
-      unsigned char * canvas = (unsigned char *)gimg_malloc(a, canvas_bytes);
-      if (!canvas) {
-        return GIMG_ERR_OOM;
-      }
-      memset(canvas, 0, canvas_bytes);
-      // prev_rect: for DISPOSE_PREVIOUS we save the frame rect before drawing.
-      unsigned char * prev_rect =
-          (unsigned char *)gimg_malloc(a, canvas_bytes);
-      if (!prev_rect) {
-        gimg_free(a, canvas);
-        return GIMG_ERR_OOM;
-      }
-      memset(prev_rect, 0, canvas_bytes);
       // Recoveries are gathered here whatever the caller asked for: the
-      // ones made drawing earlier frames go into the cache with the canvas,
-      // and the caller's list receives the lot at the end.
+      // ones made drawing the frames go into the cache's log, and the
+      // caller's list receives the lot at the end.
       GIMG_Diagnostics local;
-      memset(&local, 0, sizeof(local));
-      gimg_diagnostics_init(&local, a);
       GIMG_Decode_Options lopt;
-      if (options) {
-        lopt = *options;
-      }
-      else {
-        memset(&lopt, 0, sizeof(lopt));
-      }
-      lopt.diagnostics = &local;
-      GIMG_Result ar = GIMG_OK;
-      // Start from the canvas an earlier decode left, when there is one at or
-      // before this frame: every frame between it and this one is then drawn
-      // from what it already holds instead of from nothing.  The cache is only
-      // consulted for a document with a second frame, because a one-frame
-      // animation has nobody to hand a head start to.
-      size_t start = 0;
-      const bool use_cache = state->frame_count > 1u && state->cache_lock_ready;
-      if (use_cache) {
-        GCU_MUTEX_LOCK(state->cache_lock);
-        if (state->cache_canvas && state->cache_next <= item->index &&
-            state->cache_bytes == canvas_bytes) {
-          memcpy(canvas, state->cache_canvas, canvas_bytes);
-          if (state->cache_prev) {
-            memcpy(prev_rect, state->cache_prev, canvas_bytes);
-          }
-          start = state->cache_next;
-          ar = gimg_recovery_log_replay(
-              &lopt, &state->cache_log, GIMG_DIAG_NO_INDEX);
-        }
-        GCU_MUTEX_UNLOCK(state->cache_lock);
-        if (ar != GIMG_OK) {
-          gimg_free(a, prev_rect);
-          gimg_free(a, canvas);
-          goto apng_done;
-        }
-      }
-      // APNG canvas loop: for each frame up to the requested index, apply
-      // previous frame's dispose (BACKGROUND or PREVIOUS), then save rect for
-      // PREVIOUS if needed, decode this frame, and blend onto canvas.
-      for (size_t i = start; i <= item->index; i++) {
-        const gimg_png_fctl_t * fctl = &state->frames[i].fctl;
-        uint32_t fx = fctl->x_offset;
-        uint32_t fy = fctl->y_offset;
-        uint32_t fw = fctl->width;
-        uint32_t fh = fctl->height;
-        // Clipped for the same reason the blend is: these write the canvas at
-        // the frame's own rectangle, so a rectangle past the edge is a write
-        // past the end of the buffer. The loader refuses such a frame; this is
-        // the second line of that defense and not a substitute for it.
-        if (fx >= canvas_w || fy >= canvas_h) {
-          fw = fh = 0;
+      memset(&lopt, 0, sizeof(lopt));
+      unsigned char * canvas = NULL;
+      unsigned char * prev_rect = NULL;
+      // The cache is consulted only for a document with a second frame,
+      // because a one-frame animation has nobody to hand a head start to
+      // (the pass comes back without a cache).
+      gimg_anim_pass_t pass;
+      gimg_anim_pass_begin(&pass, &state->cache, lim);
+      gimg_anim_view_t view;
+      memset(&view, 0, sizeof(view));
+      size_t frames_recovered = 0;
+      GIMG_Result ar;
+      // One attempt is everything that can fail: the frames, the raster and
+      // its colour description (an iCCP is inflated for it).  The checkpoints
+      // the frames took could be what any of it runs out of memory for.
+      for (;;) {
+        memset(&local, 0, sizeof(local));
+        gimg_diagnostics_init(&local, a);
+        if (options) {
+          lopt = *options;
         }
         else {
-          if (fw > canvas_w - fx) {
-            fw = canvas_w - fx;
-          }
-          if (fh > canvas_h - fy) {
-            fh = canvas_h - fy;
-          }
+          memset(&lopt, 0, sizeof(lopt));
         }
-        if (i > 0) {
-          const gimg_png_fctl_t * prev_fctl = &state->frames[i - 1].fctl;
-          uint32_t px = prev_fctl->x_offset;
-          uint32_t py = prev_fctl->y_offset;
-          uint32_t pw = prev_fctl->width;
-          uint32_t ph = prev_fctl->height;
-          if (px >= canvas_w || py >= canvas_h) {
-            pw = ph = 0;
-          }
-          else {
-            if (pw > canvas_w - px) {
-              pw = canvas_w - px;
+        lopt.diagnostics = &local;
+        canvas = (unsigned char *)gimg_malloc(a, canvas_bytes);
+        // prev_rect: for DISPOSE_PREVIOUS the frame rect is saved before
+        // drawing.
+        prev_rect = canvas ? (unsigned char *)gimg_malloc(a, canvas_bytes)
+                           : NULL;
+        if (!prev_rect) {
+          ar = GIMG_ERR_OOM;
+        }
+        else {
+          const gimg_anim_view_t v = {canvas, canvas_bytes, canvas_stride,
+              prev_rect, 0u, NULL, NULL};
+          view = v;
+          ar = apng_draw(state, &pass, a, lim, item->index, fmt, bpp_out,
+              &view, &lopt);
+        }
+        if (ar == GIMG_OK) {
+          // What the frames recovered from, for the cache's log; what
+          // follows is about the raster, not a frame, and stays out of it.
+          frames_recovered = local.count;
+          ar = gimg_raster_create_with_allocator(a, canvas_w, canvas_h, fmt,
+              GIMG_RASTER_OWNED, canvas, canvas_stride, out_raster);
+          if (ar == GIMG_OK) {
+            canvas = NULL; // the raster's now
+            GCOL_Color_Info color_info;
+            void * icc_owned = NULL;
+            size_t icc_size = 0;
+            bool icc_refused = false;
+            GIMG_Result cr = GIMG_OK;
+            if (gimg_png_fill_color_info_from_ancillary(state, a,
+                    options ? options->limits : NULL, &color_info, &icc_owned,
+                    &icc_size, &icc_refused, &lopt, (uint32_t)item->index,
+                    &cr)) {
+              gimg_raster_set_color_info(*out_raster, &color_info);
+              if (icc_owned) {
+                gimg_free(a, icc_owned);
+              }
             }
-            if (ph > canvas_h - py) {
-              ph = canvas_h - py;
-            }
-          }
-          if (prev_fctl->dispose_op == 1) {
-            // BACKGROUND: clear previous frame rect to transparent black.
-            for (uint32_t y = 0; y < ph; y++) {
-              unsigned char * row = canvas + (size_t)(py + y) * canvas_stride +
-                  (size_t)px * bpp_out;
-              memset(row, 0, (size_t)pw * bpp_out);
-            }
-          }
-          else if (prev_fctl->dispose_op == 2) {
-            // PREVIOUS: restore previous frame rect from prev_rect.
-            for (uint32_t y = 0; y < ph; y++) {
-              unsigned char * dst = canvas + (size_t)(py + y) * canvas_stride +
-                  (size_t)px * bpp_out;
-              const unsigned char * src = prev_rect +
-                  (size_t)(py + y) * canvas_stride + (size_t)px * bpp_out;
-              memcpy(dst, src, (size_t)pw * bpp_out);
+            else if (icc_refused || cr != GIMG_OK) {
+              // The raster owns the canvas by now; freeing the canvas here
+              // as well was a double free once the caller destroyed the
+              // raster.
+              gimg_raster_destroy(*out_raster);
+              *out_raster = NULL;
+              ar = icc_refused ? GIMG_ERR_LIMIT : cr;
             }
           }
         }
-        if (fctl->dispose_op == 2) {
-          // Save current canvas content at this frame's rect before we draw.
-          for (uint32_t y = 0; y < fh; y++) {
-            const unsigned char * src = canvas +
-                (size_t)(fy + y) * canvas_stride + (size_t)fx * bpp_out;
-            unsigned char * dst = prev_rect + (size_t)(fy + y) * canvas_stride +
-                (size_t)fx * bpp_out;
-            memcpy(dst, src, (size_t)fw * bpp_out);
-          }
+        if (ar == GIMG_OK || !gimg_anim_pass_retry(&pass, ar)) {
+          break;
         }
-        void * frame_pixels = NULL;
-        size_t frame_stride = 0;
-        uint32_t dec_fw = 0, dec_fh = 0;
-        bool bad_index = false;
-        GIMG_Result dr = gimg_png_decode_one_apng_frame(state, ihdr, i, fmt, a,
-            lim, &frame_pixels, &frame_stride, &dec_fw, &dec_fh, &bad_index);
-        if (dr == GIMG_OK && bad_index) {
-          dr = gimg_decode_recovered(&lopt, "png", (uint32_t)i,
-              GIMG_DIAG_NO_INDEX, state->frames[i].data_offset,
-              (uint32_t)state->frames[i].data_type, kPngBadIndex);
-          if (dr != GIMG_OK) {
-            gimg_free(a, frame_pixels);
-          }
-        }
-        if (dr != GIMG_OK) {
-          gimg_free(a, prev_rect);
-          gimg_free(a, canvas);
-          ar = dr;
-          goto apng_done;
-        }
-        gimg_png_apng_blend_frame(canvas, canvas_stride, canvas_w, canvas_h,
-            (const unsigned char *)frame_pixels, frame_stride, fx, fy, dec_fw,
-            dec_fh, bpp_out, (state->frames[i].fctl.blend_op == 1) ? 1 : 0);
-        gimg_free(a, frame_pixels);
+        // The checkpoints this attempt took may be what it ran out of
+        // memory for; they are gone now, and it is made again without them.
+        gimg_free(a, prev_rect);
+        gimg_free(a, canvas);
+        prev_rect = NULL;
+        canvas = NULL;
+        gimg_diagnostics_destroy(&local);
       }
-      if (use_cache) {
-        gimg_png_apng_cache_store(
-            state, item->index, canvas, prev_rect, canvas_bytes, &local);
-      }
-      gimg_free(a, prev_rect);
-      ar = gimg_raster_create_with_allocator(a, canvas_w, canvas_h,
-          fmt, GIMG_RASTER_OWNED, canvas, canvas_stride, out_raster);
       if (ar != GIMG_OK) {
         gimg_free(a, canvas);
-        goto apng_done;
+        canvas = NULL;
       }
-      {
-        GCOL_Color_Info color_info;
-        void * icc_owned = NULL;
-        size_t icc_size = 0;
-        bool icc_refused = false;
-        GIMG_Result cr = GIMG_OK;
-        if (gimg_png_fill_color_info_from_ancillary(state, a,
-                options ? options->limits : NULL, &color_info, &icc_owned,
-                &icc_size, &icc_refused, &lopt, (uint32_t)item->index, &cr)) {
-          gimg_raster_set_color_info(*out_raster, &color_info);
-          if (icc_owned) {
-            gimg_free(a, icc_owned);
-          }
-        }
-        else if (icc_refused || cr != GIMG_OK) {
-          // The raster owns the canvas by now; freeing the canvas here as
-          // well was a double free once the caller destroyed the raster.
-          gimg_raster_destroy(*out_raster);
-          *out_raster = NULL;
-          ar = icc_refused ? GIMG_ERR_LIMIT : cr;
-        }
-      }
-    apng_done:
       // The caller's list gets what this decode gathered, refusal included;
       // a list that cannot take it fails the decode, as anywhere else.
       if (options && options->diagnostics &&
-          gimg_diag_forward(options->diagnostics, &local) != GIMG_OK &&
+          gimg_anim_pass_forward(&pass, options->diagnostics, &local) !=
+              GIMG_OK &&
           ar == GIMG_OK) {
         gimg_raster_destroy(*out_raster);
         *out_raster = NULL;
         ar = GIMG_ERR_OOM;
       }
+      // Last, once nothing can fail: the log and the head.  The raster's
+      // pixels are the canvas the loop ended on.
+      if (ar == GIMG_OK) {
+        GIMG_Diagnostics frames = local;
+        frames.count = frames_recovered;
+        view.canvas = (unsigned char *)gimg_raster_pixels(*out_raster);
+        gimg_anim_cache_finish(&pass, item->index, 0, &view,
+            state->frames[item->index].fctl.dispose_op == 2, NULL, NULL, NULL,
+            &frames);
+      }
+      gimg_free(a, prev_rect);
       gimg_diagnostics_destroy(&local);
       return ar;
     }

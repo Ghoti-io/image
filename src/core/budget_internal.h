@@ -100,6 +100,26 @@ void gimg_budget_resized(void * old, void * ptr, size_t size);
 void gimg_budget_released(void * ptr);
 
 /**
+ * Whether a block of @p size, or @p old (NULL for a new block) resized to
+ * @p size, would be allowed now - the question gimg_budget_allows() and
+ * gimg_budget_allows_realloc() answer - without recording a refusal when it
+ * would not.  For an allocation that is optional, such as an animation
+ * checkpoint, whose refusal must not later be reported as the reason a call
+ * failed: the caller asks first and does not make the allocation on a no.
+ */
+bool gimg_budget_would_allow(const void * old, size_t size);
+
+/** Whether an allocation has been refused in the innermost open scope. */
+bool gimg_budget_refused(void);
+
+/**
+ * Set what gimg_budget_refused() answers for the innermost open scope.  For a
+ * call that discards an attempt and makes it again: a refusal met only by the
+ * discarded attempt is not one the call met.  No effect outside a scope.
+ */
+void gimg_budget_set_refused(bool refused);
+
+/**
  * Resolve a caller's limits into the ones a codec is handed: never NULL, and
  * with the library default in place of each zero that has one.
  * max_decoded_pixels and max_memory are resolved.  The other three keep

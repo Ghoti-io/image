@@ -38,6 +38,7 @@
 #include "../core/budget_internal.h"
 #include "../core/diagnostics_internal.h"
 #include "../meta/meta_loss.h"
+#include "anim_cache_internal.h"
 #include "codec_internal.h"
 
 #define REGISTRY_INITIAL 8
@@ -766,7 +767,19 @@ GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
       GIMG_Orientation orient = gimg_meta_common_orientation(meta);
       if (orient != GIMG_ORIENTATION_UNKNOWN &&
           orient != GIMG_ORIENTATION_NORMAL) {
+        const bool refused_before = gimg_budget_refused();
         r = gimg_ops_apply_orientation(*out_raster, orient);
+        // An animation's decode may have just kept canvases in its cache,
+        // inside this call's cap.  They are optional, and a turn they left no
+        // room for is made again without them: the cache must never decide
+        // whether a decode succeeds.  A failed turn leaves the raster as it
+        // was.
+        if (r != GIMG_OK &&
+            (r == GIMG_ERR_OOM || (gimg_budget_refused() && !refused_before)) &&
+            gimg_anim_cache_clear(gimg_anim_cache_of(doc))) {
+          gimg_budget_set_refused(refused_before);
+          r = gimg_ops_apply_orientation(*out_raster, orient);
+        }
       }
     }
   }

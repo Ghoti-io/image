@@ -43,6 +43,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../anim_cache_internal.h"
 #include "../codec_internal.h"
 
 /**
@@ -214,37 +215,24 @@ typedef struct {
 
   /** @name Canvas cache.
    *
-   * Decoding frame N means replaying frames 0 through N, so walking an
-   * animation from end to end costs work proportional to the square of the
-   * frame count.  The cache holds one composited canvas and the index of the
-   * frame it is the starting point for, which turns the forward walk every
-   * player performs back into a linear one.  A walk in any other order still
-   * works; it just replays from the beginning whenever the cached canvas is
-   * for a frame later than the one being asked for.
+   * Decoding frame N means replaying frames 0 through N, so without a cache
+   * walking an animation from end to end costs work proportional to the
+   * square of the frame count.  The shared animation cache (see
+   * anim_cache_internal.h) keeps the canvas the last decode ended on, which
+   * makes the forward walk every player performs linear, and checkpoints
+   * every ceil(sqrt(N)) frames, which bound any other order of access to that
+   * many frames a decode.  What it keeps is the canvas *after* the frame's
+   * disposal, the input to the next frame, keyed by the `gif_background`
+   * setting it was composited under: the two settings produce different
+   * pixels wherever no frame has drawn, so a canvas cached under one is no
+   * starting point for the other.
    *
-   * These fields are the only mutable state in the document, and decode takes
-   * the document as `const`.  Writing them is therefore what the mutex is
-   * for: the cache is an optimization, so two threads decoding the same
-   * document must not be able to see a half-copied canvas.  Everything else
-   * here is written once by load and only read afterwards.
+   * These fields are the only mutable state in the document, and decode
+   * takes the document as `const`; the cache's mutex is what makes writing
+   * them safe.  Everything else here is written once by load and only read
+   * afterwards.
    * @{ */
-  uint8_t * cache_canvas;  ///< Canvas with frames [0, cache_next) composited.
-  size_t cache_stride;     ///< Row stride the cached canvas was written with.
-  size_t cache_bytes;      ///< Length of `cache_canvas`.
-  size_t cache_next;       ///< The frame `cache_canvas` is the input to.
-  /** The `gif_background` setting the cached canvas was composited under.
-   *
-   * The two settings produce different pixels wherever no frame has drawn, so
-   * a canvas cached under one is wrong as a starting point for the other.  It
-   * is part of the key rather than a reason to drop the cache: a caller who
-   * alternates gets no head start, and a caller who does not - which is all of
-   * them - is unaffected. */
-  uint8_t cache_background;
-  /** The recoveries made drawing frames [0, cache_next), reported again (and
-   * refused under strict) by a decode that starts from the cached canvas. */
-  gimg_recovery_log_t cache_log;
-  bool cache_lock_ready;   ///< `cache_lock` was created and must be destroyed.
-  GCU_MUTEX_T cache_lock;  ///< Guards every field in this group.
+  gimg_anim_cache_t cache;
   /** @} */
 } gimg_gif_doc_state_t;
 

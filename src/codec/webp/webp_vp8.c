@@ -1515,6 +1515,98 @@ void gimg_vp8_seq_keep_refs(gimg_vp8_seq * seq, int keep) {
   }
 }
 
+/* A picture of the sequence's size, holding a copy of @p src's planes. */
+static vp8_pic * vp8_pic_copy(const GIMG_Allocator * alloc,
+    const gimg_vp8_seq * seq, const vp8_pic * src) {
+  vp8_pic * pic = (vp8_pic *)gimg_malloc(alloc, sizeof(*pic));
+  if (!pic) {
+    return NULL;
+  }
+  pic->refs = 1;
+  pic->y = (uint8_t *)gimg_malloc(alloc, seq->y_bytes ? seq->y_bytes : 1u);
+  pic->u = (uint8_t *)gimg_malloc(alloc, seq->uv_bytes ? seq->uv_bytes : 1u);
+  pic->v = (uint8_t *)gimg_malloc(alloc, seq->uv_bytes ? seq->uv_bytes : 1u);
+  if (!pic->y || !pic->u || !pic->v) {
+    vp8_pic_release(alloc, pic);
+    return NULL;
+  }
+  memcpy(pic->y, src->y, seq->y_bytes);
+  memcpy(pic->u, src->u, seq->uv_bytes);
+  memcpy(pic->v, src->v, seq->uv_bytes);
+  return pic;
+}
+
+GIMG_Result gimg_vp8_seq_clone(const GIMG_Allocator * alloc,
+    const gimg_vp8_seq * src, gimg_vp8_seq ** out) {
+  if (!out || !src) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  gimg_vp8_seq * seq = (gimg_vp8_seq *)gimg_malloc(alloc, sizeof(*seq));
+  if (!seq) {
+    return GIMG_ERR_OOM;
+  }
+  *seq = *src;
+  seq->ref[0] = seq->ref[1] = seq->ref[2] = NULL;
+  seq->seg_ids = NULL;
+  seq->seg_count = 0;
+  if (src->seg_ids) {
+    seq->seg_ids = (uint8_t *)gimg_malloc(
+        alloc, src->seg_count ? src->seg_count : 1u);
+    if (!seq->seg_ids) {
+      gimg_vp8_seq_destroy(alloc, seq);
+      return GIMG_ERR_OOM;
+    }
+    memcpy(seq->seg_ids, src->seg_ids, src->seg_count);
+    seq->seg_count = src->seg_count;
+  }
+  /* Every plane is a reference picture's, and every reference picture is
+   * the sequence's size (a key frame replaces all three, and an inter frame
+   * keeps the size).  A picture two slots share is copied once and shared
+   * by the same two slots of the copy. */
+  for (int i = 0; i < 3; ++i) {
+    if (!src->ref[i]) {
+      continue;
+    }
+    for (int j = 0; j < i; ++j) {
+      if (src->ref[j] == src->ref[i]) {
+        seq->ref[i] = seq->ref[j];
+        seq->ref[i]->refs++;
+        break;
+      }
+    }
+    if (!seq->ref[i]) {
+      seq->ref[i] = vp8_pic_copy(alloc, src, src->ref[i]);
+      if (!seq->ref[i]) {
+        gimg_vp8_seq_destroy(alloc, seq);
+        return GIMG_ERR_OOM;
+      }
+    }
+  }
+  *out = seq;
+  return GIMG_OK;
+}
+
+size_t gimg_vp8_seq_bytes(const gimg_vp8_seq * seq) {
+  if (!seq) {
+    return 0;
+  }
+  size_t n = sizeof(*seq);
+  if (seq->seg_ids) {
+    n += seq->seg_count ? seq->seg_count : 1u;
+  }
+  for (int i = 0; i < 3; ++i) {
+    int shared = 0;
+    for (int j = 0; j < i; ++j) {
+      shared |= seq->ref[j] == seq->ref[i];
+    }
+    if (seq->ref[i] && !shared) {
+      n += sizeof(vp8_pic) + seq->y_bytes + 2u * seq->uv_bytes;
+    }
+  }
+  return n;
+}
+
 /* -4096..4095 full pixels, in eighth-pel units. */
 static int vp8_clamp_full(int v) {
   if (v < -32768) {

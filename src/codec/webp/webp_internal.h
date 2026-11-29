@@ -40,6 +40,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../anim_cache_internal.h"
 #include "../codec_internal.h"
 
 #ifdef __cplusplus
@@ -170,39 +171,28 @@ typedef struct {
 
   /** @name Canvas cache (animations only).
    *
-   * Frame N is drawn on the canvas frames 0 to N-1 left, so decoding it used
-   * to decode all of them first: an N-frame file cost N(N+1)/2 frame decodes
-   * to walk once.  The cache keeps the composited canvas as it stood after
-   * frame `cache_next - 1` was drawn, which is also the picture that frame's
-   * decode returned, and the next frame asked for that lies at or past
-   * `cache_next` starts there.  It is an optimization and never an input: a
-   * cache that cannot be made (no memory, no lock) is not there, and what is
-   * returned is the same either way.
+   * Frame N is drawn on the canvas frames 0 to N-1 left, so decoding it means
+   * decoding all of them first unless an earlier decode left a canvas to start
+   * from: without a cache an N-frame file costs N(N+1)/2 frame decodes to walk
+   * once.  The shared animation cache (anim_cache_internal.h) keeps the canvas
+   * the last decode returned (the head) and checkpoints every ceil(sqrt(N))
+   * frames.  It is an optimization and never an input: a canvas that cannot be
+   * kept (no memory, no lock) is not there, and what is returned is the same
+   * either way.
    *
    * A frame that does not depend on the one before it for bitstream state (a
    * lossless frame, a lossy key frame) can start from the canvas alone.  A
    * lossy inter frame continues from the VP8 sequence state the frame before
-   * it left (reference pictures, probabilities, segment map), which
-   * `cache_seq` holds when that frame is the one the cache was taken at and
-   * frame `cache_next` is such an inter frame; a decode that needs it takes it
-   * out and puts the state it ends with back, so a run of inter frames costs
-   * one frame decode each however long it is.  The state is handed over, not
-   * copied, and the pictures in it are shared between the three references, so
-   * the cache holds one picture (1.5 bytes a pixel) for each reference that
-   * differs from the others, at most three.
+   * it left (reference pictures, probabilities, segment map), which is kept
+   * with a canvas whose next frame is such a frame: the head holds the
+   * decoder's own, handed over when a decode ends and taken back by the next
+   * one that needs it, and a checkpoint holds a copy of its own, which is
+   * copied again for each decode that starts there.  The pictures in a state
+   * are shared between its three references, so a state holds one picture
+   * (1.5 bytes a pixel) for each reference that differs from the others, at
+   * most three.
    * @{ */
-  unsigned char * cache_canvas;
-  size_t cache_bytes;      ///< Length of `cache_canvas`.
-  size_t cache_stride;     ///< Row stride it was written with.
-  size_t cache_next;       ///< The frame the cached canvas is input to.
-  int cache_prev_key;      ///< Whether frame `cache_next - 1` was a key frame.
-  struct gimg_vp8_seq * cache_seq; ///< Sequence state after `cache_next - 1`, or NULL.
-  /** What decoding frames 0 to `cache_next - 1` recovered from, replayed by
-   * a decode that starts from the cached canvas so that it reports - and
-   * under strict refuses - what one that replayed the frames would. */
-  gimg_recovery_log_t cache_log;
-  bool cache_lock_ready;   ///< `cache_lock` was created.
-  GCU_MUTEX_T cache_lock;  ///< Guards every field in this group.
+  gimg_anim_cache_t cache;
   /** @} */
 } gimg_webp_doc_state_t;
 
@@ -367,6 +357,17 @@ GIMG_Result gimg_vp8_seq_create(const GIMG_Allocator * alloc,
 void gimg_vp8_seq_destroy(const GIMG_Allocator * alloc, gimg_vp8_seq * seq);
 /** Drop reference pictures. The next frame has to be a keyframe. */
 void gimg_vp8_seq_reset(const GIMG_Allocator * alloc, gimg_vp8_seq * seq);
+/**
+ * A copy of @p src that shares nothing with it: its own reference pictures
+ * (one for each picture @p src holds, shared among the copy's slots as among
+ * the original's), probabilities and segment map.  A checkpoint of an
+ * animation keeps one, so that it never shares a picture with a decoder on
+ * another thread (the pictures' counts are not atomic).
+ */
+GIMG_Result gimg_vp8_seq_clone(const GIMG_Allocator * alloc,
+    const gimg_vp8_seq * src, gimg_vp8_seq ** out);
+/** What gimg_vp8_seq_clone() of @p seq allocates, in total. */
+size_t gimg_vp8_seq_bytes(const gimg_vp8_seq * seq);
 /**
  * Whether the next frame decoded is kept as a reference picture.  Off (the
  * default) a frame makes none, and a following inter frame is corrupt; the

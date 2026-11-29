@@ -214,6 +214,24 @@ static GIMG_Result webp_push_frame(gimg_webp_doc_state_t * st,
   return GIMG_OK;
 }
 
+/* How the animation cache keeps a VP8 sequence state. */
+static void webp_seq_destroy(const GIMG_Allocator * alloc, void * seq) {
+  gimg_vp8_seq_destroy(alloc, (gimg_vp8_seq *)seq);
+}
+static GIMG_Result webp_seq_clone(
+    const GIMG_Allocator * alloc, const void * seq, void ** out) {
+  gimg_vp8_seq * copy = NULL;
+  const GIMG_Result r =
+      gimg_vp8_seq_clone(alloc, (const gimg_vp8_seq *)seq, &copy);
+  *out = copy;
+  return r;
+}
+static size_t webp_seq_bytes(const void * seq) {
+  return gimg_vp8_seq_bytes((const gimg_vp8_seq *)seq);
+}
+static const gimg_anim_seq_ops_t webp_seq_ops = {
+    webp_seq_destroy, webp_seq_clone, webp_seq_bytes};
+
 void gimg_webp_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   (void)codec;
   gimg_webp_doc_state_t * state = (gimg_webp_doc_state_t *)codec_private;
@@ -224,12 +242,7 @@ void gimg_webp_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   gimg_free(alloc, state->chunks);
   gimg_free(alloc, state->frames);
   gimg_free(alloc, state->file_bytes);
-  gimg_free(alloc, state->cache_canvas);
-  gimg_vp8_seq_destroy(alloc, state->cache_seq);
-  gimg_recovery_log_free(&state->cache_log, alloc);
-  if (state->cache_lock_ready) {
-    GCU_MUTEX_DESTROY(state->cache_lock);
-  }
+  gimg_anim_cache_free(&state->cache);
   gimg_free(alloc, state);
 }
 
@@ -299,7 +312,7 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
   state->allocator = alloc;
   // Created with the state so that the teardown has one rule.  Failing to
   // make it costs the canvas cache and nothing else.
-  state->cache_lock_ready = (GCU_MUTEX_CREATE(state->cache_lock) == 0);
+  gimg_anim_cache_init(&state->cache, alloc, &webp_seq_ops);
   state->file_bytes = bytes;
   state->file_size = file_size;
   state->chunks = (gimg_webp_chunk_t *)gimg_calloc(
@@ -600,6 +613,13 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
       (void)gimg_meta_raw_attach(
           raw, "webp", GIMG_WEBP_ICCP, state->iccp, state->iccp_size);
     }
+  }
+
+  // The animation canvas cache's checkpoints, sized now that the frame count
+  // is known.  Failing to take their table costs only the head start they
+  // give.
+  if (state->is_animation) {
+    gimg_anim_cache_plan(&state->cache, state->frame_count);
   }
 
   doc->loaded_by_codec = codec;

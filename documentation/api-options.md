@@ -304,7 +304,7 @@ The recoveries, by codec (each format page has the full table):
 An animation frame is drawn over what the frames before it left, so a decode of
 frame N reports the recoveries in every frame it composes, each under its own
 `item_index`, and `strict` refuses frame N when any of them recovered. That
-holds whether the frames are decoded again or taken from the canvas a previous
+holds whether the frames are decoded again or taken from a canvas a previous
 decode left behind.
 
 What a decoder refuses whatever `strict` says - data missing where no recovery
@@ -340,6 +340,19 @@ Blocks taken before the call (a document's earlier decodes, the rasters a
 save is given) and the caller's own allocations are not counted. Each call gets
 the whole cap; a cap of `GIMG_LIMIT_NONE` keeps no account at all. Until 2026-11
 the cap applied to each allocation separately.
+
+The canvases a GIF, APNG or animated WebP document keeps between decodes (the
+one a forward walk starts from, and checkpoints every ceil(sqrt(N)) frames for
+any other order) are taken inside the decode that keeps them and count against
+its cap while it runs. They are optional: one is taken only when the cap has
+room for it, the checkpoints together never hold more than a quarter of the
+`max_memory` of the decode that takes the latest one, and a decode that runs
+out of memory after taking some gives them back and is made again without
+them (as is the turn to an Exif orientation that `gimg_item_decode()` makes
+after the codec, in the same call), so they never change whether a decode
+succeeds under a given cap. What
+each format holds, at most, is in \ref format_gif "GIF", \ref format_png "PNG"
+and \ref format_webp "WebP".
 
 ### Which calls the cap bounds
 
@@ -856,9 +869,10 @@ concurrent calls do not share a budget.
 A loaded document may be shared by threads that only read it. Any number of
 threads may call `gimg_item_decode()` on its items, in any order and on the
 same item, and `gimg_doc_save()` on the document, at the same time: the
-animation canvas a GIF, APNG or WebP document keeps to make a forward walk
-linear is guarded by a lock of its own, and a decode returns a raster that
-belongs to the caller. What is not a read is what changes the document:
+animation canvases a GIF, APNG or WebP document keeps (to make a forward walk
+linear, and to bound every other order) are guarded by a lock of their own,
+and a decode returns a raster that belongs to the caller. What is not a read
+is what changes the document:
 `gimg_item_ensure_decoded()` attaches a raster to the item, and the `set`
 functions, `gimg_doc_set_item_count()` and destroying the document all need
 the document to themselves.

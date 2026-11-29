@@ -282,115 +282,193 @@ static void gif_dispose(const gimg_gif_doc_state_t * state,
   }
 }
 
+/** What the head is made from: the canvas the frame was returned on, with
+ * that frame's disposal applied to the copy. */
+typedef struct {
+  const gimg_gif_doc_state_t * state;
+  const gimg_gif_frame_t * frame;
+  size_t stride;
+  const uint8_t * saved;
+  size_t canvas_bytes;
+  uint8_t background;
+} gif_head_ctx_t;
+
 /**
- * Record the canvas the frame after `index` starts from.
- *
  * The raster handed back to the caller holds the canvas *before* disposal,
  * because that is the picture the frame describes; the next frame starts from
- * the canvas *after* it.  The two differ, so the snapshot is a copy that gets
+ * the canvas *after* it.  The two differ, so the head is a copy that gets
  * disposed of rather than the raster itself.
- *
- * Failing to take the snapshot is not a decode failure - the answer is
- * already computed and correct, and all that is lost is the head start for
- * the next frame.
  */
-static void gif_cache_store(gimg_gif_doc_state_t * state,
-    const GIMG_Allocator * alloc, size_t index, const uint8_t * canvas,
-    size_t stride, size_t canvas_bytes, const uint8_t * saved,
-    uint8_t background, const GIMG_Diagnostics * recovered) {
-  // Asked first, because the answer is usually no and the work below is a
-  // canvas-sized copy.  A walk in reverse replaces nothing at all, and paying
-  // that copy for every frame of it would be most of an animation's worth of
-  // memory moved for nothing.  The check is made again below, under the same
-  // lock as the write, so this one racing is only ever wasted work.
-  //
-  // A canvas cached under the other `gif_background` setting counts as stale
-  // rather than as "further along": it holds different pixels everywhere no
-  // frame has drawn, so it can neither be used nor be worth keeping in
-  // preference to this one.
-  GCU_MUTEX_LOCK(state->cache_lock);
-  // Frame 0 is always worth taking: it is where a looping player starts over,
-  // and a cache left at the end of the last pass made every frame of the next
-  // one replay all those before it - N^2/2 expansions a loop, for ever.
-  const bool worth_taking = !state->cache_canvas ||
-      state->cache_background != background || state->cache_next <= index ||
-      index == 0u;
-  GCU_MUTEX_UNLOCK(state->cache_lock);
-  if (!worth_taking) {
-    return;
-  }
-
-  uint8_t * snapshot = (uint8_t *)gimg_malloc(alloc, canvas_bytes);
-  if (!snapshot) {
-    return;
-  }
-  memcpy(snapshot, canvas, canvas_bytes);
-  gif_dispose(state, &state->frames[index], snapshot, stride, saved,
-      canvas_bytes, background);
-  // A canvas is only as good as the account of how it was drawn: without its
-  // recoveries a decode from it would report less than one from nothing.
-  gimg_recovery_log_t log = {NULL, 0};
-  if (gimg_recovery_log_set(&log, alloc, recovered, 0u) != GIMG_OK) {
-    gimg_free(alloc, snapshot);
-    return;
-  }
-
-  GCU_MUTEX_LOCK(state->cache_lock);
-  // A cache already further along is left where it is.  Two threads walking
-  // the same document in opposite directions would otherwise take turns
-  // dragging the cache backwards, and neither would ever get a head start.
-  // This is the test that counts: another thread may have moved the cache on
-  // since the one above.
-  if (!state->cache_canvas || state->cache_background != background ||
-      state->cache_next <= index || index == 0u) {
-    gimg_free(alloc, state->cache_canvas);
-    gimg_recovery_log_free(&state->cache_log, alloc);
-    state->cache_canvas = snapshot;
-    state->cache_log = log;
-    state->cache_stride = stride;
-    state->cache_bytes = canvas_bytes;
-    state->cache_next = index + 1u;
-    state->cache_background = background;
-    snapshot = NULL;
-    log.items = NULL;
-    log.count = 0;
-  }
-  GCU_MUTEX_UNLOCK(state->cache_lock);
-  gimg_free(alloc, snapshot);
-  gimg_recovery_log_free(&log, alloc);
+static void gif_dispose_copy(void * ctx, unsigned char * copy) {
+  const gif_head_ctx_t * c = (const gif_head_ctx_t *)ctx;
+  gif_dispose(c->state, c->frame, copy, c->stride, c->saved, c->canvas_bytes,
+      c->background);
 }
 
 /**
- * Forget the cached canvas, so the next decode starts from an empty screen.
+ * Forget the head of the cache, so the next decode does not start from it.
  *
- * The cache only ever moves forward (see gif_cache_store), which is what stops
- * two walks in opposite directions from dragging it back and forth.  The cost
- * is that a *second* forward walk over the same document finds the cache
- * parked at the end, where it helps nothing, and replays every frame from the
- * beginning - turning a linear walk quadratic.
- *
- * The GIF writer makes exactly that second walk: it reads every frame once to
- * see whether they share a palette, then again to encode them.  Without this,
- * re-encoding a 358-frame animation took 110 seconds instead of 4.3.  Rather
- * than weaken the forward-only rule, which earns its keep everywhere else, the
- * one caller that knowingly starts over says so.
+ * The head only ever moves forward (frame 0 aside), which is what stops two
+ * walks in opposite directions from dragging it back and forth.  The GIF
+ * writer reads every frame once to see whether they share a palette, then
+ * again to encode them, and says so rather than relying on the frame-0 rule.
+ * Without the head start the second walk was quadratic: re-encoding a
+ * 358-frame animation took 110 seconds instead of 4.3.  The checkpoints are
+ * kept; they are as good for the second walk as for the first.
  */
 void gimg_gif_cache_reset(gimg_gif_doc_state_t * state) {
-  if (!state || !state->cache_lock_ready) {
-    return;
+  if (state) {
+    gimg_anim_cache_forget_head(&state->cache);
   }
-  GCU_MUTEX_LOCK(state->cache_lock);
-  uint8_t * stale = state->cache_canvas;
-  gimg_recovery_log_t stale_log = state->cache_log;
-  state->cache_canvas = NULL;
-  state->cache_log.items = NULL;
-  state->cache_log.count = 0;
-  state->cache_next = 0u;
-  state->cache_bytes = 0u;
-  state->cache_stride = 0u;
-  GCU_MUTEX_UNLOCK(state->cache_lock);
-  gimg_free(state->allocator, stale);
-  gimg_recovery_log_free(&stale_log, state->allocator);
+}
+
+/**
+ * Draw frames up to @p index on @p raster's canvas: from the latest canvas
+ * the cache holds at or below it, or from an empty screen.  Takes the
+ * checkpoints it draws through when @p pass may.  @p lopt collects the
+ * recoveries.  On GIMG_OK, @p *out_saved is the canvas as it stood before
+ * the last frame was painted, when that frame disposes to it (NULL
+ * otherwise), which the head needs; the caller frees it.
+ */
+static GIMG_Result gif_draw(const gimg_gif_doc_state_t * state,
+    gimg_anim_pass_t * pass, const GIMG_Allocator * alloc, size_t index,
+    uint8_t background, GIMG_Raster * raster,
+    const GIMG_Decode_Options * lopt, uint8_t ** out_saved) {
+  *out_saved = NULL;
+  uint8_t * canvas = (uint8_t *)gimg_raster_pixels(raster);
+  const size_t stride = gimg_raster_stride_bytes(raster);
+  const size_t canvas_bytes = stride * (size_t)state->canvas_height;
+
+  // The background is painted from the screen's own index, so a decode that
+  // asks for it is told, every time, when that index names no colour.  It is
+  // about this decode's setting, not a frame, so it carries no frame's index
+  // and the cache's log passes over it.
+  GIMG_Result r = GIMG_OK;
+  if (background == GIMG_GIF_BACKGROUND_PAINT &&
+      state->has_global_palette &&
+      state->background_index >= state->global_palette_count) {
+    r = gimg_decode_recovered(lopt, "gif", GIMG_DIAG_NO_INDEX,
+        GIMG_DIAG_NO_INDEX, GIMG_GIF_HEADER_LEN + 5u, 0u,
+        "the background colour index is past the global colour table; no "
+        "background was painted");
+  }
+  if (r != GIMG_OK) {
+    return r;
+  }
+
+  const gimg_anim_view_t view = {canvas, canvas_bytes, stride, NULL,
+      background, NULL, NULL};
+  size_t start = 0;
+  int flag = 0;
+  void * no_seq = NULL;
+  r = gimg_anim_cache_resume(
+      pass, index, &view, lopt, &start, &flag, &no_seq);
+  if (r != GIMG_OK) {
+    return r;
+  }
+
+  if (start == 0u) {
+    // The logical screen starts empty rather than filled with the background
+    // colour.  89a 18 says that colour covers the pixels no image covers, and
+    // this is a deliberate deviation from it, so it is worth being exact about
+    // who does what: browsers start transparent, and so does ImageMagick and
+    // Pillow *when the file declares a transparent index anywhere*.  For a
+    // file that never mentions transparency, ImageMagick paints the declared
+    // background and Pillow paints an opaque colour of its own choosing.  That
+    // narrow case is the only one where this codec's answer differs from
+    // theirs.
+    //
+    // The reason to differ there is that the two mistakes are not equal.
+    // Painting it makes every such GIF opaque and a caller who wanted the
+    // alpha cannot get it back.  Not painting it loses nothing: the colour is
+    // reported by gimg_doc_background_color(), resolved against the Global
+    // Color Table, and compositing over it is one line in the caller.  The
+    // recoverable direction is the one to take.
+    for (uint32_t y = 0; y < state->canvas_height; y++) {
+      memset(canvas + (size_t)y * stride, 0, (size_t)state->canvas_width * 4u);
+    }
+    if (background == GIMG_GIF_BACKGROUND_PAINT) {
+      gimg_gif_paint_background(state, canvas, stride, 0u, 0u,
+          state->canvas_width, state->canvas_height);
+    }
+  }
+
+  uint8_t * saved = NULL;
+  unsigned char * indices = NULL;
+
+  for (size_t i = start; r == GIMG_OK && i <= index; i++) {
+    const gimg_gif_frame_t * frame = &state->frames[i];
+    size_t pixels = (size_t)frame->width * (size_t)frame->height;
+
+    // The canvas here is the input to frame i: frame i - 1 was drawn and
+    // disposed of.  At a checkpoint's frame it is worth keeping, for a later
+    // decode that wants a frame at or after this one and not the head.
+    if (i > start && gimg_anim_cache_wants(pass, i, &view, canvas_bytes)) {
+      gimg_anim_cache_checkpoint(pass, i, 0, &view, false, NULL);
+    }
+
+    unsigned char * grown =
+        (unsigned char *)gimg_realloc(alloc, indices, pixels);
+    if (!grown) {
+      r = GIMG_ERR_OOM;
+      break;
+    }
+    indices = grown;
+
+    bool damaged_tail = false;
+    r = gimg_gif_expand_lzw(frame, alloc, indices, pixels, &damaged_tail);
+    if (r == GIMG_OK && damaged_tail) {
+      r = gimg_decode_recovered(lopt, "gif", (uint32_t)i, GIMG_DIAG_NO_INDEX,
+          frame->offset, GIMG_GIF_BLOCK_IMAGE,
+          "the image's LZW data goes wrong after the last pixel (an invalid "
+          "code, or no end code); the rest of it was ignored");
+    }
+    if (r != GIMG_OK) {
+      break;
+    }
+
+    // Only a frame that says it is to be replaced by what was under it needs
+    // keeping, so the copy is made here rather than for every frame.  The
+    // last frame is copied too, even though its disposal does not apply to
+    // the picture being returned, because the head is the canvas after that
+    // disposal.
+    if (frame->disposal == GIMG_GIF_DISPOSAL_PREVIOUS) {
+      if (!saved) {
+        saved = (uint8_t *)gimg_malloc(alloc, canvas_bytes);
+        if (!saved) {
+          r = GIMG_ERR_OOM;
+          break;
+        }
+      }
+      memcpy(saved, canvas, canvas_bytes);
+    }
+
+    if (gif_paint(state, frame, indices, canvas, stride)) {
+      r = gimg_decode_recovered(lopt, "gif", (uint32_t)i, GIMG_DIAG_NO_INDEX,
+          frame->offset, GIMG_GIF_BLOCK_IMAGE,
+          frame->palette_count == 0u
+              ? "the image has no colour table, local or global; none of its "
+                "pixels were drawn"
+              : "a pixel names an index past the image's colour table; such "
+                "pixels were not drawn");
+      if (r != GIMG_OK) {
+        break;
+      }
+    }
+
+    if (i < index) {
+      gif_dispose(
+          state, frame, canvas, stride, saved, canvas_bytes, background);
+    }
+  }
+
+  gimg_free(alloc, indices);
+  if (r != GIMG_OK) {
+    gimg_free(alloc, saved);
+    return r;
+  }
+  *out_saved = saved;
+  return GIMG_OK;
 }
 
 GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item * item,
@@ -427,192 +505,83 @@ GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item * item,
   }
 
   const GIMG_Allocator * alloc = gimg_alloc_or_default(codec->allocator);
-  GIMG_Raster * raster = NULL;
-  GIMG_Result r = gimg_raster_create_with_allocator(alloc, state->canvas_width,
-      state->canvas_height, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL, 0,
-      &raster);
-  if (r != GIMG_OK) {
-    return r;
-  }
-
-  uint8_t * canvas = (uint8_t *)gimg_raster_pixels(raster);
-  size_t stride = gimg_raster_stride_bytes(raster);
-  size_t canvas_bytes = 0;
-  if (!gcu_safe_mul_size(stride, (size_t)state->canvas_height,
-          &canvas_bytes)) {
-    gimg_raster_destroy(raster);
-    return GIMG_ERR_LIMIT;
-  }
 
   // The cache is the one mutable thing in the document state, and decode is
   // handed the document as const.  `codec_private` is a plain `void *`, so
   // reading it back gives a pointer that was never const to begin with - the
   // const is on the caller's view of the document, not on the state - and the
-  // mutex is what makes writing through it safe.  A single-image GIF is left
-  // out: there is no second frame to give a head start to, so the cache would
-  // be a canvas-sized allocation that nothing ever reads.
+  // cache's mutex is what makes writing through it safe.  A single-image GIF
+  // uses none: there is no second frame to give a head start to (the cache
+  // was planned for one frame and the pass comes back without it).
   gimg_gif_doc_state_t * cache_state =
-      (state->frame_count > 1u && state->cache_lock_ready)
-      ? (gimg_gif_doc_state_t *)doc->codec_private
-      : NULL;
+      (gimg_gif_doc_state_t *)doc->codec_private;
+  gimg_anim_pass_t pass;
+  gimg_anim_pass_begin(&pass, &cache_state->cache, limits);
 
   // Recoveries are gathered here whatever the caller asked for: those made
-  // drawing the frames go into the cache with the canvas, and the caller's
-  // list receives the lot at the end.
+  // drawing the frames go into the cache's log, and the caller's list
+  // receives the lot at the end.
   GIMG_Diagnostics local;
-  memset(&local, 0, sizeof(local));
-  gimg_diagnostics_init(&local, alloc);
-  GIMG_Decode_Options lopt;
-  if (options) {
-    lopt = *options;
-  }
-  else {
-    memset(&lopt, 0, sizeof(lopt));
-  }
-  lopt.diagnostics = &local;
-
-  // The background is painted from the screen's own index, so a decode that
-  // asks for it is told, every time, when that index names no colour.  Not
-  // kept in the cache log: it is about this decode's setting, not a frame.
-  if (background == GIMG_GIF_BACKGROUND_PAINT &&
-      state->has_global_palette &&
-      state->background_index >= state->global_palette_count) {
-    r = gimg_decode_recovered(&lopt, "gif", GIMG_DIAG_NO_INDEX,
-        GIMG_DIAG_NO_INDEX, GIMG_GIF_HEADER_LEN + 5u, 0u,
-        "the background colour index is past the global colour table; no "
-        "background was painted");
-  }
-
-  size_t start = 0;
-  bool seeded = false;
-  if (r == GIMG_OK && cache_state) {
-    GCU_MUTEX_LOCK(cache_state->cache_lock);
-    if (cache_state->cache_canvas && cache_state->cache_next <= index &&
-        cache_state->cache_background == background &&
-        cache_state->cache_stride == stride &&
-        cache_state->cache_bytes == canvas_bytes) {
-      memcpy(canvas, cache_state->cache_canvas, canvas_bytes);
-      start = cache_state->cache_next;
-      seeded = true;
-      r = gimg_recovery_log_replay(
-          &lopt, &cache_state->cache_log, GIMG_DIAG_NO_INDEX);
-    }
-    GCU_MUTEX_UNLOCK(cache_state->cache_lock);
-  }
-
-  if (r == GIMG_OK && !seeded) {
-    // The logical screen starts empty rather than filled with the background
-    // colour.  89a 18 says that colour covers the pixels no image covers, and
-    // this is a deliberate deviation from it, so it is worth being exact about
-    // who does what: browsers start transparent, and so does ImageMagick and
-    // Pillow *when the file declares a transparent index anywhere*.  For a
-    // file that never mentions transparency, ImageMagick paints the declared
-    // background and Pillow paints an opaque colour of its own choosing.  That
-    // narrow case is the only one where this codec's answer differs from
-    // theirs.
-    //
-    // The reason to differ there is that the two mistakes are not equal.
-    // Painting it makes every such GIF opaque and a caller who wanted the
-    // alpha cannot get it back.  Not painting it loses nothing: the colour is
-    // reported by gimg_doc_background_color(), resolved against the Global
-    // Color Table, and compositing over it is one line in the caller.  The
-    // recoverable direction is the one to take.
-    for (uint32_t y = 0; y < state->canvas_height; y++) {
-      memset(canvas + (size_t)y * stride, 0, (size_t)state->canvas_width * 4u);
-    }
-    if (background == GIMG_GIF_BACKGROUND_PAINT) {
-      gimg_gif_paint_background(state, canvas, stride, 0u, 0u,
-          state->canvas_width, state->canvas_height);
-    }
-  }
-
+  GIMG_Raster * raster = NULL;
   uint8_t * saved = NULL;
-  unsigned char * indices = NULL;
-
-  for (size_t i = start; r == GIMG_OK && i <= index; i++) {
-    const gimg_gif_frame_t * frame = &state->frames[i];
-    size_t pixels = (size_t)frame->width * (size_t)frame->height;
-
-    unsigned char * grown =
-        (unsigned char *)gimg_realloc(alloc, indices, pixels);
-    if (!grown) {
-      r = GIMG_ERR_OOM;
-      break;
+  GIMG_Result r;
+  for (;;) {
+    memset(&local, 0, sizeof(local));
+    gimg_diagnostics_init(&local, alloc);
+    GIMG_Decode_Options lopt;
+    if (options) {
+      lopt = *options;
     }
-    indices = grown;
-
-    bool damaged_tail = false;
-    r = gimg_gif_expand_lzw(frame, alloc, indices, pixels, &damaged_tail);
-    if (r == GIMG_OK && damaged_tail) {
-      r = gimg_decode_recovered(&lopt, "gif", (uint32_t)i, GIMG_DIAG_NO_INDEX,
-          frame->offset, GIMG_GIF_BLOCK_IMAGE,
-          "the image's LZW data goes wrong after the last pixel (an invalid "
-          "code, or no end code); the rest of it was ignored");
+    else {
+      memset(&lopt, 0, sizeof(lopt));
     }
-    if (r != GIMG_OK) {
-      break;
-    }
+    lopt.diagnostics = &local;
 
-    // Only a frame that says it is to be replaced by what was under it needs
-    // keeping, so the copy is made here rather than for every frame.  The
-    // last frame is copied too, even though its disposal does not apply to
-    // the picture being returned, because the cache records the canvas after
-    // that disposal.
-    if (frame->disposal == GIMG_GIF_DISPOSAL_PREVIOUS) {
-      if (!saved) {
-        saved = (uint8_t *)gimg_malloc(alloc, canvas_bytes);
-        if (!saved) {
-          r = GIMG_ERR_OOM;
-          break;
-        }
+    r = gimg_raster_create_with_allocator(alloc, state->canvas_width,
+        state->canvas_height, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL, 0,
+        &raster);
+    if (r == GIMG_OK) {
+      size_t canvas_bytes = 0;
+      if (!gcu_safe_mul_size(gimg_raster_stride_bytes(raster),
+              (size_t)state->canvas_height, &canvas_bytes)) {
+        r = GIMG_ERR_LIMIT;
       }
-      memcpy(saved, canvas, canvas_bytes);
-    }
-
-    if (gif_paint(state, frame, indices, canvas, stride)) {
-      r = gimg_decode_recovered(&lopt, "gif", (uint32_t)i, GIMG_DIAG_NO_INDEX,
-          frame->offset, GIMG_GIF_BLOCK_IMAGE,
-          frame->palette_count == 0u
-              ? "the image has no colour table, local or global; none of its "
-                "pixels were drawn"
-              : "a pixel names an index past the image's colour table; such "
-                "pixels were not drawn");
-      if (r != GIMG_OK) {
-        break;
+      else {
+        r = gif_draw(state, &pass, alloc, index, background, raster, &lopt,
+            &saved);
       }
     }
-
-    if (i < index) {
-      gif_dispose(
-          state, frame, canvas, stride, saved, canvas_bytes, background);
+    if (r == GIMG_OK || !gimg_anim_pass_retry(&pass, r)) {
+      break;
     }
+    // The checkpoints this attempt took may be what it ran out of memory
+    // for; they are gone now, and the decode is made again without them.
+    gimg_raster_destroy(raster);
+    raster = NULL;
+    gimg_diagnostics_destroy(&local);
   }
-
-  if (r == GIMG_OK && cache_state) {
-    // The background report is the first entry when there is one, and is
-    // not the canvas's: it is left out of what the cache keeps.
-    GIMG_Diagnostics frames_only = local;
-    if (background == GIMG_GIF_BACKGROUND_PAINT &&
-        state->has_global_palette &&
-        state->background_index >= state->global_palette_count &&
-        local.count > 0u) {
-      frames_only.items = local.items + 1;
-      frames_only.count = local.count - 1u;
-    }
-    gif_cache_store(cache_state, alloc, index, canvas, stride, canvas_bytes,
-        saved, background, &frames_only);
-  }
-
-  gimg_free(alloc, indices);
-  gimg_free(alloc, saved);
 
   // The caller's list gets what this decode gathered, refusal included; a
   // list that cannot take it fails the decode, as anywhere else.
   if (options && options->diagnostics &&
-      gimg_diag_forward(options->diagnostics, &local) != GIMG_OK &&
+      gimg_anim_pass_forward(&pass, options->diagnostics, &local) !=
+          GIMG_OK &&
       r == GIMG_OK) {
     r = GIMG_ERR_OOM;
   }
+
+  // Last, once nothing can fail: the log and the head.
+  if (r == GIMG_OK) {
+    const size_t stride = gimg_raster_stride_bytes(raster);
+    const size_t canvas_bytes = stride * (size_t)state->canvas_height;
+    gif_head_ctx_t hc = {state, &state->frames[index], stride, saved,
+        canvas_bytes, background};
+    const gimg_anim_view_t view = {(unsigned char *)gimg_raster_pixels(raster),
+        canvas_bytes, stride, NULL, background, NULL, NULL};
+    gimg_anim_cache_finish(&pass, index, 0, &view, false, gif_dispose_copy,
+        &hc, NULL, &local);
+  }
+  gimg_free(alloc, saved);
   gimg_diagnostics_destroy(&local);
 
   if (r != GIMG_OK) {

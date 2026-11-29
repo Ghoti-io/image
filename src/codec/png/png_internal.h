@@ -71,6 +71,7 @@
 #include <ghoti.io/cutil/mutex.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "../anim_cache_internal.h"
 #include "../codec_internal.h"
 #include <stdint.h>
 #include <string.h>
@@ -289,26 +290,18 @@ struct gimg_png_doc_state {
   /** @name Canvas cache (APNG only).
    *
    * A frame is drawn on the canvas the frames before it left, so decoding
-   * frame N means decoding 0 to N-1 first.  Left at that, walking an N-frame
-   * file costs N(N+1)/2 frame decodes.  The cache keeps the canvas as it stood
-   * after frame `cache_next - 1` was drawn, so the next frame asked for that
-   * lies at or past `cache_next` starts there.  It is an optimization and
-   * never an input: a frame decoded from it is byte for byte the frame decoded
-   * from nothing, and a cache that cannot be made (no memory, no lock) is
-   * simply not there.  Both buffers are taken through the document's
-   * allocator, so the caller's memory cap applies to them as to any other.
+   * frame N means decoding 0 to N-1 first, and without a cache walking an
+   * N-frame file costs N(N+1)/2 frame decodes.  The shared animation cache
+   * (anim_cache_internal.h) keeps the canvas the last decode ended on and
+   * checkpoints every ceil(sqrt(N)) frames, each with the rectangle saved by
+   * the frame before it when that frame disposes to the previous content.  It
+   * is an optimization and never an input: a frame decoded from it is byte
+   * for byte the frame decoded from nothing, and a canvas that cannot be kept
+   * (no memory, no lock) is simply not there.  Every buffer is taken through
+   * the document's allocator, so the caller's memory cap applies to them as to
+   * any other.
    * @{ */
-  unsigned char * cache_canvas; ///< Canvas after `cache_next - 1` was drawn.
-  unsigned char * cache_prev;   ///< The saved rectangle (dispose PREVIOUS);
-                                ///< NULL when that frame has no use for one.
-  size_t cache_bytes;           ///< Length of each cached buffer.
-  size_t cache_next;            ///< The frame the cached canvas is input to.
-  bool cache_lock_ready;        ///< `cache_lock` was created.
-  /** The recoveries made drawing frames [0, cache_next), which a decode
-   * starting from the cached canvas reports (and refuses under strict) as
-   * one starting from nothing would. */
-  gimg_recovery_log_t cache_log;
-  GCU_MUTEX_T cache_lock;       ///< Guards every field in this group.
+  gimg_anim_cache_t cache;
   /** @} */
 };
 

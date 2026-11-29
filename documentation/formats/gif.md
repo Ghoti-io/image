@@ -176,14 +176,28 @@ the one value that means something else entirely.
 
 Replaying from the start would make decoding frame N cost N frame expansions,
 so walking a whole animation would be quadratic in its length. The decoder
-keeps the canvas it arrived at, together with the index of the frame that
-canvas is the input to, and a decode that asks for a frame at or after that
-index starts from it instead of from an empty screen. A forward walk - the
-order every player uses - is then linear.
+keeps two kinds of canvas, in a cache it shares with the APNG and animated
+WebP decoders:
 
-Measured on the largest animations installed on this machine, forward against
-the same walk taken backwards, where the cache is always ahead of what is
-asked for and so every frame replays from the beginning:
+- **The head**: the canvas the last decode arrived at, together with the
+  index of the frame that canvas is the input to. A decode that asks for a
+  frame at or after that index starts from it instead of from an empty
+  screen, so a forward walk - the order every player uses - expands one frame
+  a decode and is linear.
+- **Checkpoints**: the canvases that are the input to frames k, 2k, 3k, ...,
+  where k = ceil(sqrt(N)) for an N-frame file, so there are fewer than
+  sqrt(N) of them. A decode takes each one it draws through on its way to the
+  frame asked for, and starts from the later of the head and the checkpoint
+  at or below that frame. Once that checkpoint exists, no decode expands more
+  than k frames, whatever the order: a walk in reverse costs about
+  N + N(k+1)/2 expansions where it cost N(N+1)/2, and a random or backward
+  jump costs at most k. A forward walk passes through no checkpoint's frame,
+  so a player takes none and holds no more than the head.
+
+Measured before the checkpoints, on the largest animations of the installed
+corpus (see "Tested scope"), forward against the same walk taken backwards,
+where the head is always ahead of what is asked for and so every frame
+replayed from the beginning:
 
 | Frames | Size | Cached | Full replay |
 |---|---|---|---|
@@ -196,6 +210,16 @@ The last row gains most because 357 of that file's 358 frames are 1x1 pixels
 padding a still image's duration: each replay of them is nearly free, and what
 the replay actually costs is clearing and compositing a 1200x1200 canvas
 sixty-four thousand times.
+
+With the checkpoints the reverse walk is bounded as above. Counted in
+allocation calls (which every frame expansion makes the same few of, so the
+count does not depend on the host) by `testAnim_decode_cost` on a 100-frame
+16x16 animation of small patches over what is there (k = 10): decoding the
+last frame from a fresh document costs 213 calls; the reverse walk cost 10402
+before the checkpoints (51 times that, up to 201 for one decode) and 1566
+after (7.4 times, at most 23 for one decode after the first), and 300 decodes
+stepping backwards one to five frames at a time 31195 before and 4405 after.
+The forward walk costs what it did (255 calls for 48 frames).
 
 Beating our own previous self says nothing about whether the result is fast,
 so the same walk was timed against two decoders that are not ours, each
@@ -213,8 +237,10 @@ ImageMagick does not lose the last row, it declines it: `-coalesce`
 materializes all 358 composited frames at once, about 2 GB, and stops with
 "cache resources exhausted". Decoding one frame at a time is why that does not
 arise here - **peak RSS walking every frame is 28 MB for the 358-frame file
-and 28 MB for the 39-frame one**, flat in frame count, because what is live is
-one canvas and one cache no matter how long the animation is.
+and 28 MB for the 39-frame one**, flat in frame count, because what is live
+walking forward is one canvas and the head no matter how long the animation
+is. A walk in another order adds the checkpoints, fewer than sqrt(N)
+canvases (see the bounds below).
 
 Where the remaining time goes was profiled rather than guessed, because the
 guess was wrong - the cache's own copying is not the dominant cost on an
@@ -255,19 +281,35 @@ as its guarantees:
   setting replaces the cache rather than reading it. A caller who alternates
   gets no head start, and a caller who does not - which is all of them - is
   unaffected.
-- **Decoding frame 0 takes the cache back to the start.** Otherwise it would
+- **Decoding frame 0 takes the head back to the start.** Otherwise it would
   stay at the end of the last pass, and a player that loops - which is what a
   loop count is for - would replay every frame before the one it wants on every
-  pass. A walk in reverse still replays from the beginning for each frame (the
-  cache is ahead of what it asks for), and two walks in opposite directions
-  drag the cache back only when one of them asks for frame 0. The encoder, the
-  caller that starts over twice, still clears the cache itself between its two
-  passes. See "One table or many".
+  pass. Otherwise the head only moves forward, so two walks in opposite
+  directions drag it back only when one of them asks for frame 0; a walk in
+  reverse is served by the checkpoints. The encoder, the caller that starts
+  over twice, still clears the head itself between its two passes (the
+  checkpoints are kept). See "One table or many".
+- **The recoveries go with the canvases.** One log of what each frame's
+  drawing recovered from (in frame order, for every frame some decode has
+  drawn) is kept with them, and a decode that starts at frame s reports, and
+  under strict refuses, those of frames below s, as a decode from nothing
+  would. A canvas past what the log covers is not used.
 - **It is the one thing decode writes through a `const` document**, and the
-  mutex in `gimg_gif_doc_state_t` is what makes that safe. A single-image GIF
-  is left out: there is no later frame to hand a head start to, so the cache
-  would be a canvas-sized allocation nothing would ever read. The cost for an
-  animation is one extra canvas held for the life of the document.
+  cache's mutex is what makes that safe. A single-image GIF is left out:
+  there is no later frame to hand a head start to.
+- **What it holds is bounded.** For an animation: the head (one canvas, 4
+  bytes a pixel of the logical screen, stride included), at most
+  floor((N-1)/k) < sqrt(N) checkpoints of one canvas each, and the log (one
+  `GIMG_Diagnostic` per recovery made). Every block goes through the
+  document's allocator, and a decode that takes one holds it under that
+  decode's `max_memory`; a checkpoint is taken only when the cap has room for
+  it, and the checkpoints together never hold more than a quarter of the
+  `max_memory` of the decode that takes the latest one. A checkpoint can never
+  be what makes a decode fail: a decode that runs out of memory after taking
+  some gives them back and is made again without taking any, so the smallest
+  `max_memory` a decode succeeds under is the same with the cache and
+  without it (`testAnim_decode_cost` finds both by asking the cap and
+  compares them: 2584 bytes for its 48-frame GIF).
 
 ## Save
 
@@ -509,8 +551,8 @@ or not.
 
 A decode of frame N composes frames 0 to N, so the recoveries of the earlier
 frames are reported, each under its own item index, and refused under strict,
-whether the decode replays them or starts from the cached canvas (see "The
-canvas cache"): the cache keeps the recoveries with the canvas.
+whether the decode replays them or starts from a cached canvas (see "The
+canvas cache"): the cache keeps the recoveries with the canvases.
 
 Not recoveries, and not reported: LZW data that runs out before the frame is
 full, and an image with no data at all, are refused (`GIMG_ERR_CORRUPT`), as is
@@ -908,14 +950,14 @@ and refused correctly.
 - **The canvas cache is checked against a decoder that has none.** The cache
   is an optimization, so it has exactly one thing to prove: that the answer is
   the same without it. Every frame of every corpus file is decoded three ways
-  - forward through one document, where the cache is warm; backward through
-  one document, where it is always ahead and so never usable; and one
-  freshly-loaded document per frame, which is a decoder with no cache at all -
-  and the three must agree. **1233 frames across all 121 corpus files, byte
-  for byte identical in all three orders.** That includes the 358-frame
-  1200x1200 file, which was previously only spot-checked because walking it
-  was too slow to do in a harness - the cache is what made checking it whole
-  affordable.
+  - forward through one document, where the head is warm; backward through
+  one document, where the head is always ahead and only the checkpoints can
+  be used; and one freshly-loaded document per frame, which is a decoder with
+  no cache at all - and the three must agree. **1233 frames across all 121
+  corpus files, byte for byte identical in all three orders.** That includes
+  the 358-frame 1200x1200 file, which was previously only spot-checked
+  because walking it was too slow to do in a harness - the cache is what made
+  checking it whole affordable.
 
   `gif_10x6_disposal_cycle.gif` is the fixture written for this: seven frames
   using every disposal method over overlapping patches, with transparency

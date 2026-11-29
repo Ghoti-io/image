@@ -110,33 +110,56 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   compositing frames `0…i`, matching `anim_dump`. `ANIM` loop count and
   background colour are carried on the document. `max_frame_count` caps ANMFs.
   Each decode used to composite frames `0…i` from nothing, so walking an
-  *N*-frame file cost N(N+1)/2 frame decodes. The document now keeps the
-  canvas frame *i* returned and a later decode of a frame at or after that
-  point starts from it. A frame that needs nothing from the frames before it
-  for bitstream state (a lossless frame, a lossy key frame) starts from the
-  canvas alone. A lossy inter frame continues from the VP8 sequence state the
-  frame before it left (the reference pictures, the probabilities, the segment
-  map), so the cache holds that too, when frame *i* + 1 is such a frame: the
-  decoder's own state is handed to the cache when a decode ends and taken back
+  *N*-frame file cost N(N+1)/2 frame decodes. The document keeps two kinds of
+  canvas, in a cache shared with the GIF and APNG decoders. The *head* is the
+  canvas the last decode returned, and a decode of a frame at or after it
+  starts there, so a forward walk decodes one frame a decode; frame 0 always
+  replaces it, so a looping player's second pass is as cheap as its first,
+  and otherwise it only moves forward. *Checkpoints* are the canvases that
+  are the input to frames k, 2k, 3k, ..., with k = ceil(sqrt(N)) (fewer than
+  sqrt(N) of them); a decode takes each one it draws through and starts from
+  the later of the head and the checkpoint at or below its frame, so once
+  that checkpoint exists no decode composites more than k frames, in any
+  order. A forward walk passes through no checkpoint's frame and takes none.
+  A frame that needs nothing from the frames before it for bitstream state
+  (a lossless frame, a lossy key frame) starts from the canvas alone. A lossy
+  inter frame continues from the VP8 sequence state the frame before it left
+  (the reference pictures, the probabilities, the segment map), so a canvas
+  whose next frame is one is kept with that state. The head holds the
+  decoder's own: it is handed to the cache when a decode ends and taken back
   by the next one that needs it, not copied, and its three references share
-  their pictures, so on top of the canvas the cache holds one picture (1.5
-  bytes a pixel) for each reference that differs from the others, which is one
-  when every frame refreshes them all and three at most. A run of inter frames therefore costs one frame decode
-  each however long it is, and a decode that finds the state out (another
-  thread has it) or gone (the cache could not be taken, or a frame before the
-  one asked for was never decoded here) replays from the start of the file,
-  which costs time and gives the same pixels. Walking backwards, or in any
-  order that does not move forward, replays from frame 0 each time, as GIF
-  does. libwebp's own encoders write no inter frames and `anim_dump` refuses
-  them; this library's writes key frames only, so the tests build inter-frame
-  streams by hand. Frame 0 always replaces the cache, so a looping player's
-  second pass is as cheap as its first. The cache is taken through the
-  document's allocator, so `max_memory` applies to it, and failing to take it
-  only costs the head start. Output is the same in every order:
-  `testAnim_decode_cost` and `testWebp_inter_and_profile` compare sequential,
-  reverse, random and looping walks byte for byte with a cold decode of each
-  frame, and count allocations (48 lossless frames: 8376 calls for a walk
-  before, 528 after, against 340 for decoding the last frame cold).
+  their pictures, so on top of the canvas it holds one picture (1.5 bytes a
+  pixel) for each reference that differs from the others, which is one when
+  every frame refreshes them all and three at most. A checkpoint holds a
+  copy of its own (the same one to three pictures, the probabilities and the
+  segment map), copied again for each decode that starts there, so that it
+  shares nothing with a decoder on another thread. So inside a run of inter
+  frames as outside one: a forward walk costs one frame decode a frame
+  however long the run is, any other order at most k, and a decode that
+  finds the head's state out (another thread has it) starts from an earlier
+  canvas, which costs time and gives the same pixels. libwebp's own encoders
+  write no inter frames and `anim_dump` refuses them; this library's writes
+  key frames only, so the tests build inter-frame streams by hand.
+  What the cache holds is bounded: the head (one canvas, 4 bytes a pixel,
+  and its sequence state when the next frame is an inter frame), at most
+  floor((N-1)/k) checkpoints of one canvas and, at an inter frame, one sequence
+  state each, and a log of the frames' recoveries (one `GIMG_Diagnostic`
+  each). Every block is taken through the document's allocator and so under
+  the `max_memory` of the decode that takes it; a checkpoint is taken only
+  when the cap has room for it, the checkpoints never hold more than a quarter
+  of that decode's `max_memory` together, and a decode that runs out of
+  memory after taking some gives them back and is made again without them (as
+  is the turn to an EXIF orientation made after the decode in the same call),
+  so a checkpoint only ever costs speed (the smallest `max_memory` a cold decode
+  of the last of 48 lossless frames succeeds under is 36768 bytes with the
+  cache and without it). Output is the same in every order:
+  `testAnim_decode_cost` and `testWebp_inter_frames` compare sequential,
+  reverse, backward-stepping, random and looping walks byte for byte with a
+  cold decode of each frame, and count allocations: 48 lossless frames cost
+  384 calls to walk forward against 202 for decoding the last frame cold; a
+  reverse walk of 100 lossless frames 2871 against 413 (7.0 times; 20502, 51
+  times, before the checkpoints), and of the 49-frame file with 44 inter
+  frames 3292 against 629 (5.2 times; 14756, 25 times, before).
   The cache also keeps what decoding the frames it covers recovered from,
   and a decode that starts from it reports those again (see Recoveries).
 - **Duration.** An ANMF duration is 24 bits of milliseconds and an item's
@@ -398,7 +421,7 @@ before the frame was refused.)
 
 Decoding frame *i* of an animation composites frames `0…i`, so a recovery in
 an earlier frame is reported under that frame's item, whether the frames are
-decoded again or the decode starts from the cached canvas.
+decoded again or the decode starts from a cached canvas.
 
 A lossless stream that runs out inside the extra bits of its last backward
 reference used to decode that reference with a wrong distance and return

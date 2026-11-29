@@ -545,11 +545,7 @@ void gimg_gif_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   }
   gimg_free(alloc, state->frames);
   gimg_free(alloc, state->comments);
-  gimg_free(alloc, state->cache_canvas);
-  gimg_recovery_log_free(&state->cache_log, alloc);
-  if (state->cache_lock_ready) {
-    GCU_MUTEX_DESTROY(state->cache_lock);
-  }
+  gimg_anim_cache_free(&state->cache);
   gimg_free(alloc, state);
 }
 
@@ -579,7 +575,7 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
   // that the teardown has one rule rather than one per exit.  A failure to
   // create it is not a failure to load: the flag stays false and decode does
   // without the cache, which costs time and nothing else.
-  state->cache_lock_ready = (GCU_MUTEX_CREATE(state->cache_lock) == 0);
+  gimg_anim_cache_init(&state->cache, alloc, NULL);
 
   // The three version bytes are read to consume them and to refuse a header
   // that stops inside them; which three they are is not kept.  A file saying
@@ -884,6 +880,10 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
   if (state->has_loop) {
     gimg_doc_set_loop_count(doc, state->loop_count);
   }
+
+  // The checkpoints are sized now that the frame count is known.  Failing to
+  // take their table costs only the head start they give.
+  gimg_anim_cache_plan(&state->cache, state->frame_count);
 
   doc->loaded_by_codec = codec;
   doc->codec_private = state;

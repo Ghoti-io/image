@@ -28,7 +28,10 @@
  * every frame since the last key frame (in fact since frame 0), and an N-frame
  * run cost N(N+1)/2 frame decodes to walk.  The document's cache now holds the
  * decoder's sequence state beside the canvas, and a sequence keeps reference
- * pictures only when the frame after reads them.
+ * pictures only when the frame after reads them.  The checkpoints the cache
+ * takes every ceil(sqrt(N)) frames keep a copy of the state too when their
+ * frame is an inter frame, so a walk in any other order draws at most that
+ * many frames a decode inside a run as outside one.
  *
  * The library's encoder (like libwebp's) writes key frames only, so the
  * fixtures are built here: the key frames are the library's lossy encoder's,
@@ -65,6 +68,10 @@
 #include <vector>
 
 #include "../../src/codec/codec_internal.h"
+#if __has_include("../../src/codec/anim_cache_internal.h")
+#include "../../src/codec/anim_cache_internal.h"
+#define GIMG_TEST_CHECKPOINTS 1
+#endif
 
 namespace {
 
@@ -413,7 +420,19 @@ struct InterSpec {
   int copy_gf;      ///< 0 none, 1 last, 2 alternate; read when !refresh_gf.
   int copy_arf;     ///< 0 none, 1 last, 2 golden; read when !refresh_arf.
   int filter_level; ///< 0..63; moves pixels at macroblock borders.
+  /** Intra 16x16 mode probabilities the frame sends, which persist for the
+   * frames after it (RFC 6386 section 16.2); nullptr sends none. */
+  const uint8_t * ymode_update = nullptr;
+  /** One macroblock coded intra (TM_PRED, chroma DC) instead of skipped
+   * inter, read with @c ymode_probs (the defaults when nullptr); -1 none. */
+  int intra_mb = -1;
+  const uint8_t * ymode_probs = nullptr;
 };
+
+/** The intra 16x16 mode probabilities of an inter frame, and the chroma
+ * ones, before any frame sends others (RFC 6386 section 16.2). */
+const uint8_t kYmodeDefault[4] = {112, 86, 140, 37};
+const uint8_t kUvModeDefault[3] = {162, 101, 204};
 
 Bytes inter_frame(size_t mb_count, const InterSpec & s) {
   BoolWriter bw;
@@ -453,7 +472,15 @@ Bytes inter_frame(size_t mb_count, const InterSpec & s) {
   bw.literal(128, 8);            // prob_intra
   bw.literal(128, 8);            // prob_last
   bw.literal(128, 8);            // prob_gf
-  bw.uniform(0);                 // keep luma intra probabilities
+  if (s.ymode_update) {
+    bw.uniform(1);               // new luma intra probabilities
+    for (int i = 0; i < 4; ++i) {
+      bw.literal(s.ymode_update[i], 8);
+    }
+  }
+  else {
+    bw.uniform(0);               // keep luma intra probabilities
+  }
   bw.uniform(0);                 // keep chroma intra probabilities
   for (const auto & row : kMvUpdate) {
     for (uint8_t prob : row) {
@@ -461,6 +488,18 @@ Bytes inter_frame(size_t mb_count, const InterSpec & s) {
     }
   }
   for (size_t i = 0; i < mb_count; ++i) {
+    if (static_cast<int>(i) == s.intra_mb) {
+      // TM_PRED is 1, 1, 0 down the mode tree (nodes 0, 1 and 3), and chroma
+      // DC_PRED a single 0.
+      const uint8_t * p = s.ymode_probs ? s.ymode_probs : kYmodeDefault;
+      bw.uniform(1); // skip coefficients
+      bw.uniform(0); // intra
+      bw.put(1, p[0]);
+      bw.put(1, p[1]);
+      bw.put(0, p[3]);
+      bw.put(0, kUvModeDefault[0]);
+      continue;
+    }
     bw.uniform(1); // skip coefficients
     bw.uniform(1); // inter
     if (s.ref == 0) {
@@ -620,6 +659,16 @@ std::vector<size_t> order_of(const char * kind, size_t n) {
       o.push_back(next_rand(s) % n);
     }
   }
+  else if (!std::strcmp(kind, "backward")) {
+    // Steps of one to five frames back, starting over near the end.
+    uint32_t s = 7u;
+    size_t i = n - 1;
+    for (size_t step = 0; step < 3 * n; ++step) {
+      o.push_back(i);
+      const size_t back = 1 + next_rand(s) % 5;
+      i = i >= back ? i - back : n - 1 - next_rand(s) % 3;
+    }
+  }
   else { // "loop": forward twice, then a stride
     for (size_t pass = 0; pass < 2; ++pass) {
       for (size_t i = 0; i < n; ++i) {
@@ -700,7 +749,8 @@ TEST(WebpInterRun, FixtureIsWhatItClaimsToBe) {
 TEST(WebpInterRun, EveryOrderGivesTheColdDecode) {
   const Bytes file = build_inter_animation();
   const std::vector<Bytes> cold = cold_frames(file);
-  for (const char * kind : {"sequential", "reverse", "random", "loop"}) {
+  for (const char * kind :
+      {"sequential", "reverse", "random", "backward", "loop"}) {
     Walk w(file);
     for (size_t i : order_of(kind, cold.size())) {
       EXPECT_EQ(w.decode(i), cold[i]) << kind << " " << i;
@@ -754,6 +804,161 @@ TEST(WebpInterRun, TheFrameAfterOneCostsOneFrameNotTheRunBeforeIt) {
   std::printf("[cost] inter per_frame=%ld step=%ld\n", per_frame, step);
   EXPECT_LE(step, 2 * per_frame);
 }
+
+TEST(WebpInterRun, WalkingBackOverARunCostsSqrtNFramesADecode) {
+  // A run of inter frames can only be entered at its key frame or where the
+  // VP8 state was kept, so without checkpoints that hold the state a reverse
+  // walk inside a run replays the run so far for every frame.
+  const Bytes file = build_inter_animation();
+  long cold_last = 0;
+  size_t n = 0;
+  {
+    Walk fresh(file);
+    n = fresh.frames();
+    fresh.decode(n - 1);
+    cold_last = fresh.cost();
+  }
+  size_t k = 1;
+  while (k * k < n) {
+    ++k;
+  }
+  Walk rev(file);
+  long first = 0;
+  long step_max = 0;
+  for (size_t i = n; i-- > 0;) {
+    const long before = rev.cost();
+    rev.decode(i);
+    const long step = rev.cost() - before;
+    if (i == n - 1) {
+      first = step;
+    }
+    else {
+      step_max = std::max(step_max, step);
+    }
+  }
+  const long reverse = rev.cost();
+  Walk back(file);
+  const std::vector<size_t> order = order_of("backward", n);
+  long back_first = 0;
+  for (size_t j = 0; j < order.size(); ++j) {
+    back.decode(order[j]);
+    if (j == 0) {
+      back_first = back.cost();
+    }
+  }
+  const long backward = back.cost();
+  std::printf("[cost] inter frames=%zu k=%zu cold_last=%ld reverse=%ld "
+      "(first=%ld, most after=%ld) backward=%ld over %zu decodes\n",
+      n, k, cold_last, reverse, first, step_max, backward, order.size());
+  // As in testAnim_decode_cost: at most k frames a decode after the first,
+  // each about cold_last/n, plus a copy of the VP8 state (three pictures and
+  // the sequence: a handful of calls) when the checkpoint's frame is an inter
+  // frame.  Twice the frames and 48 calls is the bound.
+  const long per_decode = 2 * static_cast<long>(k + 1) * cold_last /
+      static_cast<long>(n) + 48;
+  EXPECT_LE(step_max, per_decode);
+  EXPECT_LE(reverse, first + static_cast<long>(n) * per_decode);
+  EXPECT_LE(reverse, static_cast<long>(k + 3) * cold_last);
+  EXPECT_LE(backward, back_first + static_cast<long>(order.size()) * per_decode);
+}
+
+namespace {
+
+/**
+ * A key frame and fifteen inter frames, whose checkpoints are at frames 4, 8
+ * and 12.  Frame 3 sends intra-mode probabilities of its own when @p send,
+ * and frames 4, 8 and 12 each code one macroblock intra with them, so what
+ * those frames decode to depends on probabilities that arrived frames
+ * earlier: a sequence state that kept the pictures and lost the rest would
+ * read them with the defaults.
+ */
+Bytes probability_fixture(bool send) {
+  static const uint8_t sent[4] = {200, 30, 220, 10};
+  const Bytes k = chunk_payload(
+      encode_still(kW, kH, picture(kW, kH, 5, false), true), "VP8 ");
+  std::vector<AnimFrame> frames;
+  frames.push_back({"VP8 ", k, 0});
+  for (size_t j = 1; j < 16; ++j) {
+    InterSpec spec = spec_for(j);
+    if (j == 3 && send) {
+      spec.ymode_update = sent;
+    }
+    if (j % 4 == 0) {
+      spec.intra_mb = 2;
+      spec.ymode_probs = sent;
+    }
+    frames.push_back({"VP8 ", inter_frame(kMbs, spec), 0});
+  }
+  return build_anim(kW, kH, frames);
+}
+
+}  // namespace
+
+TEST(WebpInterRun, ACheckpointKeepsTheProbabilitiesARunCarries) {
+  const Bytes file = probability_fixture(true);
+  const std::vector<Bytes> cold = cold_frames(file);
+  ASSERT_EQ(cold.size(), 16u);
+  for (const Bytes & f : cold) {
+    ASSERT_EQ(f.size(), static_cast<size_t>(kW) * kH * 4u);
+  }
+  // The control: without the probabilities frame 3 sends, frame 4 is not the
+  // same picture (or does not decode), so a state that lost them shows.
+  {
+    const Bytes unsent = probability_fixture(false);
+    GIMG_Stream * in = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(unsent.data(), unsent.size(), &in),
+        GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
+    GIMG_Raster * r = nullptr;
+    Bytes got;
+    if (gimg_item_decode(gimg_doc_item(doc, 4), nullptr, &r) == GIMG_OK) {
+      got = Walk::pixels(r);
+    }
+    gimg_raster_destroy(r);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(in);
+    EXPECT_NE(got, cold[4]);
+  }
+  for (const char * kind : {"reverse", "backward", "random"}) {
+    Walk w(file);
+    for (size_t i : order_of(kind, cold.size())) {
+      EXPECT_EQ(w.decode(i), cold[i]) << kind << " " << i;
+    }
+  }
+}
+
+#ifdef GIMG_TEST_CHECKPOINTS
+TEST(WebpInterRun, ACheckpointInsideARunHoldsACopyOfTheState) {
+  const Bytes file = build_inter_animation();
+  Walk w(file);
+  const size_t n = w.frames();
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(gimg_item_decode(gimg_doc_item(w.doc, 0), nullptr, &r), GIMG_OK);
+  const size_t canvas = gimg_raster_stride_bytes(r) * gimg_raster_height(r);
+  gimg_raster_destroy(r);
+  w.decode(n - 1);
+  gimg_anim_cache_t * cache = gimg_anim_cache_of(w.doc);
+  ASSERT_NE(cache, nullptr);
+  size_t kept = 0, held = 0;
+  gimg_anim_cache_stats(cache, &kept, &held, nullptr);
+  // Checkpoints at frames 7, 14, 21, 28, 35 and 42 of 49: 7, 14, 28 and 42
+  // are inter frames and keep the state, 21 and 35 are key frames and do not.
+  ASSERT_EQ(kept, 6u);
+  size_t with_state = 0;
+  for (size_t j = 0; j < cache->slot_count; ++j) {
+    with_state += cache->slots[j].seq != nullptr;
+  }
+  EXPECT_EQ(with_state, 4u);
+  // A picture of 48 x 32 is 48 * 32 + 2 * 24 * 16 bytes; a state holds one to
+  // three, and its own probabilities and segment map (under 4 KiB).
+  const size_t picture = 48u * 32u + 2u * 24u * 16u;
+  std::printf("[mem] inter checkpoints=%zu with_state=%zu held=%zu canvas=%zu\n",
+      kept, with_state, held, canvas);
+  EXPECT_GE(held, kept * canvas + with_state * picture);
+  EXPECT_LE(held, kept * canvas + with_state * (3u * picture + 4096u));
+}
+#endif // GIMG_TEST_CHECKPOINTS
 
 namespace {
 
