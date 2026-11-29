@@ -305,9 +305,10 @@ static int sample_rgba8(const GIMG_Raster * raster, uint32_t x, uint32_t y,
     out[3] = 255u;
     return 1;
   }
-  if ((f->channel_model == GIMG_CHANNEL_RGBA ||
-          f->channel_model == GIMG_CHANNEL_RGB) &&
-      f->channel_count == 4) {
+  // Four channels are RGBA's. The RGB model has three, and a fourth under it
+  // is not alpha: such a raster is not one gimg_raster_create() makes, and
+  // reading its fourth channel as alpha wrote a transparency it never had.
+  if (f->channel_model == GIMG_CHANNEL_RGBA && f->channel_count == 4) {
     const uint8_t * px = row + (size_t)x * 4u;
     out[0] = px[0];
     out[1] = px[1];

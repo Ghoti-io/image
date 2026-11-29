@@ -118,7 +118,21 @@ void gimg_save_refuse_color_model(const GIMG_Pixel_Format * fmt) {
   if (!fmt) {
     return;
   }
-  if (fmt->channel_model == GIMG_CHANNEL_CMYK) {
+  const unsigned implied = fmt->channel_model == GIMG_CHANNEL_GRAY ? 1u
+      : fmt->channel_model == GIMG_CHANNEL_RGB                     ? 3u
+      : (fmt->channel_model == GIMG_CHANNEL_RGBA ||
+            fmt->channel_model == GIMG_CHANNEL_CMYK)
+          ? 4u
+          : 0u;
+  if (implied != 0u && fmt->channel_count != implied) {
+    // gimg_raster_create() refuses such a format, so a raster that has one
+    // was not made by this library, and no writer guesses what it holds.
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "The raster's channel count is not its model's (gray 1, RGB 3, RGBA "
+        "and CMYK 4), which no raster this library makes has: build it with "
+        "gimg_raster_create");
+  }
+  else if (fmt->channel_model == GIMG_CHANNEL_CMYK) {
     gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
         "The format has no CMYK samples: convert the raster to RGBA with "
         "gimg_ops_convert_pixel_format, which reads its cmyk_polarity, or "

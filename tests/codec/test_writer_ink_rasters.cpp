@@ -51,6 +51,8 @@
 #include <string>
 #include <vector>
 
+#include "../../src/raster/raster_internal.h"
+
 namespace {
 
 using Bytes = std::vector<uint8_t>;
@@ -624,6 +626,80 @@ TEST(WriterInkRasters, EveryWriterKeepsWhatTheSamplesMeanOrRefusesSayingWhy) {
   }
   std::printf("  %zu saves kept their meaning, %zu were refused saying why\n",
       kept, refused);
+}
+
+TEST(WriterInkRasters, AChannelCountThatIsNotTheModelsIsNeitherMadeNorWritten) {
+  // A four-channel RGB raster, and a gray one of two channels: the WebP
+  // writer read the first's fourth channel as alpha, and the PNG writer took
+  // the second for gray. Neither can be made - gimg_raster_create() holds a
+  // format to its model's count - which is the first half of this test, and
+  // the control: it held before the writers were changed.
+  GIMG_Pixel_Format rgb4 = GIMG_PIXEL_RGBA8;
+  rgb4.channel_model = GIMG_CHANNEL_RGB;
+  rgb4.alpha_form = GIMG_ALPHA_NONE;
+  GIMG_Pixel_Format gray2 = GIMG_PIXEL_GRAY8;
+  gray2.channel_count = 2;
+  gray2.bits_per_channel[1] = 8;
+  for (const GIMG_Pixel_Format * f : {&rgb4, &gray2}) {
+    GIMG_Raster * r = reinterpret_cast<GIMG_Raster *>(0x1);
+    EXPECT_EQ(
+        gimg_raster_create(4, 4, f, GIMG_RASTER_OWNED, nullptr, 0, &r),
+        GIMG_ERR_INVALID);
+  }
+
+  // The second half: a raster that has such a format anyway (forged through
+  // the library's own struct, which is the only way to get one) is refused
+  // by the writers that misread it, saying why, rather than written.
+  struct Forged {
+    const char * format;
+    GIMG_Channel_Model model;
+    uint8_t channels;
+  } forged[] = {
+      {"webp", GIMG_CHANNEL_RGB, 4u},
+      {"png", GIMG_CHANNEL_GRAY, 2u},
+  };
+  for (const Forged & fg : forged) {
+    SCOPED_TRACE(std::string(fg.format) + ": " + model_name(fg.model) +
+        std::to_string(fg.channels));
+    GIMG_Raster * src = make_raster(
+        GIMG_CHANNEL_RGBA, 4u, 8u, GCOL_CMYK_POLARITY_UNKNOWN, 8, 8);
+    ASSERT_NE(src, nullptr);
+    GIMG_Doc * doc = doc_of(src);
+    gimg_raster_destroy(src);
+    GIMG_Raster * in = gimg_item_raster(gimg_doc_item(doc, 0));
+    ASSERT_NE(in, nullptr);
+    // The buffer holds four bytes a pixel, which is room for either.
+    in->format.channel_model = fg.model;
+    in->format.channel_count = fg.channels;
+    in->format.alpha_form = GIMG_ALPHA_NONE;
+    for (uint8_t c = fg.channels; c < 8u; c++) {
+      in->format.bits_per_channel[c] = 0u;
+    }
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    const Saved s = save(doc, fg.format, &o);
+    std::string read_back = "nothing";
+    if (s.result == GIMG_OK) {
+      Loaded back;
+      load(s.file, back);
+      if (back.raster) {
+        const GIMG_Pixel_Format * bf = gimg_raster_format(back.raster);
+        read_back = std::string(model_name(bf->channel_model)) +
+            std::to_string(bf->channel_count);
+      }
+    }
+    EXPECT_EQ(s.result, GIMG_ERR_UNSUPPORTED)
+        << "written, and read back as " << read_back;
+    EXPECT_TRUE(s.file.empty());
+    const GIMG_Diagnostic * d = the_refusal(s);
+    EXPECT_NE(d, nullptr) << "a refusal that says nothing: " << listed(s);
+    if (d) {
+      EXPECT_STREQ(d->codec_name, fg.format);
+    }
+    // Put the format back as it was made, so the document frees what it
+    // allocated.
+    in->format = GIMG_PIXEL_RGBA8;
+    gimg_doc_destroy(doc);
+  }
 }
 
 } // namespace

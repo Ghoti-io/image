@@ -278,7 +278,11 @@ static bool gimg_png_raster_to_ihdr(const GIMG_Raster * raster,
   if (!fmt || fmt->layout != GIMG_LAYOUT_INTERLEAVED) {
     return false;
   }
-  if (fmt->channel_model == GIMG_CHANNEL_GRAY && fmt->channel_count >= 1) {
+  // One channel: gray has one. A raster of another count under the gray
+  // model is not one gimg_raster_create() makes, and its second channel would
+  // have no meaning to write (PNG's gray with alpha is color type 4, which a
+  // gray raster never is here).
+  if (fmt->channel_model == GIMG_CHANNEL_GRAY && fmt->channel_count == 1) {
     if (fmt->bits_per_channel[0] == 8) {
       // A frame that arrived at 1, 2 or 4 bits goes back out at that depth
       // when every sample still survives the trip (PNG 13.12 rescales on the

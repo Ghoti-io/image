@@ -112,8 +112,10 @@ void gimg_save_refuse(GIMG_Result result, const char * reason);
  * gimg_save_refuse() with GIMG_ERR_UNSUPPORTED and the sentence for a raster
  * of ink or unnamed channels, for a writer whose format has neither: CMYK
  * (convert it, or save it as JPEG or TIFF) and GIMG_CHANNEL_UNKNOWN (TIFF
- * when it states a polarity, JPEG when it does not). Any other model is the
- * writer's own to explain, and nothing is noted.
+ * when it states a polarity, JPEG when it does not); and a format whose
+ * channel count is not the one its model has, which gimg_raster_create()
+ * refuses, so that no raster made by this library carries one. Any other model
+ * is the writer's own to explain, and nothing is noted.
  */
 void gimg_save_refuse_color_model(const GIMG_Pixel_Format * fmt);
 
