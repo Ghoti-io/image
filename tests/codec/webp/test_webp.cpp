@@ -26,17 +26,27 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
 #include <vector>
-
-#include <sys/stat.h>
 
 #include "../../../src/container/doc_internal.h"
 #include "../../../src/core/alloc_internal.h"
 #include "webp_internal.h"
 
 namespace {
+
+/** Make the directory the encode tests leave their files in for the
+ *  verifiers. std::filesystem rather than POSIX mkdir(path, mode), whose
+ *  Windows spelling takes no mode and which this file therefore could not be
+ *  compiled for Windows with. An error here is not the test's verdict: the
+ *  write that follows fails, and says where. */
+void make_out_dir() {
+  std::error_code ignored;
+  std::filesystem::create_directories(GIMG_TEST_OUT_WEBP, ignored);
+}
 
 std::string data_path(const char * name) {
   return std::string(GIMG_TEST_DATA_WEBP) + "/" + name;
@@ -513,7 +523,7 @@ GIMG_Raster * solid_rgba(uint32_t w, uint32_t h, uint8_t r, uint8_t g,
  *  checks anim_dump parity and not fidelity to the source. */
 void publish_animation(const char * name, const std::vector<uint8_t> & bytes,
     const std::vector<GIMG_Raster *> & frames, int64_t encode_us, bool lossy) {
-  mkdir(GIMG_TEST_OUT_WEBP, 0755);
+  make_out_dir();
   const std::string path = std::string(GIMG_TEST_OUT_WEBP) + "/" + name;
   {
     std::ofstream out(path, std::ios::binary);
@@ -915,7 +925,7 @@ size_t save_webp(GIMG_Doc * doc, int effort, std::vector<uint8_t> * out,
 /** Leave a lossless file, its source pixels, and its encode time. */
 void publish_encoded(const char * name, const std::vector<uint8_t> & bytes,
     GIMG_Raster * raster, int64_t encode_us) {
-  mkdir(GIMG_TEST_OUT_WEBP, 0755);
+  make_out_dir();
   const std::string path = std::string(GIMG_TEST_OUT_WEBP) + "/" + name;
   {
     std::ofstream out(path, std::ios::binary);
@@ -1222,7 +1232,7 @@ TEST(Webp, SaveLossyDecodable) {
   EXPECT_EQ(gimg_raster_width(back), 32u);
   EXPECT_EQ(gimg_raster_height(back), 16u);
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_32x16.webp";
     std::ofstream out(path, std::ios::binary);
@@ -1292,7 +1302,7 @@ TEST(Webp, SaveLossyGradientKeepsDetail) {
   EXPECT_GT(span, 20);
 
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_gradient.webp";
     std::ofstream file(path, std::ios::binary);
@@ -1363,7 +1373,7 @@ TEST(Webp, SaveLossyRampPricesBits) {
   EXPECT_EQ(nbytes, 60u);
 
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_ramp.webp";
     std::ofstream file(path, std::ios::binary);
@@ -1435,7 +1445,7 @@ TEST(Webp, SaveLossyStepPricesVertical) {
   EXPECT_EQ(nbytes, 52u);
 
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_step.webp";
     std::ofstream file(path, std::ios::binary);
@@ -1511,7 +1521,7 @@ TEST(Webp, SaveLossyCheckerUsesSubblocks) {
   EXPECT_EQ(nbytes, 186u);
 
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_checker.webp";
     std::ofstream file(path, std::ios::binary);
@@ -1566,7 +1576,7 @@ TEST(Webp, SaveLossySpikeDropsWeakCoeff) {
   ASSERT_NE(bytes, nullptr);
   EXPECT_EQ(nbytes, 60u);
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_spike.webp";
     std::ofstream file(path, std::ios::binary);
@@ -1648,7 +1658,7 @@ TEST(Webp, SaveLossyAlphaKeepsPlane) {
   EXPECT_GT(got[(4 * 16 + 4) * 4 + 0], 200);
 
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_alpha.webp";
     std::ofstream file(path, std::ios::binary);
@@ -1781,7 +1791,7 @@ TEST(Webp, SaveLossySegmentsFlatBesideDetail) {
   EXPECT_GT(got[(21) * 4], 200);
 
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_segments.webp";
     std::ofstream outfile(path, std::ios::binary);
@@ -1867,7 +1877,7 @@ TEST(Webp, SaveLossySkipDropsEmptyTokens) {
   EXPECT_NEAR(got[16 * 4], 130, 8);
 
   {
-    mkdir(GIMG_TEST_OUT_WEBP, 0755);
+    make_out_dir();
     const std::string path =
         std::string(GIMG_TEST_OUT_WEBP) + "/stub_lossy_skip.webp";
     std::ofstream outfile(path, std::ios::binary);
