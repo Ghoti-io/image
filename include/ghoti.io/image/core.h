@@ -48,7 +48,9 @@ typedef enum {
   GIMG_ERR_CORRUPT,     ///< Corrupt or invalid data.
   GIMG_ERR_OOM,         ///< Out of memory.
   GIMG_ERR_INTERNAL,    ///< Internal library error.
-  GIMG_ERR_INVALID,     ///< A caller-supplied argument is wrong (CONVENTIONS §5).
+  /** A caller-supplied argument is wrong: NULL where a pointer is required,
+   * a value out of range, or a struct its initialiser did not make. */
+  GIMG_ERR_INVALID,
   GIMG_RESULT_COUNT
 } GIMG_Result;
 

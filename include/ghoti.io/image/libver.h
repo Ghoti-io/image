@@ -25,9 +25,11 @@
  *
  * Every exported symbol carries a per-version token so that two versions of
  * this library can be loaded into one process without the dynamic linker
- * binding one caller to the other version's implementation.
- *
- * See CONVENTIONS.md section 4.
+ * binding one caller to the other version's implementation. A translation
+ * unit picks its version by the include path its pkg-config entry supplies:
+ * the header directory, the shared library and the token all carry the same
+ * BRANCH, so code built against one version links only to that version's
+ * symbols. namespace.h maps every public name through GHOTIIO_IMAGE().
  */
 
 #ifndef GHOTI_IO_GIMG_LIBVER_H
