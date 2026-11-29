@@ -29,7 +29,11 @@ tiff), pinned by toolchain digest, go.sum and Cargo.lock.
 them, and every disagreement it may find is listed, with the side the
 specification says is right, in `tests/data/second-reference-allow.tsv`; a
 disagreement that file does not list, or a listed one that stops happening,
-fails the sweep.
+fails the sweep. The JPEG DCT sweeps compare to a bound per sample and also
+cap how many of a file's samples may sit at that bound (IEEE 1180's accuracy
+for an inverse DCT, for two decoders), so a decoder off by one in every
+sample does not agree; each sweep applies such an offset to every file it
+agreed on, and one 8 x 8 block at the bound, and prints what each did.
 
 This used to be a list of things to `apt install` and `pip install`, and the
 list was the problem rather than the inconvenience: a machine that had them

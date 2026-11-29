@@ -9,6 +9,11 @@
 #              the repository root
 #   outcome    differs        both decoded it, and some sample is past the
 #                             sweep's bound
+#              at-bound       both decoded it, every sample is within the
+#                             bound, and more of them sit at it than two
+#                             decoders that each meet it can put there (the
+#                             JPEG DCT sweeps' ceiling: jpeg_crowding() in
+#                             the test says how it is derived)
 #              ref-refuses    the reference refused a file this library reads
 #                             (a gap of the reference's)
 #              ours-refuses   this library refused a file the reference reads
@@ -22,7 +27,10 @@
 #              new case and a fixed one cannot linger
 #   detail     for differs, `max=N`: the largest difference allowed, in units
 #              of the depth compared at, so a listed difference cannot grow
-#              unnoticed; otherwise text the refusal or the frame count must
+#              unnoticed; for at-bound, `max=N`: the most samples (pixels,
+#              for a color frame) of the file's most crowded family that may
+#              sit at the bound, so a listed crowding cannot grow either;
+#              otherwise text the refusal or the frame count must
 #              contain (the reference's own error, or this library's result),
 #              so a line for one reason does not excuse another; `-` for any
 #   class      who the format's specification says is right:

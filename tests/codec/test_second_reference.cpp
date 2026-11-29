@@ -43,7 +43,10 @@
  * premultiplied, as test_tiff_oracle.cpp does for libtiff, with one step of
  * rounding allowed for the division neither side states. JPEG's DCT
  * processes are compared with a bound derived below from what T.81 leaves to
- * the decoder, and never with a bound measured from the files.
+ * the decoder, and never with a bound measured from the files. A bound per
+ * sample lets every sample sit at it, so those sweeps also cap how many
+ * samples of a file may (jpeg_crowding(), derived from IEEE 1180's accuracy
+ * for an inverse DCT); a file over the cap is a disagreement like any other.
  *
  * Copyright 2026 by Corey Pennycuff
  */
@@ -573,6 +576,13 @@ struct Diff {
   uint32_t max_x = 0, max_y = 0;      ///< Where the largest difference is.
   uint16_t max_mine[4] = {0, 0, 0, 0};
   uint16_t max_theirs[4] = {0, 0, 0, 0};
+  /** Per channel: samples exactly at a non-zero bound, the most a sample may
+   * be off and still agree. */
+  size_t at_bound[4] = {0, 0, 0, 0};
+  /** Pixels whose first three channels are all off by at least one in the
+   * same direction: ours above theirs in every one ([1]), or below ([0]). */
+  size_t common[2] = {0, 0};
+  size_t pixels = 0;        ///< Pixels compared (not both transparent).
 };
 
 /** The bound on one channel's difference, in units of the compared depth. */
@@ -580,6 +590,20 @@ using Bound = unsigned (*)(const Frame & mine, const Frame & theirs,
     unsigned channel);
 
 unsigned exact(const Frame &, const Frame &, unsigned) { return 0u; }
+
+/**
+ * How crowded against its bound one frame's comparison is: the worst of the
+ * frame's families (see jpeg_crowding()), as a count beside the most that
+ * family may hold.
+ */
+struct Crowding {
+  bool over = false;        ///< Some family holds more than its ceiling.
+  size_t count = 0;         ///< The worst family's count.
+  size_t ceiling = 0;       ///< The most it may hold.
+  size_t of = 0;            ///< Out of how many (samples or pixels).
+  std::string family;       ///< Which: "gray", "ink N", "color".
+  double share = 0.0;       ///< count / ceiling, the margin printed.
+};
 
 uint16_t narrow16(uint16_t v) {
   return (uint16_t)(((uint32_t)v * 255u + 32767u) / 65535u);
@@ -636,6 +660,8 @@ Diff compare(const Frame & mine, const Frame & theirs, Bound bound) {
       d.samples += 4u;
       continue;
     }
+    d.pixels++;
+    int sign_all[2] = {1, 1};
     uint16_t straight[4];
     std::memcpy(straight, a, sizeof a);
     if (premul) {
@@ -654,6 +680,7 @@ Diff compare(const Frame & mine, const Frame & theirs, Bound bound) {
       // against libtiff, and counted.
       if (premul && c < 3u && straight[c] == full && b[c] >= a[3]) {
         d.saturated++;
+        sign_all[0] = sign_all[1] = 0;  // excused: not off in either direction
         continue;
       }
       if (delta > d.max) {
@@ -664,6 +691,11 @@ Diff compare(const Frame & mine, const Frame & theirs, Bound bound) {
         std::memcpy(d.max_theirs, b, sizeof b);
       }
       if (delta != 0u) { d.inexact++; }
+      if (allowed != 0u && delta == allowed) { d.at_bound[c]++; }
+      if (c < 3u) {
+        if (a[c] <= b[c]) { sign_all[1] = 0; }
+        if (a[c] >= b[c]) { sign_all[0] = 0; }
+      }
       if (delta > allowed) {
         if (d.over == 0u) {
           d.x = (uint32_t)(i % mine.width);
@@ -675,6 +707,8 @@ Diff compare(const Frame & mine, const Frame & theirs, Bound bound) {
         d.over++;
       }
     }
+    d.common[0] += (size_t)sign_all[0];
+    d.common[1] += (size_t)sign_all[1];
   }
   return d;
 }
@@ -716,8 +750,8 @@ std::vector<Allowed> allow_list(std::string * why) {
     a.cls = p[6];
     a.reason = p[7];
     a.line = no;
-    static const std::set<std::string> outcomes = {"differs", "ref-refuses",
-        "ours-refuses", "frames", "not-comparable"};
+    static const std::set<std::string> outcomes = {"differs", "at-bound",
+        "ref-refuses", "ours-refuses", "frames", "not-comparable"};
     static const std::set<std::string> classes = {"ours", "reference", "open",
         "gap", "extra", "policy"};
     if (!outcomes.count(a.outcome) || !classes.count(a.cls) || a.count == 0u ||
@@ -742,6 +776,10 @@ struct Sweep {
   Items items;
   GIMG_Decode_Options options;
   Bound bound;
+  /** How many samples may sit at the bound, or nullptr where the bound is
+   * zero and there is nothing to sit at. */
+  Crowding (*crowding)(const Frame & mine, const Frame & theirs,
+      const Diff & d) = nullptr;
   /** Match one reference frame to one of ours other than by position. */
   bool match_by_size = false;
   size_t floor = 0;         ///< Fewest files that must agree.
@@ -754,6 +792,9 @@ struct Finding {
   size_t saturated = 0;
   size_t inexact = 0;       ///< Samples not equal, of `samples`.
   size_t samples = 0;
+  /** The most crowded frame against its bound, where the sweep has a
+   * crowding rule and nothing was past the bound. */
+  Crowding crowd;
 };
 
 /**
@@ -827,6 +868,11 @@ Finding judge(const std::string & file, const Reading & mine,
   }
   for (size_t k = 0; k < mine.frames.size(); k++) {
     Diff d = compare(mine.frames[k], theirs.frames[k], sw.bound);
+    if (d.comparable && sw.crowding) {
+      const Crowding c = sw.crowding(mine.frames[k], theirs.frames[k], d);
+      if (k == 0u || c.share > fd.crowd.share) { fd.crowd = c; }
+      fd.crowd.over = fd.crowd.over || c.over;
+    }
     if (!d.comparable) {
       fd.outcome = "not-comparable";
       fd.detail = "frame " + std::to_string(k) + ": " + d.why;
@@ -844,6 +890,15 @@ Finding judge(const std::string & file, const Reading & mine,
       fd.outcome = "differs";
       fd.max = std::max(fd.max, d.max);
     }
+  }
+  if (fd.outcome.empty() && fd.crowd.over) {
+    // Every sample within the bound, and more of them at it than two
+    // decoders that each meet it can put there.
+    fd.outcome = "at-bound";
+    fd.max = (unsigned)fd.crowd.count;
+    fd.detail = fd.crowd.family + ": " + std::to_string(fd.crowd.count) +
+        " of " + std::to_string(fd.crowd.of) + " at the bound, ceiling " +
+        std::to_string(fd.crowd.ceiling);
   }
   if (fd.outcome.empty()) { fd.outcome = "agree"; }
   return fd;
@@ -937,8 +992,9 @@ bool listed(Allowed & a, const Sweep & sw, const Finding & fd) {
     return false;
   }
   if (!pattern_matches(a.files, fd.file)) { return false; }
-  if (fd.outcome == "differs") {
-    // The detail is the largest difference the entry allows: "max=N".
+  if (fd.outcome == "differs" || fd.outcome == "at-bound") {
+    // The detail is the largest difference the entry allows, or for at-bound
+    // the largest count of samples at the bound: "max=N".
     if (a.detail.rfind("max=", 0) != 0) { return false; }
     return fd.max <= (unsigned)std::stoul(a.detail.substr(4));
   }
@@ -1031,6 +1087,121 @@ bool plant(const Sweep & sw, const std::string & file, const Reading & mine,
   return false;
 }
 
+/**
+ * The crowding controls, over the files that agreed, for a sweep with a
+ * crowding rule:
+ *
+ * - every one of them, with every sample of ours moved by one the same way
+ *   (up, or down where the frame is mostly bright, so that little of it
+ *   saturates), must no longer agree: an offset of one in every sample is
+ *   what the bound alone lets through wherever no sample was already one
+ *   off in that direction;
+ * - the largest of them, with one 8 x 8 block of ours moved to the bound
+ *   exactly in every sample of the block, must still agree: a cluster at the
+ *   bound is what two decoders' inverse DCTs produce, and the ceiling is not
+ *   to be narrower than that.
+ *
+ * The first is run on every agreeing file rather than on one, because which
+ * files the ceiling catches it on, and which the bound already did, is the
+ * claim; both counts are printed.
+ */
+struct Agreed {
+  std::string file;
+  Reading mine, theirs;
+};
+
+void crowding_controls(const Sweep & sw, const std::vector<Agreed> & agreed) {
+  size_t by_ceiling = 0, by_bound = 0, tried = 0;
+  std::string escaped;
+  const Agreed * largest = nullptr;
+  size_t largest_pixels = 0;
+  for (const Agreed & ag : agreed) {
+    bool dct = !ag.mine.frames.empty();
+    for (const Frame & f : ag.mine.frames) { dct = dct && !f.lossless; }
+    if (!dct) { continue; }
+    tried++;
+    Reading moved = ag.mine;
+    for (Frame & f : moved.frames) {
+      const uint32_t full = f.bits == 8 ? 255u : 65535u;
+      const unsigned channels = f.model == "cmyk" ? 4u : 3u;
+      uint64_t sum = 0;
+      for (size_t i = 0; i < f.v.size(); i += 4u) {
+        for (unsigned c = 0; c < channels; c++) { sum += f.v[i + c]; }
+      }
+      const uint64_t n = (uint64_t)(f.v.size() / 4u) * channels;
+      const uint32_t top = f.bits == 8 ? 255u : 4095u;  // a 9-16 bit frame
+      // compares at its own precision; 12 bits is the widest DCT frame.
+      const bool up = n == 0u || sum < n * (uint64_t)top / 2u;
+      for (size_t i = 0; i < f.v.size(); i += 4u) {
+        for (unsigned c = 0; c < channels; c++) {
+          uint16_t & v = f.v[i + c];
+          if (up && v < full) { v = (uint16_t)(v + 1u); }
+          if (!up && v > 0u) { v = (uint16_t)(v - 1u); }
+        }
+      }
+    }
+    const Finding fd = judge(ag.file, moved, ag.theirs, sw, nullptr);
+    if (fd.outcome == "at-bound") {
+      by_ceiling++;
+    } else if (fd.outcome == "differs") {
+      by_bound++;
+    } else {
+      escaped += "\n  " + ag.file + ": " + fd.outcome + " (" +
+          fd.crowd.family + " " + std::to_string(fd.crowd.count) + " of " +
+          std::to_string(fd.crowd.of) + ", ceiling " +
+          std::to_string(fd.crowd.ceiling) + ")";
+    }
+    const size_t px = ag.mine.frames[0].v.size() / 4u;
+    if (px > largest_pixels) {
+      largest_pixels = px;
+      largest = &ag;
+    }
+  }
+  std::printf("%s %s: an offset of one in every sample of %zu agreeing DCT "
+      "files: %zu past the bound somewhere, %zu caught only by the ceiling\n",
+      sw.reference, sw.format, tried, by_bound, by_ceiling);
+  EXPECT_GT(tried, 0u) << "no agreeing DCT file, so the crowding control did not run";
+  EXPECT_TRUE(escaped.empty())
+      << "an offset of one in every sample still agrees with " << sw.reference
+      << " on these files, so the ceiling cannot see it there:" << escaped;
+  // Without the ceiling every file the bound did not catch would have agreed:
+  // that is the hole the ceiling closes, and it has to be open somewhere in
+  // the corpus for this control to be testing the ceiling at all.
+  EXPECT_GT(by_ceiling, 0u)
+      << "the bound alone caught the offset on every file, so nothing here "
+         "shows the ceiling working";
+
+  ASSERT_NE(largest, nullptr);
+  const Frame & a = largest->mine.frames[0];
+  const Frame & b = largest->theirs.frames[0];
+  ASSERT_GE(a.width, 24u);
+  ASSERT_GE(a.height, 24u);
+  Reading block = largest->mine;
+  Frame & f = block.frames[0];
+  const uint32_t x0 = (a.width / 16u) * 8u, y0 = (a.height / 16u) * 8u;
+  const uint32_t full = f.bits == 8 ? 255u : 65535u;
+  const unsigned channels = f.model == "cmyk" ? 4u : 3u;
+  for (uint32_t y = y0; y < y0 + 8u; y++) {
+    for (uint32_t x = x0; x < x0 + 8u; x++) {
+      const size_t i = ((size_t)y * a.width + x) * 4u;
+      for (unsigned c = 0; c < channels; c++) {
+        const unsigned bnd = sw.bound(a, b, c);
+        const uint32_t t = b.v[i + c];
+        f.v[i + c] = (uint16_t)(t + bnd <= full ? t + bnd : t - bnd);
+      }
+    }
+  }
+  const Finding fd = judge(largest->file, block, largest->theirs, sw, nullptr);
+  EXPECT_EQ(fd.outcome, "agree")
+      << "one 8 x 8 block at the bound in " << largest->file << " ("
+      << a.width << "x" << a.height << ") was reported (" << fd.detail
+      << "), so the ceiling is narrower than two inverse DCTs need";
+  std::printf("%s %s: one 8 x 8 block at the bound in %s: %s (%s %zu of %zu, "
+      "ceiling %zu)\n", sw.reference, sw.format, largest->file.c_str(),
+      fd.outcome.c_str(), fd.crowd.family.c_str(), fd.crowd.count,
+      fd.crowd.of, fd.crowd.ceiling);
+}
+
 void run_sweep(Sweep sw) {
   if (!oracle_gate::reachable(sw.reference)) {
     GTEST_SKIP() << "the " << sw.reference << " reference is unreachable; "
@@ -1059,8 +1230,14 @@ void run_sweep(Sweep sw) {
   // its independence there rather than for the decoder; the count is printed
   // so that the claim in IMAGES is a measurement.
   size_t agree_inexact = 0, agree_samples = 0;
+  // The agreeing files, kept for the crowding controls, and the most crowded
+  // of them, whose margin the summary prints.
+  std::vector<Agreed> agreed;
+  Crowding most;
+  std::string most_file;
   std::ofstream table(report_path(sw));
-  table << "# file\toutcome\tmax\tdetail\tours\ttheirs\tinexact/samples\n";
+  table << "# file\toutcome\tmax\tdetail\tours\ttheirs\tinexact/samples"
+        << (sw.crowding ? "\tat the bound/ceiling" : "") << "\n";
   for (size_t i = 0; i < files.size(); i++) {
     const std::string path = repo() + "/" + files[i];
     Reading mine = ours(path, &sw.options, sw.items);
@@ -1124,10 +1301,24 @@ void run_sweep(Sweep sw) {
       table << " (" << fd.saturated << " saturated associated samples excused)";
     }
     table << "\t" << mine.what << "\t" << seen.what << "\t" << fd.inexact
-          << "/" << fd.samples << "\n";
+          << "/" << fd.samples;
+    if (sw.crowding) {
+      table << "\t" << (fd.crowd.family.empty() ? std::string("-")
+                          : fd.crowd.family + " " + std::to_string(fd.crowd.count) +
+                              "/" + std::to_string(fd.crowd.ceiling));
+    }
+    table << "\n";
     if (fd.outcome == "agree") {
       agree_inexact += fd.inexact;
       agree_samples += fd.samples;
+      if (sw.crowding) {
+        agreed.push_back(Agreed{files[i], mine, seen});
+        if (!fd.crowd.family.empty() &&
+            (most_file.empty() || fd.crowd.share > most.share)) {
+          most = fd.crowd;
+          most_file = files[i];
+        }
+      }
     }
     if (fd.outcome == "agree" && !planted) {
       planted = plant(sw, files[i], mine, seen);
@@ -1156,6 +1347,13 @@ void run_sweep(Sweep sw) {
   for (const auto & t : tally) { summary << ", " << t.second << " " << t.first; }
   summary << "; of the agreeing files' " << agree_samples << " samples, "
           << agree_inexact << " within the bound but not equal";
+  if (sw.crowding && !most_file.empty()) {
+    char share[32];
+    std::snprintf(share, sizeof share, "%.1f%%", 100.0 * most.share);
+    summary << "; most crowded agreeing file " << most_file << ": " << most.family
+            << " " << most.count << " of " << most.of << " at the bound, "
+            << share << " of its ceiling of " << most.ceiling;
+  }
   std::printf("%s\n", summary.str().c_str());
   ::testing::Test::RecordProperty("summary", summary.str());
 
@@ -1183,6 +1381,7 @@ void run_sweep(Sweep sw) {
   EXPECT_TRUE(planted)
       << "no agreeing file had a sample opaque on both sides, so the control "
          "did not run";
+  if (sw.crowding) { crowding_controls(sw, agreed); }
   EXPECT_GE(tally["agree"], sw.floor)
       << "fewer " << sw.format << " files agree with " << sw.reference
       << " than the floor this sweep was pinned at";
@@ -1226,6 +1425,92 @@ unsigned jpeg_dct_bound(const Frame & mine, const Frame &, unsigned channel) {
   return mine.gray ? 1u : 3u;
 }
 
+/**
+ * How many samples of one JPEG DCT frame may sit at jpeg_dct_bound(), per
+ * family, and how many do.
+ *
+ * The bound is per sample, so by itself it lets every sample sit at it: a
+ * decoder off by one in every sample of a grayscale file is inside a bound of
+ * one everywhere and agrees. What separates that from two decoders that each
+ * compute T.81 A.3.3 within one is how often the two can be one apart, which
+ * is a property of the inverse DCT, not of the file.
+ *
+ * T.81 leaves the integer approximation of A.3.3 to the decoder and states
+ * no accuracy for it. The published accuracy for an 8x8 integer inverse DCT
+ * is IEEE Std 1180-1990's (the criteria H.261, H.263 Annex A and the MPEG
+ * standards adopt): against the transform computed in double precision and
+ * rounded, the peak error is at most one, and the mean square error is at
+ * most 0.06 at each of the 64 positions and 0.02 overall. With a peak of one,
+ * a mean square error is the share of outputs that are off at all, so an
+ * inverse DCT that meets it is off on at most 6% of the outputs at any one
+ * position. Two of them disagree only where at least one is off: at most 12%.
+ * IEEE 1180's figures are averages over 10,000 blocks, and a file is a
+ * handful; the ceiling takes the per-position figure, the larger of the two
+ * the standard allows, rather than the overall one, for that reason.
+ *
+ * - **gray**, and each **ink** of an Adobe CMYK frame (transform 0), and K
+ *   under YCCK: the component is the sample, its bound is one, and a sample
+ *   at the bound is one the two inverse DCTs put one apart. Ceiling: 12% of
+ *   the frame's samples of that channel.
+ * - **color** (YCbCr, and C, M, Y under YCCK): a channel's bound of three is
+ *   mostly the conversion's - 1.402 or 1.772 of a component's one, and a
+ *   rounding each side - so a color sample near its bound says little about
+ *   the inverse DCT. What an offset in every sample does to a color pixel is
+ *   move all three channels the same way, and that is what is counted: the
+ *   pixels whose three channels are all off by at least one in one direction.
+ *   A luma difference of one does that (Y enters R, G and B with weight one;
+ *   a chroma difference moves G against R or B, never all three one way), at
+ *   most 12% of pixels as above. Without one, each channel can be off by one
+ *   only through the two sides rounding the same value differently - this
+ *   library rounds to nearest, as T.871 clause 7 says, and a reference that
+ *   rounds another way can put a channel one apart wherever the value's
+ *   fraction falls on the side where the two rules differ, at most half of
+ *   them - and all three one way together at most an eighth of the time,
+ *   for fractions spread independently over [0, 1). Ceiling: 12% + 12.5% =
+ *   24.5% of the frame's pixels, in either direction.
+ *
+ * Measured over the corpus (both references), the most crowded agreeing
+ * file sits well below each ceiling (the summary prints the margin), while an
+ * offset of one in every sample puts most of a frame's samples at the bound
+ * (the control in run_sweep() applies one to every agreeing file). A file
+ * over its ceiling is the outcome "at-bound", which
+ * tests/data/second-reference-allow.tsv must list with the count it may not
+ * grow past, as a difference is listed with its largest value.
+ */
+Crowding jpeg_crowding(const Frame & mine, const Frame & theirs, const Diff & d) {
+  Crowding worst;
+  if (mine.lossless || d.pixels == 0u) { return worst; }
+  auto consider = [&](const std::string & family, size_t count, size_t of,
+                      unsigned per_mille) {
+    Crowding c;
+    c.family = family;
+    c.count = count;
+    c.of = of;
+    c.ceiling = (of * per_mille) / 1000u;
+    c.share = c.ceiling ? (double)count / (double)c.ceiling
+                        : (count ? 1e9 : 0.0);
+    c.over = count > c.ceiling;
+    if (worst.family.empty() || c.share > worst.share) { worst = c; }
+  };
+  const unsigned kInk = 120u;     // 2 x 0.06
+  const unsigned kColor = 245u;  // 2 x 0.06 + 1/8
+  const bool cmyk_mine = mine.model == "cmyk";
+  const bool cmyk_theirs = theirs.model == "cmyk";
+  if (mine.gray) {
+    consider("gray", d.at_bound[0], d.pixels, kInk);
+  } else if (cmyk_mine && cmyk_theirs && !mine.ycck) {
+    for (unsigned k = 0; k < 4u; k++) {
+      consider("ink " + std::to_string(k), d.at_bound[k], d.pixels, kInk);
+    }
+  } else if (cmyk_mine && cmyk_theirs) {
+    consider("color (C, M, Y)", std::max(d.common[0], d.common[1]), d.pixels, kColor);
+    consider("ink 3", d.at_bound[3], d.pixels, kInk);
+  } else {
+    consider("color", std::max(d.common[0], d.common[1]), d.pixels, kColor);
+  }
+  return worst;
+}
+
 Sweep jpeg_sweep(const char * reference, const char * tool, uint8_t upsampling,
     size_t floor) {
   Sweep sw;
@@ -1238,6 +1523,7 @@ Sweep jpeg_sweep(const char * reference, const char * tool, uint8_t upsampling,
   sw.options = defaults();
   sw.options.jpeg_chroma_upsampling = upsampling;
   sw.bound = jpeg_dct_bound;
+  sw.crowding = jpeg_crowding;
   sw.floor = floor;
   return sw;
 }
