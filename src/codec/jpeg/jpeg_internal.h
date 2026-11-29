@@ -312,18 +312,31 @@ static inline void gimg_jpeg_sampling_max(int num_components,
 #define GIMG_JPEG_PROGRESSIVE_SCANS_PER_COMPONENT 64u
 
 /**
- * Decode work: the 8x8 blocks the entropy decoders of a DCT frame visited on
- * this thread since the counter was last reset.  A visit counts whether the
- * block carried data or was skipped inside an end-of-band run, so a scan that
- * costs almost nothing per block still shows as a full pass over the frame.
- * Each scan adds its own total when it finishes, so the counter costs one
- * thread-local update per scan, not per block.  It exists so that a test can
- * state the work a file asks for as a number rather than as a time; nothing in
- * the library reads it.
+ * Decode work: the 8x8 blocks the entropy decoders visited on this thread
+ * since the counter was last reset, in every process, precision and coder.
+ *
+ * A DCT frame (sequential, progressive, hierarchical; Huffman or arithmetic;
+ * 8 or 12 bits) adds each block a scan visits, whether the block carried data
+ * or was skipped inside an end-of-band run, so a scan that costs almost
+ * nothing per block still shows as a full pass over the frame.  A lossless
+ * frame (T.81 Annex H, alone or in a hierarchical sequence) has no blocks: its
+ * entropy decoder reads one difference per sample, which is what a DCT
+ * decoder does per coefficient, so 64 samples decoded count as one block -
+ * the same area of the same component - through gimg_jpeg_work_add_samples().
+ * A scan's figure is added when the scan finishes (one thread-local update per
+ * scan, not per block or sample); a scan the decoder gives up on part way is
+ * not added, and cost no more than one pass.
+ *
+ * It exists so that a test can state the work a file asks for as a number
+ * rather than as a time; nothing in the library reads it, and the bounds on
+ * that work are the loader's rules (documentation/formats/jpeg.md, "Decode
+ * cost"), not this counter.
  */
 void gimg_jpeg_work_reset(void);
 uint64_t gimg_jpeg_work_blocks(void);
 void gimg_jpeg_work_add(uint64_t blocks);
+/** Charge one lossless scan's @p samples, rounded up to whole blocks. */
+void gimg_jpeg_work_add_samples(uint64_t samples);
 
 /** Max DHT table entries we record (for "first DHT after previous scan" rule).
  */

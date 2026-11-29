@@ -372,7 +372,14 @@ no longer writes a line to standard error when it fills.
 
 ## Decode cost
 
-A small file can ask for a great deal of decoding.  This is what bounds it, and what does not, counted as 8x8 blocks the entropy decoders visit (a visit counts even when the block is skipped inside an end-of-band run), so the figures are facts about the file and not about a host.  Times are from a release build at -O1 on a 32-thread x86-64 host.
+A small file can ask for a great deal of decoding.  This is what bounds it, and what does not, counted as 8x8 blocks the entropy decoders visit (a visit counts even when the block is skipped inside an end-of-band run), so the figures are facts about the file and not about a host.  A lossless frame has no blocks: its decoder reads one difference per sample, as a DCT decoder reads one per coefficient, so every 64 samples a lossless scan decodes count as one block, rounded up per scan.  Every process is counted - sequential, progressive, lossless and hierarchical, at every precision each allows, with either entropy coder - and the tests that state these figures build one file of each kind and check both the count and the rule below that holds that kind.  Times are from a release build at -O1 on a 32-thread x86-64 host.
+
+What holds each kind to its pass:
+
+- **Sequential and lossless frames** (any precision, either coder): each component is coded once (T.81 A.2.3); a scan that codes a component an earlier scan coded is `GIMG_ERR_FORMAT` at load.  So the work is one pass over each component, whatever the file's size.
+- **Progressive frames** (8 or 12 bits, either coder): at most 64 scans per component, no band sent twice; past that, `GIMG_ERR_LIMIT` at load (the third row below).
+- **Hierarchical sequences** (frames of any process): the frames' summed area (the second row below).
+- **Every kind**: one pass covers at most `max_decoded_pixels` pixels, and a frame whose working set (pixels times components times the bytes a sample takes in the decoder's buffers: one for an 8-bit frame of one interleaved scan, four for every other single frame, eight for a hierarchical sequence) passes `max_memory` is refused at load.  That is the check that stops a lossless frame of 255 components, a few hundred bytes long, from asking for gigabytes of planes.
 
 | Case | Worst case | Rule |
 |------|------------|------|

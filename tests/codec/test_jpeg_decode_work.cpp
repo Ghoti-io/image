@@ -16,6 +16,10 @@
  *  - a progressive frame whose every scan is one long end-of-band run, legal,
  *    and as cheap per scan as a scan can be.
  *
+ * Then, for every kind of frame the decoder reads (each process, precision
+ * and coder), that its pass is charged and that the bound which holds that
+ * kind to a pass is in force for it.
+ *
  * Set GIMG_TEST_WORK_REPORT=1 to print the measured figures.  Frames are
  * kept small here; the cost per block was measured at the largest size the
  * default limits admit and is stated in documentation/formats/jpeg.md.
@@ -66,11 +70,12 @@ static void dqt(Bytes & b) {
   b.insert(b.end(), 64, 1);
 }
 
-/** A frame header: one component, 8 bits, 1x1 sampling, quantizer 0. */
-static void frame(Bytes & b, int marker, unsigned w, unsigned h, int ncomp = 1) {
+/** A frame header: @p ncomp components at 1x1 sampling, quantizer 0. */
+static void frame(Bytes & b, int marker, unsigned w, unsigned h, int ncomp = 1,
+    int precision = 8) {
   put(b, {0xFF, marker});
   put16(b, 8 + 3 * ncomp);
-  put(b, {8});
+  put(b, {precision});
   put16(b, h);
   put16(b, w);
   put(b, {ncomp});
@@ -437,6 +442,431 @@ TEST(JpegDecodeWork, ProgressiveWorstCaseIsSixtyFourVisitsPerBlock) {
     Result r = run(f);
     EXPECT_EQ(r.load, GIMG_ERR_LIMIT);
     EXPECT_EQ(r.blocks, 0u);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Every process, every precision, every coder.
+//
+// The cases above are the three ways found to make a small file expensive.
+// What follows asks the question the other way round: for each kind of frame
+// the decoder reads - sequential, progressive, lossless and hierarchical; 8,
+// 12 and 2 to 16 bits; Huffman and arithmetic - is the pass the file asks for
+// charged, and charged at what it costs, and is the bound that holds that kind
+// to a pass (or to 64 of them) actually in force for it?  Until 2026-11-29 a
+// lossless frame, alone or in a hierarchical sequence, charged nothing at all,
+// so no figure here could have said what one cost.
+//
+// Each file is the cheapest the coder allows: no entropy data for an
+// arithmetic scan (D.2.9 has the decoder read zeros), and for a Huffman scan
+// tables of one one-bit code each, so that a block of a DCT frame costs two
+// bits (DC difference 0, end of block) or one (a progressive DC or
+// end-of-band scan), and a sample of a lossless frame costs one.
+// ---------------------------------------------------------------------------
+
+/** DHT: table @p tc_th (class << 4 | id) of one symbol, the one-bit code 0. */
+static void dht1(Bytes & b, int tc_th, int symbol) {
+  put(b, {0xFF, 0xC4, 0x00, 0x14, tc_th, 1});
+  b.insert(b.end(), 15, 0);
+  put(b, {symbol});
+}
+
+/** Entropy data of @p bits zero bits, padded with ones (T.81 F.1.2.3). */
+static Bytes zero_bits(uint64_t bits) {
+  Bytes d((size_t)(bits / 8), 0);
+  if (bits % 8u != 0u) {
+    d.push_back((uint8_t)((1u << (8u - bits % 8u)) - 1u));
+  }
+  return d;
+}
+
+/** A scan of components @p comps, each on DC and AC table 0. */
+static void scan_of(Bytes & b, std::initializer_list<int> comps, int ss, int se,
+    int ahal, const Bytes & data = Bytes()) {
+  const int n = (int)comps.size();
+  put(b, {0xFF, 0xDA});
+  put16(b, (unsigned)(6 + 2 * n));
+  put(b, {n});
+  for (int c : comps) {
+    put(b, {c, 0x00});
+  }
+  put(b, {ss, se, ahal});
+  b.insert(b.end(), data.begin(), data.end());
+}
+
+enum class Coder { huffman, arithmetic };
+
+/** The frame header markers of T.81 Table B.1. */
+static int sof_marker(char process, Coder coder, bool differential) {
+  const bool a = coder == Coder::arithmetic;
+  switch (process) {
+  case 's': // sequential (extended, so that 12 bits is legal)
+    return differential ? (a ? 0xCD : 0xC5) : (a ? 0xC9 : 0xC1);
+  case 'p':
+    return differential ? (a ? 0xCE : 0xC6) : (a ? 0xCA : 0xC2);
+  default: // 'l', lossless
+    return differential ? (a ? 0xCF : 0xC7) : (a ? 0xCB : 0xC3);
+  }
+}
+
+/**
+ * The scans of one frame of @p process over an @p n x @p n frame of @p ncomp
+ * components: one interleaved scan, or one per component when
+ * @p per_component; for a progressive frame a DC scan and then one AC scan of
+ * the whole band per component.  @p differential gives a lossless scan
+ * predictor 0 (J.1.3.2).  @return the blocks (or, for lossless, the samples)
+ * the scans visit.
+ */
+static uint64_t frame_scans(Bytes & f, char process, Coder coder, unsigned n,
+    int ncomp, bool per_component, bool differential) {
+  const bool huff = coder == Coder::huffman;
+  const uint64_t blocks = blocks_of(n, n);
+  const uint64_t samples = (uint64_t)n * n;
+  if (process == 'l') {
+    const int psv = differential ? 0 : 1;
+    if (per_component) {
+      for (int c = 1; c <= ncomp; c++) {
+        scan_of(f, {c}, psv, 0, 0x00, huff ? zero_bits(samples) : Bytes());
+      }
+    }
+    else {
+      std::initializer_list<int> all = {1, 2, 3};
+      EXPECT_TRUE(ncomp == 1 || ncomp == 3);
+      if (ncomp == 1) {
+        scan_of(f, {1}, psv, 0, 0x00, huff ? zero_bits(samples) : Bytes());
+      }
+      else {
+        scan_of(f, all, psv, 0, 0x00,
+            huff ? zero_bits(samples * 3u) : Bytes());
+      }
+    }
+    return samples * (uint64_t)ncomp;
+  }
+  if (process == 'p') {
+    // DC first, all components interleaved when there are three.
+    if (ncomp == 1) {
+      scan_of(f, {1}, 0, 0, 0x00, huff ? zero_bits(blocks) : Bytes());
+    }
+    else {
+      scan_of(f, {1, 2, 3}, 0, 0, 0x00, huff ? zero_bits(blocks * 3u) : Bytes());
+    }
+    for (int c = 1; c <= ncomp; c++) {
+      scan_of(f, {c}, 1, 63, 0x00, huff ? zero_bits(blocks) : Bytes());
+    }
+    return 2u * blocks * (uint64_t)ncomp;
+  }
+  if (per_component || ncomp == 1) {
+    for (int c = 1; c <= ncomp; c++) {
+      scan_of(f, {c}, 0, 63, 0x00, huff ? zero_bits(2u * blocks) : Bytes());
+    }
+  }
+  else {
+    scan_of(f, {1, 2, 3}, 0, 63, 0x00,
+        huff ? zero_bits(2u * blocks * 3u) : Bytes());
+  }
+  return blocks * (uint64_t)ncomp;
+}
+
+/** The blocks a lossless frame's @p samples are charged as. */
+static uint64_t sample_blocks(uint64_t samples) {
+  return (samples + 63u) / 64u;
+}
+
+/** The tables a Huffman file of this shape needs, before its first frame. */
+static void huffman_tables(Bytes & f, char process) {
+  if (process == 'p') {
+    dht1(f, 0x00, 0x00); // DC: difference 0
+    dht1(f, 0x10, 0x00); // AC: EOB0, a band of one block
+  }
+  else if (process == 'l') {
+    dht1(f, 0x00, 0x00); // difference 0
+  }
+  else {
+    dht1(f, 0x00, 0x00);
+    dht1(f, 0x10, 0x00); // EOB
+  }
+}
+
+struct Kind {
+  const char * name;
+  char process;
+  Coder coder;
+  int precision;
+  int ncomp;
+  bool per_component;
+};
+
+/** One frame of @p k, n x n, as a whole file. @return the work expected. */
+static uint64_t single_frame_file(const Kind & k, unsigned n, Bytes * out) {
+  Bytes f;
+  put(f, {0xFF, 0xD8});
+  if (k.process != 'l') {
+    dqt(f);
+  }
+  if (k.coder == Coder::huffman) {
+    huffman_tables(f, k.process);
+  }
+  frame(f, sof_marker(k.process, k.coder, false), n, n, k.ncomp, k.precision);
+  uint64_t visits =
+      frame_scans(f, k.process, k.coder, n, k.ncomp, k.per_component, false);
+  put(f, {0xFF, 0xD9});
+  *out = f;
+  if (k.process == 'l') {
+    return k.per_component || k.ncomp == 1
+        ? (uint64_t)k.ncomp * sample_blocks((uint64_t)n * n)
+        : sample_blocks(visits);
+  }
+  return visits;
+}
+
+static const Kind kinds[] = {
+    {"sequential, Huffman, 8 bits", 's', Coder::huffman, 8, 1, false},
+    {"sequential, Huffman, 12 bits", 's', Coder::huffman, 12, 1, false},
+    {"sequential, arithmetic, 8 bits", 's', Coder::arithmetic, 8, 1, false},
+    {"sequential, arithmetic, 12 bits", 's', Coder::arithmetic, 12, 1, false},
+    {"sequential, Huffman, 8 bits, 3 interleaved", 's', Coder::huffman, 8, 3,
+        false},
+    {"sequential, Huffman, 12 bits, a scan per component", 's', Coder::huffman,
+        12, 3, true},
+    {"sequential, arithmetic, 12 bits, a scan per component", 's',
+        Coder::arithmetic, 12, 3, true},
+    {"progressive, Huffman, 8 bits", 'p', Coder::huffman, 8, 1, false},
+    {"progressive, Huffman, 12 bits", 'p', Coder::huffman, 12, 3, false},
+    {"progressive, arithmetic, 8 bits", 'p', Coder::arithmetic, 8, 1, false},
+    {"progressive, arithmetic, 12 bits", 'p', Coder::arithmetic, 12, 3, false},
+    {"lossless, Huffman, 2 bits", 'l', Coder::huffman, 2, 1, false},
+    {"lossless, Huffman, 8 bits", 'l', Coder::huffman, 8, 1, false},
+    {"lossless, Huffman, 12 bits", 'l', Coder::huffman, 12, 1, false},
+    {"lossless, Huffman, 16 bits", 'l', Coder::huffman, 16, 1, false},
+    {"lossless, Huffman, 12 bits, 3 interleaved", 'l', Coder::huffman, 12, 3,
+        false},
+    {"lossless, Huffman, 16 bits, a scan per component", 'l', Coder::huffman,
+        16, 3, true},
+    {"lossless, arithmetic, 2 bits", 'l', Coder::arithmetic, 2, 1, false},
+    {"lossless, arithmetic, 8 bits", 'l', Coder::arithmetic, 8, 1, false},
+    {"lossless, arithmetic, 12 bits", 'l', Coder::arithmetic, 12, 1, false},
+    {"lossless, arithmetic, 16 bits", 'l', Coder::arithmetic, 16, 1, false},
+    {"lossless, arithmetic, 16 bits, 3 interleaved", 'l', Coder::arithmetic,
+        16, 3, false},
+    {"lossless, arithmetic, 12 bits, a scan per component", 'l',
+        Coder::arithmetic, 12, 3, true},
+};
+
+// Each kind's pass is charged, and at one visit per block (or per 64 samples)
+// of each component it codes.  Before 2026-11-29 every lossless kind here
+// charged 0.
+TEST(JpegDecodeWork, EveryKindOfFrameChargesItsPass) {
+  const unsigned n = 256;
+  for (const Kind & k : kinds) {
+    Bytes f;
+    const uint64_t want = single_frame_file(k, n, &f);
+    Result r = run(f);
+    say(k.name, f, r);
+    ASSERT_EQ(r.load, GIMG_OK) << k.name;
+    EXPECT_EQ(r.decode, GIMG_OK) << k.name;
+    EXPECT_EQ(r.blocks, want) << k.name;
+    EXPECT_GT(r.blocks, 0u) << k.name;
+  }
+}
+
+// A lossless frame is charged by samples, rounded up to whole blocks per scan:
+// 17 x 9 is 153 samples, three blocks' worth, not two and not zero.
+TEST(JpegDecodeWork, LosslessChargeRoundsUpPerScan) {
+  for (Coder c : {Coder::huffman, Coder::arithmetic}) {
+    Bytes f;
+    put(f, {0xFF, 0xD8});
+    if (c == Coder::huffman) {
+      dht1(f, 0x00, 0x00);
+    }
+    frame(f, sof_marker('l', c, false), 17, 9, 2, 8);
+    for (int comp = 1; comp <= 2; comp++) {
+      scan_of(f, {comp}, 1, 0, 0x00,
+          c == Coder::huffman ? zero_bits(153) : Bytes());
+    }
+    put(f, {0xFF, 0xD9});
+    Result r = run(f);
+    EXPECT_EQ(r.decode, GIMG_OK);
+    EXPECT_EQ(r.blocks, 2u * 3u);
+  }
+}
+
+/**
+ * A hierarchical sequence of @p nframes frames of @p process, each the full
+ * size DHP declares: one non-differential frame and then differential ones.
+ * @return the work expected.
+ */
+static uint64_t hier_kind_file(char process, Coder coder, int precision,
+    unsigned n, unsigned nframes, Bytes * out) {
+  Bytes f;
+  put(f, {0xFF, 0xD8});
+  if (process != 'l') {
+    dqt(f);
+  }
+  if (coder == Coder::huffman) {
+    huffman_tables(f, process);
+  }
+  frame(f, 0xDE, n, n, 1, precision);
+  uint64_t want = 0;
+  for (unsigned k = 0; k < nframes; k++) {
+    frame(f, sof_marker(process, coder, k > 0), n, n, 1, precision);
+    const uint64_t v = frame_scans(f, process, coder, n, 1, false, k > 0);
+    want += process == 'l' ? sample_blocks(v) : v;
+  }
+  put(f, {0xFF, 0xD9});
+  *out = f;
+  return want;
+}
+
+struct Hier_kind {
+  const char * name;
+  char process;
+  Coder coder;
+  int precision;
+};
+
+static const Hier_kind hier_kinds[] = {
+    {"hierarchical sequential, Huffman, 8 bits", 's', Coder::huffman, 8},
+    {"hierarchical sequential, arithmetic, 12 bits", 's', Coder::arithmetic,
+        12},
+    {"hierarchical progressive, Huffman, 12 bits", 'p', Coder::huffman, 12},
+    {"hierarchical progressive, arithmetic, 8 bits", 'p', Coder::arithmetic,
+        8},
+    {"hierarchical lossless, Huffman, 8 bits", 'l', Coder::huffman, 8},
+    {"hierarchical lossless, Huffman, 16 bits", 'l', Coder::huffman, 16},
+    {"hierarchical lossless, arithmetic, 12 bits", 'l', Coder::arithmetic, 12},
+};
+
+// Every frame of a hierarchical sequence is charged, whatever its process; and
+// the bound on the frames' summed area (eight times the image DHP declares)
+// holds for each process: eight full-size frames load and cost eight passes, a
+// ninth is refused at load before any of them is decoded.
+TEST(JpegDecodeWork, EveryHierarchicalKindIsChargedAndBounded) {
+  const unsigned n = 128;
+  for (const Hier_kind & k : hier_kinds) {
+    Bytes f;
+    uint64_t want = hier_kind_file(k.process, k.coder, k.precision, n, 2, &f);
+    Result r = run(f);
+    say(k.name, f, r);
+    ASSERT_EQ(r.load, GIMG_OK) << k.name;
+    EXPECT_EQ(r.decode, GIMG_OK) << k.name;
+    EXPECT_EQ(r.blocks, want) << k.name;
+    EXPECT_GT(r.blocks, 0u) << k.name;
+
+    want = hier_kind_file(k.process, k.coder, k.precision, n, 8, &f);
+    r = run(f);
+    EXPECT_EQ(r.load, GIMG_OK) << k.name << ", 8 frames";
+    EXPECT_EQ(r.blocks, want) << k.name << ", 8 frames";
+
+    (void)hier_kind_file(k.process, k.coder, k.precision, n, 9, &f);
+    r = run(f);
+    EXPECT_EQ(r.load, GIMG_ERR_LIMIT) << k.name << ", 9 frames";
+    EXPECT_EQ(r.blocks, 0u) << k.name << ", 9 frames";
+  }
+}
+
+// A sequential or lossless frame codes each component once (T.81 A.2.3), and
+// that rule is the whole of what holds it to one pass: a second scan of a
+// component is a second pass, and nothing else would stop a thousand of them.
+// Refused at load, in every precision and with either coder.
+TEST(JpegDecodeWork, SequentialAndLosslessCodeAComponentOnce) {
+  for (const Kind & k : kinds) {
+    if (k.process == 'p' || k.ncomp != 1) {
+      continue;
+    }
+    Bytes f;
+    put(f, {0xFF, 0xD8});
+    if (k.process != 'l') {
+      dqt(f);
+    }
+    if (k.coder == Coder::huffman) {
+      huffman_tables(f, k.process);
+    }
+    // Two components, so that the first scan is not an interleaved one that
+    // carried them all (refused by a rule of its own); the second scan codes
+    // component 1 again.
+    frame(f, sof_marker(k.process, k.coder, false), 64, 64, 2, k.precision);
+    for (int rep = 0; rep < 2; rep++) {
+      (void)frame_scans(f, k.process, k.coder, 64, 1, false, false);
+    }
+    put(f, {0xFF, 0xD9});
+    Result r = run(f);
+    EXPECT_EQ(r.load, GIMG_ERR_FORMAT) << k.name;
+    EXPECT_EQ(r.blocks, 0u) << k.name;
+  }
+}
+
+// A progressive frame is held to 64 scans a component in every precision and
+// with either coder: the 64 a legal script can use load and cost 64 passes,
+// the 65th is refused at load.
+TEST(JpegDecodeWork, ProgressiveScanBoundHoldsInEveryPrecisionAndCoder) {
+  const unsigned n = 64;
+  for (Coder c : {Coder::huffman, Coder::arithmetic}) {
+    for (int precision : {8, 12}) {
+      for (bool over : {false, true}) {
+        Bytes f;
+        put(f, {0xFF, 0xD8});
+        dqt(f);
+        if (c == Coder::huffman) {
+          huffman_tables(f, 'p');
+        }
+        frame(f, sof_marker('p', c, false), n, n, 1, precision);
+        const bool huff = c == Coder::huffman;
+        const uint64_t blocks = blocks_of(n, n);
+        if (over) {
+          // DC sent at Al 1 and refined, then 63 bands: 65 legal scans.
+          scan_of(f, {1}, 0, 0, 0x01, huff ? zero_bits(blocks) : Bytes());
+          scan_of(f, {1}, 0, 0, 0x10, huff ? zero_bits(blocks) : Bytes());
+        }
+        else {
+          scan_of(f, {1}, 0, 0, 0x00, huff ? zero_bits(blocks) : Bytes());
+        }
+        for (int k = 1; k <= 63; k++) {
+          scan_of(f, {1}, k, k, 0x00, huff ? zero_bits(blocks) : Bytes());
+        }
+        put(f, {0xFF, 0xD9});
+        Result r = run(f);
+        const char * what = huff ? "Huffman" : "arithmetic";
+        if (over) {
+          EXPECT_EQ(r.load, GIMG_ERR_LIMIT) << what << " " << precision;
+          EXPECT_EQ(r.blocks, 0u) << what << " " << precision;
+        }
+        else {
+          EXPECT_EQ(r.load, GIMG_OK) << what << " " << precision;
+          EXPECT_EQ(r.decode, GIMG_OK) << what << " " << precision;
+          EXPECT_EQ(r.blocks, 64u * blocks) << what << " " << precision;
+        }
+      }
+    }
+  }
+}
+
+// What one pass may cover is the caller's: the pixel cap and the working-set
+// check against max_memory refuse the frame at load, before any entropy data
+// is read, for every kind.  The working set is what the loader estimates
+// (pixels x components x the bytes a sample takes in the decoder's buffers);
+// a cap one byte below it refuses, and that check is the one that stops a
+// 255-component lossless frame of a few hundred bytes from asking for
+// gigabytes of planes.
+TEST(JpegDecodeWork, EveryKindIsHeldToThePixelAndMemoryCaps) {
+  const unsigned n = 256;
+  for (const Kind & k : kinds) {
+    Bytes f;
+    (void)single_frame_file(k, n, &f);
+    GIMG_Limits pixels = GIMG_LIMITS_INIT;
+    pixels.max_decoded_pixels = (size_t)n * n - 1u;
+    Result r = run(f, &pixels);
+    EXPECT_EQ(r.load, GIMG_ERR_LIMIT) << k.name << ": pixels";
+    EXPECT_EQ(r.blocks, 0u) << k.name << ": pixels";
+
+    // Every kind here but an 8-bit single-scan sequential frame takes four
+    // bytes a sample (the loader's estimate); that one takes one.
+    const bool one_byte = k.process == 's' && k.precision == 8 &&
+        !k.per_component;
+    GIMG_Limits memory = GIMG_LIMITS_INIT;
+    memory.max_memory = (size_t)n * n * (size_t)k.ncomp * (one_byte ? 1u : 4u) - 1u;
+    r = run(f, &memory);
+    EXPECT_EQ(r.load, GIMG_ERR_LIMIT) << k.name << ": memory";
+    EXPECT_EQ(r.blocks, 0u) << k.name << ": memory";
   }
 }
 

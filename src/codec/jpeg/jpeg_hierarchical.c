@@ -661,6 +661,7 @@ GIMG_NODISCARD static GIMG_Result hier_decode_lossless_frame(
     uint32_t nx = interleaved ? mcu_per_row : ow[solo];
     uint32_t ny = interleaved ? mcu_per_col : oh[solo];
     int restart_now = 0;
+    uint64_t scan_samples = 0; // Decode work (gimg_jpeg_work_add_samples).
 
     for (uint32_t mcu_y = 0; mcu_y < ny; mcu_y++) {
       for (uint32_t mcu_x = 0; mcu_x < nx; mcu_x++) {
@@ -758,12 +759,14 @@ GIMG_NODISCARD static GIMG_Result hier_decode_lossless_frame(
                 v = (int32_t)((uint32_t)(pred + diff) & 0xFFFFu);
               }
               out[ci].s[(size_t)y * cw[ci] + x] = v;
+              scan_samples++;
             }
           }
         }
         restart_now = 0;
       }
     }
+    gimg_jpeg_work_add_samples(scan_samples);
     r = jpeg_report_scan(options, scan, f->is_arithmetic ? NULL : &bs,
       f->is_arithmetic ? &ad : NULL);
     if (r != GIMG_OK) {

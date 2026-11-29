@@ -379,6 +379,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t
     // had happened, which is what the reference codec produces and the only
     // reading under which such a file decodes at all.
     int restart_now = 0;
+    uint64_t scan_samples = 0; // Decode work (gimg_jpeg_work_add_samples).
 
     for (uint32_t mcu_y = 0; mcu_y < scan_mcus_y; mcu_y++) {
       for (uint32_t mcu_x = 0; mcu_x < scan_mcus_x; mcu_x++) {
@@ -485,12 +486,14 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t
               // H.1.2.1: the reconstruction is modulo 2^16.
               plane[ci][(size_t)y * cw + x] =
                   (uint16_t)((uint32_t)(pred + diff) & 0xFFFFu);
+              scan_samples++;
             }
           }
         }
         restart_now = 0;
       }
     }
+    gimg_jpeg_work_add_samples(scan_samples);
     r = jpeg_report_scan(
         options, scan, is_arith ? NULL : &bs, is_arith ? &ad : NULL);
     if (r != GIMG_OK) {

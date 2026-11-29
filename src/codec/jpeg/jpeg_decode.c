@@ -47,6 +47,10 @@ void gimg_jpeg_work_add(uint64_t blocks) {
   jpeg_work_blocks += blocks;
 }
 
+void gimg_jpeg_work_add_samples(uint64_t samples) {
+  jpeg_work_blocks += samples / 64u + (samples % 64u != 0u ? 1u : 0u);
+}
+
 /**
  * Restate a decoded raster at the precision the caller asked for.
  *
