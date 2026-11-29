@@ -859,6 +859,12 @@ static GIMG_Result webp_save_animation(GIMG_Codec * codec, const GIMG_Doc * doc,
       r = GIMG_ERR_OOM;
       goto Done;
     }
+    // The RIFF size is 32 bits, and so is every chunk's; a file past it would
+    // have its sizes wrapped and be read as something else entirely.
+    if (file.size - 8u > (size_t)0xFFFFFFFEu) {
+      r = GIMG_ERR_LIMIT;
+      goto Done;
+    }
     write_u32le(file.data + 4, (uint32_t)(file.size - 8u));
   }
 
@@ -1153,6 +1159,12 @@ GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
   }
 
   {
+    // As in the animation writer: a RIFF size, and every chunk size inside
+    // it, is 32 bits, so a file past that cannot be written correctly.
+    if (file.size - 8u > (size_t)0xFFFFFFFEu) {
+      r = GIMG_ERR_LIMIT;
+      goto Done;
+    }
     uint32_t riff_size = (uint32_t)(file.size - 8u);
     write_u32le(file.data + 4, riff_size);
   }

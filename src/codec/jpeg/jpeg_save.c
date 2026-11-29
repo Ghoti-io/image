@@ -46,6 +46,7 @@
 #include <ghoti.io/color/icc.h>
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
+#include "../../meta/meta_loss.h"
 #include "../../raster/raster_internal.h"
 #include "../codec_internal.h"
 #include "jpeg_debug_internal.h"
@@ -276,6 +277,10 @@ static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
   size_t per_chunk = GIMG_JPEG_MAX_APP_PAYLOAD - GIMG_JPEG_ICC_PREFIX_LEN;
   size_t chunks = (icc_size + per_chunk - 1) / per_chunk;
   if (chunks > GIMG_JPEG_MAX_ICC_CHUNKS) {
+    // Skipped, as the note above says, and no longer in silence.
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC,
+        "ICC profile dropped: larger than the 255 APP2 segments of 65,519 "
+        "bytes a JPEG can split one across");
     gimg_free(alloc, synthesized);
     return GIMG_OK;
   }
@@ -3739,6 +3744,12 @@ have_scan:
                   (uint16_t)((com_buf[offset] << 8) | com_buf[offset + 1]);
               offset += 2;
               if (offset + plen > com_size) {
+                // A block whose framing does not add up (one built by hand)
+                // is not this writer's to guess at; what was written stays.
+                gimg_save_loss_note_reason(GIMG_LOSS_COMMENTS,
+                    "Additional comments dropped: the JPEG comment block's "
+                    "lengths run past its end, so the rest of it was not "
+                    "written");
                 break;
               }
               r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_COM,
@@ -3760,12 +3771,23 @@ have_scan:
         const char * desc = gimg_meta_common_description(meta_common);
         if (desc) {
           size_t dlen = strlen(desc);
-          if (dlen <= 65535u) {
+          // One COM segment holds 65,533 bytes. The check used to be against
+          // 65,535, so a description of 65,534 or 65,535 bytes failed the
+          // whole save with GIMG_ERR_LIMIT and a longer one was left out
+          // without a word. Splitting it across segments is not the answer:
+          // a reader takes the first comment as the description, and would
+          // get the first piece of this one. It is left out, and said so.
+          if (dlen <= GIMG_JPEG_MAX_APP_PAYLOAD) {
             r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_COM,
                 (const unsigned char *)desc, dlen, &report->bytes_written);
             if (r != GIMG_OK) {
               goto done;
             }
+          }
+          else {
+            gimg_save_loss_note_reason(GIMG_LOSS_DESCRIPTION,
+                "Description dropped: longer than the 65,533 bytes one JPEG "
+                "comment segment holds");
           }
         }
       }
@@ -3798,6 +3820,38 @@ have_scan:
         // components are not YCbCr, and JFIF beside it would contradict it: a
         // decoder that sees JFIF takes it at its word first.
         (hier_levels != 0 && !hier_is_color);
+    // The density and the aspect ratio live in the JFIF header, so a frame
+    // written without one carries neither, and a ratio is not written beside
+    // a resolution: the two share the density fields, and a size says more.
+    {
+      uint32_t par_num = 0u, par_den = 0u;
+      const bool ratio = gimg_save_loss_nonsquare_aspect(doc, &par_num, &par_den);
+      const bool dpi = x_dpi > 0u && y_dpi > 0u;
+      if (suppress_jfif) {
+        if (dpi) {
+          gimg_save_loss_note_reason(GIMG_LOSS_RESOLUTION,
+              "Resolution dropped: a JPEG of this color model or coding is "
+              "written without a JFIF header, which is where the JPEG writer "
+              "states the density");
+        }
+        if (ratio) {
+          gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+              "Pixel aspect ratio dropped: a JPEG of this color model or "
+              "coding is written without a JFIF header, which is where the "
+              "JPEG writer states it");
+        }
+      }
+      else if (ratio && dpi) {
+        gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+            "Pixel aspect ratio dropped: the JFIF density states the "
+            "resolution, which takes the ratio's place");
+      }
+      else if (ratio && (par_num > 0xFFFFu || par_den > 0xFFFFu)) {
+        gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+            "Pixel aspect ratio dropped: a term is past the 16 bits of a "
+            "JFIF density field");
+      }
+    }
     size_t app0_len = 0;
     bool have_app0 = !suppress_jfif &&
         (policy != GIMG_META_DROP_ALL &&

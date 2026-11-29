@@ -2490,12 +2490,24 @@ static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
     // A pixel aspect ratio the document declares, as a unit 0 pHYs
     // (11.3.4.3).  Only when no physical resolution was written: the two
     // share one chunk, and a size says more than a ratio does.
+    if (have_phys_from_ancillary &&
+        gimg_save_loss_nonsquare_aspect(doc, NULL, NULL)) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+          "Pixel aspect ratio dropped: the pHYs chunk states the resolution, "
+          "which takes the ratio's place");
+    }
     if (!have_phys_from_ancillary) {
       uint32_t x_dpi = 0, y_dpi = 0;
       if (meta_common) {
         gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi);
       }
       uint32_t par_x = 0, par_y = 0;
+      if ((x_dpi > 0 && y_dpi > 0) &&
+          gimg_save_loss_nonsquare_aspect(doc, NULL, NULL)) {
+        gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+            "Pixel aspect ratio dropped: the pHYs chunk states the "
+            "resolution, which takes the ratio's place");
+      }
       if (!(x_dpi > 0 && y_dpi > 0) &&
           gimg_doc_pixel_aspect_ratio(doc, &par_x, &par_y) && par_x > 0u &&
           par_y > 0u) {
@@ -2771,6 +2783,18 @@ static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
           return r;
         }
         report->bytes_written += 8 + bkgd_size + 4;
+      }
+      else if (bg[3] != 0u) {
+        // At alpha 0 the document said "nothing behind this", which no
+        // bKGD says either; anything else was a color this image's bKGD
+        // could not name.
+        gimg_save_loss_note_reason(GIMG_LOSS_BACKGROUND,
+            color_type == 3
+                ? "Background color dropped: a palette PNG states its "
+                  "background as an index, and the palette does not hold "
+                  "this color"
+                : "Background color dropped: a grayscale PNG can state only "
+                  "a gray background");
       }
     }
   }

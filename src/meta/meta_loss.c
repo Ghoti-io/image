@@ -73,6 +73,9 @@ static _Thread_local gimg_save_loss_t * gimg_loss_scope = NULL;
 
 void gimg_save_loss_begin(gimg_save_loss_t * scope) {
   scope->noted = 0u;
+  for (size_t k = 0; k < GIMG_LOSS_COUNT; k++) {
+    scope->reason[k] = NULL;
+  }
   scope->outer = gimg_loss_scope;
   gimg_loss_scope = scope;
 }
@@ -81,10 +84,19 @@ void gimg_save_loss_end(gimg_save_loss_t * scope) {
   gimg_loss_scope = scope->outer;
 }
 
-void gimg_save_loss_note(gimg_loss_kind_t kind) {
+void gimg_save_loss_note_reason(gimg_loss_kind_t kind, const char * reason) {
   if (gimg_loss_scope && (unsigned)kind < GIMG_LOSS_COUNT) {
     gimg_loss_scope->noted |= UINT32_C(1) << (unsigned)kind;
+    // The first reason stands: one warning per kind, and the first thing a
+    // writer could not carry is the one it says.
+    if (reason && !gimg_loss_scope->reason[kind]) {
+      gimg_loss_scope->reason[kind] = reason;
+    }
   }
+}
+
+void gimg_save_loss_note(gimg_loss_kind_t kind) {
+  gimg_save_loss_note_reason(kind, NULL);
 }
 
 // ---------------------------------------------------------------------------
@@ -127,7 +139,17 @@ static const char * const writer_codec_name[W_COUNT] = {
 
 #define STRUCTURAL_KINDS \
   (K(GIMG_LOSS_LOOP_COUNT) | K(GIMG_LOSS_FRAME_DELAY) | K(GIMG_LOSS_HOTSPOT) | \
-      K(GIMG_LOSS_ITEM_ROLES) | K(GIMG_LOSS_ITEMS))
+      K(GIMG_LOSS_ITEM_ROLES) | K(GIMG_LOSS_ITEMS) | K(GIMG_LOSS_DISPOSE) | \
+      K(GIMG_LOSS_BLEND))
+
+/**
+ * Document fields that say how to show the picture rather than what it is: a
+ * background color and a pixel aspect ratio.  Neither is one of the fields
+ * GIMG_Meta_Common calls common, nor a raw block, so the three policies that
+ * keep less than everything (DROP_ALL, KEEP_RAW_ONLY, KEEP_COMMON_ONLY) remove
+ * them - which is what the PNG writer, the only one with a choice, does.
+ */
+#define PRESENTATION_KINDS (K(GIMG_LOSS_BACKGROUND) | K(GIMG_LOSS_ASPECT))
 
 /** Policy index, in GIMG_Meta_Policy order. */
 #define P_ALL 0
@@ -265,6 +287,8 @@ static int policy_index(GIMG_Meta_Policy policy) {
  *    among what it omits.
  *  - STRIP_GPS removes the XMP packet, which can carry a location and is not
  *    parsed.
+ *  - The background color and the pixel aspect ratio go under every policy
+ *    but PRESERVE_ALL, STRIP_GPS and NORMALIZE_EXIF (PRESENTATION_KINDS).
  */
 static bool policy_removes(
     int p, writer_t w, gimg_loss_kind_t kind) {
@@ -276,10 +300,10 @@ static bool policy_removes(
   case P_DROP:
     return true;
   case P_COMMON:
-    return (bit & RAW_KINDS) != 0u;
+    return (bit & (RAW_KINDS | PRESENTATION_KINDS)) != 0u;
   case P_RAW: {
     uint32_t removed = K(GIMG_LOSS_RESOLUTION) | K(GIMG_LOSS_DESCRIPTION) |
-        K(GIMG_LOSS_ICC);
+        K(GIMG_LOSS_ICC) | PRESENTATION_KINDS;
     if (w == W_PNG) {
       removed |= K(GIMG_LOSS_EXIF) | K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT);
     }
@@ -467,7 +491,77 @@ static const message_t messages[GIMG_LOSS_COUNT][W_COUNT] = {
                    "alternate items",
             NULL},
     },
+    // Where the format holds the field but the writer could not state this
+    // value (a palette without the color, a ratio past the field's range), the
+    // writer gives its own sentence through gimg_save_loss_note_reason().
+    [GIMG_LOSS_BACKGROUND] = {
+        [W_JPEG] = {NO_PLACE("Background color", "background color", "JPEG"),
+            NULL},
+        [W_TIFF] = {NO_PLACE("Background color", "background color", "TIFF"),
+            NULL},
+        [W_WEBP] = {"Background color dropped: a WebP of one frame is not an "
+                    "animation and has no place for one",
+            NULL},
+        [W_BMP] = {NO_PLACE("Background color", "background color", "BMP"),
+            NULL},
+        [W_ICO] = {NO_PLACE("Background color", "background color", "ICO"),
+            NULL},
+    },
+    [GIMG_LOSS_ASPECT] = {
+        [W_WEBP] = {NO_PLACE("Pixel aspect ratio", "pixel aspect ratio",
+                        "WebP"),
+            NULL},
+        [W_BMP] = {"Pixel aspect ratio dropped: the BMP writer states a "
+                   "resolution or nothing, and a ratio is neither",
+            NULL},
+        [W_ICO] = {NO_PLACE("Pixel aspect ratio", "pixel aspect ratio", "ICO"),
+            NULL},
+    },
+    [GIMG_LOSS_DISPOSE] = {
+        [W_JPEG] = {NO_PLACE("Frame disposal", "frame disposal", "JPEG"), NULL},
+        [W_PNG] = {"Frame disposal dropped: a PNG of one frame is not an "
+                   "animation and has no place for one",
+            NULL},
+        [W_TIFF] = {NO_PLACE("Frame disposal", "frame disposal", "TIFF"), NULL},
+        [W_WEBP] = {"Frame disposal dropped: a WebP of one frame is not an "
+                    "animation and has no place for one",
+            NULL},
+        [W_GIF] = {"Frame disposal dropped: the GIF writer chooses each "
+                   "frame's disposal for the rectangles it writes",
+            NULL},
+        [W_BMP] = {NO_PLACE("Frame disposal", "frame disposal", "BMP"), NULL},
+        [W_ICO] = {NO_PLACE("Frame disposal", "frame disposal", "ICO"), NULL},
+    },
+    [GIMG_LOSS_BLEND] = {
+        [W_JPEG] = {NO_PLACE("Frame blending", "frame blending", "JPEG"), NULL},
+        [W_PNG] = {"Frame blending dropped: the PNG writer writes every frame "
+                   "as the whole composited canvas, which replaces "
+                   "(APNG_BLEND_OP_SOURCE)",
+            NULL},
+        [W_TIFF] = {NO_PLACE("Frame blending", "frame blending", "TIFF"), NULL},
+        [W_WEBP] = {"Frame blending dropped: the WebP writer writes every "
+                    "frame as the composited picture, which replaces (no "
+                    "blending)",
+            NULL},
+        [W_GIF] = {NO_PLACE("Frame blending", "frame blending", "GIF"), NULL},
+        [W_BMP] = {NO_PLACE("Frame blending", "frame blending", "BMP"), NULL},
+        [W_ICO] = {NO_PLACE("Frame blending", "frame blending", "ICO"), NULL},
+    },
 };
+
+/** The one-frame sentence for a kind whose table entry is the animated
+ *  writer's, or NULL when the table's sentence covers both. */
+static const char * one_frame_text(gimg_loss_kind_t kind, writer_t w) {
+  if (kind == GIMG_LOSS_BLEND && w == W_PNG) {
+    return "Frame blending dropped: a PNG of one frame is not an animation "
+           "and has no place for one";
+  }
+  if (kind == GIMG_LOSS_BLEND && w == W_WEBP) {
+    return "Frame blending dropped: a WebP of one frame is not an animation "
+           "and has no place for one";
+  }
+  return NULL;
+}
 
 // ---------------------------------------------------------------------------
 // What the document holds
@@ -617,6 +711,22 @@ static bool is_role_of_interest(GIMG_Item_Role role) {
       role == GIMG_ITEM_ALTERNATE;
 }
 
+bool gimg_save_loss_nonsquare_aspect(
+    const GIMG_Doc * doc, uint32_t * num, uint32_t * den) {
+  uint32_t n = 0u, d = 0u;
+  if (!gimg_doc_pixel_aspect_ratio(doc, &n, &d) || n == 0u || d == 0u ||
+      n == d) {
+    return false;
+  }
+  if (num) {
+    *num = n;
+  }
+  if (den) {
+    *den = d;
+  }
+  return true;
+}
+
 static void take_inventory(const GIMG_Doc * doc, inventory_t * inv) {
   memset(inv, 0, sizeof(*inv));
 
@@ -682,6 +792,50 @@ static void take_inventory(const GIMG_Doc * doc, inventory_t * inv) {
   }
   if (gimg_ico_doc_is_cursor(doc)) {
     inv->present |= K(GIMG_LOSS_HOTSPOT);
+  }
+
+  // A background at alpha 0 is the same statement as none
+  // (gimg_doc_set_background_color()), and a square pixel is what every
+  // format assumes when it says nothing, so neither is something to lose.
+  uint8_t bg[4];
+  if (gimg_doc_background_color(doc, bg) && bg[3] != 0u) {
+    inv->present |= K(GIMG_LOSS_BACKGROUND);
+  }
+  uint32_t par_num = 0u, par_den = 0u;
+  if (gimg_save_loss_nonsquare_aspect(doc, &par_num, &par_den)) {
+    inv->present |= K(GIMG_LOSS_ASPECT);
+  }
+  for (size_t i = 0; i < doc->item_count; i++) {
+    if (gimg_item_dispose_op(&doc->items[i]) != GIMG_DISPOSE_NONE) {
+      inv->present |= K(GIMG_LOSS_DISPOSE);
+    }
+    if (gimg_item_blend_op(&doc->items[i]) != GIMG_BLEND_SOURCE) {
+      inv->present |= K(GIMG_LOSS_BLEND);
+    }
+  }
+}
+
+/**
+ * Whether the writer has a place for a presentation or frame kind in this
+ * document.  Where it has a place and still could not state the value, the
+ * writer notes it; this answers only "is there a field at all".
+ */
+static bool carries_presentation(writer_t w, gimg_loss_kind_t kind, size_t n) {
+  switch (kind) {
+  case GIMG_LOSS_BACKGROUND:
+    return w == W_PNG || w == W_GIF || (w == W_WEBP && n > 1u);
+  case GIMG_LOSS_ASPECT:
+    return w == W_JPEG || w == W_PNG || w == W_GIF || w == W_TIFF;
+  case GIMG_LOSS_DISPOSE:
+    // GIF writes a disposal for every frame and notes where it is not the
+    // item's; APNG and animated WebP write the item's own.
+    return w == W_GIF || ((w == W_PNG || w == W_WEBP) && n > 1u);
+  case GIMG_LOSS_BLEND:
+    // Every animation writer here writes whole composited frames, which
+    // replace, so an item's blend operation is never what is written.
+    return false;
+  default:
+    return true;
   }
 }
 
@@ -818,7 +972,7 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
     const gimg_loss_kind_t kind = (gimg_loss_kind_t)k;
     const uint32_t bit = K(kind);
     if (!(inv.present & bit) || (bit & STRUCTURAL_KINDS) ||
-        kind == GIMG_LOSS_ICC) {
+        (bit & PRESENTATION_KINDS) || kind == GIMG_LOSS_ICC) {
       continue;
     }
     bool is_lost = false;
@@ -845,14 +999,17 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
     }
   }
 
-  // What the writer reported from the raster.
+  // What the writer reported: what only it could see (the profile on a
+  // decoded raster, a value past what the format's field holds).
   const uint32_t noted = scope ? scope->noted : 0u;
-  if ((noted & K(GIMG_LOSS_ICC)) &&
-      !policy_removes(p, w, GIMG_LOSS_ICC)) {
-    lost |= K(GIMG_LOSS_ICC);
-    if (p == P_COMMON) {
-      under_common |= K(GIMG_LOSS_ICC);
+  for (int k = 0; k < GIMG_LOSS_COUNT; k++) {
+    const gimg_loss_kind_t kind = (gimg_loss_kind_t)k;
+    if ((noted & K(kind)) && !policy_removes(p, w, kind)) {
+      lost |= K(kind);
     }
+  }
+  if ((lost & K(GIMG_LOSS_ICC)) && p == P_COMMON) {
+    under_common |= K(GIMG_LOSS_ICC);
   }
 
   // A profile that arrived in a WebP chunk and is not on the raster reaches
@@ -879,6 +1036,18 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
   }
   lost |= item_losses(doc, w, p, options);
 
+  // The background, the aspect ratio and the frame operations: a writer with
+  // no field for one loses it; one with a field notes what it could not say.
+  const gimg_loss_kind_t shown[] = {GIMG_LOSS_BACKGROUND, GIMG_LOSS_ASPECT,
+      GIMG_LOSS_DISPOSE, GIMG_LOSS_BLEND};
+  for (size_t s = 0; s < sizeof(shown) / sizeof(shown[0]); s++) {
+    const gimg_loss_kind_t kind = shown[s];
+    if ((inv.present & K(kind)) && !carries_presentation(w, kind, n) &&
+        !policy_removes(p, w, kind)) {
+      lost |= K(kind);
+    }
+  }
+
   for (int k = 0; k < GIMG_LOSS_COUNT; k++) {
     if (!(lost & K(k))) {
       continue;
@@ -888,6 +1057,12 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
         (under_common & K(k)) && m->under_common ? m->under_common : m->lost;
     if (!text) {
       text = m->under_common;
+    }
+    if (n <= 1u && one_frame_text((gimg_loss_kind_t)k, w)) {
+      text = one_frame_text((gimg_loss_kind_t)k, w);
+    }
+    if (scope && scope->reason[k]) {
+      text = scope->reason[k]; // The writer's own account wins.
     }
     if (text) {
       append_warning(report->diagnostics, writer_codec_name[w], text);

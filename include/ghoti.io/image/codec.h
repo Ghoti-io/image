@@ -880,8 +880,10 @@ typedef struct {
    * `chunk_or_tag_id` are zero. The kinds are Exif, XMP, ICC profile,
    * resolution, description, additional comments, text fields,
    * format-specific metadata, loop count, frame delays, cursor hotspot, item
-   * roles and items; @ref api_options_save_loss has the table of what each
-   * writer carries. A save that fails appends nothing.
+   * roles, items, background color, pixel aspect ratio, frame disposal and
+   * frame blending; @ref api_options_save_loss has the table of what each
+   * writer carries, and which limits of a format are reported in the
+   * writer's own words. A save that fails appends nothing.
    *
    * A load fills a GIMG_Diagnostics passed to gimg_doc_load() with the rules
    * it found broken; gimg_item_decode() has no diagnostics parameter, so a

@@ -43,6 +43,7 @@
 
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/doc.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -64,6 +65,10 @@ typedef enum {
   GIMG_LOSS_HOTSPOT,     ///< A cursor hotspot.
   GIMG_LOSS_ITEM_ROLES,  ///< Thumbnail, level and alternate roles.
   GIMG_LOSS_ITEMS,       ///< Items the writer has no place for.
+  GIMG_LOSS_BACKGROUND,  ///< The document's background color (alpha not 0).
+  GIMG_LOSS_ASPECT,      ///< A pixel aspect ratio other than square.
+  GIMG_LOSS_DISPOSE,     ///< An item's dispose operation.
+  GIMG_LOSS_BLEND,       ///< An item's blend operation.
   GIMG_LOSS_COUNT
 } gimg_loss_kind_t;
 
@@ -73,6 +78,8 @@ typedef enum {
  */
 typedef struct gimg_save_loss {
   uint32_t noted;                ///< Bit per gimg_loss_kind_t.
+  /** The writer's own sentence for a noted kind, or NULL for the table's. */
+  const char * reason[GIMG_LOSS_COUNT];
   struct gimg_save_loss * outer; ///< The save this one is nested inside.
 } gimg_save_loss_t;
 
@@ -84,11 +91,23 @@ void gimg_save_loss_end(gimg_save_loss_t * scope);
 
 /**
  * A writer's report that the document holds @p kind and it was not written.
- * Only for what the writer alone can see (the profile on a decoded raster);
- * what the document itself shows is worked out in gimg_save_loss_report().  A
- * no-op outside a scope.
+ * Only for what the writer alone can see (the profile on a decoded raster, a
+ * value past what one field of the format holds, a color the palette cannot
+ * name); what the document itself shows is worked out in
+ * gimg_save_loss_report().  A no-op outside a scope.  The warning is the
+ * table's sentence for the writer and kind.
  */
 void gimg_save_loss_note(gimg_loss_kind_t kind);
+
+/**
+ * As gimg_save_loss_note(), with the writer's own sentence, which replaces the
+ * table's: @p reason must be a string literal (a diagnostic keeps the
+ * pointer), begin with the kind's name as the table spells it ("Description
+ * dropped: ..."), and say what in the format or the writer left it out.  The
+ * policy still decides: a kind the policy asked to remove is not reported
+ * whoever noted it.
+ */
+void gimg_save_loss_note_reason(gimg_loss_kind_t kind, const char * reason);
 
 /**
  * Append one warning to @p report->diagnostics (when the caller supplied
@@ -101,6 +120,14 @@ void gimg_save_loss_note(gimg_loss_kind_t kind);
 void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
     const char * codec_name, const GIMG_Save_Options * options,
     GIMG_Save_Report * report);
+
+/**
+ * Whether the document declares a pixel aspect ratio other than square, and
+ * which (@p num wide to @p den tall).  A square one is what every format
+ * assumes when it says nothing, so this is the ratio a writer can lose.
+ */
+bool gimg_save_loss_nonsquare_aspect(
+    const GIMG_Doc * doc, uint32_t * num, uint32_t * den);
 
 /** The kinds a PNG-loaded document's chunk list holds (bit per kind). */
 uint32_t gimg_png_doc_loss_kinds(const GIMG_Doc * doc);

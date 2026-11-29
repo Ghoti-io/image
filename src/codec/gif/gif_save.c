@@ -949,7 +949,10 @@ static GIMG_Result gif_write_comments(GIMG_Stream * stream,
         if (len > size - offset) {
           // A block whose framing does not add up is not this writer's to
           // guess at; what has been written stays, and the rest is dropped
-          // rather than read past the end of the buffer.
+          // rather than read past the end of the buffer - and said so.
+          gimg_save_loss_note_reason(GIMG_LOSS_COMMENTS,
+              "Additional comments dropped: the GIF comment block's lengths "
+              "run past its end, so the rest of it was not written");
           break;
         }
         if (len > 0u) {
@@ -1269,8 +1272,27 @@ static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
     if (use_global) {
       background = gif_background_index(doc, global_palette, &global_count);
     }
+    // Index 0 is the transparent entry and never a color, so a background
+    // the document declares at alpha above 0 that ends up there was not
+    // stated: there was no table to name it in, or no room left in it.
+    uint8_t bg_rgba[4];
+    if (background == 0u && gimg_doc_background_color(doc, bg_rgba) &&
+        bg_rgba[3] != 0u) {
+      gimg_save_loss_note_reason(GIMG_LOSS_BACKGROUND,
+          use_global
+              ? "Background color dropped: the GIF's Global Color Table has "
+                "no room left to name it"
+              : "Background color dropped: the GIF has no Global Color Table "
+                "to name it in");
+    }
+    const unsigned char aspect = gif_aspect_byte(doc);
+    if (aspect == 0u && gimg_save_loss_nonsquare_aspect(doc, NULL, NULL)) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+          "Pixel aspect ratio dropped: outside the 16/64 to 270/64 a GIF's "
+          "Pixel Aspect Ratio byte holds");
+    }
     const uint8_t global_bits = gif_table_bits(global_count);
-    unsigned char tail[3] = {0x70u, background, gif_aspect_byte(doc)};
+    unsigned char tail[3] = {0x70u, background, aspect};
     if (use_global) {
       tail[0] = (unsigned char)(0x80u | 0x70u | global_bits);
     }
@@ -1363,6 +1385,7 @@ static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
   bool first_emit = true;
   gif_rect_t held_rect = {0u, 0u, 0u, 0u};
   uint16_t held_delay = 0u;
+  size_t held_item = 0u;
   uint8_t * prev_rgba = NULL;
   uint8_t * first_rgba = NULL;
   const size_t canvas_bytes = (size_t)canvas_w * (size_t)canvas_h * 4u;
@@ -1483,6 +1506,20 @@ static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
       const unsigned char disposal = (unsigned char)(frame_count <= 1u ? 0u
               : clear_after                                            ? 2u
                                                                        : 1u);
+      // The disposal is this writer's choice for the rectangles it writes,
+      // not the item's. Where an item asked for something other than "leave
+      // it" and the file says otherwise, the item's operation is not in the
+      // file, and the save report says so.
+      {
+        const GIMG_Dispose_Op asked = gimg_item_dispose_op(
+            gimg_doc_item((GIMG_Doc *)doc, held_item));
+        const GIMG_Dispose_Op wrote = disposal == 2u ? GIMG_DISPOSE_BACKGROUND
+            : disposal == 3u                         ? GIMG_DISPOSE_PREVIOUS
+                                                     : GIMG_DISPOSE_NONE;
+        if (asked != GIMG_DISPOSE_NONE && asked != wrote) {
+          gimg_save_loss_note(GIMG_LOSS_DISPOSE);
+        }
+      }
       r = gif_emit_frame(stream, alloc, &held, emit_rect, canvas_w, canvas_h,
           disposal, held_delay, interlace, global_count,
           first_emit && use_global && background == 0u);
@@ -1541,6 +1578,7 @@ static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
       goto done;
     }
     held_delay = delay_cs;
+    held_item = i;
     holding = true;
     if (i == 0u) {
       first_rgba = cur_rgba;

@@ -58,6 +58,7 @@
 #include <vector>
 
 #include "../exif_test_utils.h"
+#include "tiff_walk.h"
 
 namespace {
 
@@ -81,6 +82,10 @@ enum Kind {
   HOTSPOT,
   ROLES,
   ITEMS,
+  BACKGROUND,
+  ASPECT,
+  DISPOSE,
+  BLEND,
   KIND_COUNT
 };
 
@@ -89,10 +94,12 @@ const char * const kind_prefix[KIND_COUNT] = {"Exif dropped", "XMP dropped",
     "Additional comments dropped", "Text fields dropped",
     "Format-specific metadata dropped", "Loop count dropped",
     "Frame delays dropped", "Cursor hotspot dropped", "Item roles dropped",
-    "Items dropped"};
+    "Items dropped", "Background color dropped", "Pixel aspect ratio dropped",
+    "Frame disposal dropped", "Frame blending dropped"};
 
 const char * const kind_name[KIND_COUNT] = {"exif", "xmp", "icc", "res", "desc",
-    "comments", "text", "native", "loop", "delay", "hotspot", "roles", "items"};
+    "comments", "text", "native", "loop", "delay", "hotspot", "roles", "items",
+    "background", "aspect", "dispose", "blend"};
 
 const char * const writers[] = {
     "jpeg", "png", "tiff", "webp", "gif", "bmp", "ico"};
@@ -211,6 +218,9 @@ struct Spec {
   bool junk = false;
   bool animated = false;
   bool common = true; ///< Resolution and description.
+  /** A background color, a 2:1 pixel aspect ratio, and item 0's dispose and
+   *  blend operations set away from their defaults. */
+  bool presentation = false;
 };
 
 /** What a synthetic document holds, as kinds (the oracle for the source). */
@@ -229,6 +239,7 @@ Set holds(const Spec & s) {
   k[HOTSPOT] = s.animated;
   k[ROLES] = s.animated;
   k[ITEMS] = s.animated;
+  k[BACKGROUND] = k[ASPECT] = k[DISPOSE] = k[BLEND] = s.presentation;
   return k;
 }
 
@@ -244,6 +255,13 @@ GIMG_Doc * make_doc(const Spec & s) {
     gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 10, 100);
     gimg_item_set_hotspot(gimg_doc_item(doc, 0), 3, 2);
     gimg_doc_set_loop_count(doc, 3);
+  }
+  if (s.presentation) {
+    const uint8_t bg[4] = {10, 20, 30, 255};
+    gimg_doc_set_background_color(doc, bg);
+    gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+    gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_BACKGROUND);
+    gimg_item_set_blend_op(gimg_doc_item(doc, 0), GIMG_BLEND_OVER);
   }
   if (s.common) {
     GIMG_Meta_Common * common = nullptr;
@@ -369,8 +387,58 @@ bool has_raw(const GIMG_Doc * doc, const char * fmt, uint32_t id) {
   return raw && gimg_meta_raw_get(raw, fmt, id, nullptr, &n) == GIMG_OK && n > 0;
 }
 
+/**
+ * Whether @p file states a pixel aspect ratio other than square.  The
+ * library's reader answers for every format but TIFF, whose ResolutionUnit 1
+ * ratio it does not read back; there the file's own tags are read.
+ */
+bool aspect_in(const Bytes & file, const GIMG_Doc * reloaded) {
+  const tiff_walk::File t = tiff_walk::walk(file);
+  if (t.ok && !t.pages.empty()) {
+    const tiff_walk::Directory & d = t.pages[0].dir;
+    const uint64_t xn = d.value(282, 0), xd = d.value(282, 1);
+    const uint64_t yn = d.value(283, 0), yd = d.value(283, 1);
+    return d.value(296) == 1u && xd != 0u && yd != 0u && xn * yd != yn * xd;
+  }
+  uint32_t num = 0, den = 0;
+  return gimg_doc_pixel_aspect_ratio(reloaded, &num, &den) && num != den;
+}
+
+/**
+ * Whether every item's dispose (or blend) operation that is not the default
+ * is in @p reloaded: the same item count, and that operation on that item.
+ * Without a @p source, whether @p reloaded holds any that is not the default.
+ */
+bool ops_in(const GIMG_Doc * source, const GIMG_Doc * reloaded, bool blend) {
+  auto op = [blend](const GIMG_Doc * d, size_t i) {
+    const GIMG_Item * item = gimg_doc_item(d, i);
+    return blend ? (int)gimg_item_blend_op(item) : (int)gimg_item_dispose_op(item);
+  };
+  const size_t n = gimg_doc_item_count(reloaded);
+  if (!source) {
+    for (size_t i = 0; i < n; i++) {
+      if (op(reloaded, i) != 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+  // Only what the source said counts: a writer that states an operation
+  // the source left at the default (the GIF writer's own disposal 2) has
+  // lost nothing.
+  if (gimg_doc_item_count(source) != n) {
+    return false;
+  }
+  for (size_t i = 0; i < n; i++) {
+    if (op(source, i) != 0 && op(source, i) != op(reloaded, i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** What a file holds, read back through the library and from its bytes. */
-Set present_in(const Bytes & file) {
+Set present_in(const Bytes & file, const GIMG_Doc * source = nullptr) {
   Set k = no_kinds();
   Loaded l;
   if (l.load(file) != GIMG_OK) {
@@ -378,6 +446,11 @@ Set present_in(const Bytes & file) {
     return k;
   }
   const GIMG_Doc * doc = l.doc;
+  uint8_t bg[4] = {0, 0, 0, 0};
+  k[BACKGROUND] = gimg_doc_background_color(doc, bg) && bg[3] != 0;
+  k[ASPECT] = aspect_in(file, doc);
+  k[DISPOSE] = ops_in(source, doc, false);
+  k[BLEND] = ops_in(source, doc, true);
   k[ICC] = false;
   k[EXIF] = has_raw(doc, "jpeg", JPEG_EXIF) || has_raw(doc, "png", PNG_EXIF) ||
       has_raw(doc, "webp", webp_fourcc('E', 'X', 'I', 'F'));
@@ -434,7 +507,7 @@ bool policy_removes(GIMG_Meta_Policy policy, const char * writer, int kind) {
     return true;
   }
   const bool structural = kind == LOOP || kind == DELAY || kind == HOTSPOT ||
-      kind == ROLES || kind == ITEMS;
+      kind == ROLES || kind == ITEMS || kind == DISPOSE || kind == BLEND;
   if (structural) {
     return false;
   }
@@ -444,9 +517,10 @@ bool policy_removes(GIMG_Meta_Policy policy, const char * writer, int kind) {
   case GIMG_META_DROP_ALL:
     return true;
   case GIMG_META_KEEP_COMMON_ONLY:
-    return raw_kind;
+    return raw_kind || kind == BACKGROUND || kind == ASPECT;
   case GIMG_META_KEEP_RAW_ONLY:
-    if (kind == RES || kind == DESC || kind == ICC) {
+    if (kind == RES || kind == DESC || kind == ICC || kind == BACKGROUND ||
+        kind == ASPECT) {
       return true;
     }
     return std::strcmp(writer, "png") == 0 &&
@@ -470,9 +544,10 @@ std::string describe(const char * source, const char * writer, int policy) {
  *  - no kind is warned twice.
  */
 void check_save(const std::string & what, const Set & held, const Saved & saved,
-    GIMG_Meta_Policy policy, const char * writer, bool mixed = false) {
+    GIMG_Meta_Policy policy, const char * writer, const GIMG_Doc * source,
+    bool mixed = false) {
   ASSERT_EQ(saved.result, GIMG_OK) << what;
-  const Set in_file = present_in(saved.bytes);
+  const Set in_file = present_in(saved.bytes, source);
   Set warned = no_kinds();
   for (size_t i = 0; i < saved.warnings.size(); i++) {
     const int k = kind_of(saved.warnings[i]);
@@ -535,7 +610,17 @@ std::vector<NamedSpec> all_specs() {
   s.animated = true;
   v.push_back({"animated", s});
   s = Spec();
+  s.presentation = true;
+  v.push_back({"presentation", s});
+  s.common = false;
+  v.push_back({"presentation-no-common", s});
+  s = Spec();
+  s.presentation = s.animated = true;
+  s.common = false;
+  v.push_back({"animated-presentation-no-common", s});
+  s = Spec();
   s.jpeg = s.png = s.webp = s.tiff = s.gif = s.junk = s.animated = true;
+  s.presentation = true;
   v.push_back({"everything", s});
   s = Spec();
   s.common = false;
@@ -559,7 +644,7 @@ TEST(MetaLossReport, EveryDocumentThroughEveryWriterUnderEveryPolicy) {
         }
         const bool mixed = std::strcmp(ns.name, "everything") == 0;
         check_save(describe(ns.name, writers[w], static_cast<int>(p)), held,
-            saved, policies[p], writers[w], mixed);
+            saved, policies[p], writers[w], doc, mixed);
       }
     }
     gimg_doc_destroy(doc);
@@ -571,6 +656,7 @@ TEST(MetaLossReport, LoadedDocumentsThroughEveryWriterUnderEveryPolicy) {
   Spec rich;
   rich.jpeg = rich.png = rich.webp = rich.tiff = rich.gif = true;
   rich.animated = true;
+  rich.presentation = true;
   for (size_t from = 0; from < WRITER_COUNT; from++) {
     GIMG_Doc * synthetic = make_doc(rich);
     const Saved origin =
@@ -591,7 +677,7 @@ TEST(MetaLossReport, LoadedDocumentsThroughEveryWriterUnderEveryPolicy) {
         if (saved.result != GIMG_OK) {
           continue;
         }
-        check_save(what, held, saved, policies[p], writers[w]);
+        check_save(what, held, saved, policies[p], writers[w], loaded.doc);
       }
     }
   }
@@ -656,7 +742,7 @@ TEST(MetaLossReport, ALoadedPngsChunkListIsInventoried) {
       if (saved.result != GIMG_OK) {
         continue;
       }
-      check_save(what, held, saved, policies[p], writers[w]);
+      check_save(what, held, saved, policies[p], writers[w], loaded.doc);
     }
   }
   // The PNG writer, which does write them all, says nothing under the policy

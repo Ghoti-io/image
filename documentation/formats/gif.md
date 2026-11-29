@@ -123,7 +123,7 @@ copes with. A reader that assumes ASCII will see the encoded bytes. This is
 stated on `gimg_meta_common_set_description()` too, so a caller meets it
 before writing rather than after.
 
-**What a GIF cannot carry.** The comment extensions are the only metadata a GIF holds, written from the raw block under the format id `"gif"` (every comment) or from the description. Exif, XMP, the ICC profile, the resolution, text fields and the other formats' blocks have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). The loop count and the frame delays are written for any document. A thumbnail, level or alternate item is written as a frame, which is reported as its role being dropped.
+**What a GIF cannot carry.** The comment extensions are the only metadata a GIF holds, written from the raw block under the format id `"gif"` (every comment) or from the description. Exif, XMP, the ICC profile, the resolution, text fields and the other formats' blocks have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). The loop count and the frame delays are written for any document. A thumbnail, level or alternate item is written as a frame, which is reported as its role being dropped. The background color and the pixel aspect ratio are written under every policy; a background the Global Color Table has no room for (or no table to hold), and a ratio outside the byte's 16/64 to 270/64, are reported. The writer chooses each frame's disposal for the rectangles it writes, so an item whose own disposal is not the one written is reported, and GIF has no blend operation.
 
 ### How many times to play
 

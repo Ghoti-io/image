@@ -181,6 +181,10 @@ appear.
 | Cursor hotspot | no | no | no | no | no | no | yes |
 | Item roles | thumbnail | no | level | no | no | n/a | n/a |
 | Items | first, plus one Exif thumbnail | all | all | all | all | first only | image and alternate |
+| Background color | no | yes (a color the image's bKGD can name) | no | animation | yes (with room in the Global Color Table) | no | no |
+| Pixel aspect ratio | yes (in the JFIF header, without a resolution) | yes (without a resolution) | yes (without a resolution) | no | yes (16/64 to 270/64) | no | no |
+| Frame disposal | no | animation | no | animation | the writer's own | no | no |
+| Frame blending | no | no | no | no | no | no | no |
 
 *yes*: written from the document's common metadata or the raster, whatever
 format it came from. *own*: written only when it arrived in that format's own
@@ -189,26 +193,50 @@ JPEG's Exif is not converted into a PNG's `eXIf` chunk, and is reported as
 dropped. *animation*: written when the document has more than one item; a
 single-frame PNG or WebP has nowhere to put it. *no*: the writer has no place
 for it. *Item roles*: a thumbnail, level or alternate item that the writer
-stores as a plain page or animation frame.
+stores as a plain page or animation frame. A *yes* with a condition is
+reported when the condition fails for this document: a background color a
+palette or grayscale PNG cannot name, a GIF whose table is full or absent, an
+aspect ratio beside a resolution (they share the fields, and the resolution is
+written) or outside the GIF byte's range, a JPEG frame written without a JFIF
+header. The background color counts only at an alpha above 0 (alpha 0 is the
+same statement as none), and the aspect ratio only when it is not square.
+*Frame disposal* and *frame blending* count when an item's operation is not
+the default (`GIMG_DISPOSE_NONE`, `GIMG_BLEND_SOURCE`). Every animation writer
+here writes each item as the whole composited canvas, so it writes frames that
+replace and never the item's blend operation; the GIF writer chooses each
+frame's disposal for the rectangles it writes and reports an item whose own
+operation is not the one written.
 
 What a policy asks to remove, and so does not warn about:
 
 | Policy | Removes (not reported) |
 |---|---|
-| `GIMG_META_DROP_ALL` | Exif, XMP, ICC profile, resolution, description, comments, text and other blocks |
-| `GIMG_META_KEEP_COMMON_ONLY` | Exif, XMP, comments, text and other blocks (resolution, description and the profile are kept, so a writer that leaves them out is reported) |
-| `GIMG_META_KEEP_RAW_ONLY` | resolution, description and the profile read from the raster; for PNG also Exif, XMP and text |
+| `GIMG_META_DROP_ALL` | Exif, XMP, ICC profile, resolution, description, comments, text and other blocks, background color, pixel aspect ratio |
+| `GIMG_META_KEEP_COMMON_ONLY` | Exif, XMP, comments, text and other blocks, background color, pixel aspect ratio (resolution, description and the profile are kept, so a writer that leaves them out is reported) |
+| `GIMG_META_KEEP_RAW_ONLY` | resolution, description and the profile read from the raster, background color, pixel aspect ratio; for PNG also Exif, XMP and text |
 | `GIMG_META_STRIP_GPS` | the XMP packet (and the GPS directory inside Exif, which is not a separate kind) |
 | `GIMG_META_NORMALIZE_EXIF`, `GIMG_META_PRESERVE_ALL` | nothing |
 
 Three things are deliberately not reported. **Orientation** is applied to the
 pixels when an item is decoded, so no writer has a loss to report; every one
 writes it as 1 or not at all. **GPS** is part of Exif, so it is reported with
-it, and its removal under `GIMG_META_STRIP_GPS` is the policy's. **The JFIF
-density** of a JPEG that is written without a JFIF header (CMYK, YCCK and
-lossless RGB frames) is not reported. Not yet reported either: a document's
-background colour, its pixel aspect ratio, and an item's dispose and blend
-operations.
+it, and its removal under `GIMG_META_STRIP_GPS` is the policy's.
+
+**Limits of the format itself** are reported under the kind they cost, with the
+writer's own sentence: a JPEG written without a JFIF header (CMYK, YCCK,
+lossless RGB and non-color hierarchical frames) loses its density and aspect
+ratio; a description longer than the 65,533 bytes of one JPEG comment segment
+is left out (it is not split, because a reader takes the first comment as the
+description); a profile past the 255 APP2 segments a JPEG can split one across,
+or past the 4 MiB the BMP writer embeds, is left out; a comment block (JPEG or
+GIF, as built by hand) whose lengths run past its end is written up to that
+point. What a format holds without a limit is written whole: a GIF comment of
+any length goes out as a chain of sub-blocks, and a JPEG profile is split
+across APP2 segments (ICC.1 Annex B.4). What cannot be written correctly at all
+is refused, not reported: a raw Exif or XMP block larger than one JPEG APP1
+segment (`GIMG_ERR_LIMIT`; the library writes no extended XMP), a PNG chunk
+longer than 2^31-1 bytes, and a WebP file past the 4 GiB its 32-bit RIFF size
+can state.
 
 The WebP decoder attaches a file's `ICCP` profile to every raster it returns,
 as the PNG, JPEG and TIFF decoders do, and keeps the raw `ICCP` block as well,

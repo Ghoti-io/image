@@ -236,9 +236,16 @@ associated alpha.
 XResolution, YResolution and ResolutionUnit are on every page, because
 baseline TIFF requires all three. A page with a resolution to state (the
 document carries DPI and the policy keeps it) says that DPI with
-ResolutionUnit 2, inches; any other page says 1/1 with ResolutionUnit 1, "no
-absolute unit", which states square pixels and no size, and which the reader
-does not turn back into a resolution.
+ResolutionUnit 2, inches. A page without one whose document declares a pixel
+aspect ratio other than square, under a policy that keeps everything
+(`GIMG_META_PRESERVE_ALL`, `GIMG_META_STRIP_GPS`, `GIMG_META_NORMALIZE_EXIF`),
+states the ratio with ResolutionUnit 1, "no absolute unit": a pixel is
+YResolution / XResolution as wide as it is tall, so a ratio of 2:1 is written
+as 1 and 2. Any other page says 1/1 with ResolutionUnit 1, which states square
+pixels and no size. A ratio beside a DPI is left out, because the two share
+the fields, and a save with `GIMG_Save_Report.diagnostics` set reports it. The
+reader turns neither form back into a resolution, and does not yet read the
+ratio back either.
 
 Five options, all in @ref api_options "API options": `tiff_compression`
 (none, PackBits, LZW or Deflate), `tiff_predictor` (horizontal differencing),

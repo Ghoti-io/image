@@ -78,8 +78,10 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/limits_internal.h"
 #include "../../core/resolution_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../../meta/meta_loss.h"
 #include "../codec_internal.h"
 #include "bmp_internal.h"
 
@@ -893,8 +895,17 @@ GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Meta_Policy policy =
         options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
     if (policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_RAW_ONLY) {
-      uint32_t color_dib = gimg_bmp_color_to_header(
-          gimg_raster_color_info_const(raster), plan.color_tail);
+      const GCOL_Color_Info * color = gimg_raster_color_info_const(raster);
+      if (color && color->icc_bytes &&
+          color->icc_size > GIMG_METADATA_SIZE_DEFAULT) {
+        // gimg_bmp_color_to_header embeds nothing past this ceiling (it is
+        // the one a reader of this library holds a profile to), so a larger
+        // profile left the file without a word.
+        gimg_save_loss_note_reason(GIMG_LOSS_ICC,
+            "ICC profile dropped: larger than the 4 MiB the BMP writer "
+            "embeds");
+      }
+      uint32_t color_dib = gimg_bmp_color_to_header(color, plan.color_tail);
       if (color_dib > plan.dib_size) {
         plan.dib_size = color_dib;
         // Whether a profile is to be embedded is what the header itself now

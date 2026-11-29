@@ -60,6 +60,7 @@
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../../meta/meta_loss.h"
 #include "../codec_internal.h"
 #include "tiff_internal.h"
 
@@ -119,6 +120,11 @@ typedef struct {
   bool bigtiff;
   uint32_t x_dpi, y_dpi;
   bool has_dpi;
+  /** A pixel aspect ratio and no DPI: XResolution and YResolution in that
+   * proportion with ResolutionUnit 1. Pixel width over height is
+   * YResolution over XResolution, so x_ratio is the ratio's height term. */
+  uint32_t x_ratio, y_ratio;
+  bool has_ratio;
   const unsigned char * icc; ///< Borrowed from the raster's colour info.
   size_t icc_size;
   const char * description;  ///< Borrowed from the document's metadata.
@@ -686,8 +692,12 @@ static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
   // They used to be left out in that case, which made the file
   // non-conforming for no gain.
   {
-    const uint32_t x_res = page->has_dpi ? page->x_dpi : 1u;
-    const uint32_t y_res = page->has_dpi ? page->y_dpi : 1u;
+    const uint32_t x_res = page->has_dpi ? page->x_dpi
+        : page->has_ratio                ? page->x_ratio
+                                         : 1u;
+    const uint32_t y_res = page->has_dpi ? page->y_dpi
+        : page->has_ratio                ? page->y_ratio
+                                         : 1u;
     unsigned char res[8];
     tiff_put_u32(res, x_res, be);
     tiff_put_u32(res + 4u, 1u, be);
@@ -704,7 +714,8 @@ static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
       scratch, 2u);
   tiff_add_info(page, 3u); // PageName, 285, before ResolutionUnit.
 
-  // Inches for a stated resolution; 1, no absolute unit, for the 1/1 above.
+  // Inches for a stated resolution; 1, no absolute unit, for a ratio or the
+  // 1/1 above.
   tiff_put_u16(scratch, page->has_dpi ? 2u : 1u, be);
   tiff_add_entry(page, GIMG_TIFF_TAG_RESOLUTION_UNIT, GIMG_TIFF_TYPE_SHORT,
       1u, scratch, 2u);
@@ -997,6 +1008,30 @@ GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
         page->y_dpi = y;
         page->has_dpi = true;
       }
+    }
+    // A pixel aspect ratio is what ResolutionUnit 1 is for (section 8: no
+    // absolute unit, for pixels that may not be square and have no
+    // meaningful size), so a page without a DPI states it there
+    // rather than claiming the square pixels of a 1/1. With a DPI the two
+    // share the fields, and the size wins, as it does in PNG and JPEG. Kept
+    // under the policies that keep everything; a background color and an
+    // aspect ratio are neither common metadata nor raw blocks.
+    {
+      uint32_t num = 0u, den = 0u;
+      if (gimg_save_loss_nonsquare_aspect(doc, &num, &den)) {
+        if (page->has_dpi) {
+          gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+              "Pixel aspect ratio dropped: XResolution and YResolution state "
+              "the resolution, which takes the ratio's place");
+        }
+        else if (use_common && use_raw) {
+          page->x_ratio = den;
+          page->y_ratio = num;
+          page->has_ratio = true;
+        }
+      }
+    }
+    if (common) {
       page->description =
           use_common ? gimg_meta_common_description(common) : NULL;
       if (page->description && page->description[0] == '\0') {
