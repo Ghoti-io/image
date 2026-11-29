@@ -94,6 +94,14 @@ typedef struct {
   uint16_t bits;           ///< BitsPerSample, the same for every sample.
   uint16_t photometric;
   bool has_alpha;
+  /** A GIMG_CHANNEL_UNKNOWN raster of inks: a separated page with InkSet 2
+   * and NumberOfInks, one sample per ink. */
+  bool ink_set2;
+  /** InkNames (333) for this page, borrowed from `ink_names_copy`, or NULL:
+   * the document's names, on the first page, when they name its inks. */
+  const unsigned char * ink_names;
+  size_t ink_names_size;
+  unsigned char * ink_names_copy; ///< Owned; gimg_meta_raw_get copies into it.
   /** The raster states GCOL_CMYK_POLARITY_INK - 0 is full ink, a JPEG's
    * convention - so every sample is written as full scale minus itself:
    * a separated TIFF says 0 is no ink (section 16, DotRange's default). */
@@ -143,13 +151,15 @@ typedef struct {
   size_t info_size[GIMG_TIFF_INFO_COUNT];
   unsigned char * info_copy[GIMG_TIFF_INFO_COUNT];
   /**
-   * Ten tags are always written. Resolution, a predictor, a description,
-   * extra samples, XMP, a profile and the nine informational strings can
-   * all be present at once, which is twenty-seven. Sixteen used to be the
-   * bound, and once it was full `tiff_add_entry` dropped whatever came last
-   * without saying so.
+   * Thirteen tags are always written. NewSubfileType, a predictor, a
+   * description, SubIFDs, extra samples, XMP, a profile, the nine
+   * informational strings and an ink page's three section-16 tags can add
+   * eighteen more (extra samples and the ink tags never together), so
+   * thirty-one at most; forty leaves room for the next tag. Sixteen used to
+   * be the bound, and once it was full `tiff_add_entry` dropped whatever came
+   * last without saying so; a full table is now refused, not truncated.
    */
-  tiff_entry_out_t entries[32];
+  tiff_entry_out_t entries[40];
   size_t entry_count;
   unsigned char * pool;    ///< Values too long for an entry.
   size_t pool_size;
@@ -213,11 +223,22 @@ GIMG_NODISCARD static GIMG_Result tiff_write(
 // Measuring one page
 // ---------------------------------------------------------------------------
 
-/** What this writer makes of a raster's pixel format, or false to refuse. */
+/**
+ * What this writer makes of a raster's pixel format, or false to refuse.
+ *
+ * A GIMG_CHANNEL_UNKNOWN raster is a page of inks (InkSet 2, one sample per
+ * ink), which is what the reader decodes such a page to; whether its channels
+ * really are inks is the colour info's to say, and the caller checks it.
+ */
 static bool tiff_describe_raster(const GIMG_Pixel_Format * fmt,
     uint16_t * out_samples, uint16_t * out_bits, uint16_t * out_photometric,
-    bool * out_alpha) {
-  if (!fmt) {
+    bool * out_alpha, bool * out_ink_set2) {
+  if (!fmt || fmt->channel_count == 0u ||
+      fmt->layout != GIMG_LAYOUT_INTERLEAVED ||
+      fmt->channel_type != GIMG_CHANNEL_UNORM) {
+    // Planar and signed or floating samples have no TIFF shape here: the
+    // strips are packed from interleaved unsigned rows, and the model test
+    // below used to let a signed raster of the right width through as one.
     return false;
   }
   const unsigned bits = gimg_pixel_format_channel_bits(fmt, 0);
@@ -231,6 +252,7 @@ static bool tiff_describe_raster(const GIMG_Pixel_Format * fmt,
   }
   *out_bits = (uint16_t)bits;
   *out_alpha = false;
+  *out_ink_set2 = false;
   switch (fmt->channel_model) {
   case GIMG_CHANNEL_GRAY:
     *out_samples = 1u;
@@ -249,6 +271,12 @@ static bool tiff_describe_raster(const GIMG_Pixel_Format * fmt,
     *out_samples = 4u;
     *out_photometric = GIMG_TIFF_PHOTOMETRIC_CMYK;
     return fmt->channel_count == 4u;
+  case GIMG_CHANNEL_UNKNOWN:
+    // 1 to 255 inks: the count is eight bits, as GIMG_TIFF_MAX_INKS says.
+    *out_samples = fmt->channel_count;
+    *out_photometric = GIMG_TIFF_PHOTOMETRIC_CMYK;
+    *out_ink_set2 = true;
+    return true;
   default:
     return false;
   }
@@ -415,6 +443,7 @@ static void tiff_free_page(const GIMG_Allocator * alloc, tiff_page_t * page) {
   gimg_free(alloc, page->strip_offsets);
   gimg_free(alloc, page->pool);
   gimg_free(alloc, page->xmp_copy);
+  gimg_free(alloc, page->ink_names_copy);
   for (size_t i = 0; i < GIMG_TIFF_INFO_COUNT; i++) {
     gimg_free(alloc, page->info_copy[i]);
   }
@@ -596,6 +625,7 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
   for (size_t i = 0; i < GIMG_TIFF_INFO_COUNT; i++) {
     need += page->info_size[i] + (page->info_size[i] & 1u);
   }
+  need += page->ink_names_size + (page->ink_names_size & 1u);
   need += 16u;
   page->pool = (unsigned char *)gimg_calloc(alloc, need, 1u);
   if (!page->pool) {
@@ -622,13 +652,22 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
 
   // BitsPerSample is one value per sample, so it is two bytes for grayscale
   // and goes inline, and six or eight for colour and goes in the pool. That
-  // difference is exactly what the note on tiff_add_entry is about.
-  unsigned char bps[8];
-  for (uint16_t i = 0; i < page->samples && i < 4u; i++) {
-    tiff_put_u16(bps + (i * 2u), page->bits, be);
+  // difference is exactly what the note on tiff_add_entry is about. An ink
+  // page has up to 255 samples, more than the four-sample buffer on the
+  // stack this used to fill could hold, so the values are allocated.
+  {
+    unsigned char * bps =
+        (unsigned char *)gimg_malloc(alloc, (size_t)page->samples * 2u);
+    if (!bps) {
+      return GIMG_ERR_OOM;
+    }
+    for (uint16_t i = 0; i < page->samples; i++) {
+      tiff_put_u16(bps + (i * 2u), page->bits, be);
+    }
+    tiff_add_entry(page, GIMG_TIFF_TAG_BITS_PER_SAMPLE, GIMG_TIFF_TYPE_SHORT,
+        page->samples, bps, (size_t)page->samples * 2u);
+    gimg_free(alloc, bps);
   }
-  tiff_add_entry(page, GIMG_TIFF_TAG_BITS_PER_SAMPLE, GIMG_TIFF_TYPE_SHORT,
-      page->samples, bps, (size_t)page->samples * 2u);
 
   tiff_put_u16(scratch,
       tiff_save_compression_tag(options ? options->tiff_compression : 0u), be);
@@ -763,6 +802,29 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
         (uint32_t)page->level_count, zeroes, bytes);
     page->sub_ifds_entry = page->entry_count - 1u;
     gimg_free(alloc, zeroes);
+  }
+  // Section 16's tags for a page of inks that are not CMYK, at 332, 333 and
+  // 334 (between SubIFDs and ExtraSamples). A CMYK page needs none: InkSet 1
+  // and NumberOfInks 4 are the defaults. **DotRange (336) is never written**:
+  // the samples are coverage on the default range, 0 to 2^BitsPerSample - 1,
+  // whatever range the page was read from (the reader maps DotRange into the
+  // raster and this writer complements a raster stated the other way round),
+  // so the default is the truth, and absent is how section 16 spells it. A
+  // reversed range instead of complemented samples would say the same thing
+  // to a reader that honours DotRange and a negative to one that does not,
+  // libtiff's RGBA interface among them.
+  if (page->ink_set2) {
+    tiff_put_u16(scratch, GIMG_TIFF_INK_SET_NOT_CMYK, be);
+    tiff_add_entry(page, GIMG_TIFF_TAG_INK_SET, GIMG_TIFF_TYPE_SHORT, 1u,
+        scratch, 2u);
+    if (page->ink_names && page->ink_names_size > 0u) {
+      tiff_add_entry(page, GIMG_TIFF_TAG_INK_NAMES, GIMG_TIFF_TYPE_ASCII,
+          (uint32_t)page->ink_names_size, page->ink_names,
+          page->ink_names_size);
+    }
+    tiff_put_u16(scratch, page->samples, be);
+    tiff_add_entry(page, GIMG_TIFF_TAG_NUMBER_OF_INKS, GIMG_TIFF_TYPE_SHORT,
+        1u, scratch, 2u);
   }
   // **No Orientation tag, deliberately.**
   //
@@ -902,6 +964,62 @@ GIMG_NODISCARD static GIMG_Result tiff_lay_out(
   return GIMG_OK;
 }
 
+/**
+ * InkNames for the first page, from the document's raw metadata ("tiff",
+ * 333), which the reader fills from a separated first page.
+ *
+ * Written when the page is a page of InkSet 2 and the block names exactly its
+ * inks: NUL-terminated names, one per sample, a missing last terminator added
+ * as the reader adds it. Anything else - a CMYK page (InkSet 1 names its inks,
+ * and section 16 says InkNames should not be given for it), a page that is not
+ * separated, or names that are not one per ink, which would make the reader
+ * drop them - is not written, and is noted as lost rather than dropped in
+ * silence. @p raw is NULL when the policy keeps no raw metadata, which is a
+ * removal the caller asked for and not a loss.
+ */
+GIMG_NODISCARD static GIMG_Result tiff_take_ink_names(
+    const GIMG_Allocator * alloc, tiff_page_t * page, const GIMG_Meta_Raw * raw) {
+  size_t n = 0;
+  if (!raw ||
+      gimg_meta_raw_get(raw, "tiff", GIMG_TIFF_TAG_INK_NAMES, NULL, &n) !=
+          GIMG_OK ||
+      n == 0u) {
+    return GIMG_OK;
+  }
+  if (!page->ink_set2) {
+    gimg_save_loss_note_reason(GIMG_LOSS_NATIVE,
+        "Format-specific metadata dropped: InkNames are written on an "
+        "InkSet 2 page, and the first page is not one (a CMYK page's inks "
+        "are named by InkSet 1)");
+    return GIMG_OK;
+  }
+  page->ink_names_copy = (unsigned char *)gimg_malloc(alloc, n + 1u);
+  if (!page->ink_names_copy) {
+    return GIMG_ERR_OOM;
+  }
+  if (gimg_meta_raw_get(raw, "tiff", GIMG_TIFF_TAG_INK_NAMES,
+          page->ink_names_copy, &n) != GIMG_OK) {
+    return GIMG_ERR_INTERNAL; // Its size was just read.
+  }
+  if (page->ink_names_copy[n - 1u] != 0u) {
+    page->ink_names_copy[n] = 0u;
+    n += 1u;
+  }
+  size_t names = 0;
+  for (size_t k = 0; k < n; k++) {
+    names += page->ink_names_copy[k] == 0u;
+  }
+  if (names != page->samples) {
+    gimg_save_loss_note_reason(GIMG_LOSS_NATIVE,
+        "Format-specific metadata dropped: the document's InkNames do not "
+        "name each of the first page's inks, so they are not written");
+    return GIMG_OK;
+  }
+  page->ink_names = page->ink_names_copy;
+  page->ink_names_size = n;
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
@@ -969,7 +1087,24 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     }
     if (!tiff_describe_raster(gimg_raster_format(page->raster),
             &page->samples, &page->bits, &page->photometric,
-            &page->has_alpha)) {
+            &page->has_alpha, &page->ink_set2)) {
+      r = GIMG_ERR_UNSUPPORTED;
+      break;
+    }
+    const GCOL_Color_Info * info =
+        gimg_raster_color_info_const(page->raster);
+    if (page->ink_set2 &&
+        (!info || info->cmyk_polarity == GCOL_CMYK_POLARITY_UNKNOWN)) {
+      // An UNKNOWN raster is a page of inks only when its colour info says
+      // which way its samples run (raster.h): that statement is what the
+      // reader puts on an InkSet 2 page, and it is the only thing that tells
+      // such a page from a JPEG's components of no meaning at all. A separated
+      // page would claim inks for channels that claim nothing.
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          "TIFF has no form for channels with no stated meaning: a separated "
+          "page says its samples are inks, and this raster does not; state "
+          "its cmyk_polarity to write its channels as the inks of an InkSet "
+          "2 page");
       r = GIMG_ERR_UNSUPPORTED;
       break;
     }
@@ -1005,8 +1140,6 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     const bool use_raw =
         policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY;
     const bool use_xmp = use_raw && policy != GIMG_META_STRIP_GPS;
-    const GCOL_Color_Info * info =
-        gimg_raster_color_info_const(page->raster);
     // **Ink polarity.** A separated page's samples mean coverage, 0 for no
     // ink and full scale for a solid: that is DotRange's default (section
     // 16), and this writer writes no DotRange. A raster that says the other
@@ -1103,6 +1236,9 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
         page->info[k] = page->info_copy[k];
         page->info_size[k] = n;
       }
+    }
+    if (r == GIMG_OK && i == 0u) {
+      r = tiff_take_ink_names(alloc, page, raw);
     }
     if (r == GIMG_OK) {
       r = tiff_build_strips(alloc, page, options, be);

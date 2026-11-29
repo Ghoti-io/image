@@ -80,14 +80,32 @@ typedef struct gimg_save_loss {
   uint32_t noted;                ///< Bit per gimg_loss_kind_t.
   /** The writer's own sentence for a noted kind, or NULL for the table's. */
   const char * reason[GIMG_LOSS_COUNT];
+  /** Why the writer refused the save, or NULL: see gimg_save_refuse(). */
+  const char * refusal;
+  /** The result that refusal returns; the sentence is reported only when the
+   * save fails with it. */
+  GIMG_Result refusal_result;
   struct gimg_save_loss * outer; ///< The save this one is nested inside.
 } gimg_save_loss_t;
 
 /** Open a scope for the current thread's save. */
 void gimg_save_loss_begin(gimg_save_loss_t * scope);
 
-/** Close it, restoring the enclosing scope (a BMP wrapper saves a PNG). */
+/** Close it, restoring the enclosing scope (a BMP wrapper saves a PNG). A
+ * refusal noted in it is handed to the enclosing scope when that has none of
+ * its own, so a wrapper that fails because what it wraps was refused says the
+ * same thing. */
 void gimg_save_loss_end(gimg_save_loss_t * scope);
+
+/**
+ * A writer's statement of why it refuses the save, made just before it
+ * returns @p result: one GIMG_DIAG_ERROR with @p reason as its sentence goes to
+ * GIMG_Save_Report.diagnostics when the save then fails with @p result
+ * (gimg_doc_save() keeps room for it, so it cannot be lost). @p reason must be
+ * a string literal that names what the format cannot hold and, when there is
+ * one, what to do instead. The first refusal stands. A no-op outside a scope.
+ */
+void gimg_save_refuse(GIMG_Result result, const char * reason);
 
 /**
  * A writer's report that the document holds @p kind and it was not written.

@@ -965,7 +965,11 @@ typedef struct {
    * roles, items, background color, pixel aspect ratio, frame disposal and
    * frame blending; @ref api_options_save_loss has the table of what each
    * writer carries, and which limits of a format are reported in the
-   * writer's own words. A save that fails appends nothing.
+   * writer's own words. A save that fails appends no warning; a save a
+   * writer refuses because the format has no form for what it was given
+   * (the cases \ref api_options_save_refusals lists) appends one
+   * GIMG_DIAG_ERROR saying what, with the writer's codec name, beside the
+   * GIMG_ERR_UNSUPPORTED it returns.
    *
    * A load fills a GIMG_Diagnostics passed to gimg_doc_load() with the rules
    * it found broken and the recoveries it made, and a decode fills
@@ -1027,10 +1031,12 @@ GIMG_API void gimg_save_report_init(
  * @param report May be NULL, which asks for nothing back: every writer then
  *   saves exactly as it would with a default report. Otherwise its
  *   bytes_written is set (the file size on success) and its diagnostics, when
- *   set, receive the metadata-loss warnings described at GIMG_Save_Report.
- *   Room for every warning the save could append is made in that list before
- *   the writer runs, so a list that cannot grow fails the save with
- *   GIMG_ERR_OOM before a byte is written, rather than leave it short after.
+ *   set, receive the metadata-loss warnings described at GIMG_Save_Report,
+ *   or, when a writer refuses the save for something the format cannot
+ *   hold, the one error that says what. Room for every entry the save could
+ *   append is made in that list before the writer runs, so a list that
+ *   cannot grow fails the save with GIMG_ERR_OOM before a byte is written,
+ *   rather than leave it short after.
  * @return GIMG_OK; GIMG_ERR_UNSUPPORTED when the raster's pixel format is one
  *   the named codec cannot write, or when no codec has that name;
  *   GIMG_ERR_CORRUPT when @p options asks for a metadata policy that edits

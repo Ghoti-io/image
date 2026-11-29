@@ -303,6 +303,20 @@ as the PNG, JPEG and TIFF decoders do, and keeps the raw `ICCP` block as well,
 so a loaded WebP saved as any other format carries its profile and a WebP saved
 as WebP writes one `ICCP` chunk.
 
+@subsection api_options_save_refusals Why a save was refused
+
+A writer that refuses a raster because its format has no form for it returns
+`GIMG_ERR_UNSUPPORTED` and, when `GIMG_Save_Report.diagnostics` is set,
+appends one `GIMG_DIAG_ERROR` whose `recommended_action` says what the format
+cannot hold and what to do instead; `codec_name` is the writer's (a BMP that
+wraps a JPEG or PNG stream reports what that stream's writer said). Room for it
+is kept with the loss warnings', so it cannot be lost. Nothing is written. The
+refusals that say why:
+
+| Writer | Refused | Why |
+|--------|---------|-----|
+| TIFF | A `GIMG_CHANNEL_UNKNOWN` raster that states no `cmyk_polarity` | A separated page says its samples are inks; such a raster claims nothing, and TIFF has no photometric interpretation for channels without a meaning. State the polarity (each channel an ink's coverage) to write it as an InkSet 2 page. |
+
 ## Decode options
 
 **GIMG_Decode_Options** (see `ghoti.io/image/codec.h`):
@@ -637,7 +651,7 @@ strictest and whose third level ("more heuristics") had no defined meaning.
 
 ## Save report
 
-**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see @ref api_options_struct_header); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss).
+**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see @ref api_options_struct_header); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss), or, from a save a writer refused for something its format cannot hold, the one error that says what (see @ref api_options_save_refusals).
 
 ## Result and diagnostics
 

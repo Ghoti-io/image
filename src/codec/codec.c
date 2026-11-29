@@ -482,6 +482,13 @@ GIMG_NODISCARD static GIMG_Result gimg_codec_save_reporting(GIMG_Codec * codec,
   if (r == GIMG_OK) {
     gimg_save_loss_report(&scope, doc, codec->name, options, report);
   }
+  else if (scope.refusal && r == scope.refusal_result && report->diagnostics) {
+    // The writer said why it refused, and the save failed for that reason
+    // (a cap or an allocation failure that came after says something else,
+    // and is not dressed up as the refusal). gimg_doc_save() kept room.
+    gimg_diag_add(report->diagnostics, codec->name, GIMG_DIAG_NO_INDEX,
+        GIMG_DIAG_NO_INDEX, 0u, 0u, GIMG_DIAG_ERROR, scope.refusal);
+  }
   return r;
 }
 
@@ -587,9 +594,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
   // stream its file, too late to fail the save without leaving the file
   // behind. Room for the most there can be, one for each kind, is made in
   // the caller's list first, so that a list that cannot grow refuses the save
-  // before anything is written.
+  // before anything is written - and one more, for the error a writer that
+  // refuses the save appends instead, which must not be lost either.
   if (report->diagnostics &&
-      gimg_diag_reserve(report->diagnostics, (size_t)GIMG_LOSS_COUNT) !=
+      gimg_diag_reserve(report->diagnostics, (size_t)GIMG_LOSS_COUNT + 1u) !=
           GIMG_OK) {
     return GIMG_ERR_OOM;
   }

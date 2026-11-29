@@ -77,12 +77,26 @@ void gimg_save_loss_begin(gimg_save_loss_t * scope) {
   for (size_t k = 0; k < GIMG_LOSS_COUNT; k++) {
     scope->reason[k] = NULL;
   }
+  scope->refusal = NULL;
+  scope->refusal_result = GIMG_OK;
   scope->outer = gimg_loss_scope;
   gimg_loss_scope = scope;
 }
 
 void gimg_save_loss_end(gimg_save_loss_t * scope) {
   gimg_loss_scope = scope->outer;
+  if (scope->refusal && scope->outer && !scope->outer->refusal) {
+    scope->outer->refusal = scope->refusal;
+    scope->outer->refusal_result = scope->refusal_result;
+  }
+}
+
+void gimg_save_refuse(GIMG_Result result, const char * reason) {
+  if (gimg_loss_scope && reason && result != GIMG_OK &&
+      !gimg_loss_scope->refusal) {
+    gimg_loss_scope->refusal = reason;
+    gimg_loss_scope->refusal_result = result;
+  }
 }
 
 void gimg_save_loss_note_reason(gimg_loss_kind_t kind, const char * reason) {
@@ -204,17 +218,20 @@ static const uint32_t writes[W_COUNT][P_COUNT] = {
         [P_COMMON] = K(GIMG_LOSS_RESOLUTION),
     },
     // TIFF: the resolution (and the profile) where the policy keeps common
-    // metadata, as BMP and PNG do; XMP and the text tags from the writer's
-    // own raw blocks; no Exif directory.
+    // metadata, as BMP and PNG do; XMP, the text tags and InkNames (the one
+    // format-specific TIFF block it reads; the writer notes it when the page
+    // cannot carry it) from the writer's own raw blocks; no Exif directory.
     [W_TIFF] = {
         [P_ALL] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT) |
-            K(GIMG_LOSS_RESOLUTION) | K(GIMG_LOSS_DESCRIPTION),
-        [P_DROP] = 0u,
-        [P_GPS] = K(GIMG_LOSS_TEXT) | K(GIMG_LOSS_RESOLUTION) |
+            K(GIMG_LOSS_NATIVE) | K(GIMG_LOSS_RESOLUTION) |
             K(GIMG_LOSS_DESCRIPTION),
-        [P_NORM] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT) |
+        [P_DROP] = 0u,
+        [P_GPS] = K(GIMG_LOSS_TEXT) | K(GIMG_LOSS_NATIVE) |
             K(GIMG_LOSS_RESOLUTION) | K(GIMG_LOSS_DESCRIPTION),
-        [P_RAW] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT),
+        [P_NORM] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT) |
+            K(GIMG_LOSS_NATIVE) | K(GIMG_LOSS_RESOLUTION) |
+            K(GIMG_LOSS_DESCRIPTION),
+        [P_RAW] = K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT) | K(GIMG_LOSS_NATIVE),
         [P_COMMON] = K(GIMG_LOSS_RESOLUTION) | K(GIMG_LOSS_DESCRIPTION),
     },
     // WebP: ICCP, EXIF and XMP chunks; no resolution, description or text.
@@ -689,6 +706,13 @@ static void classify_raw(
         add_raw(inv, GIMG_LOSS_TEXT, F_TIFF);
         return;
       }
+    }
+    if (id == GIMG_TIFF_TAG_INK_NAMES) {
+      // The one format-specific TIFF block the TIFF writer reads: it writes
+      // the names on a first page of InkSet 2 whose inks they name, and notes
+      // the loss itself when the page is anything else.
+      add_raw(inv, GIMG_LOSS_NATIVE, F_TIFF);
+      return;
     }
     add_raw(inv, GIMG_LOSS_NATIVE, F_OTHER);
     return;
