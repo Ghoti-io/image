@@ -266,6 +266,17 @@ CXX := g++
 CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g $(EXTRA_CXXFLAGS)
 CC := cc
 CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -g $(EXTRA_CFLAGS)
+
+# What compiles this tree: the first line of each compiler's --version and the
+# target it builds for. Both go into the flag stamp below, so changing the
+# compiler (make CC=clang CXX=clang++, or the same names on another machine)
+# rebuilds every object, as changing a flag does - before this the stamp held
+# only the flags, and a tree built by one compiler was relinked, not rebuilt,
+# by another. `make test-run` reads them back to refuse binaries some other
+# compiler built. Single quotes are dropped because the stamp rule prints these
+# inside them.
+CC_IDENTITY := $(subst ',,$(shell $(CC) --version 2>/dev/null | head -n 1) [$(shell $(CC) -dumpmachine 2>/dev/null)])
+CXX_IDENTITY := $(subst ',,$(shell $(CXX) --version 2>/dev/null | head -n 1) [$(shell $(CXX) -dumpmachine 2>/dev/null)])
 # Library-specific compile flags (export symbols on Windows, PIC on Linux)
 # GIMG_BUILD enables DLL export on Windows (checked by GIMG_API macro)
 # GIMG_TEST_BUILD enables export of internal functions for testing (checked by GIMG_INTERNAL_API macro)
@@ -417,7 +428,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # $(APP_DIR)/$(TARGET), which the ASan targets do not build; making it a
 # dependency there would link a release library as a side effect of asking for
 # an instrumented run, to re-check exactly what `make test` already checked.
-TEST_GATES ?= check-symbols check-aliasing check-vp8-tables
+TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-test-run
 
 
 # Valgrind flags (exclude "still reachable" as it's not a leak)
@@ -1128,7 +1139,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 .PHONY: fuzz-run-webp_load fuzz-run-webp_encode
 .PHONY: bmp-dump-raster ico-dump-raster bmpsuite resample-tool
 # Release build commands
-.PHONY: all install test test-quiet test-asan test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
+.PHONY: all install test test-build test-run test-run-check check-test-run test-quiet test-asan test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
 # Debug build commands
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -1391,78 +1402,193 @@ check-vp8-tables: ## Fail if the VP8 tables are not what the RFC 6386 generator 
 	fi; \
 	printf "\033[0;32mVP8 tables are byte-identical to the RFC 6386 generator.\033[0m\n"
 
+# make test is three steps, and the last two can be run on their own:
+#
+#   make test-build   builds the library, every test program and tool, and runs
+#                     the gates that read only the tree and the compiler
+#                     (TEST_GATES). It needs no container engine and runs no
+#                     test.
+#   make test-inputs  fetches and generates what the tests read that git does
+#                     not hold; its oracle half needs a container engine.
+#   make test-run     runs every test program and every verifier against what
+#                     test-build built, after test-inputs. It compiles nothing.
+#
+# test-run is for a machine that has the container engine the oracles need but
+# not the compiler under test: build where that compiler is (a build
+# container, say), then run on the other machine over the same tree at the same
+# path - the test programs carry absolute paths to their data, and an rpath to
+# PREFIX. Replaying the output of `make -n test` there does not do this: every
+# object depends on the flag stamp, whose rule always runs, so -n lists every
+# compile and link, and running that list rebuilds the tree with the second
+# machine's compiler, after which nothing says the binaries that ran are not
+# the ones that were built.
+#
+# So test-run refuses, before it runs anything, when
+#   - this BUILD has no flag stamp (test-build never ran);
+#   - the library, a test program or a tool it runs is missing;
+#   - one of those is older than the stamp: it was built under other flags or
+#     another compiler and has not been rebuilt since;
+#   - the compiler the stamp records is not the one expected. By default that is
+#     the compiler this make would use ($(CC) and $(CXX): the first line of
+#     --version and the target). TEST_COMPILER=TEXT instead requires TEXT in
+#     both recorded identities, for the case above, where the machine running
+#     the tests has a different compiler on purpose:
+#         make test-run PREFIX=... TEST_COMPILER='(GCC) 16.2.0'
+# It does not compare sources with binaries: it runs what was built.
+TEST_RUN_ARTIFACTS := $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) \
+	$(APP_DIR)/resample_tool$(EXE_EXTENSION) $(APP_DIR)/dump_ico_raster$(EXE_EXTENSION) \
+	$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION)
+TEST_COMPILER ?=
+
+# The check is tools/test-run-check.sh; check-test-run below puts it in front
+# of a scratch stamp to show each refusal firing.
+define check-test-build
+@sh tools/test-run-check.sh '$(FLAGS_STAMP)' '$(CC) = $(CC_IDENTITY)' \
+	'$(CXX) = $(CXX_IDENTITY)' '$(subst ','"'"',$(TEST_COMPILER))' \
+	$(TEST_RUN_ARTIFACTS)
+endef
+
+# The recipe test and test-run share: every test program, then every verifier.
+define run-tests
+@mkdir -p $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) $(TEST_OUT_ICO) $(TEST_OUT_WEBP)
+@for test_exe in $(TEST_EXECUTABLES); do \
+	test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
+	printf "\033[0;30;43m\n"; \
+	printf "############################\n"; \
+	printf "### Running %s tests ###\n" "$$test_name"; \
+	printf "############################"; \
+	printf "\033[0m\n\n"; \
+	GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$test_exe --gtest_brief=1 || exit 1; \
+done
+@# Every step below is joined with && rather than ;.
+@# It used to be ';', and five of these six could not fail the build: the
+@# recipe is one shell command list, its status is the last command's, and
+@# `verify && printf passed; printf next-banner; ...` throws away every
+@# status but the last. Reproduced on GNU Make 4.4.1 before it was changed:
+@# a recipe whose first step is `false && printf` exits 0.
+@printf "\033[0;30;43m\n############################\n### Verifying output against the pinned references ###\n############################\033[0m\n\n" && \
+python3 $(CURDIR)/tools/oracle/oracle_env.py pillow && \
+printf "\033[0;30;43m\n### Verifying PNG output ###\033[0m\n\n" && \
+python3 $(CURDIR)/tests/data/png/verify_png_output.py $(TEST_OUT_PNG) && \
+printf "\033[0;32mPNG output verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying JPEG output ###\033[0m\n\n" && \
+python3 $(CURDIR)/tests/data/jpeg/verify_jpeg_output.py $(TEST_OUT_JPEG) && \
+printf "\033[0;32mJPEG output verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying BMP output ###\033[0m\n\n" && \
+python3 $(CURDIR)/tests/data/bmp/verify_bmp_output.py $(TEST_OUT_BMP) && \
+printf "\033[0;32mBMP output verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying GIF output ###\033[0m\n\n" && \
+python3 $(CURDIR)/tests/data/gif/verify_gif_output.py $(TEST_OUT_GIF) && \
+printf "\033[0;32mGIF output verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying ICO/CUR structure against icotool ###\033[0m\n\n" && \
+$(CURDIR)/tools/oracle/fetch.sh ico-refs && \
+python3 $(CURDIR)/tests/data/ico/verify_ico_structure.py $(TEST_DATA_ICO) $(TEST_DATA_ICO_EXT) && \
+printf "\033[0;32mICO/CUR structure verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying ICO/CUR pixels against Pillow/ImageMagick/GdkPixbuf ###\033[0m\n\n" && \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_ICO_DUMP=$(APP_DIR)/dump_ico_raster$(EXE_EXTENSION) \
+	python3 $(CURDIR)/tests/data/ico/verify_ico_pixels.py $(TEST_DATA_ICO) $(TEST_DATA_ICO_EXT) && \
+printf "\033[0;32mICO/CUR pixel verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying ICO/CUR output against outside readers ###\033[0m\n\n" && \
+python3 $(CURDIR)/tests/data/ico/verify_ico_output.py $(TEST_OUT_ICO) && \
+printf "\033[0;32mICO/CUR output verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying WebP structure against webpinfo ###\033[0m\n\n" && \
+$(CURDIR)/tools/oracle/fetch.sh webp-refs && \
+python3 $(CURDIR)/tests/data/webp/verify_webp_structure.py $(TEST_DATA_WEBP) $(TEST_DATA_WEBP_EXT) && \
+printf "\033[0;32mWebP structure verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying WebP pixels against dwebp/anim_dump ###\033[0m\n\n" && \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
+	python3 $(CURDIR)/tests/data/webp/verify_webp_pixels.py $(TEST_DATA_WEBP) $(TEST_DATA_WEBP_EXT) && \
+printf "\033[0;32mWebP pixel verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying WebP encode output against dwebp ###\033[0m\n\n" && \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
+	python3 $(CURDIR)/tests/data/webp/verify_webp_output.py $(TEST_OUT_WEBP) && \
+printf "\033[0;32mWebP encode output verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying VP8 intra prediction against dwebp ###\033[0m\n\n" && \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
+	python3 $(CURDIR)/tests/data/webp/verify_vp8_intra.py && \
+printf "\033[0;32mVP8 intra prediction verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying VP8 interframe prediction ###\033[0m\n\n" && \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
+	python3 $(CURDIR)/tests/data/webp/verify_vp8_inter.py && \
+printf "\033[0;32mVP8 interframe verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying output structure ###\033[0m\n\n" && \
+python3 $(CURDIR)/tests/data/verify_structure.py $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) && \
+printf "\033[0;32mOutput structure verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying the resampler ###\033[0m\n\n" && \
+python3 $(CURDIR)/tests/data/verify_resample.py $(APP_DIR)/resample_tool$(EXE_EXTENSION) && \
+printf "\033[0;32mResampler verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Verifying the ICC corpus ###\033[0m\n\n" && \
+python3 $(CURDIR)/tests/data/icc/verify_icc.py && \
+printf "\033[0;32mICC corpus verification passed.\033[0m\n"
+endef
+
 test: ## Make and run the Unit tests, then verify written output against outside decoders
-test: test-inputs $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES) $(APP_DIR)/resample_tool$(EXE_EXTENSION) $(APP_DIR)/dump_ico_raster$(EXE_EXTENSION) $(APP_DIR)/dump_webp_raster$(EXE_EXTENSION)
-	@mkdir -p $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) $(TEST_OUT_ICO) $(TEST_OUT_WEBP)
-	@for test_exe in $(TEST_EXECUTABLES); do \
-		test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
-		printf "\033[0;30;43m\n"; \
-		printf "############################\n"; \
-		printf "### Running %s tests ###\n" "$$test_name"; \
-		printf "############################"; \
-		printf "\033[0m\n\n"; \
-		GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$test_exe --gtest_brief=1 || exit 1; \
-	done
-	@# Every step below is joined with && rather than ;.
-	@# It used to be ';', and five of these six could not fail the build: the
-	@# recipe is one shell command list, its status is the last command's, and
-	@# `verify && printf passed; printf next-banner; ...` throws away every
-	@# status but the last. Reproduced on GNU Make 4.4.1 before it was changed:
-	@# a recipe whose first step is `false && printf` exits 0.
-	@printf "\033[0;30;43m\n############################\n### Verifying output against the pinned references ###\n############################\033[0m\n\n" && \
-	python3 $(CURDIR)/tools/oracle/oracle_env.py pillow && \
-	printf "\033[0;30;43m\n### Verifying PNG output ###\033[0m\n\n" && \
-	python3 $(CURDIR)/tests/data/png/verify_png_output.py $(TEST_OUT_PNG) && \
-	printf "\033[0;32mPNG output verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying JPEG output ###\033[0m\n\n" && \
-	python3 $(CURDIR)/tests/data/jpeg/verify_jpeg_output.py $(TEST_OUT_JPEG) && \
-	printf "\033[0;32mJPEG output verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying BMP output ###\033[0m\n\n" && \
-	python3 $(CURDIR)/tests/data/bmp/verify_bmp_output.py $(TEST_OUT_BMP) && \
-	printf "\033[0;32mBMP output verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying GIF output ###\033[0m\n\n" && \
-	python3 $(CURDIR)/tests/data/gif/verify_gif_output.py $(TEST_OUT_GIF) && \
-	printf "\033[0;32mGIF output verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying ICO/CUR structure against icotool ###\033[0m\n\n" && \
-	$(CURDIR)/tools/oracle/fetch.sh ico-refs && \
-	python3 $(CURDIR)/tests/data/ico/verify_ico_structure.py $(TEST_DATA_ICO) $(TEST_DATA_ICO_EXT) && \
-	printf "\033[0;32mICO/CUR structure verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying ICO/CUR pixels against Pillow/ImageMagick/GdkPixbuf ###\033[0m\n\n" && \
-	LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_ICO_DUMP=$(APP_DIR)/dump_ico_raster$(EXE_EXTENSION) \
-		python3 $(CURDIR)/tests/data/ico/verify_ico_pixels.py $(TEST_DATA_ICO) $(TEST_DATA_ICO_EXT) && \
-	printf "\033[0;32mICO/CUR pixel verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying ICO/CUR output against outside readers ###\033[0m\n\n" && \
-	python3 $(CURDIR)/tests/data/ico/verify_ico_output.py $(TEST_OUT_ICO) && \
-	printf "\033[0;32mICO/CUR output verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying WebP structure against webpinfo ###\033[0m\n\n" && \
-	$(CURDIR)/tools/oracle/fetch.sh webp-refs && \
-	python3 $(CURDIR)/tests/data/webp/verify_webp_structure.py $(TEST_DATA_WEBP) $(TEST_DATA_WEBP_EXT) && \
-	printf "\033[0;32mWebP structure verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying WebP pixels against dwebp/anim_dump ###\033[0m\n\n" && \
-	LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
-		python3 $(CURDIR)/tests/data/webp/verify_webp_pixels.py $(TEST_DATA_WEBP) $(TEST_DATA_WEBP_EXT) && \
-	printf "\033[0;32mWebP pixel verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying WebP encode output against dwebp ###\033[0m\n\n" && \
-	LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
-		python3 $(CURDIR)/tests/data/webp/verify_webp_output.py $(TEST_OUT_WEBP) && \
-	printf "\033[0;32mWebP encode output verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying VP8 intra prediction against dwebp ###\033[0m\n\n" && \
-	LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
-		python3 $(CURDIR)/tests/data/webp/verify_vp8_intra.py && \
-	printf "\033[0;32mVP8 intra prediction verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying VP8 interframe prediction ###\033[0m\n\n" && \
-	LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
-		python3 $(CURDIR)/tests/data/webp/verify_vp8_inter.py && \
-	printf "\033[0;32mVP8 interframe verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying output structure ###\033[0m\n\n" && \
-	python3 $(CURDIR)/tests/data/verify_structure.py $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) && \
-	printf "\033[0;32mOutput structure verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying the resampler ###\033[0m\n\n" && \
-	python3 $(CURDIR)/tests/data/verify_resample.py $(APP_DIR)/resample_tool$(EXE_EXTENSION) && \
-	printf "\033[0;32mResampler verification passed.\033[0m\n" && \
-	printf "\033[0;30;43m\n### Verifying the ICC corpus ###\033[0m\n\n" && \
-	python3 $(CURDIR)/tests/data/icc/verify_icc.py && \
-	printf "\033[0;32mICC corpus verification passed.\033[0m\n"
+test: test-inputs test-build
+	$(run-tests)
+
+test-build: ## Build everything make test runs, and run the gates that need no container engine
+test-build: $(TEST_RUN_ARTIFACTS) $(TEST_GATES)
+
+test-run: ## Run the tests and verifiers against what test-build built; compiles nothing
+test-run: test-run-check
+	@$(MAKE) --no-print-directory test-inputs
+	$(run-tests)
+
+test-run-check: ## Say whether test-run would run this tree, and why not
+	$(check-test-build)
+
+# The refusals above, each seen to fire, and the two ways of passing seen to
+# pass, against a stamp and a program made in a scratch directory. A check that
+# has never been put where it must refuse is not known to refuse anything: a
+# typo in one comparison would let every tree through, and the run that shows it
+# is the run that tests the wrong binaries. The script is called directly, with
+# this make's own identities, so nothing in the build tree is read or touched;
+# it used to be a sub-make, which under `make -n` inherited the -n, ran no check
+# and so reported every refusal as missing.
+check-test-run: ## Show that test-run refuses a missing, stale or other-compiler build
+	@printf "\n### Checking test-run's refusals ###\n"
+	@tmp=$$(mktemp -d) || exit 1; \
+	trap 'rm -rf "$$tmp"' EXIT INT TERM; \
+	st="$$tmp/.flags"; bin="$$tmp/prog"; \
+	this_cc='$(CC) = $(CC_IDENTITY)'; this_cxx='$(CXX) = $(CXX_IDENTITY)'; \
+	sub() { sh tools/test-run-check.sh "$$st" "$$this_cc" "$$this_cxx" "$${1:-}" \
+		"$$bin" > "$$tmp/out" 2>&1; }; \
+	stamp() { printf '%s\n' flags "cc: $$1" "c++: $$2" > "$$st"; touch -t 200101010000 "$$st"; }; \
+	prog() { : > "$$bin"; touch -t "$$1" "$$bin"; }; \
+	bad=0; \
+	refuses() { what="$$1"; shift; \
+		if sub "$$@"; then printf '  test-run accepted %s\n' "$$what" >&2; bad=1; \
+		elif ! grep -q "$$expect" "$$tmp/out"; then \
+			printf '  test-run refused %s, but not for that reason:\n' "$$what" >&2; \
+			sed 's/^/    /' "$$tmp/out" >&2; bad=1; \
+		else printf '  refuses %s\n' "$$what"; fi; }; \
+	accepts() { what="$$1"; shift; \
+		if sub "$$@"; then printf '  accepts %s\n' "$$what"; \
+		else printf '  test-run refused %s:\n' "$$what" >&2; sed 's/^/    /' "$$tmp/out" >&2; bad=1; fi; }; \
+	expect='nothing has been built'; refuses 'a tree with no stamp'; \
+	stamp "$$this_cc" "$$this_cxx"; \
+	expect='not built'; refuses 'a missing program'; \
+	prog 200001010000; \
+	expect='older than the last change'; refuses 'a program older than the stamp'; \
+	prog 200201010000; \
+	accepts "a tree this make's compilers built"; \
+	stamp 'cc = cc (Other) 0.0.1 [elsewhere]' "$$this_cxx"; prog 200201010000; \
+	expect='built by another compiler'; refuses 'a library another C compiler built'; \
+	stamp "$$this_cc" 'c++ = c++ (Other) 0.0.1 [elsewhere]'; prog 200201010000; \
+	refuses 'tests another C++ compiler built'; \
+	stamp 'cc = cc (Other) 0.0.1 [elsewhere]' 'c++ = c++ (Other) 0.0.1 [elsewhere]'; prog 200201010000; \
+	accepts "it with TEST_COMPILER naming the compiler that built it" '(Other) 0.0.1'; \
+	refuses 'it with TEST_COMPILER naming another' '(Other) 0.0.2'; \
+	stamp 'cc = cc (Other) 0.0.1 [elsewhere]' "$$this_cxx"; prog 200201010000; \
+	refuses 'it with TEST_COMPILER naming only its C compiler' '(Other) 0.0.1'; \
+	stamp "$$this_cc" 'c++ = c++ (Other) 0.0.1 [elsewhere]'; prog 200201010000; \
+	refuses 'it with TEST_COMPILER naming only its C++ compiler' '(Other) 0.0.1'; \
+	printf '%s\n' flags > "$$st"; touch -t 200101010000 "$$st"; \
+	refuses 'a stamp that records no compiler' '(Other) 0.0.1'; \
+	refuses 'a stamp that records no compiler, with no TEST_COMPILER'; \
+	if [ "$$bad" != 0 ]; then \
+		printf '\033[0;31m### test-run would run binaries it should refuse ###\033[0m\n' >&2; exit 1; fi; \
+	printf '\033[0;32mtest-run refuses every build it should, and runs the ones it should.\033[0m\n'
 
 test-quiet: ## Run tests with minimal output (one line per test suite)
 test-quiet: test-inputs $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES) $(APP_DIR)/dump_ico_raster$(EXE_EXTENSION) $(APP_DIR)/dump_webp_raster$(EXE_EXTENSION)
@@ -2260,15 +2386,18 @@ help: ## Display this help
 
 $(FLAGS_STAMP): force-flags
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(CFLAGS) $(CXXFLAGS) $(LDFLAGS) $(INCLUDE)' > $@.new
+	@printf '%s\n' '$(CFLAGS) $(CXXFLAGS) $(LDFLAGS) $(INCLUDE)' \
+		'cc: $(CC) = $(CC_IDENTITY)' 'c++: $(CXX) = $(CXX_IDENTITY)' > $@.new
 	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@
 
 $(ASAN_FLAGS_STAMP): force-flags
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(ASAN_CFLAGS) $(ASAN_CXXFLAGS) $(ASAN_LDFLAGS) $(INCLUDE)' > $@.new
+	@printf '%s\n' '$(ASAN_CFLAGS) $(ASAN_CXXFLAGS) $(ASAN_LDFLAGS) $(INCLUDE)' \
+		'cc: $(CC) = $(CC_IDENTITY)' 'c++: $(CXX) = $(CXX_IDENTITY)' > $@.new
 	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@
 
 $(FUZZ_FLAGS_STAMP): force-flags
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(FUZZ_FLAGS) $(FUZZ_LIB_FLAGS) $(INCLUDE)' > $@.new
+	@printf '%s\n' '$(FUZZ_FLAGS) $(FUZZ_LIB_FLAGS) $(INCLUDE)' \
+		'cc: $(FUZZ_CC) = $(subst ',,$(shell $(FUZZ_CC) --version 2>/dev/null | head -n 1))' > $@.new
 	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@

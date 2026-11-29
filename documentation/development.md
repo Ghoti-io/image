@@ -98,6 +98,19 @@ make test-quiet    # Minimal output (one line per suite)
 make test-valgrind # Run under Valgrind (Linux)
 ```
 
+`make test` is `make test-build` (the library, every test program and tool,
+and the gates that need only the tree and the compiler), then `make
+test-inputs` (the fetched and generated data; its oracle half needs a container
+engine), then the run itself, which `make test-run` performs on its own. That
+split is for a build machine without a container engine: build there, then run
+`make test-run` over the same tree at the same path where the engine is.
+`test-run` compiles nothing, and refuses a tree whose stamp is missing, whose
+programs are missing or older than the stamp, or whose recorded compiler is not
+the expected one: by default the compiler that make would use, or with
+`TEST_COMPILER='(GCC) 16.2.0'` any compiler whose `--version` line contains
+that text. `make test-run-check` asks the question without running anything;
+`check-test-run`, one of the gates, shows each refusal firing.
+
 Test layout:
 
 - `tests/unit/` — Core and shared unit tests.
