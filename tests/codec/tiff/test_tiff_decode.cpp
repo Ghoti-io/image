@@ -24,7 +24,6 @@
 
 #include <cstdint>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/core.h>
@@ -36,8 +35,6 @@
 #include <gtest/gtest.h>
 #include <iterator>
 #include <string>
-#include <sys/mman.h>
-#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -719,17 +716,81 @@ TEST(TiffDecode, InformationalTagsOnABigTiffMatchTheClassicRoundTrip) {
   gimg_stream_destroy(out);
 }
 
+namespace {
+
+/** A file that is @a size bytes long, holds @a head at offset 0 and @a tail at
+ *  @a tail_at, and is zero everywhere else, read through the stream
+ *  callbacks. It is the sparse file this test used to make with mkstemp and
+ *  ftruncate and map with mmap - none of which Windows has - without a file. */
+struct SparseFile {
+  const std::vector<uint8_t> * head;
+  const uint8_t * tail;
+  size_t tail_size;
+  uint64_t tail_at;
+  uint64_t size;
+  uint64_t pos;
+};
+
+/** Copy the part of [at, at + len) of @p src that falls in [pos, pos + n). */
+void sparse_overlay(uint8_t * out, uint64_t pos, size_t n, const uint8_t * src,
+    uint64_t at, size_t len) {
+  const uint64_t lo = pos > at ? pos : at;
+  const uint64_t hi_a = pos + n;
+  const uint64_t hi_b = at + len;
+  const uint64_t hi = hi_a < hi_b ? hi_a : hi_b;
+  if (lo < hi) {
+    std::memcpy(out + (lo - pos), src + (lo - at), (size_t)(hi - lo));
+  }
+}
+
+GIMG_Result sparse_read(void * ctx, void * buffer, size_t n, size_t * out_read) {
+  SparseFile * f = static_cast<SparseFile *>(ctx);
+  const uint64_t left = f->size - f->pos;
+  const size_t take = (uint64_t)n < left ? n : (size_t)left;
+  uint8_t * out = static_cast<uint8_t *>(buffer);
+  std::memset(out, 0, take);
+  sparse_overlay(out, f->pos, take, f->head->data(), 0u, f->head->size());
+  sparse_overlay(out, f->pos, take, f->tail, f->tail_at, f->tail_size);
+  f->pos += take;
+  *out_read = take;
+  return GIMG_OK;
+}
+
+GIMG_Result sparse_seek(void * ctx, size_t offset) {
+  SparseFile * f = static_cast<SparseFile *>(ctx);
+  if ((uint64_t)offset > f->size) {
+    return GIMG_ERR_INVALID;
+  }
+  f->pos = offset;
+  return GIMG_OK;
+}
+
+size_t sparse_size(void * ctx) {
+  return (size_t)static_cast<SparseFile *>(ctx)->size;
+}
+
+} // namespace
+
 /**
  * A two-by-two picture whose one strip sits past 4 GiB.
  *
  * The file is sparse: the header and the directory are at the start and four
- * pixels are written at offset 2^32. Loading still copies the whole file,
- * which is what the limit is about, and the raster that comes back is four
- * bytes. Holding the saved multi-gigabyte buffer and that copy at once is a
- * second 4 GiB allocation, so the writer covers the save and this file covers
- * the read.
+ * pixels are at offset 2^32. Loading still copies the whole file, which is
+ * what the limit is about, and the raster that comes back is four bytes.
+ * Holding the saved multi-gigabyte buffer and that copy at once is a second
+ * 4 GiB allocation, so the writer covers the save and this file covers the
+ * read.
+ *
+ * A stream's offsets and size are size_t, so with a 32-bit size_t no stream
+ * can be this long and there is nothing to read: the test says so and skips.
+ * That a 32-bit build refuses such an offset rather than wrapping it is
+ * TiffCorrupt.ABlockPastFourGigabytesIsOutsideTheFile, which runs everywhere.
  */
 TEST(TiffDecode, AStripOffsetPastFourGigabytesIsRead) {
+  if (SIZE_MAX <= UINT32_MAX) {
+    GTEST_SKIP() << "a stream past 4 GiB cannot be addressed with a "
+                    "32-bit size_t";
+  }
   const uint64_t strip_at = 0x100000000ull;
   const uint8_t pixels[4] = {0x10, 0x20, 0x30, 0x40};
   std::vector<uint8_t> head;
@@ -763,21 +824,15 @@ TEST(TiffDecode, AStripOffsetPastFourGigabytesIsRead) {
   entry(279, 16, 1, 4);            // StripByteCounts, LONG8
   u64(0);
 
-  char path[] = "/tmp/gimg-bigtiff-XXXXXX";
-  const int fd = mkstemp(path);
-  ASSERT_GE(fd, 0);
-  unlink(path);
-  const off_t file_size = (off_t)(strip_at + sizeof(pixels));
-  ASSERT_EQ(ftruncate(fd, file_size), 0);
-  ASSERT_EQ(pwrite(fd, head.data(), head.size(), 0), (ssize_t)head.size());
-  ASSERT_EQ(pwrite(fd, pixels, sizeof(pixels), (off_t)strip_at),
-      (ssize_t)sizeof(pixels));
-  void * map = mmap(nullptr, (size_t)file_size, PROT_READ, MAP_PRIVATE, fd, 0);
-  ASSERT_NE(map, MAP_FAILED);
-  close(fd);
-
+  SparseFile file = {&head, pixels, sizeof(pixels), strip_at,
+      strip_at + sizeof(pixels), 0u};
+  GIMG_Stream_Callbacks cb = {};
+  cb.read = sparse_read;
+  cb.seek = sparse_seek;
+  cb.size = sparse_size;
+  cb.ctx = &file;
   GIMG_Stream * s = nullptr;
-  ASSERT_EQ(gimg_stream_create_memory(map, (size_t)file_size, &s), GIMG_OK);
+  ASSERT_EQ(gimg_stream_create_callbacks(&cb, &s), GIMG_OK);
   GIMG_Diagnostics diag = {};
   GIMG_Doc * doc = nullptr;
   // A file past four gigabytes is past the default memory cap by design, so
@@ -809,7 +864,6 @@ TEST(TiffDecode, AStripOffsetPastFourGigabytesIsRead) {
   gimg_doc_destroy(doc);
   gimg_diagnostics_destroy(&diag);
   gimg_stream_destroy(s);
-  munmap(map, (size_t)file_size);
 }
 
 TEST(TiffDecode, APyramidLevelIsNotAnotherPage) {
