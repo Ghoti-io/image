@@ -521,7 +521,7 @@ CXXFLAGS += $(GTEST_CFLAGS)
 # $(APP_DIR)/$(TARGET), which the ASan targets do not build; making it a
 # dependency there would link a release library as a side effect of asking for
 # an instrumented run, to re-check exactly what `make test` already checked.
-TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-test-run check-hardening
+TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-test-run check-hardening check-tool-answers
 
 
 # Valgrind flags (exclude "still reachable" as it's not a leak)
@@ -1248,7 +1248,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 .PHONY: fuzz-run-webp_load fuzz-run-webp_encode
 .PHONY: bmp-dump-raster ico-dump-raster bmpsuite resample-tool
 # Release build commands
-.PHONY: all install test test-build test-run test-run-check check-test-run check-hardening test-quiet test-asan test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
+.PHONY: all install test test-build test-run test-verify test-run-check check-test-run check-tool-answers check-hardening test-quiet test-asan test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
 # Debug build commands
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -1608,8 +1608,24 @@ define check-test-build
 	$(TEST_RUN_ARTIFACTS)
 endef
 
-# The recipe test and test-run share: every test program, then every verifier.
-define run-tests
+# Two knobs for running what another machine built, both empty by default:
+#
+#   TEST_LAUNCHER  a command put in front of every test program, for a build
+#                  this machine cannot execute directly (an emulator, say:
+#                  TEST_LAUNCHER='qemu-s390x -L /usr/s390x-linux-gnu').
+#   TEST_TOOL_DIR  where the verifiers find resample_tool, dump_ico_raster and
+#                  dump_webp_raster (default the build's apps directory): a
+#                  directory of stand-ins that run the built ones under the same
+#                  launcher, or that answer for them from a run elsewhere.
+#
+# The verifiers are the same scripts either way, reading the files the test
+# programs wrote; neither knob changes what is compared.
+TEST_LAUNCHER ?=
+TEST_TOOL_DIR ?= $(APP_DIR)
+
+# The two halves of the recipe test and test-run share: every test program,
+# then every verifier.
+define run-test-programs
 @mkdir -p $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) $(TEST_OUT_ICO) $(TEST_OUT_WEBP)
 @for test_exe in $(TEST_EXECUTABLES); do \
 	test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
@@ -1618,8 +1634,12 @@ define run-tests
 	printf "### Running %s tests ###\n" "$$test_name"; \
 	printf "############################"; \
 	printf "\033[0m\n\n"; \
-	GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$test_exe --gtest_brief=1 || exit 1; \
+	GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(TEST_LAUNCHER) $$test_exe --gtest_brief=1 || exit 1; \
 done
+endef
+
+define run-verifiers
+@mkdir -p $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) $(TEST_OUT_ICO) $(TEST_OUT_WEBP)
 @# Every step below is joined with && rather than ;.
 @# It used to be ';', and five of these six could not fail the build: the
 @# recipe is one shell command list, its status is the last command's, and
@@ -1645,7 +1665,7 @@ $(CURDIR)/tools/oracle/fetch.sh ico-refs && \
 python3 $(CURDIR)/tests/data/ico/verify_ico_structure.py $(TEST_DATA_ICO) $(TEST_DATA_ICO_EXT) && \
 printf "\033[0;32mICO/CUR structure verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying ICO/CUR pixels against Pillow/ImageMagick/GdkPixbuf ###\033[0m\n\n" && \
-LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_ICO_DUMP=$(APP_DIR)/dump_ico_raster$(EXE_EXTENSION) \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_ICO_DUMP=$(TEST_TOOL_DIR)/dump_ico_raster$(EXE_EXTENSION) \
 	python3 $(CURDIR)/tests/data/ico/verify_ico_pixels.py $(TEST_DATA_ICO) $(TEST_DATA_ICO_EXT) && \
 printf "\033[0;32mICO/CUR pixel verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying ICO/CUR output against outside readers ###\033[0m\n\n" && \
@@ -1656,30 +1676,35 @@ $(CURDIR)/tools/oracle/fetch.sh webp-refs && \
 python3 $(CURDIR)/tests/data/webp/verify_webp_structure.py $(TEST_DATA_WEBP) $(TEST_DATA_WEBP_EXT) && \
 printf "\033[0;32mWebP structure verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying WebP pixels against dwebp/anim_dump ###\033[0m\n\n" && \
-LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(TEST_TOOL_DIR)/dump_webp_raster$(EXE_EXTENSION) \
 	python3 $(CURDIR)/tests/data/webp/verify_webp_pixels.py $(TEST_DATA_WEBP) $(TEST_DATA_WEBP_EXT) && \
 printf "\033[0;32mWebP pixel verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying WebP encode output against dwebp ###\033[0m\n\n" && \
-LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(TEST_TOOL_DIR)/dump_webp_raster$(EXE_EXTENSION) \
 	python3 $(CURDIR)/tests/data/webp/verify_webp_output.py $(TEST_OUT_WEBP) && \
 printf "\033[0;32mWebP encode output verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying VP8 intra prediction against dwebp ###\033[0m\n\n" && \
-LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(TEST_TOOL_DIR)/dump_webp_raster$(EXE_EXTENSION) \
 	python3 $(CURDIR)/tests/data/webp/verify_vp8_intra.py && \
 printf "\033[0;32mVP8 intra prediction verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying VP8 interframe prediction ###\033[0m\n\n" && \
-LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) \
+LD_LIBRARY_PATH="$(TEST_LD_PATH)" GIMG_WEBP_DUMP=$(TEST_TOOL_DIR)/dump_webp_raster$(EXE_EXTENSION) \
 	python3 $(CURDIR)/tests/data/webp/verify_vp8_inter.py && \
 printf "\033[0;32mVP8 interframe verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying output structure ###\033[0m\n\n" && \
 python3 $(CURDIR)/tests/data/verify_structure.py $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) && \
 printf "\033[0;32mOutput structure verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying the resampler ###\033[0m\n\n" && \
-python3 $(CURDIR)/tests/data/verify_resample.py $(APP_DIR)/resample_tool$(EXE_EXTENSION) && \
+python3 $(CURDIR)/tests/data/verify_resample.py $(TEST_TOOL_DIR)/resample_tool$(EXE_EXTENSION) && \
 printf "\033[0;32mResampler verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying the ICC corpus ###\033[0m\n\n" && \
 python3 $(CURDIR)/tests/data/icc/verify_icc.py && \
 printf "\033[0;32mICC corpus verification passed.\033[0m\n"
+endef
+
+define run-tests
+$(run-test-programs)
+$(run-verifiers)
 endef
 
 test: ## Make and run the Unit tests, then verify written output against outside decoders
@@ -1694,6 +1719,11 @@ test-run: test-run-check
 	@$(MAKE) --no-print-directory test-inputs
 	$(run-tests)
 
+test-verify: ## Run only test-run's verifiers, over what the test programs wrote (maybe elsewhere)
+test-verify: test-run-check
+	@$(MAKE) --no-print-directory test-inputs
+	$(run-verifiers)
+
 test-run-check: ## Say whether test-run would run this tree, and why not
 	$(check-test-build)
 
@@ -1705,6 +1735,15 @@ test-run-check: ## Say whether test-run would run this tree, and why not
 # this make's own identities, so nothing in the build tree is read or touched;
 # it used to be a sub-make, which under `make -n` inherited the -n, ran no check
 # and so reported every refusal as missing.
+# tools/tool-answers.py stands in for the verifiers' tools when the build they
+# would run is somewhere else (TEST_TOOL_DIR above). Its self-test records,
+# answers and replays a question through a stand-in tool in a scratch
+# directory, and fails unless the answer comes back whole at the replaying
+# call's paths and a question about other bytes is refused.
+check-tool-answers: ## Show that the verifiers' tool stand-ins answer only what was asked
+	@printf "\n### Checking tools/tool-answers.py ###\n"
+	@python3 tools/tool-answers.py selftest
+
 check-test-run: ## Show that test-run refuses a missing, stale or other-compiler build
 	@printf "\n### Checking test-run's refusals ###\n"
 	@tmp=$$(mktemp -d) || exit 1; \
