@@ -377,10 +377,12 @@ JPEG debug and trace output are controlled by **compile-time** defines in
 `src/codec/jpeg/jpeg_debug_internal.h`. All default to 0. To enable a category
 for a debug build, define it when compiling (e.g. `-DGIMG_JPEG_DEBUG_LOAD=1`).
 See that header for the full list (e.g. `GIMG_JPEG_DEBUG_LOAD`,
-`GIMG_JPEG_DEBUG_RST_DEC`, `GIMG_JPEG_DUMP_FIRST_MCU_COEF`). Dump options that
-write files read the output path from the same-named environment variable,
-and only when the category is enabled at compile time; no build of the library
-turns one on. The decoder carries none of them any more.
+`GIMG_JPEG_DEBUG_RST_DEC`). Each writes a trace to stderr; none writes a file,
+and the codec reads no environment variable. The encoder's coefficient and
+scan dumps (`GIMG_JPEG_DUMP_FIRST_MCU_COEF`, `_FIRST_BLOCK_COEF`,
+`_FIRST_N_BLOCKS_COEF`, `_SCAN_BASELINE`), which wrote files to paths read from
+environment variables, were removed with the scripts under `tests/data/jpeg/`
+that read them.
 
 The progressive decoder's own step tracing is **not** among them any more. It
 was nineteen categories driving 785 lines across `jpeg_block.c`,

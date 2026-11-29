@@ -201,7 +201,7 @@ def main() -> int:
         return 1
     progressive_size = os.path.getsize(lj_progressive_jpg)
     print(f"  Libjpeg progressive: {lj_progressive_jpg} ({progressive_size} bytes)")
-    print("  (Encoder comparison vs *our* encoder: run test to get our baseline/progressive files and compare sizes or use compare_baseline_scan_oracle for baseline scan bytes.)")
+    print("  (Encoder comparison vs *our* encoder: run test to get our baseline/progressive files and compare sizes.)")
     print()
 
     # --- (2) Do the two libjpeg encodings decode to the same raster? ---

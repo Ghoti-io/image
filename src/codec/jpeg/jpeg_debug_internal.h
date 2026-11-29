@@ -25,10 +25,13 @@
  * enable for debug builds via -DGIMG_JPEG_DEBUG_LOAD=1 (or equivalent) or by
  * defining a set of them in a debug build.
  *
- * Nothing here changes what a decode returns.  The one switch that did -
- * zero-filling a scan whose data runs out - is a decode option,
- * GIMG_Decode_Options.jpeg_zero_fill_truncated_scans, and the decoder reads
- * nothing from the environment.
+ * Each one writes a trace to stderr and nothing else.  Nothing here changes
+ * what a decode or an encode returns, and nothing in the codec reads the
+ * environment: the one switch that changed a decode - zero-filling a scan
+ * whose data runs out - is a decode option,
+ * GIMG_Decode_Options.jpeg_zero_fill_truncated_scans, and the encoder's
+ * coefficient and scan dumps, which wrote files to paths taken from
+ * environment variables, were removed.
  */
 
 #ifndef GHOTI_IO_GIMG_SRC_CODEC_JPEG_JPEG_DEBUG_INTERNAL_H
@@ -48,18 +51,6 @@
 #endif
 #ifndef GIMG_JPEG_DEBUG_DHT_DC
 #define GIMG_JPEG_DEBUG_DHT_DC 0
-#endif
-#ifndef GIMG_JPEG_DUMP_FIRST_MCU_COEF
-#define GIMG_JPEG_DUMP_FIRST_MCU_COEF 0
-#endif
-#ifndef GIMG_JPEG_DUMP_FIRST_BLOCK_COEF
-#define GIMG_JPEG_DUMP_FIRST_BLOCK_COEF 0
-#endif
-#ifndef GIMG_JPEG_DUMP_FIRST_N_BLOCKS_COEF
-#define GIMG_JPEG_DUMP_FIRST_N_BLOCKS_COEF 0
-#endif
-#ifndef GIMG_JPEG_DUMP_SCAN_BASELINE
-#define GIMG_JPEG_DUMP_SCAN_BASELINE 0
 #endif
 
 #endif // GHOTI_IO_GIMG_SRC_CODEC_JPEG_JPEG_DEBUG_INTERNAL_H

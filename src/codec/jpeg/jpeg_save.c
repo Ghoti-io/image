@@ -1482,71 +1482,6 @@ static GIMG_Result jpeg_raster_to_scan_data(const GIMG_Allocator * alloc,
     }
     total_blocks = filled;
   }
-#if GIMG_JPEG_DUMP_FIRST_MCU_COEF
-    {
-      const char * mcu_coef_dir =
-          getenv("GIMG_JPEG_DUMP_FIRST_MCU_COEF");
-      if (mcu_coef_dir && mcu_coef_dir[0] != '\0' &&
-          total_blocks >= blocks_per_mcu) {
-        for (size_t blk = 0; blk < blocks_per_mcu && blk < 16u; blk++) {
-          char path[1024];
-          int n = snprintf(
-              path, sizeof(path), "%s/block_%zu.bin", mcu_coef_dir, blk);
-          if (n > 0 && (size_t)n < sizeof(path)) {
-            FILE * f = fopen(path, "wb");
-            if (f) {
-              (void)fwrite(coef_buf + blk * 64, sizeof(int16_t), 64, f);
-              (void)fclose(f);
-            }
-          }
-        }
-      }
-    }
-#endif
-#if GIMG_JPEG_DUMP_FIRST_BLOCK_COEF
-    {
-      const char * first_block_path =
-          getenv("GIMG_JPEG_DUMP_FIRST_BLOCK_COEF");
-      if (first_block_path && first_block_path[0] != '\0' && total_blocks > 0) {
-        FILE * f = fopen(first_block_path, "wb");
-        if (f) {
-          (void)fwrite(coef_buf, sizeof(int16_t), 64, f);
-          (void)fclose(f);
-        }
-      }
-    }
-#endif
-#if GIMG_JPEG_DUMP_FIRST_N_BLOCKS_COEF
-    // Dump first N coefficient blocks (block_000.bin .. block_(N-1).bin) for comparison with
-    // reference encoder. T.81 Annex A block order; 64 int16_t per file, zigzag order.
-    {
-      const char * n_blocks_dir =
-          getenv("GIMG_JPEG_DUMP_FIRST_N_BLOCKS_COEF");
-      if (n_blocks_dir && n_blocks_dir[0] != '\0' && total_blocks > 0) {
-        size_t n_dump = 64;
-        const char * n_env = getenv("GIMG_JPEG_DUMP_FIRST_N_BLOCKS_N");
-        if (n_env && n_env[0] != '\0') {
-          int n_parsed = atoi(n_env);
-          if (n_parsed > 0 && (size_t)n_parsed < total_blocks)
-            n_dump = (size_t)n_parsed;
-        }
-        if (n_dump > total_blocks)
-          n_dump = total_blocks;
-        for (size_t blk = 0; blk < n_dump; blk++) {
-          char path[1024];
-          int n = snprintf(
-              path, sizeof(path), "%s/block_%03zu.bin", n_blocks_dir, blk);
-          if (n > 0 && (size_t)n < sizeof(path)) {
-            FILE * f = fopen(path, "wb");
-            if (f) {
-              (void)fwrite(coef_buf + blk * 64, sizeof(int16_t), 64, f);
-              (void)fclose(f);
-            }
-          }
-        }
-      }
-    }
-#endif
   if (progressive) {
     *out_coef_buffer = coef_buf;
     *out_total_blocks = total_blocks;
@@ -1577,18 +1512,6 @@ static GIMG_Result jpeg_raster_to_scan_data(const GIMG_Allocator * alloc,
   if (r != GIMG_OK || (!scan_data && !(arithmetic && scan_size == 0))) {
     return (r != GIMG_OK) ? r : GIMG_ERR_OOM;
   }
-#if GIMG_JPEG_DUMP_SCAN_BASELINE
-    {
-      const char * dump_path = getenv("GIMG_JPEG_DUMP_SCAN_BASELINE");
-      if (dump_path && dump_path[0] != '\0') {
-        FILE * f = fopen(dump_path, "wb");
-        if (f) {
-          (void)fwrite(scan_data, 1, scan_size, f);
-          (void)fclose(f);
-        }
-      }
-    }
-#endif
   *out_scan_data = scan_data;
   *out_scan_size = scan_size;
   *out_width = width;

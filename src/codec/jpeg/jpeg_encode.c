@@ -501,45 +501,7 @@ GIMG_Result gimg_jpeg_progressive_fill_coef_buffer(uint32_t width,
                 block[row * 8 + col] = (int16_t)((int)s - 128);
               }
             }
-            // Optional debug: dump Cb (component 1) presamples for comparison with reference.
-#if GIMG_JPEG_DUMP_FIRST_MCU_COEF
-            if (c == 1 && mcu_x == 0 && mcu_y == 0 && by == 0 && bx == 0) {
-              const char * dump_dir =
-                  getenv("GIMG_JPEG_DUMP_FIRST_MCU_COEF");
-              if (dump_dir && dump_dir[0] != '\0') {
-                char path[1024];
-                int n = snprintf(
-                    path, sizeof(path), "%s/cb_presamples.bin", dump_dir);
-                if (n > 0 && (size_t)n < sizeof(path)) {
-                  FILE * f = fopen(path, "wb");
-                  if (f) {
-                    (void)fwrite(block, sizeof(block[0]), 64, f);
-                    (void)fclose(f);
-                  }
-                }
-              }
-            }
-#endif
             jpeg_fdct(block, fdct_method);
-            // Optional debug: dump Cb after FDCT (before quant) for comparison.
-#if GIMG_JPEG_DUMP_FIRST_MCU_COEF
-            if (c == 1 && mcu_x == 0 && mcu_y == 0 && by == 0 && bx == 0) {
-              const char * dump_dir =
-                  getenv("GIMG_JPEG_DUMP_FIRST_MCU_COEF");
-              if (dump_dir && dump_dir[0] != '\0') {
-                char path[1024];
-                int n = snprintf(
-                    path, sizeof(path), "%s/cb_after_fdct.bin", dump_dir);
-                if (n > 0 && (size_t)n < sizeof(path)) {
-                  FILE * f = fopen(path, "wb");
-                  if (f) {
-                    (void)fwrite(block, sizeof(block[0]), 64, f);
-                    (void)fclose(f);
-                  }
-                }
-              }
-            }
-#endif
             if (quant_method == GIMG_JPEG_QUANT_RECIP) {
               const int16_t * rtbl = (tsel == 0) ? recip_luma : recip_chroma;
               jpeg_quantize_block_recip(block, rtbl, out);
@@ -547,29 +509,6 @@ GIMG_Result gimg_jpeg_progressive_fill_coef_buffer(uint32_t width,
             else {
               jpeg_quantize_block(block, quant, out);
             }
-            // Optional: dump first MCU Cb/Cr quantized blocks (zigzag) for comparison with libjpeg.
-#if GIMG_JPEG_DUMP_FIRST_MCU_COEF
-            if (mcu_x == 0 && mcu_y == 0 && by == 0 && bx == 0) {
-              const char * dump_dir =
-                  getenv("GIMG_JPEG_DUMP_FIRST_MCU_COEF");
-              if (dump_dir && dump_dir[0] != '\0') {
-                char path[1024];
-                const char * name = (c == 1) ? "cb_coef_ours.bin"
-                    : (c == 2)               ? "cr_coef_ours.bin"
-                                             : NULL;
-                if (name) {
-                  int n = snprintf(path, sizeof(path), "%s/%s", dump_dir, name);
-                  if (n > 0 && (size_t)n < sizeof(path)) {
-                    FILE * f = fopen(path, "wb");
-                    if (f) {
-                      (void)fwrite(out, sizeof(out[0]), 64, f);
-                      (void)fclose(f);
-                    }
-                  }
-                }
-              }
-            }
-#endif
             last_dc[c] = out[0];
             out += 64;
           }
