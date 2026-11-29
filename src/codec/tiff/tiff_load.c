@@ -57,6 +57,7 @@
 #include "../../core/limits_internal.h"
 #include "../../core/resolution_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../../meta/meta_internal.h"
 #include "../codec_internal.h"
 #include "tiff_internal.h"
 
@@ -132,6 +133,10 @@ static const char tiff_msg_ratio_too_wide[] =
     "the pixel aspect ratio XResolution and YResolution state under "
     "ResolutionUnit 1 has a term past 32 bits in lowest terms; it was "
     "ignored";
+static const char tiff_msg_ratio_not_kept[] =
+    "this page's pixel aspect ratio (ResolutionUnit 1) is not the first "
+    "page's, and a document keeps one ratio, the first page's; this page's "
+    "was not kept";
 static const char tiff_msg_bad_value[] =
     "a tag's value cannot be read (a zero denominator, the wrong type or "
     "too few values); it was ignored";
@@ -1978,6 +1983,144 @@ GIMG_NODISCARD static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   return GIMG_OK;
 }
 
+/** Whether a directory states a resolution in inches or centimetres, which
+ * is a DPI and so the page's common metadata. */
+static bool tiff_directory_has_dpi(const gimg_tiff_ifd_t * ifd) {
+  return (ifd->resolution_unit == 2u || ifd->resolution_unit == 3u) &&
+      ifd->has_x_res && ifd->has_y_res;
+}
+
+/**
+ * The pixel aspect ratio a directory states under ResolutionUnit 1, in lowest
+ * terms (width over height, so YResolution over XResolution): 1 when it is
+ * not square, 0 when it is square or none is stated (@p num and @p den are
+ * then 1), -1 when a term does not fit 32 bits.
+ */
+static int tiff_directory_ratio(
+    const gimg_tiff_ifd_t * ifd, uint32_t * num_out, uint32_t * den_out) {
+  *num_out = 1u;
+  *den_out = 1u;
+  if (ifd->resolution_unit != 1u || !ifd->has_x_res || !ifd->has_y_res ||
+      ifd->x_res_num == 0u || ifd->y_res_num == 0u) {
+    return 0;
+  }
+  uint64_t num = (uint64_t)ifd->y_res_num * ifd->x_res_den;
+  uint64_t den = (uint64_t)ifd->y_res_den * ifd->x_res_num;
+  if (num == 0u || den == 0u) {
+    return 0;
+  }
+  uint64_t a = num, b = den;
+  while (b != 0u) {
+    const uint64_t t = a % b;
+    a = b;
+    b = t;
+  }
+  num /= a;
+  den /= a;
+  if (num == den) {
+    return 0;
+  }
+  if (num > UINT32_MAX || den > UINT32_MAX) {
+    return -1;
+  }
+  *num_out = (uint32_t)num;
+  *den_out = (uint32_t)den;
+  return 1;
+}
+
+/**
+ * The metadata one directory keeps, in fresh containers: a NULL one when it
+ * keeps nothing of that kind. @p orientation says whether the Orientation tag
+ * is kept (see the caller). On failure nothing is left allocated.
+ */
+GIMG_NODISCARD static GIMG_Result tiff_directory_meta(
+    const GIMG_Allocator * alloc, const gimg_tiff_ifd_t * ifd,
+    bool orientation, GIMG_Meta_Common ** out_common,
+    GIMG_Meta_Raw ** out_raw) {
+  *out_common = NULL;
+  *out_raw = NULL;
+  GIMG_Meta_Common * common = NULL;
+  GIMG_Meta_Raw * raw = NULL;
+  GIMG_Result r = GIMG_OK;
+  const bool has_orientation =
+      orientation && ifd->orientation >= 1u && ifd->orientation <= 8u;
+  const bool has_description =
+      ifd->description && ifd->description[0] != '\0';
+  const bool has_dpi = tiff_directory_has_dpi(ifd);
+  if (has_orientation || has_description || has_dpi) {
+    r = gimg_meta_common_create_with_allocator(alloc, &common);
+  }
+  if (r == GIMG_OK && has_orientation) {
+    gimg_meta_common_set_orientation(
+        common, (GIMG_Orientation)ifd->orientation);
+  }
+  if (r == GIMG_OK && has_description) {
+    r = gimg_meta_common_set_description(common, ifd->description);
+  }
+  // Inches (2) and centimetres (3) are a resolution, rounded to whole dots
+  // per inch.  Centimetres used to be dropped and inches truncated, so 299.9
+  // dpi came out as 299.
+  if (r == GIMG_OK && has_dpi) {
+    if (ifd->resolution_unit == 2u) {
+      gimg_meta_common_set_dpi(common,
+          gimg_rational_to_dpi(ifd->x_res_num, ifd->x_res_den),
+          gimg_rational_to_dpi(ifd->y_res_num, ifd->y_res_den));
+    }
+    else {
+      gimg_meta_common_set_dpi(common,
+          gimg_dots_per_cm_to_dpi(ifd->x_res_num, ifd->x_res_den),
+          gimg_dots_per_cm_to_dpi(ifd->y_res_num, ifd->y_res_den));
+    }
+  }
+  // The raw blocks, in one order for every directory, which is what lets the
+  // caller tell two directories' sets apart by comparing them in order.
+  if (r == GIMG_OK && ifd->xmp && ifd->xmp_size > 0u) {
+    r = gimg_meta_raw_create_with_allocator(alloc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(
+          raw, "tiff", GIMG_TIFF_TAG_XMP, ifd->xmp, ifd->xmp_size);
+    }
+  }
+  for (size_t i = 0; i < GIMG_TIFF_INFO_COUNT && r == GIMG_OK; i++) {
+    const char * text = ifd->info[i];
+    if (!text || ifd->info_size[i] == 0u ||
+        tiff_ascii_blank((const unsigned char *)text, ifd->info_size[i])) {
+      continue;
+    }
+    if (!raw) {
+      r = gimg_meta_raw_create_with_allocator(alloc, &raw);
+    }
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(raw, "tiff", gimg_tiff_info_tags[i], text,
+          ifd->info_size[i]);
+    }
+  }
+  // InkNames, from a separated directory, as the file stored them: one
+  // NUL-terminated name per channel of the page's raster, in channel order.
+  // The support check dropped a list that does not name every ink, so what
+  // arrives here can be split on its NULs into exactly that many names. For
+  // a page whose inks are not CMYK (InkSet 2) it is the only statement of
+  // what the channels are.
+  if (r == GIMG_OK && ifd->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK &&
+      ifd->ink_names && ifd->ink_names_size > 0u) {
+    if (!raw) {
+      r = gimg_meta_raw_create_with_allocator(alloc, &raw);
+    }
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(raw, "tiff", GIMG_TIFF_TAG_INK_NAMES,
+          ifd->ink_names, ifd->ink_names_size);
+    }
+  }
+  if (r != GIMG_OK) {
+    gimg_meta_common_destroy(common);
+    gimg_meta_raw_destroy(raw);
+    return r;
+  }
+  *out_common = common;
+  *out_raw = raw;
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
@@ -2163,100 +2306,51 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
 
   const gimg_tiff_ifd_t * first = &st->ifds[0];
 
-  // Metadata comes from the first directory, which is the one a caller
-  // showing a single image sees.
+  // **Metadata is each directory's own.** The first directory's is the
+  // document's, which is what a caller showing a single image sees. Every
+  // later directory - a page, or a SubIFD's reduced-resolution level - that
+  // keeps the same tags shares it, and one that keeps anything else (another
+  // description, no XMP, its own InkNames) is given metadata of its own,
+  // which is then the whole statement for that item. Before items could carry
+  // their own, everything a later directory kept was lost on load.
   //
-  // Orientation, the description and XMP reach the document; the ICC profile
-  // does not, because a profile describes one picture's colours and a
-  // multi-page TIFF's pages may each have their own. It is applied to the
-  // raster at decode instead, beside the colour info it belongs to.
-  if (st->ifd_count == 1u && first->orientation >= 1u &&
-      first->orientation <= 8u) {
-    GIMG_Meta_Common * common = NULL;
-    r = gimg_doc_ensure_meta_common(doc, &common);
-    if (r != GIMG_OK) {
-      goto meta_failed;
-    }
-    gimg_meta_common_set_orientation(
-        common, (GIMG_Orientation)first->orientation);
+  // Orientation, the description, the resolution, XMP, the informational
+  // strings and InkNames are kept; the ICC profile is not, because it
+  // describes one picture's colours and is applied to the raster at decode,
+  // beside the colour info it belongs to. The orientation reaches the
+  // document only for a single-directory file: with more, the decoder turns
+  // each page by its own tag (tiff_decode.c), so no item states one.
+  GIMG_Meta_Common * first_common = NULL;
+  GIMG_Meta_Raw * first_raw = NULL;
+  r = tiff_directory_meta(alloc, first, st->ifd_count == 1u, &first_common,
+      &first_raw);
+  if (r != GIMG_OK) {
+    goto meta_failed;
   }
-  if (first->description && first->description[0] != '\0') {
+  doc->meta_common = first_common;
+  doc->meta_raw = first_raw;
+  for (size_t i = 1; i < st->ifd_count; i++) {
     GIMG_Meta_Common * common = NULL;
-    r = gimg_doc_ensure_meta_common(doc, &common);
-    if (r == GIMG_OK) {
-      r = gimg_meta_common_set_description(common, first->description);
-    }
-    if (r != GIMG_OK) {
-      goto meta_failed;
-    }
-  }
-  if (first->xmp && first->xmp_size > 0u) {
     GIMG_Meta_Raw * raw = NULL;
-    r = gimg_doc_ensure_meta_raw(doc, &raw);
-    if (r == GIMG_OK) {
-      r = gimg_meta_raw_attach(
-          raw, "tiff", GIMG_TIFF_TAG_XMP, first->xmp, first->xmp_size);
-    }
+    r = tiff_directory_meta(alloc, &st->ifds[i], false, &common, &raw);
     if (r != GIMG_OK) {
       goto meta_failed;
     }
-  }
-  for (size_t i = 0; i < GIMG_TIFF_INFO_COUNT; i++) {
-    const char * text = first->info[i];
-    if (!text || first->info_size[i] == 0u ||
-        tiff_ascii_blank((const unsigned char *)text, first->info_size[i])) {
+    if (gimg_meta_common_equal(common, first_common) &&
+        gimg_meta_raw_equal(raw, first_raw)) {
+      gimg_meta_common_destroy(common);
+      gimg_meta_raw_destroy(raw);
       continue;
     }
-    GIMG_Meta_Raw * raw = NULL;
-    r = gimg_doc_ensure_meta_raw(doc, &raw);
-    if (r == GIMG_OK) {
-      r = gimg_meta_raw_attach(raw, "tiff", gimg_tiff_info_tags[i], text,
-          first->info_size[i]);
-    }
-    if (r != GIMG_OK) {
-      goto meta_failed;
-    }
-  }
-  // InkNames, from a separated first page, as the file stored them: one
-  // NUL-terminated name per channel of the page's raster, in channel order.
-  // The support check dropped a list that does not name every ink, so what
-  // arrives here can be split on its NULs into exactly that many names. For
-  // a page whose inks are not CMYK (InkSet 2) it is the only statement of
-  // what the channels are.
-  if (first->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK && first->ink_names &&
-      first->ink_names_size > 0u) {
-    GIMG_Meta_Raw * raw = NULL;
-    r = gimg_doc_ensure_meta_raw(doc, &raw);
-    if (r == GIMG_OK) {
-      r = gimg_meta_raw_attach(raw, "tiff", GIMG_TIFF_TAG_INK_NAMES,
-          first->ink_names, first->ink_names_size);
-    }
+    // Both containers, even when only one of them differs: own metadata is
+    // the item's whole statement, so the part that matches is the item's
+    // too.
+    r = gimg_item_adopt_own_meta(gimg_doc_item(doc, i), raw, common);
     if (r != GIMG_OK) {
       goto meta_failed;
     }
   }
 
-  // Inches (2) and centimetres (3) are a resolution, rounded to whole dots
-  // per inch.  Centimetres used to be dropped and inches truncated, so 299.9
-  // dpi came out as 299.
-  if ((first->resolution_unit == 2u || first->resolution_unit == 3u) &&
-      first->has_x_res && first->has_y_res) {
-    GIMG_Meta_Common * common = NULL;
-    r = gimg_doc_ensure_meta_common(doc, &common);
-    if (r != GIMG_OK) {
-      goto meta_failed;
-    }
-    if (first->resolution_unit == 2u) {
-      gimg_meta_common_set_dpi(common,
-          gimg_rational_to_dpi(first->x_res_num, first->x_res_den),
-          gimg_rational_to_dpi(first->y_res_num, first->y_res_den));
-    }
-    else {
-      gimg_meta_common_set_dpi(common,
-          gimg_dots_per_cm_to_dpi(first->x_res_num, first->x_res_den),
-          gimg_dots_per_cm_to_dpi(first->y_res_num, first->y_res_den));
-    }
-  }
   // ResolutionUnit 1, "no absolute unit of measurement" (TIFF 6.0 section
   // 8), is what a file uses for pixels that may not be square and have no
   // meaningful size: XResolution and YResolution are then pixels per some
@@ -2265,26 +2359,34 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
   // writer states the same way.  Equal resolutions are square, which is also
   // what the writer's 1/1 for "nothing to say" is, and are not recorded, as
   // JFIF's 1:1 is not.
-  if (first->resolution_unit == 1u && first->has_x_res && first->has_y_res &&
-      first->x_res_num != 0u && first->y_res_num != 0u) {
-    uint64_t num = (uint64_t)first->y_res_num * first->x_res_den;
-    uint64_t den = (uint64_t)first->y_res_den * first->x_res_num;
-    uint64_t a = num, b = den;
-    while (b != 0u) {
-      const uint64_t t = a % b;
-      a = b;
-      b = t;
+  uint32_t doc_num = 1u, doc_den = 1u;
+  const int first_ratio = tiff_directory_ratio(first, &doc_num, &doc_den);
+  if (first_ratio > 0) {
+    gimg_doc_set_pixel_aspect_ratio(doc, doc_num, doc_den);
+  }
+  else if (first_ratio < 0) {
+    tiff_warn(diagnostics, 0u, (size_t)first->at, GIMG_TIFF_TAG_Y_RESOLUTION,
+        tiff_msg_ratio_too_wide);
+  }
+  // The ratio is the document's, not an item's, and the writer states it on
+  // every page that has no resolution of its own. So a later directory with
+  // no resolution whose own ratio is another - square, where the first page's
+  // is not, included - would be written with the first page's: it is said
+  // here, rather than lost in silence.
+  for (size_t i = 1; i < st->ifd_count; i++) {
+    const gimg_tiff_ifd_t * ifd = &st->ifds[i];
+    if (tiff_directory_has_dpi(ifd)) {
+      continue;
     }
-    num /= a;
-    den /= a;
-    if (num != den) {
-      if (num <= UINT32_MAX && den <= UINT32_MAX) {
-        gimg_doc_set_pixel_aspect_ratio(doc, (uint32_t)num, (uint32_t)den);
-      }
-      else {
-        tiff_warn(diagnostics, 0u, (size_t)first->at,
-            GIMG_TIFF_TAG_Y_RESOLUTION, tiff_msg_ratio_too_wide);
-      }
+    uint32_t num = 1u, den = 1u;
+    const int ratio = tiff_directory_ratio(ifd, &num, &den);
+    if (ratio < 0) {
+      tiff_warn(diagnostics, i, (size_t)ifd->at, GIMG_TIFF_TAG_Y_RESOLUTION,
+          tiff_msg_ratio_too_wide);
+    }
+    else if (num != doc_num || den != doc_den) {
+      tiff_warn(diagnostics, i, (size_t)ifd->at, GIMG_TIFF_TAG_Y_RESOLUTION,
+          tiff_msg_ratio_not_kept);
     }
   }
 
@@ -2296,7 +2398,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
 meta_failed:
   // A copy of the metadata was refused. The document is not returned
   // without it: one that came back missing its description or XMP would say
-  // the file had none.
+  // the file had none. Whatever was attached is the document's to free.
   gimg_doc_destroy(doc);
   gimg_tiff_free_doc_state(codec, st);
   return r;

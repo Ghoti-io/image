@@ -70,6 +70,18 @@
  * <name>.p<P>.l<K>.raw, and the line says how many pages there were, how
  * many levels each had, and each directory's NewSubfileType, so the
  * structure is libtiff's reading and not the library's.
+ *
+ *        dump_tiff_pixels_libtiff --tags <base-dir>   (paths on stdin)
+ *
+ * --tags reads no pixels. For each page of the main chain it prints the
+ * metadata tags libtiff hands back, one line per page:
+ *   name \t page=P \t <tag>=<value> ...
+ * the ASCII tags (269, 270, 271, 272, 285, 305, 306, 315, 316, 33432) as hex
+ * of the bytes TIFFGetField returns up to the first NUL, InkNames (333) as
+ * hex of one NUL-terminated name per ink, XMP (700) as hex, InkSet (332) and
+ * NumberOfInks (334) as numbers, and the resolution (296, 282, 283) as libtiff
+ * reports it; a tag libtiff does not have for the page is left out. Then
+ *   name \t status=ok \t pages=N   or   name \t status=refused \t at=...
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -355,6 +367,101 @@ static int tree(const char * base, const char * out_dir) {
   return 0;
 }
 
+static void put_hex(const unsigned char * p, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    printf("%02x", (unsigned)p[i]);
+  }
+}
+
+/** One page's metadata tags, as libtiff hands them back (see --tags). */
+static void page_tags(TIFF * tif) {
+  static const uint32_t ascii[] = {TIFFTAG_DOCUMENTNAME,
+      TIFFTAG_IMAGEDESCRIPTION, TIFFTAG_MAKE, TIFFTAG_MODEL, TIFFTAG_PAGENAME,
+      TIFFTAG_SOFTWARE, TIFFTAG_DATETIME, TIFFTAG_ARTIST,
+      TIFFTAG_HOSTCOMPUTER, TIFFTAG_COPYRIGHT};
+  for (size_t i = 0; i < sizeof(ascii) / sizeof(ascii[0]); i++) {
+    char * text = NULL;
+    if (TIFFGetField(tif, ascii[i], &text) && text) {
+      printf("\t%u=", (unsigned)ascii[i]);
+      put_hex((const unsigned char *)text, strlen(text));
+    }
+  }
+  uint16_t ink_set = 0;
+  if (TIFFGetField(tif, TIFFTAG_INKSET, &ink_set)) {
+    printf("\t332=%u", (unsigned)ink_set);
+  }
+  char * names = NULL;
+  if (TIFFGetField(tif, TIFFTAG_INKNAMES, &names) && names) {
+    // One name per ink: SamplesPerPixel less the extra samples, which is
+    // the count libtiff itself checks the list against.
+    uint16_t spp = 1, extra = 0;
+    uint16_t * kinds = NULL;
+    TIFFGetFieldDefaulted(tif, TIFFTAG_SAMPLESPERPIXEL, &spp);
+    TIFFGetFieldDefaulted(tif, TIFFTAG_EXTRASAMPLES, &extra, &kinds);
+    const char * p = names;
+    printf("\t333=");
+    for (int k = 0; k < (int)spp - (int)extra; k++) {
+      const size_t n = strlen(p) + 1u;
+      put_hex((const unsigned char *)p, n);
+      p += n;
+    }
+  }
+  uint16_t inks = 0;
+  if (TIFFGetField(tif, TIFFTAG_NUMBEROFINKS, &inks)) {
+    printf("\t334=%u", (unsigned)inks);
+  }
+  uint32_t xmp_size = 0;
+  void * xmp = NULL;
+  if (TIFFGetField(tif, TIFFTAG_XMLPACKET, &xmp_size, &xmp) && xmp) {
+    printf("\t700=");
+    put_hex((const unsigned char *)xmp, xmp_size);
+  }
+  uint16_t unit = 0;
+  if (TIFFGetField(tif, TIFFTAG_RESOLUTIONUNIT, &unit)) {
+    printf("\t296=%u", (unsigned)unit);
+  }
+  float res = 0.0f;
+  if (TIFFGetField(tif, TIFFTAG_XRESOLUTION, &res)) {
+    printf("\t282=%.4f", (double)res);
+  }
+  if (TIFFGetField(tif, TIFFTAG_YRESOLUTION, &res)) {
+    printf("\t283=%.4f", (double)res);
+  }
+}
+
+static int tags(const char * base) {
+  char line[4096];
+  while (fgets(line, (int)sizeof(line), stdin)) {
+    size_t n = strlen(line);
+    while (n > 0u && (line[n - 1u] == '\n' || line[n - 1u] == '\r')) {
+      line[--n] = '\0';
+    }
+    if (n == 0u) {
+      continue;
+    }
+    char full[8192];
+    snprintf(full, sizeof(full), "%s/%s", base, line);
+    TIFF * tif = TIFFOpen(full, "r");
+    if (!tif) {
+      printf("%s\tstatus=refused\tat=open\n", line);
+      continue;
+    }
+    int page = 0;
+    for (;;) {
+      printf("%s\tpage=%d", line, page);
+      page_tags(tif);
+      printf("\n");
+      if (!TIFFReadDirectory(tif)) {
+        break;
+      }
+      page++;
+    }
+    TIFFClose(tif);
+    printf("%s\tstatus=ok\tpages=%d\n", line, page + 1);
+  }
+  return 0;
+}
+
 int main(int argc, char ** argv) {
   const char * path = NULL;
   const char * out_path = NULL;
@@ -366,6 +473,11 @@ int main(int argc, char ** argv) {
     TIFFSetWarningHandler(quiet);
     TIFFSetErrorHandler(quiet);
     return batch(argv[2], argv[3]);
+  }
+  if (argc >= 3 && !strcmp(argv[1], "--tags")) {
+    TIFFSetWarningHandler(quiet);
+    TIFFSetErrorHandler(quiet);
+    return tags(argv[2]);
   }
   if (argc >= 4 && !strcmp(argv[1], "--tree")) {
     TIFFSetWarningHandler(quiet);
@@ -393,8 +505,9 @@ int main(int argc, char ** argv) {
     fprintf(stderr,
         "usage: %s [--page N] [--info] [--verbose] [-o out] <file.tif>\n"
         "       %s --batch <base-dir> <out-dir>   (paths on stdin)\n"
-        "       %s --tree <base-dir> <out-dir>    (paths on stdin)\n",
-        argv[0], argv[0], argv[0]);
+        "       %s --tree <base-dir> <out-dir>    (paths on stdin)\n"
+        "       %s --tags <base-dir>              (paths on stdin)\n",
+        argv[0], argv[0], argv[0], argv[0]);
     return 2;
   }
   if (!verbose) {

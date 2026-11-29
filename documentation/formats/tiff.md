@@ -149,13 +149,19 @@ primaries is attached as an RGB gamut.
 2^BitsPerSample entries, and `GCOL_Transfer` holds named and parametric
 curves, so fitting one to those samples would be inventing a function the
 file never stated.
-ImageDescription (270) becomes the document's description. DocumentName
-(269), Make (271), Model (272), PageName (285), Software (305), DateTime
-(306), Artist (315), HostComputer (316) and Copyright (33432) are kept as raw
-metadata and written back, the same way XMP (700) is. They are ASCII and they
-come from the first directory; a later page's own copy is not kept. A save
-writes each page's metadata: an item's own (@ref api_options_item_meta), or
-the document's on every page that shares it. Copyright may be
+ImageDescription (270) becomes the description. DocumentName (269), Make
+(271), Model (272), PageName (285), Software (305), DateTime (306), Artist
+(315), HostComputer (316) and Copyright (33432) are kept as raw metadata and
+written back, the same way XMP (700) is; so is InkNames (333), below.
+**Every directory's are kept, as its own** (@ref api_options_item_meta): the
+first directory's description, resolution, XMP, informational strings and ink
+names are the document's metadata, a later page or level that keeps exactly
+those shares them, and one that keeps anything else - another description, no
+XMP, names of its own - is given metadata of its own, which is the whole
+statement for that item. A save writes each page's metadata, the item's own or
+the document's, so a multi-page TIFF comes back with every page's tags where
+they were. (Until 2026-11-29 a later page's tags were read and dropped, and a
+save wrote the first page's onto every page.) Copyright may be
 two notices separated by a NUL, and both are kept. DateTime is not checked
 against the `YYYY:MM:DD HH:MM:SS` pattern: a file that wrote something else
 still round-trips. A save follows `metadata_policy`: `GIMG_META_DROP_ALL`
@@ -218,16 +224,16 @@ bits, one sample per ink.
   polarity, and refuse a CMYK raster that does not state one; they do not
   convert an UNKNOWN raster.
 - **What the inks are.** InkNames (333), NUL-terminated names in sample
-  order, reaches the document's raw metadata as format `"tiff"`, tag 333, as
-  the file stored it (a missing last terminator added), when the first page
-  is separated and the list names every ink. It comes from the first page, as
-  every other kept tag does; a later page's names are not kept. InkSet 1 needs
-  no names and section 16 says a file should not carry them; one that does is
-  not wrong and its names are kept. The TIFF writer writes them back on a
-  first page of InkSet 2 whose inks they name (see Save); every other save -
-  another format, a CMYK first page, names that do not name each ink - reports
-  them, when `GIMG_Save_Report.diagnostics` is set, among the format-specific
-  metadata it did not carry.
+  order, reaches the page's raw metadata as format `"tiff"`, tag 333, as the
+  file stored it (a missing last terminator added), when the page is
+  separated and the list names every ink: the document's for the first page,
+  and the item's own for a later page whose names (or other kept tags) are
+  not the first page's. InkSet 1 needs no names and section 16 says a file
+  should not carry them; one that does is not wrong and its names are kept.
+  The TIFF writer writes them back on each page of InkSet 2 whose inks they
+  name (see Save); every other save - another format, a CMYK page, names that
+  do not name each ink - reports them, when `GIMG_Save_Report.diagnostics` is
+  set, among the format-specific metadata it did not carry.
 - **How many inks.** SamplesPerPixel, which the samples are read by.
   NumberOfInks (334) only describes it.
 - **DotRange (336)** says which sample value is the 0% dot and which the 100%
@@ -367,7 +373,8 @@ through flips, rotations and crops untouched, and every encoder refuses it
 **Resolution.** XResolution and YResolution reach `GIMG_Meta_Common` as DPI,
 rounded to the nearest whole dot, when ResolutionUnit is 2 (inches) or 3
 (centimetres, at 2.54 to the inch). Centimetres used to be dropped and inches
-truncated.
+truncated. A page's resolution is its own: a later page that states another
+has it in its own metadata.
 
 **Pixel aspect ratio.** With ResolutionUnit 1, "no absolute unit" (section 8),
 the two are pixels per some unit across (the ImageWidth direction) and down,
@@ -376,7 +383,12 @@ its height is YResolution / XResolution. That reaches
 `gimg_doc_pixel_aspect_ratio()` in lowest terms: XResolution 1 and YResolution
 2 is 2/1, a pixel twice as wide as it is tall. Equal resolutions (the 1/1 the
 writer uses for "nothing to say") are square and are not reported; a ratio
-whose lowest terms do not fit 32 bits is ignored with a warning.
+whose lowest terms do not fit 32 bits is ignored with a warning. **The ratio
+is the document's, the first page's**, not a page's: the library keeps one,
+and the writer states it on every page that has no resolution of its own. A
+later page with no resolution whose own ratio is another (square beside a
+first page that is not, included) is read with a warning naming the page,
+because a save would write it with the first page's; a strict load refuses it.
 
 ## Save
 
@@ -525,7 +537,7 @@ back is not available, because an output stream here is append-only.
 | Photometric | 0, 1, 2, 3, 5 (separated: CMYK8/16 for InkSet 1, a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink for InkSet 2), 6 (YCbCr, any subsampling up to 4x4), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth other than 8 or 16, and Lab at a depth other than 8 or 16, are each refused by name |
 | SamplesPerPixel | 1 for grayscale and palette, 3 or 4 for RGB and for Lab, 1 to 255 for separated (four for CMYK) | Anything else &rarr; `GIMG_ERR_UNSUPPORTED`; ExtraSamples beside a separated page's inks &rarr; `GIMG_ERR_UNSUPPORTED`, named |
-| Separated (section 16) | InkSet 1 and 2, InkNames into raw metadata (tag 333), NumberOfInks, DotRange (one pair or one per ink, either order) mapped into the raster's 0-is-no-ink coverage | An undefined InkSet, CMYK without four inks, a disagreeing NumberOfInks or InkNames, a malformed DotRange: recovered with a warning, refused under strict |
+| Separated (section 16) | InkSet 1 and 2, InkNames into each page's raw metadata (tag 333), NumberOfInks, DotRange (one pair or one per ink, either order) mapped into the raster's 0-is-no-ink coverage | An undefined InkSet, CMYK without four inks, a disagreeing NumberOfInks or InkNames, a malformed DotRange: recovered with a warning, refused under strict |
 | Separated (write) | CMYK (InkSet 1 by default) and pages of 1 to 255 other inks (InkSet 2, NumberOfInks, InkNames from each page's raw metadata), 8 and 16 bits, in TIFF's polarity whatever the raster states; no DotRange (the default range is what the samples mean) | A `GIMG_CHANNEL_UNKNOWN` raster stating no `cmyk_polarity` &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report |
 | Counts and offsets | 64-bit BigTIFF counts and offsets, compared with the file at 64 bits before narrowing; up to 65,536 entries in a BigTIFF directory | More entries than tag numbers &rarr; `GIMG_ERR_CORRUPT`; a block a 32-bit host cannot address &rarr; `GIMG_ERR_LIMIT`, named |
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
@@ -606,6 +618,18 @@ off it, and what is left is in **Not implemented** below.
   formula in double precision (one sample may be one away, where the 16-bit
   multipliers' error meets a half, and no more than 1% may: 3 of 27,000 are).
   Each was seen to fail on a planted decoder defect.
+- **Each page's metadata**, in `tests/codec/test_tiff_page_metadata.cpp`, on a
+  six-page file built byte by byte whose pages keep different descriptions,
+  resolutions (inches and centimetres), XMP, informational strings and ink
+  names, one keeping the first page's exactly, one differing in its raw tags
+  alone, and one stating a pixel aspect
+  ratio the document cannot keep: each page's metadata on load, which pages
+  share the document's, the ratio's warning and its strict refusal, a round
+  trip read back by the library and by an independent walk of the written
+  directories, every allocation of the load failed in turn, the policies page
+  by page, what a page cannot carry reported, and libtiff's TIFFGetField
+  reading of every page of the source and of the written file (classic and
+  big-endian BigTIFF) agreeing with what the library says describes each item.
 - **Counts and sizes past 32 bits**, in `tests/codec/test_tiff_wide_counts.cpp`:
   a BigTIFF directory of all 65,536 tag numbers, directories claiming 65,537,
   2^32 + 1 and 2^64 - 1 entries, a value count of 2^32 + 4 whose low 32 bits

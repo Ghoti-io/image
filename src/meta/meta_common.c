@@ -152,3 +152,18 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy_with_allocator(
   *out_meta = m;
   return GIMG_OK;
 }
+
+bool gimg_meta_common_equal(
+    const GIMG_Meta_Common * a, const GIMG_Meta_Common * b) {
+  const char * da = a && a->description && a->description[0] ? a->description
+                                                              : NULL;
+  const char * db = b && b->description && b->description[0] ? b->description
+                                                              : NULL;
+  if ((da == NULL) != (db == NULL) || (da && strcmp(da, db) != 0)) {
+    return false;
+  }
+  return (a ? a->orientation : GIMG_ORIENTATION_UNKNOWN) ==
+      (b ? b->orientation : GIMG_ORIENTATION_UNKNOWN) &&
+      (a ? a->x_dpi : 0u) == (b ? b->x_dpi : 0u) &&
+      (a ? a->y_dpi : 0u) == (b ? b->y_dpi : 0u);
+}

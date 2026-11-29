@@ -194,3 +194,21 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy_with_allocator(
   }
   return GIMG_OK;
 }
+
+bool gimg_meta_raw_equal(const GIMG_Meta_Raw * a, const GIMG_Meta_Raw * b) {
+  const size_t na = a ? a->count : 0u;
+  const size_t nb = b ? b->count : 0u;
+  if (na != nb) {
+    return false;
+  }
+  for (size_t i = 0; i < na; i++) {
+    const gimg_meta_raw_block_t * x = &a->blocks[i];
+    const gimg_meta_raw_block_t * y = &b->blocks[i];
+    if (x->tag_or_chunk_id != y->tag_or_chunk_id || x->size != y->size ||
+        strcmp(x->format_id, y->format_id) != 0 ||
+        (x->size > 0u && memcmp(x->data, y->data, x->size) != 0)) {
+      return false;
+    }
+  }
+  return true;
+}

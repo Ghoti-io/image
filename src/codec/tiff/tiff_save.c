@@ -1062,6 +1062,10 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     return GIMG_ERR_OOM;
   }
   GIMG_Result r = GIMG_OK;
+  // A non-square pixel aspect ratio that a page's resolution took the place
+  // of, and whether any page stated it.
+  bool aspect_displaced = false;
+  bool aspect_written = false;
 
   // ---- Measure every page --------------------------------------------
   for (size_t i = 0; i < pages && r == GIMG_OK; i++) {
@@ -1180,18 +1184,21 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     // share the fields, and the size wins, as it does in PNG and JPEG. Kept
     // under the policies that keep everything; a background color and an
     // aspect ratio are neither common metadata nor raw blocks.
+    //
+    // The ratio is the document's and each page's resolution is its own, so
+    // in a document of several pages the ratio goes on every page that has
+    // no resolution, and is lost only when no page could carry it.
     {
       uint32_t num = 0u, den = 0u;
       if (gimg_save_loss_nonsquare_aspect(doc, &num, &den)) {
         if (page->has_dpi) {
-          gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
-              "Pixel aspect ratio dropped: XResolution and YResolution state "
-              "the resolution, which takes the ratio's place");
+          aspect_displaced = true;
         }
         else if (use_common && use_raw) {
           page->x_ratio = den;
           page->y_ratio = num;
           page->has_ratio = true;
+          aspect_written = true;
         }
       }
     }
@@ -1256,6 +1263,12 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     if (r == GIMG_OK) {
       r = tiff_build_strips(alloc, page, options, be);
     }
+  }
+
+  if (r == GIMG_OK && aspect_displaced && !aspect_written) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ASPECT,
+        "Pixel aspect ratio dropped: XResolution and YResolution state the "
+        "resolution, which takes the ratio's place");
   }
 
   // ---- Hang every level off its page ------------------------------------

@@ -31,6 +31,7 @@
 
 #include <ghoti.io/image/allocator.h>
 #include <ghoti.io/image/meta.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -55,5 +56,18 @@ struct GIMG_Meta_Raw {
   size_t count;
   size_t capacity;
 };
+
+/**
+ * Whether two sets of common metadata say the same thing: orientation, DPI
+ * and description. NULL is the empty set, and an empty description is none.
+ */
+bool gimg_meta_common_equal(
+    const GIMG_Meta_Common * a, const GIMG_Meta_Common * b);
+
+/**
+ * Whether two raw containers hold the same blocks in the same order: format
+ * id, tag and bytes. NULL is the empty container.
+ */
+bool gimg_meta_raw_equal(const GIMG_Meta_Raw * a, const GIMG_Meta_Raw * b);
 
 #endif // GHOTI_IO_GIMG_SRC_META_META_INTERNAL_H

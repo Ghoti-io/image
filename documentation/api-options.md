@@ -935,12 +935,13 @@ whatever the document has.
 | `gimg_item_share_doc_meta(item)` | Drops the item's own metadata; it shares the document's again. |
 | `gimg_meta_raw_remove(raw, id, tag)` | Removes every block of that id. `gimg_meta_raw_attach()` attaches a second block of an id beside the first, and `gimg_meta_raw_get()` returns the first, so a block is replaced by removing it and attaching the new one. |
 
-**Who sets it.** The caller, so far. A multi-page TIFF is the one format here
-whose items each carry metadata - every page has its own directory of tags -
-and its reader still fills the document from the first page only. No other
-format has any to give: a GIF's comments, an APNG's text chunks and a WebP's
-EXIF and XMP chunks belong to the file, not to a frame, and an Exif
-thumbnail's IFD1 is not kept.
+**Who sets it.** A multi-page TIFF is the one format here whose items each
+carry metadata: every page has its own directory of tags. A later page or
+level whose kept tags are exactly the first page's shares the document's, and
+one that keeps anything else is given metadata of its own (@ref format_tiff
+"TIFF" says which tags are kept). No other reader makes any: a GIF's comments,
+an APNG's text chunks and a WebP's EXIF and XMP chunks belong to the file, not
+to a frame, and an Exif thumbnail's IFD1 is not kept.
 
 **Who writes it.** The TIFF writer writes each page's. Every other writer
 writes the document's metadata only, so an item's own metadata is reported as
@@ -959,8 +960,10 @@ copy does not replace a document's. `gimg_doc_set_item_count()` frees the own
 metadata of the items it drops, and new items share.
 
 **What is not per item.** The pixel aspect ratio, the background color and the
-loop count are the document's, as is the ICC profile's absence: a profile is on
-each raster, so it was per item already.
+loop count are the document's. A TIFF page whose own aspect ratio is not the
+first page's is read with a warning naming the page (and refused under
+strict), since a save would state the first page's. An ICC profile is on each
+raster, so it was per item already.
 
 ## What an item is: `GIMG_Item_Role`
 

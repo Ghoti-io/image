@@ -430,10 +430,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_common(
 // container with no XMP says the item has none, whatever the document has.
 //
 // What has a use for it today is a multi-page TIFF, whose pages each carry
-// their own tags: the TIFF writer writes each page's. Every other writer
-// writes the document's metadata only, so a save through one of them reports
-// an item's own metadata as dropped (see the save report's "Item metadata"
-// row).
+// their own tags: a page whose kept tags are not the first page's comes back
+// with metadata of its own, and the TIFF writer writes each page's. Every other
+// writer writes the document's metadata only, so a save through one of them
+// reports an item's own metadata as dropped (see the save report's
+// "Item metadata" row).
 //
 
 /**

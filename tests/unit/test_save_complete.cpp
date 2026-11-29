@@ -33,7 +33,8 @@
  * or an eXIf for the same reason, and WebP fell back from a compressed alpha
  * plane to a raw one. The TIFF writer left out the XMP packet when its copy
  * could not be had, which the sweep did not see while no configuration gave a
- * TIFF one. Each was a file that decodes, written in place of the one asked
+ * TIFF one; a configuration of three pages, one with metadata of its own,
+ * sweeps the copies a page's own metadata adds. Each was a file that decodes, written in place of the one asked
  * for, with GIMG_OK.
  *
  * The sweep fails every allocation each writer configuration makes, one at a
@@ -186,6 +187,35 @@ void attach_tiff_metadata(GIMG_Doc * doc) {
       GIMG_OK);
 }
 
+/** Three pages, the second with metadata of its own and the third sharing
+ * the document's: the TIFF writer copies each page's blocks. */
+void attach_tiff_page_metadata(GIMG_Doc * doc) {
+  attach_tiff_metadata(doc);
+  GIMG_Raster * first = gimg_item_raster(gimg_doc_item(doc, 0));
+  ASSERT_NE(first, nullptr);
+  ASSERT_EQ(gimg_doc_set_item_count(doc, 3), GIMG_OK);
+  for (size_t i = 1; i < 3; i++) {
+    GIMG_Raster * copy = nullptr;
+    ASSERT_EQ(gimg_raster_copy(gimg_item_raster(gimg_doc_item(doc, 0)), &copy),
+        GIMG_OK);
+    gimg_item_set_raster(gimg_doc_item(doc, i), copy);
+  }
+  GIMG_Meta_Raw * raw = nullptr;
+  GIMG_Meta_Common * common = nullptr;
+  ASSERT_EQ(gimg_item_ensure_own_meta(gimg_doc_item(doc, 1), &raw, &common),
+      GIMG_OK);
+  ASSERT_EQ(gimg_meta_common_set_description(common, "the second page"),
+      GIMG_OK);
+  ASSERT_EQ(gimg_meta_raw_remove(raw, "tiff", 315u), GIMG_OK);
+  static const char artist[] = "Another Artist";
+  static const char xmp[] = "<x:xmpmeta>the second page</x:xmpmeta>";
+  ASSERT_EQ(gimg_meta_raw_attach(raw, "tiff", 315u, artist, sizeof(artist)),
+      GIMG_OK);
+  ASSERT_EQ(gimg_meta_raw_remove(raw, "tiff", 700u), GIMG_OK);
+  ASSERT_EQ(gimg_meta_raw_attach(raw, "tiff", 700u, xmp, sizeof(xmp) - 1u),
+      GIMG_OK);
+}
+
 /** The shared save cases, and the ones whose preserved data is what this
  * sweep is about and the shared list does not carry. */
 std::vector<SaveCase> cases() {
@@ -206,6 +236,8 @@ std::vector<SaveCase> cases() {
   add("tiff xmp and text tags, deflate", "tiff",
       [](GIMG_Save_Options & o) { o.tiff_compression = GIMG_TIFF_COMPRESS_DEFLATE; },
       attach_tiff_metadata);
+  add("tiff pages with metadata of their own", "tiff", none,
+      attach_tiff_page_metadata);
   add("webp lossy with alpha", "webp",
       [](GIMG_Save_Options & o) { o.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY; },
       nullptr);
