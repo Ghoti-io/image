@@ -990,10 +990,16 @@ TEST(TiffFax, EveryVariantDecodesToTheUncompressedOne) {
  * The round-trip sweep already checks that a TIFF this library writes is one
  * it can read back, and that is the weaker half: a writer and a reader that
  * share a misunderstanding agree with each other perfectly. This is the other
- * half. Every fixture is written out in six ways - stored, PackBits, LZW,
- * Deflate with the predictor, big-endian, and forced BigTIFF - and libtiff
- * is asked to read each one and compared sample for sample against the
- * raster that went in.
+ * half. Every fixture is written out under every pair of compression and
+ * predictor the writer accepts - stored, PackBits, LZW and Deflate, each with
+ * tiff_predictor 0 and 1 (no predictor, and the same file), and LZW and
+ * Deflate with Predictor 2 - and big-endian, big-endian with the predictor,
+ * and forced BigTIFF; libtiff is asked to read each one and compared sample
+ * for sample against the raster that went in. The two pairs the writer
+ * refuses, Predictor 2 under none and under PackBits, are asked for too and
+ * must be refused with one error in the report; a writer that wrote one
+ * anyway has the file compared like the rest, so what libtiff makes of it is
+ * in the failure.
  */
 TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
   if (!oracle_gate::reachable("libtiff")) {
@@ -1005,15 +1011,39 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
     uint8_t predictor;
     uint8_t big_endian;
     uint8_t bigtiff;
+    bool refused;  ///< Predictor 2 where readers apply none.
   };
   const Mode modes[] = {
-      {"stored", 0u, 0u, 0u, 0u},
-      {"packbits", 1u, 0u, 0u, 0u},
-      {"lzw", 2u, 0u, 0u, 0u},
-      {"deflate-predictor", 3u, 2u, 0u, 0u},
-      {"big-endian", 0u, 0u, 1u, 0u},
-      {"bigtiff", 0u, 0u, 0u, GIMG_TIFF_BIG_FORCE},
+      {"stored", 0u, 0u, 0u, 0u, false},
+      {"stored-predictor-1", 0u, 1u, 0u, 0u, false},
+      {"stored-predictor-2", 0u, 2u, 0u, 0u, true},
+      {"packbits", 1u, 0u, 0u, 0u, false},
+      {"packbits-predictor-1", 1u, 1u, 0u, 0u, false},
+      {"packbits-predictor-2", 1u, 2u, 0u, 0u, true},
+      {"lzw", 2u, 0u, 0u, 0u, false},
+      {"lzw-predictor-1", 2u, 1u, 0u, 0u, false},
+      {"lzw-predictor", 2u, 2u, 0u, 0u, false},
+      {"deflate", 3u, 0u, 0u, 0u, false},
+      {"deflate-predictor-1", 3u, 1u, 0u, 0u, false},
+      {"deflate-predictor", 3u, 2u, 0u, 0u, false},
+      {"big-endian", 0u, 0u, 1u, 0u, false},
+      {"big-endian-lzw-predictor", 2u, 2u, 1u, 0u, false},
+      {"bigtiff", 0u, 0u, 0u, GIMG_TIFF_BIG_FORCE, false},
   };
+  // Every pair of compression (0..3) and predictor (0..2) is a mode here,
+  // so a pair added to the writer's set, or a mode dropped from this table,
+  // shows up as this rather than as a file nobody asked libtiff about.
+  for (uint8_t c = 0; c <= 3u; c++) {
+    for (uint8_t p = 0; p <= 2u; p++) {
+      bool seen = false;
+      for (const Mode & m : modes) {
+        seen = seen || (m.compression == c && m.predictor == p &&
+                           !m.big_endian && !m.bigtiff);
+      }
+      EXPECT_TRUE(seen) << "no mode writes compression " << (int)c
+                        << " with predictor " << (int)p;
+    }
+  }
 
   const std::string written_dir = out_dir() + "/written";
   {
@@ -1026,7 +1056,8 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
   std::vector<std::string> names;
   std::map<std::string, std::vector<uint8_t>> expected;
   std::map<std::string, std::pair<uint32_t, uint32_t>> shape;
-  long refused = 0;
+  long refused = 0, refused_as_asked = 0;
+  std::vector<std::string> wrong_refusals;
   for (const std::string & fixture : fixtures()) {
     const Image source = ours(data_dir(), fixture);
     if (!source.ok) { continue; }
@@ -1051,7 +1082,27 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
       opts.tiff_big_endian = m.big_endian;
       opts.tiff_bigtiff = m.bigtiff;
       GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
+      GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
+      rep.diagnostics = &diag;
       const GIMG_Result sr = gimg_doc_save(doc, out, "tiff", &opts, &rep);
+      if (m.refused) {
+        // Refused for the predictor, before any page is looked at, so for
+        // every fixture alike: one error, and nothing written.
+        const void * buf = nullptr;
+        size_t size = 0;
+        gimg_stream_output_buffer(out, &buf, &size);
+        if (sr == GIMG_ERR_UNSUPPORTED && size == 0u && diag.count == 1u &&
+            diag.items[0].severity == GIMG_DIAG_ERROR) {
+          refused_as_asked++;
+        }
+        else {
+          wrong_refusals.push_back(fixture + "." + m.name + ": " +
+              (sr == GIMG_OK ? "written" : gimg_result_string(sr)) + ", " +
+              std::to_string(size) + " bytes, " + std::to_string(diag.count) +
+              " diagnostics, where the pair is refused with one error");
+        }
+      }
+      gimg_diagnostics_destroy(&diag);
       if (sr == GIMG_OK) {
         const void * buf = nullptr;
         size_t size = 0;
@@ -1064,7 +1115,7 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
         expected[name] = source.rgba;
         shape[name] = {source.width, source.height};
       }
-      else {
+      else if (!m.refused) {
         // A raster this writer has no TIFF shape for - a palette format, or
         // a depth other than 8 and 16 - is refused rather than written
         // wrong, and the count is printed so a writer that quietly stopped
@@ -1125,11 +1176,16 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
   }
 
   std::printf("  wrote %zu files in %zu modes: %ld agreed with libtiff, "
-              "%ld differed, %ld unreadable, %ld saves refused\n",
+              "%ld differed, %ld unreadable, %ld saves refused for the "
+              "raster, %ld refused for the predictor as they must be\n",
       names.size(), sizeof(modes) / sizeof(modes[0]), agreed, differed,
-      unreadable, refused);
+      unreadable, refused, refused_as_asked);
   EXPECT_GT(agreed, 30) << "too few files were written and read back for "
                            "this to be a sweep";
+  EXPECT_GT(refused_as_asked, 0) << "no refused pair was asked for";
+  for (const std::string & line : wrong_refusals) {
+    ADD_FAILURE() << line;
+  }
   for (const std::string & line : problems) {
     ADD_FAILURE() << line;
   }
@@ -1393,6 +1449,251 @@ TEST(TiffOracle, PyramidsWeWriteLibtiffWalksAsPagesAndSubIfds) {
   std::printf("  wrote %zu pyramids: libtiff walked %ld the same way\n",
       names.size(), agreed);
   EXPECT_EQ(agreed, (long)names.size());
+}
+
+namespace {
+
+std::vector<uint8_t> slurp_file(const std::string & path) {
+  std::ifstream f(path, std::ios::binary);
+  return std::vector<uint8_t>(
+      (std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+/** @p file (classic TIFF) with its first directory copied to the end, each
+ * tag of @p set given that one SHORT value (added when absent), and the
+ * header pointed at the copy, whose chain ends there. Everything the
+ * directory points at stays where it was, so the strips are the same bytes:
+ * one file's Predictor or Compression changed and nothing else. */
+std::vector<uint8_t> retagged(const std::vector<uint8_t> & file,
+    const std::map<uint16_t, uint16_t> & set) {
+  const bool be = file.size() >= 8u && file[0] == 'M';
+  auto u16 = [&](size_t at) {
+    return be ? (unsigned)((file[at] << 8) | file[at + 1u])
+              : (unsigned)((file[at + 1u] << 8) | file[at]);
+  };
+  auto u32 = [&](size_t at) {
+    return be ? ((size_t)u16(at) << 16) | u16(at + 2u)
+              : ((size_t)u16(at + 2u) << 16) | u16(at);
+  };
+  if (file.size() < 8u || u16(2) != 42u) { return {}; }
+  const size_t ifd = u32(4);
+  const size_t n = u16(ifd);
+  std::map<uint16_t, std::vector<uint8_t>> ents;
+  for (size_t i = 0; i < n; i++) {
+    const size_t at = ifd + 2u + (12u * i);
+    ents[(uint16_t)u16(at)].assign(file.begin() + (std::ptrdiff_t)at,
+        file.begin() + (std::ptrdiff_t)(at + 12u));
+  }
+  for (const auto & kv : set) {
+    // Tag, type SHORT, count 1 (a LONG), the value left-justified.
+    const uint16_t t = kv.first, v = kv.second;
+    ents[t] = be ? std::vector<uint8_t>{(uint8_t)(t >> 8), (uint8_t)t, 0u, 3u,
+                       0u, 0u, 0u, 1u, (uint8_t)(v >> 8), (uint8_t)v, 0u, 0u}
+                 : std::vector<uint8_t>{(uint8_t)t, (uint8_t)(t >> 8), 3u, 0u,
+                       1u, 0u, 0u, 0u, (uint8_t)v, (uint8_t)(v >> 8), 0u, 0u};
+  }
+  std::vector<uint8_t> out = file;
+  if (out.size() & 1u) { out.push_back(0); }
+  const size_t at = out.size();
+  const size_t count = ents.size();
+  out.push_back(be ? (uint8_t)(count >> 8) : (uint8_t)count);
+  out.push_back(be ? (uint8_t)count : (uint8_t)(count >> 8));
+  for (const auto & kv : ents) {  // A map is in tag order, as section 2 asks.
+    out.insert(out.end(), kv.second.begin(), kv.second.end());
+  }
+  out.insert(out.end(), 4u, 0u);
+  for (unsigned k = 0; k < 4u; k++) {
+    out[4u + k] = (uint8_t)(at >> (be ? 8u * (3u - k) : 8u * k));
+  }
+  return out;
+}
+
+/** This library's reading of a file, as raster bytes, so that float pages
+ * compare too, and whether its load warned about tag 317. */
+struct Raw {
+  bool ok = false;
+  GIMG_Result result = GIMG_ERR_INTERNAL;
+  size_t predictor_warnings = 0;
+  size_t other_diagnostics = 0;
+  std::vector<uint8_t> bytes;
+};
+
+Raw ours_raw(const std::vector<uint8_t> & file) {
+  Raw out;
+  GIMG_Stream * s = nullptr;
+  if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) {
+    return out;
+  }
+  GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Doc * doc = nullptr;
+  out.result = gimg_doc_load(s, nullptr, &ld, &doc);
+  for (size_t i = 0; i < ld.count; i++) {
+    if (ld.items[i].chunk_or_tag_id == 317u &&
+        ld.items[i].severity == GIMG_DIAG_WARNING) {
+      out.predictor_warnings++;
+    }
+    else {
+      out.other_diagnostics++;
+    }
+  }
+  GIMG_Raster * r = nullptr;
+  if (out.result == GIMG_OK) {
+    out.result = gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &r);
+  }
+  if (out.result == GIMG_OK && r) {
+    const size_t row = (size_t)gimg_raster_width(r) *
+        gimg_raster_bytes_per_pixel(gimg_raster_format(r));
+    const uint8_t * p = (const uint8_t *)gimg_raster_pixels_const(r);
+    for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+      const uint8_t * at = p + ((size_t)y * gimg_raster_stride_bytes(r));
+      out.bytes.insert(out.bytes.end(), at, at + row);
+    }
+    out.ok = true;
+  }
+  gimg_raster_destroy(r);
+  gimg_diagnostics_destroy(&ld);
+  if (doc) { gimg_doc_destroy(doc); }
+  gimg_stream_destroy(s);
+  return out;
+}
+
+} // namespace
+
+/**
+ * What a Predictor means, under every compression this codec reads, is what
+ * libtiff reads it to mean.
+ *
+ * TIFF 6.0 section 14 says only that the field is "Currently ... used only
+ * with LZW". So the reading is measured: one file of each compression - the
+ * three CCITT codings libtiff wrote, both JPEGs, ThunderScan, PackBits, the
+ * SGILog pair, LZW, Deflate under both its numbers, and none - is given
+ * Predictor 2 and Predictor 3 by rewriting its directory, the strips left as
+ * they are, and libtiff's RGBA of each is compared with its RGBA of the same
+ * file at Predictor 1. libtiff ignores the tag (the pictures are the same),
+ * undoes it (they differ), or refuses the file; this library must do the same
+ * thing, and where it ignores the tag it must say so in one load warning.
+ * Where both undo it, the two pictures must agree.
+ *
+ * The set libtiff applies it under is also asserted: LZW and Deflate. Should
+ * a later libtiff apply it elsewhere, this names the compression rather than
+ * leaving the codec's set (gimg_tiff_predictor_applies) silently behind.
+ */
+TEST(TiffOracle, APredictorMeansWhatLibtiffReadsItToMeanUnderEveryCompression) {
+  if (!oracle_gate::reachable("libtiff")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
+  struct Source {
+    const char * key;
+    std::string path;
+    uint16_t compression;  ///< Set on the copy too when not the file's own.
+    bool applies;          ///< What libtiff was measured to do.
+  };
+  const std::string logluv = data_dir() + "/../tiff-logluv";
+  const Source sources[] = {
+      {"c1-gray8", data_dir() + "/tiff_16x8_none.tif", 0, false},
+      {"c1-rgb8", corpus_dir() + "/pc260001.tif", 0, false},
+      {"c2-mh", fax_dir() + "/fax_rle_msb.tif", 0, false},
+      {"c3-g3", fax_dir() + "/fax_g3_2d_msb.tif", 0, false},
+      {"c4-g4", fax_dir() + "/fax_g4_msb.tif", 0, false},
+      {"c5-lzw-gray8", data_dir() + "/tiff_16x8_lzw.tif", 0, true},
+      {"c5-lzw-rgb8", corpus_dir() + "/quad-lzw.tif", 0, true},
+      {"c6-ojpeg", data_dir() + "/tiff_ojpeg_gray.tif", 0, false},
+      {"c6-ojpeg-ycbcr", corpus_dir() + "/smallliz.tif", 0, false},
+      {"c7-jpeg", data_dir() + "/tiff_jpeg_gray.tif", 0, false},
+      {"c7-jpeg-ycbcr", corpus_dir() + "/quad-jpeg.tif", 0, false},
+      {"c8-deflate-gray8", data_dir() + "/tiff_16x8_deflate.tif", 0, true},
+      {"c8-deflate-gray16", corpus_dir() + "/ladoga.tif", 0, true},
+      {"c32946-deflate-gray8", data_dir() + "/tiff_16x8_deflate.tif", 32946, true},
+      {"c32773-packbits-gray8", data_dir() + "/tiff_16x8_packbits.tif", 0, false},
+      {"c32773-packbits-palette", corpus_dir() + "/jello.tif", 0, false},
+      {"c32809-thunderscan", data_dir() + "/tiff_thunderscan.tif", 0, false},
+      {"c34676-sgilog-l16", logluv + "/logluv_l16_le_strips.tif", 0, false},
+      {"c34676-sgilog-luv32", logluv + "/logluv_luv32_le_strips.tif", 0, false},
+      {"c34677-sgilog24", logluv + "/logluv_luv24_le_strips.tif", 0, false},
+  };
+  const std::string dir = out_dir() + "/predictor";
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    ASSERT_TRUE(std::filesystem::create_directories(dir, ec)) << dir;
+  }
+  std::vector<std::string> names;
+  std::map<std::string, std::vector<uint8_t>> files;
+  for (const Source & src : sources) {
+    const std::vector<uint8_t> bytes = slurp_file(src.path);
+    ASSERT_FALSE(bytes.empty()) << src.path;
+    for (uint16_t pred : {1u, 2u, 3u}) {
+      std::map<uint16_t, uint16_t> set = {{317u, pred}};
+      if (src.compression) { set[259u] = src.compression; }
+      const std::vector<uint8_t> f = retagged(bytes, set);
+      ASSERT_FALSE(f.empty()) << src.path;
+      const std::string name =
+          std::string(src.key) + ".p" + std::to_string(pred) + ".tif";
+      std::ofstream o(dir + "/" + name, std::ios::binary);
+      o.write((const char *)f.data(), (long)f.size());
+      o.close();
+      names.push_back(name);
+      files[name] = f;
+    }
+  }
+  const std::map<std::string, Reference> refs = ask_libtiff(dir, names);
+  long compared = 0;
+  for (const Source & src : sources) {
+    SCOPED_TRACE(src.key);
+    const std::string p1 = std::string(src.key) + ".p1.tif";
+    ASSERT_TRUE(refs.count(p1) && refs.at(p1).ok)
+        << "libtiff does not read the Predictor 1 copy, so it says nothing "
+           "about the predictor";
+    const Image theirs1 = reference_pixels(p1);
+    ASSERT_TRUE(theirs1.ok);
+    const Raw mine1 = ours_raw(files[p1]);
+    ASSERT_TRUE(mine1.ok) << gimg_result_string(mine1.result);
+    EXPECT_EQ(mine1.predictor_warnings, 0u);
+    for (uint16_t pred : {2u, 3u}) {
+      SCOPED_TRACE("Predictor " + std::to_string(pred));
+      const std::string pn =
+          std::string(src.key) + ".p" + std::to_string(pred) + ".tif";
+      ASSERT_TRUE(refs.count(pn)) << "libtiff gave no answer";
+      const bool they_read = refs.at(pn).ok;
+      const Image theirs = reference_pixels(pn);
+      const bool they_ignored =
+          they_read && theirs.ok && theirs.rgba == theirs1.rgba;
+      const Raw mine = ours_raw(files[pn]);
+      const bool i_ignored = mine.ok && mine.bytes == mine1.bytes;
+      // libtiff, as measured: the predictor is undone (2) or refused (3, on
+      // integer samples) under LZW and Deflate, and ignored everywhere else.
+      if (src.applies) {
+        EXPECT_FALSE(they_ignored) << "libtiff ignored it";
+        EXPECT_EQ(they_read, pred == 2u) << "libtiff's refusal";
+      }
+      else {
+        EXPECT_TRUE(they_ignored) << "libtiff did not ignore it";
+      }
+      // This library: the same thing, and a warning exactly when it ignored
+      // the tag.
+      EXPECT_EQ(mine.ok, they_read) << gimg_result_string(mine.result);
+      EXPECT_EQ(i_ignored, they_ignored);
+      EXPECT_EQ(mine.predictor_warnings, they_ignored ? 1u : 0u);
+      if (mine.ok) {
+        // Nothing else to say about the file than at Predictor 1.
+        EXPECT_EQ(mine.other_diagnostics, mine1.other_diagnostics);
+      }
+      else {
+        // A refusal, which names itself in an error of its own.
+        EXPECT_EQ(mine.result, GIMG_ERR_UNSUPPORTED);
+      }
+      if (they_read && !they_ignored && mine.ok) {
+        // Both undid it: the same picture. ours() narrows as libtiff does.
+        const Image mine_rgba = ours(dir, pn);
+        ASSERT_TRUE(mine_rgba.ok);
+        EXPECT_TRUE(mine_rgba.rgba == theirs.rgba) << "the undone pictures differ";
+      }
+      compared++;
+    }
+  }
+  std::printf("  %ld predictor copies compared over %zu compressions' files\n",
+      compared, sizeof(sources) / sizeof(sources[0]));
+  EXPECT_EQ(compared, (long)(2u * (sizeof(sources) / sizeof(sources[0]))));
 }
 
 int main(int argc, char ** argv) {

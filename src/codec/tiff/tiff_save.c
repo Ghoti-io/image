@@ -1045,10 +1045,19 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
   if (predictor > 2u) {
     return GIMG_ERR_UNSUPPORTED;
   }
-  if (predictor == 2u && compression == 0u) {
-    // Horizontal differencing without a compressor behind it makes a file
-    // larger and harder to read for nothing at all. Refusing is better than
-    // honouring a request that can only have been a mistake.
+  if (predictor == 2u &&
+      !gimg_tiff_predictor_applies(tiff_save_compression_tag(compression))) {
+    // Readers undo a Predictor under LZW and Deflate only: section 14 ties
+    // it to LZW, and libtiff ignores the tag under every other compression,
+    // PackBits and none included. Differenced strips under those would be
+    // read back as their differences, so what the file means would depend on
+    // the reader. Refused, rather than written as a file nothing agrees on.
+    gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+        "TIFF readers undo horizontal differencing (tiff_predictor 2) under "
+        "LZW and Deflate only, so a file differenced under any other "
+        "compression reads back as its differences: choose "
+        "GIMG_TIFF_COMPRESS_LZW or GIMG_TIFF_COMPRESS_DEFLATE, or no "
+        "predictor");
     return GIMG_ERR_UNSUPPORTED;
   }
   const uint8_t big_mode = options ? options->tiff_bigtiff : GIMG_TIFF_BIG_AUTO;

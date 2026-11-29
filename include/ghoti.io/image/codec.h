@@ -803,10 +803,14 @@ typedef struct {
    * from the one a pixel to its left, which costs nothing and usually
    * shrinks a photograph markedly under LZW or Deflate.
    *
-   * Refused with GIMG_ERR_UNSUPPORTED when tiff_compression is NONE - a
-   * predictor with no compressor behind it makes a file larger and harder to
-   * read for nothing - and at a bit depth other than 8 or 16, which is where
-   * TIFF defines it. Ignored for non-TIFF. */
+   * 2 is written with GIMG_TIFF_COMPRESS_LZW and GIMG_TIFF_COMPRESS_DEFLATE
+   * only, the compressions TIFF readers undo it under (TIFF 6.0 section 14
+   * ties it to LZW; libtiff applies it under LZW and Deflate and ignores
+   * the tag under any other). With NONE or PACKBITS the save is refused
+   * with GIMG_ERR_UNSUPPORTED and one GIMG_DIAG_ERROR in
+   * GIMG_Save_Report.diagnostics saying so: such a file would read back as
+   * its differences. Any value above 2 is refused with
+   * GIMG_ERR_UNSUPPORTED. Ignored for non-TIFF. */
   uint8_t tiff_predictor;
   /** TIFF: write the file big-endian ("MM") rather than little ("II").
    *

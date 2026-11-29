@@ -88,9 +88,6 @@ const char * gimg_tiff_logluv_refusal(
     // there are no separate planes to store, and no writer stores them.
     return "LogLuv with PlanarConfiguration 2; not read";
   }
-  if (ifd->predictor != 1u) {
-    return "a Predictor on LogLuv codes, which differencing does not apply to";
-  }
   *out_code = GIMG_OK;
   return NULL;
 }

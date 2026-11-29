@@ -147,6 +147,9 @@ static const char tiff_msg_too_many[] =
     "extra ones were ignored";
 static const char tiff_msg_narrow[] =
     "a tag's value is larger than the field it sets; the tag was skipped";
+static const char tiff_msg_predictor_ignored[] =
+    "a Predictor under a compression other than LZW or Deflate, where "
+    "readers apply none (TIFF 6.0 section 14); it was ignored";
 /** @} */
 
 /**
@@ -786,6 +789,7 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       break;
     case GIMG_TIFF_TAG_PREDICTOR:
       ifd->predictor = (uint16_t)tiff_value(st, &e, 0);
+      ifd->predictor_at = entry_at;
       break;
     case GIMG_TIFF_TAG_PLANAR_CONFIG:
       ifd->planar_config = (uint16_t)tiff_value(st, &e, 0);
@@ -1636,6 +1640,23 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
         "no PhotometricInterpretation, which has no default (TIFF 6.0 8)");
     return GIMG_ERR_CORRUPT;
   }
+  // A Predictor means something under LZW and Deflate only. Anywhere else
+  // it describes nothing the strips hold: section 14 ties it to LZW, and
+  // libtiff ignores it under every other compression, at any value. A file
+  // that carries one there is read as libtiff reads it, without the
+  // differencing, and the warning says so; a strict load refuses it, because
+  // whether its writer differenced the samples is something only the writer
+  // knows. Not for a compression this codec does not read, which is refused
+  // below whatever its Predictor says.
+  if (ifd->predictor != 1u &&
+      !gimg_tiff_predictor_applies(ifd->compression) &&
+      (gimg_tiff_compression_known(ifd->compression) ||
+          gimg_tiff_is_logluv(ifd))) {
+    tiff_warn(diag, which,
+        ifd->predictor_at ? ifd->predictor_at : (size_t)ifd->at,
+        GIMG_TIFF_TAG_PREDICTOR, tiff_msg_predictor_ignored);
+    ifd->predictor = 1u;
+  }
   if (gimg_tiff_is_logluv(ifd)) {
     // A different kind of sample altogether, with checks of its own; the
     // integer ones below would refuse it for its SampleFormat.
@@ -1824,12 +1845,10 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
     // three, which cuts through data units, and skips the predictor without
     // saying so when that run is not a multiple of three: a by-product of
     // its scanline arithmetic, not a layout. Refused rather than guessed.
-    // The decoder undoes no predictor on uncompressed blocks and the JPEG
-    // paths never see one, so only the compressions it is undone for refuse.
-    if (ifd->predictor == 2u && (ifd->ycbcr_h != 1u || ifd->ycbcr_v != 1u) &&
-        ifd->compression != GIMG_TIFF_COMPRESSION_NONE &&
-        ifd->compression != GIMG_TIFF_COMPRESSION_JPEG &&
-        ifd->compression != GIMG_TIFF_COMPRESSION_JPEG_OLD) {
+    // Only where a predictor applies: under any other compression the check
+    // above has already ignored the tag, so a Predictor still 2 here is one
+    // the decoder would undo.
+    if (ifd->predictor == 2u && (ifd->ycbcr_h != 1u || ifd->ycbcr_v != 1u)) {
       tiff_diag_page(diag, which, (size_t)ifd->at,
           "horizontal differencing on subsampled YCbCr, whose data units "
           "TIFF 6.0 does not say how to difference (sections 14 and 21)");

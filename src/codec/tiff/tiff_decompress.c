@@ -62,6 +62,12 @@ bool gimg_tiff_compression_known(uint16_t compression) {
   }
 }
 
+bool gimg_tiff_predictor_applies(uint16_t compression) {
+  return compression == GIMG_TIFF_COMPRESSION_LZW ||
+      compression == GIMG_TIFF_COMPRESSION_DEFLATE ||
+      compression == GIMG_TIFF_COMPRESSION_DEFLATE_OLD;
+}
+
 /** The compress library's name for a TIFF compression number. */
 static const char * tiff_method_name(uint16_t compression) {
   switch (compression) {

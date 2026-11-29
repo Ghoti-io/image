@@ -112,7 +112,10 @@ NewSubfileType, JPEGProc, JPEGRestartInterval, InkSet, NumberOfInks;
 skipped). On a separated page, so are the contradictions the next section
 lists: an InkSet the specification does not define, CMYK on a page without
 four inks, a NumberOfInks or an InkNames that disagrees with the samples, and
-a malformed DotRange. A value too large
+a malformed DotRange. So is a Predictor (317) other than 1 under a compression
+that applies none - anything but LZW (5) and Deflate (8, 32946) - which is
+ignored, the samples read as stored (see the table of differences from
+libtiff). A value too large
 for its field in a tag that does decide (ImageWidth, ImageLength,
 BitsPerSample, Compression, Photometric, SamplesPerPixel, RowsPerStrip,
 TileWidth, TileLength, PlanarConfiguration, Predictor, FillOrder,
@@ -371,7 +374,9 @@ follows the file's byte order. BitsPerSample and SampleFormat are not read
 on these pages, because they describe the buffer the writing program gave
 libtiff (32-bit float, 16-bit signed) and not what is stored. Refused by
 name: SGILog on any other photometric, LogL or LogLuv outside SGILog, LogL in
-SGILog24, the wrong sample count, PlanarConfiguration 2, a Predictor.
+SGILog24, the wrong sample count, PlanarConfiguration 2. A Predictor on
+these pages is ignored with a load warning, as under every compression but
+LZW and Deflate.
 
 Every float raster operation and encoder rule applies: the raster moves
 through flips, rotations and crops untouched, and every encoder refuses it
@@ -539,8 +544,8 @@ back is not available, because an output stream here is append-only.
 | ThunderScan | Compression 32809, four-bit greyscale | Any other depth or sample count &rarr; `GIMG_ERR_CORRUPT`, named |
 | FillOrder | 1 and 2, read by the CCITT decoder | Ignored for every other compression, which is defined on whole bytes; libtiff does the same |
 | T4Options / T6Options | Two-dimensional coding, end-of-line codes present or absent, fill bits | Uncompressed mode (bit 1 of either) &rarr; `GIMG_ERR_UNSUPPORTED`, named |
-| Compression (write) | none, PackBits, LZW, Deflate, with or without Predictor 2 | - |
-| Predictor | 1, and 2 (horizontal differencing) at every depth the decoder reads: section 14 defines it for any depth, its worked case being four-bit samples, and the sum wraps at the sample width; under YCbCr at 1x1, where a data unit is one pixel | 3 (floating point) and any other value &rarr; `GIMG_ERR_UNSUPPORTED`; 2 under subsampled YCbCr &rarr; `GIMG_ERR_UNSUPPORTED`, named, because section 14 differences rows of pixels and section 21's data units are not that (see the table of differences from libtiff) |
+| Compression (write) | none, PackBits, LZW, Deflate; Predictor 2 with LZW and Deflate | Predictor 2 with none or PackBits &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report: readers undo it under LZW and Deflate only (see the table of differences from libtiff) |
+| Predictor | Under LZW (5) and Deflate (8, 32946): 1, and 2 (horizontal differencing) at every depth the decoder reads: section 14 defines it for any depth, its worked case being four-bit samples, and the sum wraps at the sample width; under YCbCr at 1x1, where a data unit is one pixel. Under every other compression any value is ignored, with a load warning (tag 317, at its entry), and the samples are read as stored, as libtiff reads them | Under LZW and Deflate: 3 (floating point) and any other value &rarr; `GIMG_ERR_UNSUPPORTED`; 2 under subsampled YCbCr &rarr; `GIMG_ERR_UNSUPPORTED`, named, because section 14 differences rows of pixels and section 21's data units are not that (see the table of differences from libtiff). Under any other compression, a strict load refuses a Predictor other than 1 |
 | Photometric | 0, 1, 2, 3, 5 (separated: CMYK8/16 for InkSet 1, a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink for InkSet 2), 6 (YCbCr, any subsampling up to 4x4), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth other than 8 or 16, and Lab at a depth other than 8 or 16, are each refused by name |
 | SamplesPerPixel | 1 for grayscale and palette, 3 or 4 for RGB and for Lab, 1 to 255 for separated (four for CMYK) | Anything else &rarr; `GIMG_ERR_UNSUPPORTED`; ExtraSamples beside a separated page's inks &rarr; `GIMG_ERR_UNSUPPORTED`, named |
@@ -572,6 +577,7 @@ sample agrees.** The three differences below are the whole of the rest.
 | Widening a sample to sixteen bits | `v * 65535 / max`, **rounded** below sixteen bits and **truncated** above | The same, and this is ImageMagick rather than libtiff - libtiff's RGBA reader refuses those depths. Measured over all 3,139 samples of one picture at each depth: rounding agrees on 3,139 at 10, 12 and 14 bits where truncating agrees on 1,587; truncating agrees on 3,139 at 24 and 32 where rounding agrees on 535 | **Match**, inconsistency and all. The alternative is disagreeing with the only reference that reads these depths |
 | YCbCr with a ReferenceBlackWhite other than full range | Section 20's expansion in real numbers, carried into section 21's formula: within one of the formula evaluated in double precision, on at most 1% of samples (`test_tiff_photometric_spec.cpp`; 5 of 36,864) | **Off by up to three**, and by one on 7% to 39% of samples by set, over the same test's 24 files (CCIR 601.1's levels: 29%; fractional levels, a wide and a narrow range). With the full-range default it agrees exactly on that test's 48 files but four: 4x4 subsampling at 1x1 and 33x18, sizes section 21 does not allow, where it reads the padded unit differently | **Not matched.** Section 20 states the expansion, and libtiff's answer is further from it than the 16-bit multipliers allow |
 | Horizontal differencing (Predictor 2) on subsampled YCbCr | Refused, `GIMG_ERR_UNSUPPORTED`, named. Section 14 differences each sample against the one SamplesPerPixel before it in a row of pixels; subsampled YCbCr is stored as section 21's data units (h*v luma samples, then one Cb and one Cr, a unit row spanning v image rows), which are not pixels, and neither section says what a sample in a unit is differenced against. At 1x1 a unit is one pixel and the predictor is undone as section 14 states | Measured against 4.7.0 on 2026-11-29, by which differencing its RGBA reader decodes back to the Predictor 1 picture, over Compression 8 at every subsampling, 16x8 and 12x8, one strip and one unit row per strip: it differences runs of (unit row / v) bytes at a stride of three, ignoring where data units begin and end (at 2x2 a unit row's two halves are differenced apart, each cutting through units), and where that run is not a multiple of three bytes (2x1 and 4x2 at 16x8, 4x4 at 12x8) it undoes no predictor at all. At 1x1 every reading agrees and so does libtiff | **Not matched.** libtiff's reading follows from its scanline arithmetic rather than from either section, and it changes with the image width; matching it would be matching an accident, so the file is refused rather than given a picture nothing defines |
+| A Predictor under a compression other than LZW and Deflate | Ignored: the samples are read as stored, with a load warning naming tag 317 at its entry, and a strict load refuses the file. The writer writes Predictor 2 with LZW and Deflate only | Ignored, at Predictor 2 and 3 alike. Measured against 4.7.0 on 2026-11-29 by giving files of every compression this codec reads a Predictor of 2 and of 3 and comparing its RGBA with the same file's at 1: identical under none, CCITT modified Huffman, Group 3, Group 4, old-style JPEG, JPEG, PackBits, ThunderScan, SGILog and SGILog24; changed under LZW and Deflate, where it refuses Predictor 3 on integer samples. A gray strip differenced and tagged 2 reads back as its differences under none and PackBits, and as the picture under Deflate | **Matched**, with a warning libtiff does not give. TIFF 6.0 section 14 says "Currently this field is used only with LZW" and names no other compression, so libtiff's set is the one files are written for. Before 2026-11-29 this codec undid it under PackBits, CCITT and ThunderScan too, and ignored it silently under none and JPEG, and its writer wrote Predictor 2 with PackBits - files libtiff read as their differences |
 | Twenty-four-bit samples | Three bytes in the file's byte order: least significant first in an "II" file | The same, and ImageMagick reads them so: the depth series' 24-bit files are "II", written by GraphicsMagick, and agree on every sample read this way. TIFF 6.0's Compression field says otherwise - SHORTs at 16 bits, LONGs at 32, BYTEs "otherwise", which would put a 24-bit sample's most significant byte first in either kind of file | **Practice, not the text.** The two readings agree in an "MM" file; in an "II" file every writer and reader measured stores the bytes the other way from the text, and following the text would misread all of them |
 | A file with no PhotometricInterpretation | Refused, `GIMG_ERR_CORRUPT`, named | Read; it supplies a default | Deliberately not matched. Section 8 gives that field no default, so a file without one has not said what its samples mean, and guessing is a worse answer than saying so |
 | CIE L\*a\*b\* | Photometric 8, interleaved, at 8 and 16 bits and in both byte orders, with tag 318 omitted or set, agrees sample for sample. Photometric 9, planar Lab, and Lab with an alpha sample decode to that same raster | libtiff's RGBA reader opens photometric 8 only, three samples, contiguous, at 8 or 16 bits. Measured against 4.7.0 on 2026-10-04: the four files it opens agree, and it does not open the other six | Agreed where it reads the file. The six are not a tolerance. `LabEncodingsOfOnePictureMatch` requires them to equal the photometric-8 twin |
@@ -626,8 +632,8 @@ off it, and what is left is in **Not implemented** below.
   the code the narrowing above chooses;
   horizontal differencing at every depth from 1 to 32, gray and RGB, chunky
   and planar, in both byte orders, and under YCbCr at 1x1, with every
-  subsampled YCbCr refused by name under LZW, Deflate (both codes) and
-  PackBits;
+  subsampled YCbCr refused by name under LZW and Deflate (both codes) and
+  its tag ignored, with a warning, under none and PackBits;
   SampleFormat 4 read as unsigned;
   each photometric interpretation refused above 16 bits (palette, YCbCr,
   separated, both Labs), and depths past 32 and SampleFormats 2 and 3,
@@ -720,11 +726,25 @@ off it, and what is left is in **Not implemented** below.
   Both sample-set files agreed before and after, because neither contains a
   single two-dimensional row.
 
-- **Round trip**, every fixture written back out in five ways - stored,
-  PackBits, LZW, Deflate with the predictor, and big-endian - read back by
-  this library and by libtiff, and compared sample for sample against the
-  raster that went in. The writer offers no CCITT, so that compression is
-  checked in one direction only.
+- **Round trip**, every fixture written back out under every pair of
+  compression and predictor the writer accepts (stored, PackBits, LZW and
+  Deflate with `tiff_predictor` 0 and 1, LZW and Deflate with 2), big-endian,
+  big-endian LZW with the predictor, and BigTIFF - read back by this library
+  and by libtiff, and compared sample for sample against the raster that went
+  in; the two pairs it refuses (Predictor 2 under none and PackBits) asked for
+  as well and required to be refused with one error. The writer offers no
+  CCITT, so that compression is checked in one direction only.
+- **The Predictor under every compression**, in
+  `tests/codec/tiff/test_tiff_predictor.cpp` without a reference - files
+  under none, PackBits, the three CCITT codings, both JPEGs, ThunderScan,
+  SGILog and SGILog24 read the same with Predictor 2, 3, 0 and 7 as with 1,
+  each with one warning at the entry and a strict refusal; differenced
+  strips there read as their differences; Predictor 2 undone under LZW and
+  Deflate and other values refused there; and every pair of compression and
+  predictor written or refused as the writer's rule says - and in
+  `test_tiff_oracle.cpp` against libtiff, which is given a Predictor of 2
+  and 3 on a file of each compression and must ignore, undo or refuse it
+  exactly where this codec does.
 
 ## Not implemented
 

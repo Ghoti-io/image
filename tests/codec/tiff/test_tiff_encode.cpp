@@ -122,10 +122,10 @@ TEST(TiffEncode, EveryOptionThatCannotBeHonouredIsRefused) {
   const Bad bad[] = {
       {"a compression number this writer has no method for", 9u, 0u},
       {"a predictor the format does not define", 0u, 7u},
-      // Not an oversight: differencing with nothing behind it makes a file
-      // larger and harder to read for nothing at all, so asking for it can
-      // only be a mistake and is answered as one.
+      // Readers undo a predictor under LZW and Deflate only, so these two
+      // would be read back as their differences (TiffEncode below).
       {"horizontal differencing with no compressor behind it", 0u, 2u},
+      {"horizontal differencing under PackBits", 1u, 2u},
   };
   for (const Bad & b : bad) {
     SCOPED_TRACE(b.name);
@@ -146,6 +146,125 @@ TEST(TiffEncode, EveryOptionThatCannotBeHonouredIsRefused) {
   odd.tiff_bigtiff = 9u;
   EXPECT_EQ(save(doc, &odd, nullptr), GIMG_ERR_UNSUPPORTED);
   gimg_doc_destroy(doc);
+}
+
+namespace {
+
+/** A save of @p doc as TIFF: the result, the bytes and the report's
+ * diagnostics. */
+struct Saved {
+  GIMG_Result result = GIMG_ERR_INTERNAL;
+  std::vector<uint8_t> file;
+  std::vector<GIMG_Diagnostic> diags;
+  std::vector<std::string> texts;
+};
+
+Saved save_reporting(const GIMG_Doc * doc, const GIMG_Save_Options & opts) {
+  Saved out;
+  GIMG_Stream * s = nullptr;
+  if (gimg_stream_create_memory_output(&s) != GIMG_OK) { return out; }
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  report.diagnostics = &d;
+  out.result = gimg_doc_save(doc, s, "tiff", &opts, &report);
+  const void * buf = nullptr;
+  size_t size = 0;
+  gimg_stream_output_buffer(s, &buf, &size);
+  out.file.assign((const uint8_t *)buf, (const uint8_t *)buf + size);
+  for (size_t i = 0; i < d.count; i++) {
+    out.diags.push_back(d.items[i]);
+    out.texts.push_back(
+        d.items[i].recommended_action ? d.items[i].recommended_action : "");
+  }
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+/** The first directory's value for @p tag (its first value, SHORT or
+ * LONG), or -1 when the tag is absent. Little-endian classic TIFF. */
+long first_value(const std::vector<uint8_t> & f, uint16_t tag) {
+  if (f.size() < 8u) { return -2; }
+  auto u16 = [&](size_t at) { return (unsigned)(f[at] | (f[at + 1] << 8)); };
+  auto u32 = [&](size_t at) {
+    return (unsigned long)u16(at) | ((unsigned long)u16(at + 2u) << 16);
+  };
+  const size_t ifd = u32(4);
+  const unsigned n = u16(ifd);
+  for (unsigned i = 0; i < n; i++) {
+    const size_t at = ifd + 2u + (12u * i);
+    if (u16(at) == tag) {
+      return u16(at + 2u) == 3u ? (long)u16(at + 8u) : (long)u32(at + 8u);
+    }
+  }
+  return -1;
+}
+
+} // namespace
+
+TEST(TiffEncode, APredictorIsWrittenOnlyWhereReadersUndoIt) {
+  // Every pair of tiff_compression and tiff_predictor. Predictor 2 is
+  // written with LZW and Deflate, the compressions readers undo it under
+  // (TIFF 6.0 section 14 ties it to LZW; libtiff applies it under LZW and
+  // Deflate and ignores it under any other, which TiffOracle measures), and
+  // refused with none and PackBits, where the file would read back as its
+  // differences: one error in the report, and nothing written. 0 and 1 are
+  // both no predictor, and write no tag.
+  const char * const why =
+      "TIFF readers undo horizontal differencing (tiff_predictor 2) under LZW "
+      "and Deflate only, so a file differenced under any other compression "
+      "reads back as its differences: choose GIMG_TIFF_COMPRESS_LZW or "
+      "GIMG_TIFF_COMPRESS_DEFLATE, or no predictor";
+  const long tag259[] = {1, 32773, 5, 8};
+  for (const GIMG_Pixel_Format * fmt :
+      {&GIMG_PIXEL_GRAY8, &GIMG_PIXEL_RGBA8, &GIMG_PIXEL_GRAY16, &GIMG_PIXEL_RGBA16}) {
+    GIMG_Doc * doc = make_doc(9u, 5u, fmt, 1u);
+    ASSERT_NE(doc, nullptr);
+    uint32_t w0 = 0, h0 = 0;
+    std::vector<uint8_t> plain;
+    {
+      GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+      ASSERT_EQ(save(doc, &o, &plain), GIMG_OK);
+    }
+    const std::vector<uint8_t> want = reload(plain, &w0, &h0, nullptr);
+    ASSERT_FALSE(want.empty());
+    for (uint8_t compression = 0; compression <= 3u; compression++) {
+      for (uint8_t predictor = 0; predictor <= 2u; predictor++) {
+        const char * fname = fmt == &GIMG_PIXEL_GRAY8 ? "gray8"
+            : fmt == &GIMG_PIXEL_RGBA8                  ? "RGBA8"
+            : fmt == &GIMG_PIXEL_GRAY16                 ? "gray16"
+                                                        : "RGBA16";
+        SCOPED_TRACE(std::string(fname) +
+            ", tiff_compression " + std::to_string(compression) +
+            ", tiff_predictor " + std::to_string(predictor));
+        GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+        o.tiff_compression = compression;
+        o.tiff_predictor = predictor;
+        const Saved s = save_reporting(doc, o);
+        const bool refused = predictor == 2u && compression < 2u;
+        if (refused) {
+          EXPECT_EQ(s.result, GIMG_ERR_UNSUPPORTED);
+          EXPECT_TRUE(s.file.empty()) << s.file.size() << " bytes written";
+          ASSERT_EQ(s.diags.size(), 1u);
+          EXPECT_EQ(s.diags[0].severity, GIMG_DIAG_ERROR);
+          EXPECT_STREQ(s.diags[0].codec_name, "tiff");
+          EXPECT_EQ(s.texts[0], why);
+          continue;
+        }
+        ASSERT_EQ(s.result, GIMG_OK);
+        for (const std::string & t : s.texts) {
+          ADD_FAILURE() << "the save reported " << t;
+        }
+        EXPECT_EQ(first_value(s.file, 259), tag259[compression]);
+        EXPECT_EQ(first_value(s.file, 317), predictor == 2u ? 2 : -1);
+        uint32_t w = 0, h = 0;
+        EXPECT_EQ(reload(s.file, &w, &h, nullptr), want);
+        EXPECT_EQ(w, w0);
+        EXPECT_EQ(h, h0);
+      }
+    }
+    gimg_doc_destroy(doc);
+  }
 }
 
 TEST(TiffEncode, ASmallFileStaysClassicUnlessAsked) {

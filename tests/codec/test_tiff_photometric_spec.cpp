@@ -88,7 +88,8 @@
  *   in stored blocks; and under YCbCr, where at 1x1 a data unit is a pixel
  *   and section 14 applies as written, and subsampled, where a data unit is
  *   not a pixel, neither section says what a sample is differenced against,
- *   and the file is refused by name.
+ *   and the file is refused by name under LZW and Deflate (under none and
+ *   PackBits, which apply no predictor, the tag is ignored with a warning).
  * - **SampleFormat 4**, "undefined", read as unsigned as section 19 advises.
  * - **What is refused at 17 to 32 bits**, each by name: a palette, YCbCr,
  *   separated, CIELab and ICCLab; and depths past 32, and SampleFormat 2
@@ -1041,12 +1042,13 @@ TEST(TiffPhotometricSpec, HorizontalDifferencingUnderYCbCr) {
   // spans v image rows, and neither section says what a sample is
   // differenced against: there is no row of pixels and no SamplesPerPixel
   // stride through a unit. Refused, by name, under every compression the
-  // predictor is undone for. The strip is the data units differenced along
-  // rows of 3 * w bytes, which is what the decoder did before it refused
-  // and which decodes without complaint to the wrong picture.
+  // predictor is undone for - LZW and Deflate, the only ones it applies
+  // under. The strip is the data units differenced along rows of 3 * w
+  // bytes, which is what the decoder did before it refused and which
+  // decodes without complaint to the wrong picture.
   const std::pair<uint32_t, uint32_t> subs[] = {{2, 1}, {2, 2}, {4, 1}, {4, 2}, {4, 4}};
   for (const auto & sub : subs) {
-    for (uint32_t compression : {5u, 8u, 32773u, 32946u}) {
+    for (uint32_t compression : {5u, 8u, 32946u}) {
       SCOPED_TRACE("YCbCrSubSampling " + std::to_string(sub.first) + "," +
           std::to_string(sub.second) + ", Compression " + std::to_string(compression));
       const uint32_t w = 16, h = 8;
@@ -1057,16 +1059,6 @@ TEST(TiffPhotometricSpec, HorizontalDifferencingUnderYCbCr) {
       strip = difference8(strip, (size_t)w * 3u, 3u);
       if (compression == 8u || compression == 32946u) {
         strip = zlib_stored(strip);
-      } else if (compression == 32773u) {
-        // PackBits literal runs of at most 128 bytes.
-        Bytes p;
-        for (size_t at = 0; at < strip.size(); at += 128u) {
-          const size_t n = std::min<size_t>(128u, strip.size() - at);
-          p.push_back((uint8_t)(n - 1u));
-          p.insert(p.end(), strip.begin() + (std::ptrdiff_t)at,
-              strip.begin() + (std::ptrdiff_t)(at + n));
-        }
-        strip = p;
       }
       // LZW's strip is left as it is: the refusal comes before a block is
       // read.
@@ -1080,6 +1072,41 @@ TEST(TiffPhotometricSpec, HorizontalDifferencingUnderYCbCr) {
       EXPECT_EQ(d.first_error,
           "horizontal differencing on subsampled YCbCr, whose data units TIFF 6.0 "
           "does not say how to difference (sections 14 and 21)");
+    }
+  }
+  // Under no compression and PackBits a predictor applies to nothing, so the
+  // tag is ignored with a load warning and the units are read as stored -
+  // the same picture as with Predictor 1 - rather than refused: there is no
+  // differencing to be undefined.
+  for (const auto & sub : subs) {
+    for (uint32_t compression : {1u, 32773u}) {
+      SCOPED_TRACE("Ignored: YCbCrSubSampling " + std::to_string(sub.first) + "," +
+          std::to_string(sub.second) + ", Compression " + std::to_string(compression));
+      const uint32_t w = 16, h = 8;
+      Bytes strip((size_t)(w / sub.first) * (h / sub.second) * (sub.first * sub.second + 2u));
+      uint32_t seed = sub.first * 10u + sub.second + 1u;
+      for (auto & x : strip) { x = (uint8_t)lcg(seed); }
+      if (compression == 32773u) {
+        Bytes p;
+        for (size_t at = 0; at < strip.size(); at += 128u) {
+          const size_t n = std::min<size_t>(128u, strip.size() - at);
+          p.push_back((uint8_t)(n - 1u));
+          p.insert(p.end(), strip.begin() + (std::ptrdiff_t)at,
+              strip.begin() + (std::ptrdiff_t)(at + n));
+        }
+        strip = p;
+      }
+      std::vector<Ent> e = page(w, h, {8, 8, 8}, 6);
+      e[3] = shorts(259, {compression});
+      e.push_back(shorts(530, {sub.first, sub.second}));
+      const Decoded plain = decode(build(e, {strip}));
+      e.push_back(shorts(317, {2}));
+      const Decoded tagged = decode(build(e, {strip}));
+      ASSERT_TRUE(plain.ok) << plain.why;
+      EXPECT_EQ(tagged.result, GIMG_OK) << tagged.why;
+      EXPECT_EQ(tagged.why,
+          "a diagnostic: a Predictor under a compression other than LZW or Deflate, "
+          "where readers apply none (TIFF 6.0 section 14); it was ignored");
     }
   }
   // The same subsampled units with Predictor 1 still decode: what is refused

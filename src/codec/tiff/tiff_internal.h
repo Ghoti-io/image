@@ -262,8 +262,12 @@ typedef struct {
    * not colour (or ink) samples. Saturated at 65,535, the most samples a
    * pixel can have. */
   uint16_t extra_sample_count;
-  uint16_t predictor;     ///< 1 = none, 2 = horizontal differencing (TIFF
-                          ///< Technical Note 2 / section 14).
+  /** 1 = none, 2 = horizontal differencing (section 14). The support check
+   * sets it to 1 under a compression that applies no predictor
+   * (gimg_tiff_predictor_applies), after warning that the tag was ignored,
+   * so nothing after the load reads a Predictor that means nothing. */
+  uint16_t predictor;
+  size_t predictor_at; ///< Where the Predictor entry is; 0 when absent.
   /** FillOrder (266): 1 = most significant bit of a byte first, 2 = least.
    * Only the CCITT decoder reads it; every other compression here is defined
    * on whole bytes, where the question does not arise. */
@@ -606,6 +610,21 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
 
 /** Whether this codec can undo @p compression. */
 bool gimg_tiff_compression_known(uint16_t compression);
+
+/**
+ * Whether a Predictor applies under @p compression: LZW (5) and Deflate (8
+ * and 32946), and nothing else.
+ *
+ * TIFF 6.0 section 14 introduces the predictor for LZW ("Currently this
+ * field is used only with LZW") and names no other compression. libtiff
+ * 4.7.0, measured, undoes it under LZW and Deflate and ignores the tag under
+ * every other compression this codec reads - none, PackBits, the three CCITT
+ * codings, both JPEGs, ThunderScan and SGILog - whatever its value. This is
+ * the one statement of that set: the loader ignores the tag outside it (with
+ * a warning), the subsampled-YCbCr refusal follows from it, and the writer
+ * refuses to write Predictor 2 beside any compression outside it.
+ */
+bool gimg_tiff_predictor_applies(uint16_t compression);
 
 /** @name SGI LogLuv, in tiff_logluv.c @{ */
 

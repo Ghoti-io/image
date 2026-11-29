@@ -262,8 +262,10 @@ static inline void fill_tiff(FuzzRng & r, FuzzSaveSpec & sp) {
   GIMG_Save_Options & o = sp.opts;
   o.tiff_compression = (uint8_t)r.below(4);
   o.tiff_predictor = r.below(2) ? 2u : (r.one_in(2) ? 1u : 0u);
-  if (o.tiff_compression == 0u && !r.one_in(8)) {
-    o.tiff_predictor = 0; // a predictor with nothing behind it is refused
+  if (o.tiff_compression < 2u && !r.one_in(8)) {
+    // Predictor 2 is written under LZW and Deflate only; under none and
+    // PackBits it is refused, which one draw in eight still asks for.
+    o.tiff_predictor = 0;
   }
   o.tiff_big_endian = (uint8_t)r.below(2);
   o.tiff_bigtiff = (uint8_t)r.below(3);
