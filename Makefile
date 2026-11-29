@@ -468,6 +468,16 @@ LIBOBJECTS := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SOURCES))
 # to luck on a machine with an older one.
 TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cflags gtest` -pthread
 
+# gtest's compile flags, on every compile of a test. TESTFLAGS above reaches
+# only the link lines, so the test objects were compiled without them and
+# found gtest/gtest.h only where it sits in the compiler's default include
+# path; with gtest anywhere else (a cross toolchain's, a prefix of its own)
+# every test object failed at its first #include. As -isystem rather than -I,
+# which is how the default path treats it, so -Werror does not judge gtest's
+# own headers by this library's warning set.
+GTEST_CFLAGS := $(patsubst -I%,-isystem %,$(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --cflags gtest 2>/dev/null))
+CXXFLAGS += $(GTEST_CFLAGS)
+
 # The checks the test targets run besides the tests themselves. Named in a
 # variable so that a build which cannot satisfy them can clear it: the
 # coverage target does, because --coverage links the gcov runtime, whose
