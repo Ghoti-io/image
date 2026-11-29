@@ -121,9 +121,11 @@ TEST(JpegEncode, AJfifDensityWithUnitsZeroIsAPixelAspectRatio) {
   ASSERT_NE(doc, nullptr);
   uint32_t num = 0, den = 0;
   const int said = gimg_doc_pixel_aspect_ratio(doc, &num, &den);
+  // Xdensity 2 and Ydensity 1: a pixel half as wide as it is tall (it read
+  // 2/1, the inverse, until 2026-11-28).
   EXPECT_EQ(said, 1);
-  EXPECT_EQ(num, 2u);
-  EXPECT_EQ(den, 1u);
+  EXPECT_EQ(num, 1u);
+  EXPECT_EQ(den, 2u);
   // It is not a resolution, and must not be reported as one.
   GIMG_Meta_Common * meta = gimg_doc_meta_common(doc);
   if (meta) {
@@ -168,8 +170,8 @@ TEST(JpegEncode, APixelAspectRatioSurvivesASaveAndCanBeChangedAndCleared) {
     ASSERT_NE(back, nullptr);
     uint32_t n = 0, d = 0;
     EXPECT_EQ(gimg_doc_pixel_aspect_ratio(back, &n, &d), 1);
-    EXPECT_EQ(n, 2u);
-    EXPECT_EQ(d, 1u);
+    EXPECT_EQ(n, 1u);
+    EXPECT_EQ(d, 2u);
     gimg_doc_destroy(back);
     gimg_stream_destroy(k2);
   }

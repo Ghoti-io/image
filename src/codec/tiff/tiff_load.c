@@ -101,6 +101,10 @@ static const char tiff_msg_repeat[] =
     "a tag appears twice in one directory; the first was used";
 static const char tiff_msg_oversized[] =
     "a metadata tag is larger than any real one; it was dropped";
+static const char tiff_msg_ratio_too_wide[] =
+    "the pixel aspect ratio XResolution and YResolution state under "
+    "ResolutionUnit 1 has a term past 32 bits in lowest terms; it was "
+    "ignored";
 static const char tiff_msg_bad_value[] =
     "a tag's value cannot be read (a zero denominator, the wrong type or "
     "too few values); it was ignored";
@@ -1842,14 +1846,44 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     }
   }
 
-  // Only inches convert to DPI; centimetres and "no unit" say something this
-  // field cannot carry.
+  // Only inches convert to DPI; centimetres say something this field cannot
+  // carry.
   if (first->resolution_unit == 2u && first->has_x_res && first->has_y_res) {
     GIMG_Meta_Common * common = NULL;
     if (gimg_doc_ensure_meta_common(doc, &common) == GIMG_OK && common) {
       gimg_meta_common_set_dpi(common,
           first->x_res_num / first->x_res_den,
           first->y_res_num / first->y_res_den);
+    }
+  }
+  // ResolutionUnit 1, "no absolute unit of measurement" (TIFF 6.0 section
+  // 8), is what a file uses for pixels that may not be square and have no
+  // meaningful size: XResolution and YResolution are then pixels per some
+  // unit across and down, so a pixel's width over its height is YResolution
+  // over XResolution.  That is the document's pixel aspect ratio, which the
+  // writer states the same way.  Equal resolutions are square, which is also
+  // what the writer's 1/1 for "nothing to say" is, and are not recorded, as
+  // JFIF's 1:1 is not.
+  if (first->resolution_unit == 1u && first->has_x_res && first->has_y_res &&
+      first->x_res_num != 0u && first->y_res_num != 0u) {
+    uint64_t num = (uint64_t)first->y_res_num * first->x_res_den;
+    uint64_t den = (uint64_t)first->y_res_den * first->x_res_num;
+    uint64_t a = num, b = den;
+    while (b != 0u) {
+      const uint64_t t = a % b;
+      a = b;
+      b = t;
+    }
+    num /= a;
+    den /= a;
+    if (num != den) {
+      if (num <= UINT32_MAX && den <= UINT32_MAX) {
+        gimg_doc_set_pixel_aspect_ratio(doc, (uint32_t)num, (uint32_t)den);
+      }
+      else {
+        tiff_warn(diagnostics, 0u, (size_t)first->at,
+            GIMG_TIFF_TAG_Y_RESOLUTION, tiff_msg_ratio_too_wide);
+      }
     }
   }
 

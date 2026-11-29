@@ -593,6 +593,17 @@ wants to honour them can:
   `pHYs` when the unit specifier says "aspect ratio only", and a density from
   either arrives separately through `gimg_meta_common_dpi()`. A ratio of 1/1 is
   a real answer and is distinguished from the file having said nothing.
+  A pixel twice as wide as it is tall is 2/1 in every format. GIF's byte is
+  that quotient ((N + 15) / 64, 89a 18). PNG `pHYs` unit 0 (11.3.4.3), the
+  JFIF density with units 0, and TIFF XResolution/YResolution with
+  ResolutionUnit 1 (TIFF 6.0 section 8) are pixels per unit along X and along
+  Y, so a pixel is 1/X wide and 1/Y tall and the ratio is Y/X: the 2/1 pixel
+  is written X 1, Y 2 and read back as 2/1. (Until 2026-11-28 PNG and JPEG
+  read and wrote X/Y, the inverse of GIF and TIFF.) Equal densities in a JFIF
+  or TIFF header are the "nothing to say" both formats are written with, and
+  are not reported as a 1/1 ratio. WebP, BMP and ICO cannot state a ratio;
+  BMP's `biXPelsPerMeter`/`biYPelsPerMeter` are a resolution and arrive as
+  one.
 
 Codecs that support animation (GIMG_CAP_ANIMATION) set these on load and read them on save.
 

@@ -1289,8 +1289,10 @@ def _write_png_aspect_only() -> None:
 
     Unit specifier 0 means the two numbers are a ratio and nothing else
     (11.3.4.3), which is not a density and so cannot become a DPI. The loader
-    used to drop such a chunk, losing the only thing it says. 4:3 here, which
-    is a shape no square-pixel default would produce by accident.
+    used to drop such a chunk, losing the only thing it says. 4 per unit
+    across and 3 down here, so a pixel three quarters as wide as it is tall
+    (ratio 3/4), which is a shape no square-pixel default would produce by
+    accident.
     """
     signature = b"\x89PNG\r\n\x1a\n"
     ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)

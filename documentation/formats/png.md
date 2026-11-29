@@ -243,7 +243,10 @@ rewrite is the exact translation of what both say.
 - **Color types and depths:** Every combination Table 11.1 allows is **read**: grayscale at 1, 2, 4, 8 and 16; truecolor at 8 and 16; palette at 1, 2, 4 and 8; grayscale+alpha and truecolor+alpha at 8 and 16. All of them are **written** as well, but the depths below 8 and the palette color type are reached by preserving what a frame arrived as, not by choosing them for a raster that came from somewhere else: a sub-byte frame goes back out at its own depth when every sample survives the rescaling of 13.12 in both directions, and at 8 bits otherwise, so nothing is rounded away silently. A raster with no PNG history is written at 8 or 16 bits in the color type its channels call for.
 - **Transparency on save:** tRNS is written for palette images, and for color types 0 and 2 when the raster's alpha is something tRNS can express - every pixel wholly opaque or wholly transparent, one transparent color, and no opaque pixel wearing it (11.3.2.1). An image whose alpha needs more than that is written with an alpha channel (color type 4 or 6) instead of losing it.
 - **Pixel aspect ratio:** a `pHYs` whose unit specifier is 0 states a ratio
-  and no physical size (11.3.4.3). It is read into
+  and no physical size (11.3.4.3). The two values are pixels per unit along X
+  and along Y, so a pixel is 1/X wide and 1/Y tall, and the document's width
+  over height is Y/X: a pixel twice as wide as it is tall is written X 1, Y 2
+  (until 2026-11-28 this read and wrote X/Y, the inverse of GIF). It is read into
   `gimg_doc_pixel_aspect_ratio()`, written back from it, and a ratio the caller
   sets or clears now beats the chunk the file arrived with - without that,
   setting one changed what the accessor reported and not what was written, and

@@ -277,6 +277,13 @@ GIMG_API void gimg_doc_clear_background_color(GIMG_Doc * doc);
  * file having said nothing - which is why this reports whether it was stated
  * rather than defaulting to 1.
  *
+ * Width over height means a pixel twice as wide as it is tall is 2/1. GIF's
+ * byte states that quotient directly ((N + 15) / 64). PNG pHYs (unit 0),
+ * JFIF (units 0) and TIFF (ResolutionUnit 1) state pixels per unit along X
+ * and along Y instead, so a pixel is 1/X wide and 1/Y tall and the ratio is
+ * Y over X: that 2/1 pixel is X 1, Y 2 in all three, and is read back from
+ * them the same way.
+ *
  * @param doc Document.
  * @param out_num Receives the width term; untouched when none is declared.
  * @param out_den Receives the height term; untouched when none is declared.

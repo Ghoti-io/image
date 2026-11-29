@@ -269,8 +269,8 @@ TEST(PngEncode, ASetAspectRatioBeatsThePhysTheFileArrivedWith) {
   ASSERT_EQ(gimg_doc_load(in_s, nullptr, nullptr, &source), GIMG_OK);
   uint32_t num = 0, den = 0;
   ASSERT_EQ(gimg_doc_pixel_aspect_ratio(source, &num, &den), 1);
-  ASSERT_EQ(num, 4u);
-  ASSERT_EQ(den, 3u);
+  ASSERT_EQ(num, 3u);
+  ASSERT_EQ(den, 4u);
 
   gimg_doc_set_pixel_aspect_ratio(source, 5u, 2u);
   GIMG_Doc * back = nullptr;

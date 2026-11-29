@@ -2495,9 +2495,11 @@ TEST(PngScreen, APhysAspectOnlyChunkIsReportedAsARatio) {
   ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
 
   uint32_t num = 0, den = 0;
+  // Four pixels per unit across and three down: a pixel 3/4 as wide as it is
+  // tall (it read 4/3, the inverse, until 2026-11-28).
   EXPECT_EQ(gimg_doc_pixel_aspect_ratio(doc, &num, &den), 1);
-  EXPECT_EQ(num, 4u);
-  EXPECT_EQ(den, 3u);
+  EXPECT_EQ(num, 3u);
+  EXPECT_EQ(den, 4u);
 
   // And it is not mistaken for a resolution: no density was stated.
   GIMG_Meta_Common * common = gimg_doc_meta_common(doc);

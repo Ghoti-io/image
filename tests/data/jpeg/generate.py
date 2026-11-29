@@ -97,7 +97,8 @@ def main() -> None:
     # with a unit 0 pHYs and GIF with its Pixel Aspect Ratio byte.
     #
     # Pillow cannot write that, so the segment is patched after the fact: the
-    # density fields are 2 and 1, a pixel twice as wide as it is tall, which no
+    # density fields are Xdensity 2 and Ydensity 1, two pixels per unit across
+    # and one down, so a pixel half as wide as it is tall (ratio 1/2), which no
     # encoder emits by accident (1:1 is the boilerplate everything writes).
     aspect_src = Image.new("RGB", (16, 16), color=(0xC8, 0x3C, 0x28))
     write_jpeg("jfif_aspect_2_1.jpg", aspect_src)

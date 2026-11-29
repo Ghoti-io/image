@@ -348,11 +348,13 @@ static void jpeg_apply_aspect_to_app0(unsigned char * buf, size_t len,
       gimg_doc_pixel_aspect_ratio(doc, &par_x, &par_y) != 0 && par_x > 0u &&
       par_y > 0u;
   if (declared && par_x <= 0xFFFFu && par_y <= 0xFFFFu) {
+    // A pixel par_x wide and par_y tall is par_y pixels per unit across
+    // (Xdensity) and par_x down (Ydensity), the inverse of the loader.
     buf[7] = 0u;
-    buf[8] = (unsigned char)(par_x >> 8);
-    buf[9] = (unsigned char)(par_x & 0xFFu);
-    buf[10] = (unsigned char)(par_y >> 8);
-    buf[11] = (unsigned char)(par_y & 0xFFu);
+    buf[8] = (unsigned char)(par_y >> 8);
+    buf[9] = (unsigned char)(par_y & 0xFFu);
+    buf[10] = (unsigned char)(par_x >> 8);
+    buf[11] = (unsigned char)(par_x & 0xFFu);
     return;
   }
   // Nothing declared: a unit 0 segment claiming a non-square pixel is saying

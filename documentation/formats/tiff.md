@@ -249,8 +249,17 @@ through flips, rotations and crops untouched, and every encoder refuses it
 (see `api-options.md`, "Raster formats (float)").
 
 **Resolution.** XResolution and YResolution reach `GIMG_Meta_Common` as DPI
-when ResolutionUnit is 2 (inches). Centimetres and "no unit" are not
-converted, because that field carries dots per inch and nothing else.
+when ResolutionUnit is 2 (inches). Centimetres are not converted, because
+that field carries dots per inch and nothing else.
+
+**Pixel aspect ratio.** With ResolutionUnit 1, "no absolute unit" (section 8),
+the two are pixels per some unit across (the ImageWidth direction) and down,
+so a pixel is 1/XResolution wide and 1/YResolution tall and its width over
+its height is YResolution / XResolution. That reaches
+`gimg_doc_pixel_aspect_ratio()` in lowest terms: XResolution 1 and YResolution
+2 is 2/1, a pixel twice as wide as it is tall. Equal resolutions (the 1/1 the
+writer uses for "nothing to say") are square and are not reported; a ratio
+whose lowest terms do not fit 32 bits is ignored with a warning.
 
 ## Save
 
@@ -302,8 +311,8 @@ YResolution / XResolution as wide as it is tall, so a ratio of 2:1 is written
 as 1 and 2. Any other page says 1/1 with ResolutionUnit 1, which states square
 pixels and no size. A ratio beside a DPI is left out, because the two share
 the fields, and a save with `GIMG_Save_Report.diagnostics` set reports it. The
-reader turns neither form back into a resolution, and does not yet read the
-ratio back either.
+reader turns neither form back into a resolution, and reads the ratio back
+(see "Pixel aspect ratio" above).
 
 Five options, all in @ref api_options "API options": `tiff_compression`
 (none, PackBits, LZW or Deflate), `tiff_predictor` (horizontal differencing),

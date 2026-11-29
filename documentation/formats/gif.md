@@ -788,6 +788,7 @@ state one carries all four through a save:
 | GIF | Pixel Aspect Ratio byte, 89a 18 | yes | yes | yes | yes |
 | PNG | `pHYs` with unit 0, 11.3.4.3 | yes | yes | yes | yes |
 | JPEG | JFIF APP0 density with units 0 | yes | yes | yes | yes |
+| TIFF | XResolution/YResolution with ResolutionUnit 1 | yes | yes | yes | yes |
 | BMP | — | — | — | — | — |
 
 BMP has no row because it cannot say this: `biXPelsPerMeter` and
@@ -796,9 +797,16 @@ reaches a caller through `gimg_meta_common_dpi()`, and a non-square pixel
 expressed that way is a consequence of the two differing rather than a
 statement in its own right.
 
-The ratio crosses formats, because all three are saying the same thing: a JPEG
-declaring 2:1 saved as a GIF comes back as 128:64, which is that ratio in the
-only form 89a 18 can hold.
+The ratio crosses formats, because all four are saying the same thing, though
+not in the same terms. GIF's byte is the pixel's width over its height. The
+other three state pixels per unit across and down, so a pixel is 1/X wide and
+1/Y tall and the ratio is Y over X: a pixel twice as wide as it is tall is a
+GIF byte of 113 (128/64), a PNG `pHYs` of 1 and 2 with unit 0, a JFIF density
+of 1 and 2 with units 0, and a TIFF XResolution 1 and YResolution 2 with
+ResolutionUnit 1, and each of them reads back as the same ratio. Until
+2026-11-28 the PNG and JPEG readers and writers took X over Y, so a JPEG whose
+densities said 2 and 1 (a pixel half as wide as it is tall) became a GIF
+saying twice as wide.
 
 **Update and delete were the half that was silently broken**, in PNG and JPEG
 rather than here. Both preserve the chunk or segment the file arrived with, so

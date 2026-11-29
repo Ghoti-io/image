@@ -1045,11 +1045,17 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
       // it used to be dropped here, which lost the only thing such a chunk
       // says.  GIF states the same thing in its Pixel Aspect Ratio byte, and
       // both reach a caller through gimg_doc_pixel_aspect_ratio().
-      gimg_doc_set_pixel_aspect_ratio(doc,
-          ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-              ((uint32_t)p[2] << 8) | (uint32_t)p[3],
-          ((uint32_t)p[4] << 24) | ((uint32_t)p[5] << 16) |
-              ((uint32_t)p[6] << 8) | (uint32_t)p[7]);
+      //
+      // The two values are pixels per unit along X and along Y, so a pixel
+      // is 1/X wide and 1/Y tall, and its width over its height - the
+      // document's ratio - is Y over X.  This read X over Y until
+      // 2026-11-28, which turned a pixel twice as wide as tall into one
+      // twice as tall as wide, and the opposite of what GIF and TIFF said.
+      const uint32_t x_per_unit = ((uint32_t)p[0] << 24) |
+          ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+      const uint32_t y_per_unit = ((uint32_t)p[4] << 24) |
+          ((uint32_t)p[5] << 16) | ((uint32_t)p[6] << 8) | (uint32_t)p[7];
+      gimg_doc_set_pixel_aspect_ratio(doc, y_per_unit, x_per_unit);
       break;
     }
     uint32_t x_ppm = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |

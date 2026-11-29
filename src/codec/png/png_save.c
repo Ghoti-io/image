@@ -2511,9 +2511,12 @@ static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
       if (!(x_dpi > 0 && y_dpi > 0) &&
           gimg_doc_pixel_aspect_ratio(doc, &par_x, &par_y) && par_x > 0u &&
           par_y > 0u) {
+        // Pixels per unit along X and Y: a pixel par_x wide and par_y tall
+        // is par_y per unit across and par_x per unit down (11.3.4.3), the
+        // inverse of the loader's reading.
         unsigned char phys[9];
         gimg_png_build_phys_unit(
-            phys, par_x, par_y, GIMG_PNG_PHYS_UNIT_UNKNOWN);
+            phys, par_y, par_x, GIMG_PNG_PHYS_UNIT_UNKNOWN);
         r = gimg_png_write_chunk(stream, GIMG_PNG_pHYs, phys, sizeof(phys));
         if (r != GIMG_OK) {
           gimg_free(alloc, zlib_buf);

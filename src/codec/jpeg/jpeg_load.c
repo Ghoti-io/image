@@ -2342,7 +2342,12 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
       // which every encoder emits as 1:1 whether it knows anything or not.
       // Recording it would turn that boilerplate into a claim the writer never
       // made, and would put a pHYs in every PNG converted from a JPEG.
-      gimg_doc_set_pixel_aspect_ratio(doc, xd, yd);
+      //
+      // Xdensity and Ydensity are pixels per unit across and down, so a
+      // pixel's width over its height - the document's ratio - is Ydensity
+      // over Xdensity.  This read Xdensity over Ydensity until 2026-11-28,
+      // the inverse of what GIF and TIFF said for the same pixel.
+      gimg_doc_set_pixel_aspect_ratio(doc, yd, xd);
     }
   }
   // Populate meta_common description from first COM when 7-bit ASCII text.
