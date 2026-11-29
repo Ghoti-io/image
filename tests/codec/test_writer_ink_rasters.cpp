@@ -29,6 +29,8 @@
  *   states a polarity, as a TIFF InkSet 2 page decodes to), whatever the
  *   count and the process, with an error in the save report. Four such inks
  *   used to be written with no ink statement and read back as Adobe CMYK.
+ * - JPEG writes three components of no meaning as they are; the DCT paths
+ *   used to convert them as though they were RGB.
  */
 
 #include <cstdint>
@@ -305,6 +307,97 @@ TEST(WriterInkRasters, JpegStillWritesComponentsOfNoMeaningAndCmyk) {
     gimg_doc_destroy(doc);
     gimg_raster_destroy(r);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Components of no meaning
+// ---------------------------------------------------------------------------
+
+/** Every sample, pixel by pixel, at the raster's depth. */
+std::vector<uint32_t> samples_of(const GIMG_Raster * r) {
+  std::vector<uint32_t> out;
+  const GIMG_Pixel_Format * f = gimg_raster_format(r);
+  const bool wide = gimg_pixel_format_channel_bits(f, 0) > 8u;
+  const unsigned char * base =
+      (const unsigned char *)gimg_raster_pixels_const(r);
+  for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+    const unsigned char * row = base + (size_t)y * gimg_raster_stride_bytes(r);
+    for (size_t i = 0; i < (size_t)gimg_raster_width(r) * f->channel_count;
+         i++) {
+      if (wide) {
+        uint16_t v;
+        std::memcpy(&v, row + i * 2u, sizeof v);
+        out.push_back(v);
+      }
+      else {
+        out.push_back(row[i]);
+      }
+    }
+  }
+  return out;
+}
+
+/** Mean and largest absolute difference of two equal-length lists. */
+struct Diff {
+  double mean = 1e9;
+  uint32_t max = 0xFFFFFFFFu;
+};
+Diff diff(const std::vector<uint32_t> & a, const std::vector<uint32_t> & b) {
+  Diff d;
+  if (a.size() != b.size() || a.empty()) {
+    return d;
+  }
+  double sum = 0;
+  d.max = 0;
+  for (size_t i = 0; i < a.size(); i++) {
+    const uint32_t e = a[i] > b[i] ? a[i] - b[i] : b[i] - a[i];
+    sum += e;
+    d.max = e > d.max ? e : d.max;
+  }
+  d.mean = sum / (double)a.size();
+  return d;
+}
+
+TEST(WriterInkRasters, JpegWritesThreeComponentsOfNoMeaningAsTheyAre) {
+  // Three components with no color meaning are written as they are, with an
+  // Adobe marker of transform 0 saying "not YCbCr" so that a reader does not
+  // convert them. The DCT paths used to convert them as though they were RGB
+  // first, so the marker told the reader to keep values that were not the
+  // samples. The lossless and 12-bit paths never did.
+  GIMG_Raster * r =
+      make_raster(GIMG_CHANNEL_UNKNOWN, 3, 8, GCOL_CMYK_POLARITY_UNKNOWN);
+  ASSERT_NE(r, nullptr);
+  GIMG_Doc * doc = doc_of(r);
+  const std::vector<uint32_t> src = samples_of(r);
+  for (const Process & proc : kJpegProcesses) {
+    if (std::string(proc.name) == "12-bit") {
+      continue; // An 8-bit raster; the 12-bit path is not this one's.
+    }
+    SCOPED_TRACE(proc.name);
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.jpeg_quality = 100;
+    proc.set(o);
+    const Saved s = save(doc, "jpeg", &o);
+    ASSERT_EQ(s.result, GIMG_OK) << listed(s);
+    Loaded back;
+    load(s.file, back);
+    ASSERT_EQ(back.decode, GIMG_OK);
+    const GIMG_Pixel_Format * bf = gimg_raster_format(back.raster);
+    ASSERT_GE(bf->channel_count, 3u);
+    const std::vector<uint32_t> got = samples_of(back.raster);
+    std::vector<uint32_t> a, b;
+    for (size_t px = 0; px < src.size() / 3u; px++) {
+      for (size_t c = 0; c < 3u; c++) {
+        a.push_back(src[px * 3u + c]);
+        b.push_back(got[px * bf->channel_count + c]);
+      }
+    }
+    const Diff d = diff(a, b);
+    EXPECT_LE(d.mean, 1.0) << "max " << d.max;
+    EXPECT_LE(d.max, 8u) << "mean " << d.mean;
+  }
+  gimg_doc_destroy(doc);
+  gimg_raster_destroy(r);
 }
 
 } // namespace

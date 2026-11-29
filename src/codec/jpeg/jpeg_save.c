@@ -1236,7 +1236,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_raster_to_scan_data(const GIMG_Allocator 
       }
     }
   }
-  else if (num_components == 3) {
+  else if (num_components == 3 && fmt->channel_model != GIMG_CHANNEL_UNKNOWN) {
+    // Color, and only color, becomes YCbCr. Three components of no meaning
+    // used to come here too: they were converted as though they were RGB and
+    // then marked by the Adobe transform 0 below as *not* YCbCr, so a reader
+    // took the converted values for the samples and every one of them came
+    // back changed (by 42 on average on a smooth test picture). They go out
+    // unchanged with the other UNKNOWN counts, below, as the lossless writer
+    // and the 12-bit path already sent them.
     for (uint32_t y = 0; y < height; y++) {
       const unsigned char * row = pixels + y * stride_bytes;
       for (uint32_t x = 0; x < width; x++) {
