@@ -277,16 +277,35 @@ GIMG_API void gimg_stream_destroy(GIMG_Stream * stream);
  */
 #define GIMG_LIMIT_NONE ((size_t)-1)
 
-/** @brief The default for GIMG_Limits.max_decoded_pixels: 2^28, 16384 squared. */
-#define GIMG_DEFAULT_MAX_DECODED_PIXELS ((size_t)1 << 28)
-
 /**
  * @brief The default for GIMG_Limits.max_memory: two gibibytes of live
- * allocations. It is a sum, so it has to hold the largest raster the default
- * pixel cap admits (2^28 pixels at four bytes, one gibibyte) and the working
- * set beside it.
+ * allocations.
  */
 #define GIMG_DEFAULT_MAX_MEMORY ((size_t)1 << 31)
+
+/**
+ * @brief The default for GIMG_Limits.max_decoded_pixels: 2^25 pixels (8192 x
+ * 4096, about 33.5 megapixels), which is GIMG_DEFAULT_MAX_MEMORY / 64.
+ *
+ * The two defaults are set together, so that the pixel cap is a promise the
+ * memory cap keeps: a picture of up to this many pixels, of up to four
+ * channels, that a codec accepts decodes under GIMG_DEFAULT_MAX_MEMORY, on
+ * every decode path and at every shape the format allows. The costliest path
+ * holds 52 bytes a pixel at its costliest shape (an animated PNG one pixel
+ * wide, whose canvas, saved canvas and frame are each a row padded to 16
+ * bytes); 64 leaves room for it. Most hold far less (a baseline 8-bit JPEG at
+ * most 11, an 8-bit PNG 8 unless it is very narrow), so a caller decoding only
+ * such pictures may raise this field with the memory cap unchanged. A JPEG
+ * frame of five or more components, which this library decodes to a
+ * multi-channel raster, is the exception: its working set grows with the
+ * component count, and its loader refuses one past max_memory first.
+ *
+ * What a load holds is the file's coded data, whose size is the file's and not
+ * the picture's: a long animation, a multi-page TIFF or a tiled TIFF whose
+ * tiles are mostly padding can be refused under GIMG_DEFAULT_MAX_MEMORY at
+ * load though each picture in it would decode. See api_options.
+ */
+#define GIMG_DEFAULT_MAX_DECODED_PIXELS (GIMG_DEFAULT_MAX_MEMORY / 64u)
 
 /**
  * @brief Resource limits applied while loading and decoding.

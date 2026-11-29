@@ -377,9 +377,11 @@ TEST(JpegDecodeWork, HierarchicalPyramidStillLoads) {
 // is at most 64 visits per block (whatever the coder, however cheap the scan).
 // Measured at 4096 x 4096, one component: 63 Huffman scans of one EOB run each,
 // 16.5 million visits in 200 ms from 2.3 kB; 64 arithmetic scans of no data,
-// 16.8 million in 130 ms.  At the limit the default limits admit (2^28 pixels)
-// that is 2^28 visits, a few seconds, against half a second for the one pass a
-// sequential frame of the same size costs.  That is the stated ceiling.
+// 16.8 million in 130 ms.  At the default limits (2^25 pixels, and pixels
+// times components at most 2^29, which the loader's working-set check against
+// max_memory enforces for a progressive frame) that is at most 2^29 visits,
+// several seconds, against a fraction of that for the one pass a sequential
+// frame of the same size costs.  That is the stated ceiling.
 TEST(JpegDecodeWork, ProgressiveWorstCaseIsSixtyFourVisitsPerBlock) {
   const unsigned n = 1024;
   {

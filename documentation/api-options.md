@@ -319,7 +319,7 @@ lists them) have the same fields.
 
 | Field                  | Read by | Use |
 |------------------------|---------|-----|
-| `max_decoded_pixels`   | PNG, JPEG, BMP, GIF, TIFF, ICO, WebP | Reject if width×height (or the sum over frames) exceeds this. `0` is `GIMG_DEFAULT_MAX_DECODED_PIXELS`, 2^28. ICO applies it per entry; WebP applies it to the VP8X canvas. |
+| `max_decoded_pixels`   | PNG, JPEG, BMP, GIF, TIFF, ICO, WebP | Reject if width×height (or the sum over frames) exceeds this. `0` is `GIMG_DEFAULT_MAX_DECODED_PIXELS`, 2^25 (`GIMG_DEFAULT_MAX_MEMORY / 64`; see below for why the two are set together). ICO applies it per entry; WebP applies it to the VP8X canvas. |
 | `max_memory`           | every codec | The most live memory a load, a decode or a save may hold: the peak sum of the library's own allocations within one `gimg_doc_load()`, `gimg_item_decode()` or `gimg_doc_save()` call. `0` is `GIMG_DEFAULT_MAX_MEMORY`, two gibibytes. Enforced in the library's allocation path, beneath the codecs. |
 | `max_metadata_size`    | PNG, JPEG, BMP, GIF, TIFF, WebP | Cap what is kept that is not pixels, including a *total* across segments. `0` is a four-mebibyte guard, not "no limit". |
 | `max_frame_count`      | PNG, GIF, TIFF, WebP | Max frames (APNG, GIF frames, TIFF's IFD chain and its SubIFD pages, WebP ANMF). A BMP bitmap array is several items and is not capped. ICO entries are alternates, not frames; their count is capped at `GIMG_ICO_MAX_ENTRIES` (64) instead. |
@@ -365,7 +365,7 @@ and nothing has been allocated by then. For an operation that works in place
 Operations that make no raster (counting colours, choosing a palette) have only
 the memory cap to meet. A zero field is the default (`GIMG_DEFAULT_MAX_MEMORY`,
 `GIMG_DEFAULT_MAX_DECODED_PIXELS`) and `GIMG_LIMIT_NONE` lifts the cap, so a
-zero-initialised `GIMG_Limits` is a cap of two gibibytes and 2^28 pixels, and
+zero-initialised `GIMG_Limits` is a cap of two gibibytes and 2^25 pixels, and
 NULL (or an options struct whose `limits` is NULL, which
 `gimg_resize_options_default()` and its two siblings leave it) is no cap at all,
 as these calls have always been. A refusal is `GIMG_ERR_LIMIT`, with nothing
@@ -444,7 +444,7 @@ means the same thing, and zero means the library's default:
 
 | Field | Default at zero |
 |---|---|
-| `max_decoded_pixels` | `GIMG_DEFAULT_MAX_DECODED_PIXELS`, 2^28 (16384 &times; 16384) |
+| `max_decoded_pixels` | `GIMG_DEFAULT_MAX_DECODED_PIXELS`, 2^25 (8192 &times; 4096, about 33.5 megapixels), which is `GIMG_DEFAULT_MAX_MEMORY / 64` |
 | `max_memory` | `GIMG_DEFAULT_MAX_MEMORY`, two gibibytes live at once |
 | `max_metadata_size` | a four-mebibyte guard (over it, the object is dropped) |
 | `max_frame_count`, `max_chunk_size` | each codec's own built-in bound: 65536 frames for APNG and GIF, 1024 for WebP, 4096 directories for TIFF; `max_chunk_size` is the stream's own length (64 MiB when it has none) |
@@ -458,11 +458,79 @@ of those is `GIMG_ERR_LIMIT` before anything is allocated.
 The defaults used to be "no limit", on the reasoning that a library cannot
 know whether it is decoding a thumbnail or a satellite image. That made the
 documented way to call the library the unbounded one, and every caller who
-did not read this page was exposed. The defaults now cover a 268-megapixel
-picture at eight bits a channel. A larger one, or one whose raster passes a
-gibibyte with its working set past two, needs the two fields raised or set to `GIMG_LIMIT_NONE`, and a
-service reading files it did not produce should set them lower: **set
-`max_decoded_pixels` to whatever your largest legitimate input needs.**
+did not read this page was exposed. The defaults now cover a picture of 2^25
+pixels in any format. A larger one needs `max_decoded_pixels` raised (and,
+past what the table below allows for its path, `max_memory` too) or set to
+`GIMG_LIMIT_NONE`, and a service reading files it did not produce should set
+them lower: **set `max_decoded_pixels` to whatever your largest legitimate
+input needs.**
+
+### How the pixel default and the memory default relate
+
+The two defaults are set together, so that the pixel cap is a promise the
+memory cap keeps: **a picture of up to `GIMG_DEFAULT_MAX_DECODED_PIXELS`
+pixels, of up to four channels, that a codec accepts loads and decodes under
+`GIMG_DEFAULT_MAX_MEMORY`**, on every decode path and at every shape the
+format allows. The pixel default is the memory default divided by 64, the
+most bytes a pixel is allowed to cost on any path, and
+`tests/unit/test_default_limits_fit.cpp` holds every path to that: it measures
+each path's peak (the smallest `max_memory` the load and the decode succeed
+under) at moderate sizes in three shapes, square and the widest and tallest
+the format allows, and checks that the worst of them, scaled to the pixel cap,
+fits.
+
+What a path costs at its worst shape, in bytes per pixel of the picture (the
+test's table gives every path and the reason for each figure):
+
+| Path | Bytes a pixel, worst shape | Where they go |
+|---|---|---|
+| JPEG 8-bit, baseline or arithmetic | 4 to 11 | the raster and one plane per component (Y and two quarter planes for 4:2:0) |
+| JPEG progressive, lossless or 12-bit | 12 to 22 | the loader's working-set check, 4 bytes a sample per component; coefficients at 2 bytes a sample, planes and the raster beside them |
+| JPEG hierarchical | 24 | the loader's check, 8 bytes a sample per component |
+| PNG | 17 to 24 | at one column, a raster row padded to 16 bytes and the scanlines; square, 8 for RGBA8 and 16 for RGBA16 |
+| Animated PNG | 52 | at one column, the canvas, the saved canvas and the frame, 16 each; square, 16 |
+| TIFF | 4 to 32 | 32 for a one-column page of 32-bit RGBA in one strip: a raster of 16 and the expanded strip of 16 |
+| TIFF LogLuv | 20 | an RGBAF32 raster, 16, and the block's codes, 4 |
+| WebP | 6 to 11 | the raster, the YUV planes or the ARGB image, and for an animation the canvas |
+| GIF | 8 | the raster, the index plane and the canvas |
+| BMP | 16 | at one column (4 square): the raster, the rows read where they lie |
+| ICO | 39 | an entry is at most 256 &times; 256, so at most 2.5 MB |
+| Any of these turned by its metadata | twice its raster, if more | the turned copy beside the raster |
+
+The figures carry a margin of 2^(1/3) where the peak grows in steps, and fixed
+costs counted at 2^16 to 2^18 pixels, so they are bounds rather than exact
+costs.
+
+A raster's rows are padded to 16 bytes, so a picture one pixel wide costs 16
+bytes a pixel in its raster alone whatever its format; that is why the
+one-column shape is the worst for PNG, TIFF and BMP, whose pictures may be that
+tall, and not for JPEG, WebP or GIF, which cap the height. A turn the metadata
+asks for (an Exif orientation of 5 to 8, or a mirror) holds the picture twice
+while it is made.
+
+Until 2026-11-29 the pixel default was 2^28 and the two did not agree: a
+square 16-bit PNG of that many pixels needs four gibibytes to decode, a
+progressive JPEG three, and either was refused by the memory cap that the
+pixel cap had admitted it past. The memory default was not raised to meet the
+pixel default; the pixel default was lowered to meet it.
+
+Outside the promise:
+
+- A JPEG frame of five or more components, which this library decodes to a
+  multi-channel raster: its working set grows with the component count, and
+  the loader refuses one whose estimate passes `max_memory` before it
+  allocates.
+- A file much larger than its picture. A load holds the file's coded data (a
+  TIFF load holds the whole file), whose size is the file's: a long animation,
+  a multi-page TIFF or a tiled TIFF whose tiles are mostly padding can be
+  refused at load under the memory default though each picture in it would
+  decode. The load of a file holding one picture is inside the promise, and
+  the test measures it on pictures of noise, which code as large as samples
+  get (LZW makes noise about a third larger than it was).
+
+A caller decoding only paths that cost less may raise `max_decoded_pixels`
+alone, by the ratio of 64 to the path's figure in the table, and keep the
+memory default.
 
 Limits set on the **load** are remembered and applied to a later **decode**
 that carries none of its own, so setting them once at load is enough - and the

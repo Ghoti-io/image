@@ -97,7 +97,7 @@ TEST(DefaultLimits, NoOptionsIsABoundedLoad) {
   ASSERT_EQ(open_image(gray_tiff(64, 64), nullptr, &w), GIMG_OK) << "control";
   EXPECT_EQ(w, 64u);
 
-  // 20000 x 20000 is 4 x 10^8 pixels, past the default of 2^28, in a file of
+  // 20000 x 20000 is 4 x 10^8 pixels, past the default of 2^25, in a file of
   // 114 bytes.  With no options this used to be a 400 MB allocation.
   EXPECT_EQ(open_image(gray_tiff(20000, 20000), nullptr), GIMG_ERR_LIMIT);
 
@@ -107,13 +107,20 @@ TEST(DefaultLimits, NoOptionsIsABoundedLoad) {
   EXPECT_EQ(zero.max_decoded_pixels, 0u);
   EXPECT_EQ(open_image(gray_tiff(20000, 20000), &zero), GIMG_ERR_LIMIT);
 
-  // Exactly the default passes the pixel check and one more does not; the
-  // 256 MB raster itself is not asked for, because the memory cap is set
-  // below it and answers first.
+  // Exactly the default passes the pixel check and one row more does not.
+  ASSERT_EQ(GIMG_DEFAULT_MAX_DECODED_PIXELS, (size_t)8192 * 4096);
+  GIMG_Limits pixels_only;
+  gimg_limits_default(&pixels_only);
+  pixels_only.max_memory = GIMG_LIMIT_NONE;
+  EXPECT_EQ(open_image(gray_tiff(8192, 4096), &pixels_only, &w), GIMG_OK);
+  EXPECT_EQ(w, 8192u);
+  EXPECT_EQ(open_image(gray_tiff(8192, 4097), &pixels_only), GIMG_ERR_LIMIT);
+  // The memory cap, set below the 32 MiB raster, answers before it is asked
+  // for.
   GIMG_Limits small_memory;
   gimg_limits_default(&small_memory);
   small_memory.max_memory = (size_t)1 << 20;
-  EXPECT_EQ(open_image(gray_tiff(16384, 16384), &small_memory), GIMG_ERR_LIMIT);
+  EXPECT_EQ(open_image(gray_tiff(8192, 4096), &small_memory), GIMG_ERR_LIMIT);
 }
 
 TEST(DefaultLimits, AskingForNoLimitIsSayingSo) {

@@ -270,6 +270,11 @@ Cost measure(const Bytes & file, size_t max_memory = 0, bool keep = false) {
   EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
   GIMG_Limits lim = {};
   lim.max_memory = max_memory;
+  // The hostile headers here name up to 16383 x 16383, past the default pixel
+  // cap of 2^25, which would refuse them at load. These tests are about what
+  // the decoder does with a header the limits admit, so they admit it: 2^28
+  // was the default they were written under. The decode inherits it.
+  lim.max_decoded_pixels = static_cast<size_t>(1) << 28;
   GIMG_Load_Options lo = {};
   lo.limits = &lim;
   GIMG_Doc * doc = nullptr;
