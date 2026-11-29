@@ -4,7 +4,7 @@ PROJECT := image
 BUILD ?= release
 # The version of this library. MINOR_VERSION carries the minor and the patch as
 # one dotted string; the two are split out below for the places that need three
-# separate integers. See CONVENTIONS.md section 4.
+# separate integers.
 MAJOR_VERSION := 0
 MINOR_VERSION := 0.0
 VERSION_MINOR_ONLY := $(word 1,$(subst ., ,$(MINOR_VERSION)))
@@ -42,7 +42,7 @@ endif
 BASE_NAME := lib$(SUITE)-$(PROJECT)$(BRANCH).so
 # The symbol namespace token, from BRANCH, so that the token inside every
 # exported symbol is the same one that names the .pc file, the install directory
-# and the shared library. See CONVENTIONS.md section 4.
+# and the shared library.
 LIBVER_SYMBOL := $(shell echo "ghotiio_$(PROJECT)$(BRANCH)" | sed 's/[.-]/_/g')
 
 BASE_NAME_PREFIX := lib$(SUITE)-$(PROJECT)$(BRANCH)
@@ -145,10 +145,10 @@ endif
 # Installation prefix
 #
 # Defaults to the system location chosen above. Override it to install
-# somewhere else - the suite's bootstrap installs every library into a local
+# somewhere else - the suite's installer puts every library into a local
 # prefix so that each build resolves its dependencies through pkg-config,
 # exactly as a consumer would, rather than through a second code path that
-# only in-tree builds exercise. See CONVENTIONS.md section 1.
+# only in-tree builds exercise.
 #
 #     make install PREFIX=/path/to/prefix
 # ---------------------------------------------------------------------------
@@ -418,7 +418,7 @@ COMPRESS_LIBS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --
 # this is the end of the search rather than the start of a second one.
 ifeq ($(strip $(COMPRESS_CFLAGS)),)
 ifndef SKIP_DEP_CHECK
-$(error ghoti.io-compress was not found by pkg-config. Run ./bootstrap.sh in the parent folder to build and install the suite into a local prefix, then pass the same PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
+$(error ghoti.io-compress was not found by pkg-config. Install it into a prefix (the suite repository's install.sh builds and installs every library), then pass that PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
 endif
 endif
 INCLUDE += $(COMPRESS_CFLAGS)
@@ -437,7 +437,7 @@ CUTIL_CFLAGS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --c
 CUTIL_LIBS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs $(CUTIL_PC) 2>/dev/null)
 ifeq ($(strip $(CUTIL_CFLAGS)),)
 ifndef SKIP_DEP_CHECK
-$(error ghoti.io-cutil was not found by pkg-config. Run ./bootstrap.sh in the parent folder to build and install the suite into a local prefix, then pass the same PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
+$(error ghoti.io-cutil was not found by pkg-config. Install it into a prefix (the suite repository's install.sh builds and installs every library), then pass that PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
 endif
 endif
 INCLUDE += $(CUTIL_CFLAGS)
@@ -449,7 +449,7 @@ COLOR_CFLAGS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --c
 COLOR_LIBS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs $(COLOR_PC) 2>/dev/null)
 ifeq ($(strip $(COLOR_CFLAGS)),)
 ifndef SKIP_DEP_CHECK
-$(error ghoti.io-color was not found by pkg-config. Run ./bootstrap.sh in the parent folder to build and install the suite into a local prefix, then pass the same PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
+$(error ghoti.io-color was not found by pkg-config. Install it into a prefix (the suite repository's install.sh builds and installs every library), then pass that PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
 endif
 endif
 INCLUDE += $(COLOR_CFLAGS)
@@ -575,8 +575,7 @@ LIBVER_GEN := $(GEN_DIR)/ghoti.io/$(PROJECT)/libver_gen.h
 # for everyone who has built before and fails for everyone who has not, and
 # under -j it is a race rather than a clean failure.
 #
-# CONVENTIONS.md section 6 states the rule and section 12 warns that copying
-# a Makefile copies its defects. This is that: the rules that build the
+# Copying a Makefile copies its defects, and this was one: the rules that build the
 # library had it and the thirty-five that compile the tests, release and
 # ASan alike, did not. From a clean tree, asking for a single ASan test
 # object failed outright:
@@ -604,7 +603,7 @@ $(LIBVER_GEN): force-libver
 	fi
 	@mkdir -p $(@D)
 	@printf '%s\n' \
-		'// Generated by the Makefile. Do not edit; see CONVENTIONS.md section 4.' \
+		'// Generated by the Makefile. Do not edit.' \
 		'#ifndef GHOTI_IO_GIMG_LIBVER_GEN_H' \
 		'#define GHOTI_IO_GIMG_LIBVER_GEN_H' \
 		'' \
@@ -1362,7 +1361,6 @@ ifeq ($(OS_NAME), Linux)
 		printf "\033[0;31m\n### Exported symbols missing the $(LIBVER_SYMBOL)_ namespace ###\033[0m\n" >&2; \
 		printf "%s\n" "$$leaked" >&2; \
 		printf "\nEach needs a '#define <name> GHOTIIO_IMAGE(<name>)' line in namespace.h.\n" >&2; \
-		printf "See CONVENTIONS.md section 4.\n" >&2; \
 		exit 1; \
 	fi
 	@unexported=$$(find include -name '*.h' -exec awk '/^#if DOXYGEN/{d=1} d==0 && /^[a-z_][A-Za-z0-9_ ]*\**[[:space:]]*gimg_[a-z0-9_]+[[:space:]]*\(/{print FILENAME": "$$0} /^#endif/{d=0}' {} + \
@@ -1394,7 +1392,6 @@ ifeq ($(OS_NAME), Linux)
 		printf "anything, so that the renames in namespace.h are already in effect. A\n" >&2; \
 		printf "header that skips it can name a type before that type has been renamed,\n" >&2; \
 		printf "producing two different types under one spelling.\n" >&2; \
-		printf "See CONVENTIONS.md section 4.\n" >&2; \
 		exit 1; \
 	fi
 	@badguards=$$(find include src -name '*.h' \
