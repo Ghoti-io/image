@@ -1199,9 +1199,13 @@ static GIMG_Result tiff_check_blocks(const gimg_tiff_doc_state_t * st,
   // decode can read it without re-deciding whether the bytes are there. This
   // is the *stored* extent, which for a compressed block is shorter than the
   // pixels it expands to.
+  // Both are compared at 64 bits before either is cast: with a 32-bit size_t
+  // the casts took an offset of 2^32 + n for n and accepted the block.
   for (size_t i = 0; i < ifd->block_count; i++) {
     size_t end = 0;
-    if (!gcu_safe_add_size((size_t)ifd->block_offsets[i],
+    if (ifd->block_offsets[i] > st->file_size ||
+        ifd->block_byte_counts[i] > st->file_size ||
+        !gcu_safe_add_size((size_t)ifd->block_offsets[i],
             (size_t)ifd->block_byte_counts[i], &end) ||
         end > st->file_size) {
       tiff_diag_page(diag, which, (size_t)ifd->at,

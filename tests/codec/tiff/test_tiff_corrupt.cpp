@@ -595,6 +595,90 @@ TEST(TiffCorrupt, TheLogLuvTagsNameTheirOwnRules) {
   }
 }
 
+namespace {
+
+/** A little-endian BigTIFF of one 2x2 gray strip: the six entries of
+ *  TiffDecode.AStripOffsetPastFourGigabytesIsRead, StripOffsets and
+ *  StripByteCounts as LONG8, the four pixels after the directory. */
+Bytes big_tiff(uint64_t strip_at, uint64_t strip_bytes) {
+  Bytes b = {'I', 'I', 43u, 0u, 8u, 0u, 0u, 0u};
+  auto u16 = [&](uint64_t v) { put16(b, (uint32_t)v, false); };
+  auto u64 = [&](uint64_t v) {
+    put32(b, (uint32_t)v, false);
+    put32(b, (uint32_t)(v >> 32), false);
+  };
+  auto entry = [&](uint16_t tag, uint16_t type, uint64_t value) {
+    u16(tag);
+    u16(type);
+    u64(1u);
+    u64(value);
+  };
+  u64(16u);
+  u64(6u);
+  entry(256, 4, 2u);           // ImageWidth
+  entry(257, 4, 2u);           // ImageLength
+  entry(258, 3, 8u);           // BitsPerSample
+  entry(262, 3, 1u);           // PhotometricInterpretation, BlackIsZero
+  entry(273, 16, strip_at);    // StripOffsets, LONG8
+  entry(279, 16, strip_bytes); // StripByteCounts, LONG8
+  u64(0u);
+  b.insert(b.end(), kPixels.begin(), kPixels.end());
+  return b;
+}
+
+} // namespace
+
+/**
+ * A block whose 64-bit offset or byte count is 4 GiB or more, in a file a few
+ * hundred bytes long, lies outside the file.
+ *
+ * With a 64-bit size_t that is plain arithmetic. With a 32-bit one the bounds
+ * check used to cast both to size_t first, so an offset of 2^32 + 152 became
+ * 152 - the very pixels - and a count of 2^32 + 4 became 4: the file loaded,
+ * and decoded bytes from the wrong place or from a strip the file does not
+ * have. Each case below loads on such a build unless the comparison is made
+ * at 64 bits, which the control shows is not because the file is bad.
+ */
+TEST(TiffCorrupt, ABlockPastFourGigabytesIsOutsideTheFile) {
+  const uint64_t pixels_at = 152u; // 16 + 8 + 6 * 20 + 8
+  const uint64_t four_g = 0x100000000ull;
+  {
+    SCOPED_TRACE("control: the same file with the real offset and count");
+    const Bytes bytes = big_tiff(pixels_at, 4u);
+    ASSERT_EQ(bytes.size(), (size_t)pixels_at + 4u);
+    GIMG_Stream * s = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(bytes.data(), bytes.size(), &s),
+        GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+    GIMG_Raster * raster = nullptr;
+    ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &raster),
+        GIMG_OK);
+    const uint8_t * p = (const uint8_t *)gimg_raster_pixels(raster);
+    const size_t stride = gimg_raster_stride_bytes(raster);
+    EXPECT_EQ(p[0], kPixels[0]);
+    EXPECT_EQ(p[1], kPixels[1]);
+    EXPECT_EQ(p[stride], kPixels[2]);
+    EXPECT_EQ(p[stride + 1], kPixels[3]);
+    gimg_raster_destroy(raster);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(s);
+  }
+  std::vector<Case> cases;
+  cases.push_back({"an offset of 2^32 + the real one", "lies outside the file",
+      GIMG_ERR_CORRUPT, big_tiff(four_g + pixels_at, 4u)});
+  cases.push_back({"an offset of exactly 2^32", "lies outside the file",
+      GIMG_ERR_CORRUPT, big_tiff(four_g, 4u)});
+  cases.push_back({"a byte count of 2^32 + the real one",
+      "lies outside the file", GIMG_ERR_CORRUPT,
+      big_tiff(pixels_at, four_g + 4u)});
+  cases.push_back({"an offset of 2^64 - 8", "lies outside the file",
+      GIMG_ERR_CORRUPT, big_tiff(~(uint64_t)7u, 4u)});
+  for (const Case & c : cases) {
+    run_case(c);
+  }
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
