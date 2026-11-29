@@ -112,8 +112,9 @@ void gimg_save_loss_note_reason(gimg_loss_kind_t kind, const char * reason);
 /**
  * Append one warning to @p report->diagnostics (when the caller supplied
  * one) for each kind the document holds that the named writer did not
- * write and the policy did not ask to remove.  Allocation failure while
- * appending drops the remaining warnings; the save itself has succeeded.
+ * write and the policy did not ask to remove: at most one for each kind,
+ * GIMG_LOSS_COUNT in all, which gimg_doc_save() makes room for before the
+ * writer runs, so that the appends cannot fail after the file is written.
  *
  * @param codec_name The codec's own name ("jpeg", "png", ...).
  */

@@ -2349,7 +2349,7 @@ Done:
   return best_level;
 }
 
-GIMG_Result gimg_webp_vp8_encode(const uint8_t * rgba, uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8_encode(const uint8_t * rgba, uint32_t width,
     uint32_t height, size_t stride, int effort,
     const GIMG_Allocator * alloc, unsigned char ** out_bytes,
     size_t * out_size) {

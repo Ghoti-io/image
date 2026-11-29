@@ -184,7 +184,7 @@ GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d,
  *
  * The appended diagnostic's item_index and part_index are GIMG_DIAG_NO_INDEX.
  */
-GIMG_API GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * diagnostics,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * diagnostics,
     const char * codec_name, size_t offset, uint32_t chunk_or_tag_id,
     GIMG_Diag_Severity severity, const char * recommended_action);
 

@@ -1001,7 +1001,7 @@ static int walk_pixels(const uint32_t * pix, int width, int height,
  * One VP8L image body: optional Huffman-image bit (level 0 only), five
  * Huffman trees, then pixels. @a use_lz77 selects backward references.
  */
-static GIMG_Result write_one_group(vp8l_bw_t * bw, const uint32_t * argb,
+GIMG_NODISCARD static GIMG_Result write_one_group(vp8l_bw_t * bw, const uint32_t * argb,
     int width, int height, int write_meta_bit, int use_lz77,
     const GIMG_Allocator * alloc) {
   walk_ctx_t ctx;
@@ -1261,7 +1261,7 @@ static int fill_group_hists(const uint32_t * argb, int width, int height,
  * Level-0 image with a Huffman image. Group ids live in the green channel.
  * Selection matches decode_image_data, including the group a copy lands in.
  */
-static GIMG_Result write_groups(vp8l_bw_t * bw, const uint32_t * argb,
+GIMG_NODISCARD static GIMG_Result write_groups(vp8l_bw_t * bw, const uint32_t * argb,
     int width, int height, int bits, const int * tile_group, int num_groups,
     int use_lz77, const GIMG_Allocator * alloc) {
   const int tile = 1 << bits;
@@ -1375,7 +1375,7 @@ Done:
   return r;
 }
 
-static GIMG_Result write_coded_image(vp8l_bw_t * bw, const uint32_t * argb,
+GIMG_NODISCARD static GIMG_Result write_coded_image(vp8l_bw_t * bw, const uint32_t * argb,
     int width, int height, int write_meta_bit, int use_lz77,
     const GIMG_Allocator * alloc) {
   static const int k_bits[] = {3, 2, 4, 5, 6, 7, 8, 9};
@@ -1710,7 +1710,7 @@ static uint32_t color_delta_bytes(uint32_t cur, uint32_t prev) {
  * way color_index_inverse unpacks them. The colour map is stored as
  * byte-wise deltas, which expand_color_map adds back.
  */
-static GIMG_Result encode_palette(const uint32_t * colors, int ncolors,
+GIMG_NODISCARD static GIMG_Result encode_palette(const uint32_t * colors, int ncolors,
     const uint8_t * index, int width, int height, int has_alpha, int use_lz77,
     const GIMG_Allocator * alloc, unsigned char ** out_bytes, size_t * out_size) {
   const int bits = palette_subsampling(ncolors);
@@ -1802,7 +1802,7 @@ static uint64_t pixel_cost(const uint32_t * p, size_t n) {
   return bits;
 }
 
-GIMG_Result gimg_webp_vp8l_encode(const uint8_t * rgba, uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8l_encode(const uint8_t * rgba, uint32_t width,
     uint32_t height, size_t stride, int has_alpha_hint, int exact, int effort,
     const GIMG_Allocator * alloc, unsigned char ** out_bytes,
     size_t * out_size) {

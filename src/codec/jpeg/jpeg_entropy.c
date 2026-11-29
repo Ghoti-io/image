@@ -48,11 +48,11 @@
 #include <ghoti.io/image/bitdepth.h>
 #include "jpeg_internal.h"
 
-static GIMG_Result jpeg_decode_progressive_extended(
+GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster);
 
-GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
     const gimg_jpeg_scan_t * scan, const gimg_jpeg_bitstream_t * bs) {
   if (!bs || !scan) {
     return GIMG_OK;
@@ -123,7 +123,7 @@ GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
   return GIMG_OK;
 }
 
-GIMG_Result jpeg_report_uncoded(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result jpeg_report_uncoded(const GIMG_Decode_Options * options,
     const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
     unsigned num_scans) {
   // T.81 A.2 and G.1.1.1: every component of a frame is coded by some scan.
@@ -150,20 +150,20 @@ GIMG_Result jpeg_report_uncoded(const GIMG_Decode_Options * options,
 }
 
 /** Assemble a frame with no color convention; see the definition below. */
-static GIMG_Result jpeg_emit_unknown_components(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result jpeg_emit_unknown_components(const GIMG_Allocator * alloc,
     uint32_t width, uint32_t height, int num_comp, int precision,
     int planes_wide, const void * const * comp_buf, const size_t * comp_stride,
     const uint32_t * comp_w, const uint32_t * comp_h, const uint8_t * h_samp,
     const uint8_t * v_samp, int fancy, GIMG_Raster ** out_raster);
 
 /** Assemble a four-component frame; see the definition below. */
-static GIMG_Result jpeg_emit_four_component(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result jpeg_emit_four_component(const GIMG_Allocator * alloc,
     int adobe_transform, uint32_t width, uint32_t height, int precision,
     int planes_wide, const void * const * comp_buf, const size_t * comp_stride,
     const uint32_t * comp_w, const uint32_t * comp_h, const uint8_t * h_samp,
     const uint8_t * v_samp, int fancy, GIMG_Raster ** out_raster);
 
-static GIMG_Result jpeg_decode_baseline_extended(
+GIMG_NODISCARD static GIMG_Result jpeg_decode_baseline_extended(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster) {
   const gimg_jpeg_sof_t * sof = &state->sof;
@@ -601,11 +601,17 @@ static GIMG_Result jpeg_decode_baseline_extended(
     }
   }
 
-  gimg_jpeg_attach_color(state, num_comp, *out_raster);
+  // A raster whose profile could not be attached is not returned without
+  // it.
+  const GIMG_Result cr = gimg_jpeg_attach_color(state, num_comp, *out_raster);
+  if (cr != GIMG_OK) {
+    gimg_raster_destroy(*out_raster);
+    *out_raster = NULL;
+  }
   for (uint8_t i = 0; i < num_comp; i++) {
     gimg_free(alloc, comp_buf[i]);
   }
-  return GIMG_OK;
+  return cr;
 
 ext_fail:
   if (*out_raster) {
@@ -636,7 +642,7 @@ ext_fail:
  * @param planes_wide Whether the planes themselves hold 16-bit samples, which
  *                    depends on the walk rather than on the frame.
  */
-static GIMG_Result jpeg_emit_unknown_components(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result jpeg_emit_unknown_components(const GIMG_Allocator * alloc,
     uint32_t width, uint32_t height, int num_comp, int precision,
     int planes_wide, const void * const * comp_buf, const size_t * comp_stride,
     const uint32_t * comp_w, const uint32_t * comp_h, const uint8_t * h_samp,
@@ -722,7 +728,7 @@ static GIMG_Result jpeg_emit_unknown_components(const GIMG_Allocator * alloc,
  * @param fancy      0 selects the box filter, as GIMG_JPEG_CHROMA_UPSAMPLE_
  *                   SIMPLE asks for.
  */
-static GIMG_Result jpeg_emit_four_component(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result jpeg_emit_four_component(const GIMG_Allocator * alloc,
     int adobe_transform, uint32_t width, uint32_t height, int precision,
     int planes_wide, const void * const * comp_buf, const size_t * comp_stride,
     const uint32_t * comp_w, const uint32_t * comp_h, const uint8_t * h_samp,
@@ -801,7 +807,7 @@ static GIMG_Result jpeg_emit_four_component(const GIMG_Allocator * alloc,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   GIMG_Result r = GIMG_ERR_CORRUPT;
   if (!state || !out_raster) {
@@ -1240,12 +1246,17 @@ GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
     }
   }
 
-  gimg_jpeg_attach_color(state, num_comp, *out_raster);
-
+  // A raster whose profile could not be attached is not returned without
+  // it.
+  const GIMG_Result cr = gimg_jpeg_attach_color(state, num_comp, *out_raster);
+  if (cr != GIMG_OK) {
+    gimg_raster_destroy(*out_raster);
+    *out_raster = NULL;
+  }
   for (uint8_t i = 0; i < num_comp; i++) {
     gimg_free(alloc, comp_buf[i]);
   }
-  return GIMG_OK;
+  return cr;
 
 fail_decode:
   if (*out_raster) {
@@ -1281,7 +1292,7 @@ fail_comp:
  * geometry arguments are the caller's, because it has already had to work them
  * out to size those buffers.
  */
-GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options,
     const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
     unsigned num_scans, int is_arithmetic, int differential, int sequential,
@@ -1635,7 +1646,7 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
   return GIMG_OK;
 }
 
-static GIMG_Result jpeg_decode_progressive_extended(
+GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster) {
   const gimg_jpeg_sof_t * sof = &state->sof;
@@ -2128,11 +2139,17 @@ static GIMG_Result jpeg_decode_progressive_extended(
     }
   }
 
-  gimg_jpeg_attach_color(state, num_comp, *out_raster);
+  // A raster whose profile could not be attached is not returned without
+  // it.
+  const GIMG_Result cr = gimg_jpeg_attach_color(state, num_comp, *out_raster);
+  if (cr != GIMG_OK) {
+    gimg_raster_destroy(*out_raster);
+    *out_raster = NULL;
+  }
   for (uint8_t i = 0; i < num_comp; i++) {
     gimg_free(alloc, comp_buf[i]);
   }
-  return GIMG_OK;
+  return cr;
 
 prog_ext_fail_buf:
   for (uint8_t i = 0; i < num_comp; i++) {
@@ -2147,7 +2164,7 @@ prog_ext_fail:
 
 /** Progressive decode entry: run all scans (DC, AC initial, AC/DC refinement)
  * into coefficient buffers, then dequant, IDCT, chroma upsample, assemble raster. */
-GIMG_Result gimg_jpeg_decode_progressive(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_progressive(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!state || !out_raster) {
     return GIMG_ERR_INTERNAL;

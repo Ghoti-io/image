@@ -74,7 +74,7 @@ static void hier_plane_free(const GIMG_Allocator * alloc, hier_plane_t * p) {
   p->h = 0;
 }
 
-static GIMG_Result hier_plane_alloc(
+GIMG_NODISCARD static GIMG_Result hier_plane_alloc(
     const GIMG_Allocator * alloc, hier_plane_t * p, uint32_t w, uint32_t h) {
   size_t n = 0;
   p->s = NULL;
@@ -114,7 +114,7 @@ static GIMG_Result hier_plane_alloc(
  * sum of two non-negative samples is a plain shift; a reference component is
  * always a reconstructed sample and so never negative.
  */
-static GIMG_Result hier_expand(
+GIMG_NODISCARD static GIMG_Result hier_expand(
     const GIMG_Allocator * alloc, hier_plane_t * p, int do_h, int do_v) {
   if (!p->s) {
     return GIMG_ERR_FORMAT;
@@ -255,11 +255,11 @@ static const unsigned char * hier_scan_huff(const gimg_jpeg_doc_state_t * state,
  * predictor leaves the decoded value standing as the coefficient.
  */
 // Defined below; the sequential frame decoder hands A.2.3 frames to it.
-static GIMG_Result hier_decode_progressive_frame(
+GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     const gimg_jpeg_frame_t * f, hier_plane_t * out, int sequential);
 
-static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, const gimg_jpeg_frame_t * f,
     hier_plane_t * out) {
   const gimg_jpeg_sof_t * sof = &f->sof;
@@ -491,7 +491,7 @@ fail:
  * point-transformed one: A.4 divides the input by 2^Pt, so the decoder
  * multiplies back before the frame joins the sequence.
  */
-static GIMG_Result hier_decode_lossless_frame(
+GIMG_NODISCARD static GIMG_Result hier_decode_lossless_frame(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     const gimg_jpeg_frame_t * f, hier_plane_t * out) {
   const gimg_jpeg_sof_t * sof = &f->sof;
@@ -809,7 +809,7 @@ fail:
  * J.2.3.1 lands: "the IDCT of the differential output is calculated without the
  * level shift".
  */
-static GIMG_Result hier_decode_progressive_frame(
+GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     const gimg_jpeg_frame_t * f, hier_plane_t * out, int sequential) {
   const gimg_jpeg_sof_t * sof = &f->sof;
@@ -945,7 +945,7 @@ fail:
  * be applied here unchanged: they read a plane of bytes or of 16-bit words,
  * which is what a reconstructed component is once it stops being a running sum.
  */
-static GIMG_Result hier_emit_raster(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result hier_emit_raster(const gimg_jpeg_doc_state_t * state,
     const hier_plane_t * ref, const GIMG_Decode_Options * options,
     int lossless_sequence, GIMG_Raster ** out_raster) {
   const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
@@ -1176,7 +1176,11 @@ static GIMG_Result hier_emit_raster(const gimg_jpeg_doc_state_t * state,
       }
     }
   }
-  gimg_jpeg_attach_color(state, num_comp, *out_raster);
+  r = gimg_jpeg_attach_color(state, num_comp, *out_raster);
+  if (r != GIMG_OK) {
+    gimg_raster_destroy(*out_raster);
+    *out_raster = NULL;
+  }
 
 done:
   for (uint8_t i = 0; i < num_comp; i++) {
@@ -1185,7 +1189,7 @@ done:
   return r;
 }
 
-GIMG_Result gimg_jpeg_decode_hierarchical(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_hierarchical(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!state || !out_raster) {
     return GIMG_ERR_INTERNAL;

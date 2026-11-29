@@ -104,7 +104,7 @@ int32_t jpeg_lossless_predict(
  * 32768.  That is the only value which would otherwise need seventeen bits to
  * distinguish from its negative counterpart.
  */
-GIMG_Result jpeg_lossless_decode_diff(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_lossless_decode_diff(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * tbl, int32_t * out_diff) {
   int s = jpeg_huff_decode(bs, tbl);
   if (s < 0 || s > 16) {
@@ -133,7 +133,7 @@ GIMG_Result jpeg_lossless_decode_diff(gimg_jpeg_bitstream_t * bs,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!state || !out_raster) {
     return GIMG_ERR_INTERNAL;
@@ -742,14 +742,14 @@ static void jpeg_ll_flush(jpeg_ll_writer * w) {
 }
 
 /** Entropy-code a frame's differences; see the definition below. */
-static GIMG_Result jpeg_lossless_entropy_encode(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result jpeg_lossless_entropy_encode(const GIMG_Allocator * alloc,
     int32_t * diffs, size_t n_diffs, uint32_t width, int num_comp,
     uint16_t restart_interval, int arithmetic,
     const jpeg_arith_cond_t * cond, uint32_t * freq_in,
     unsigned char ** out_scan_data, size_t * out_scan_size,
     unsigned char ** out_dht, size_t * out_dht_len);
 
-GIMG_Result gimg_jpeg_encode_lossless(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_lossless(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, int psv, uint16_t restart_interval,
     int arithmetic, const jpeg_arith_cond_t * cond,
     gimg_jpeg_lossless_scan_t * out_scans,
@@ -911,7 +911,7 @@ GIMG_Result gimg_jpeg_encode_lossless(const GIMG_Allocator * alloc,
  * @param freq Symbol frequencies for the Huffman table, or NULL to count them
  *             here.
  */
-static GIMG_Result jpeg_lossless_entropy_encode(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result jpeg_lossless_entropy_encode(const GIMG_Allocator * alloc,
     int32_t * diffs, size_t n_diffs, uint32_t width, int num_comp,
     uint16_t restart_interval, int arithmetic,
     const jpeg_arith_cond_t * cond, uint32_t * freq_in,
@@ -1093,7 +1093,7 @@ static GIMG_Result jpeg_lossless_entropy_encode(const GIMG_Allocator * alloc,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_encode_lossless_differential(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_lossless_differential(const GIMG_Allocator * alloc,
     const int32_t * const * planes, const size_t * plane_stride, uint32_t width,
     uint32_t height, int num_comp, uint16_t restart_interval, int arithmetic,
     const jpeg_arith_cond_t * cond, unsigned char ** out_scan_data,
@@ -1139,7 +1139,7 @@ GIMG_Result gimg_jpeg_encode_lossless_differential(const GIMG_Allocator * alloc,
       out_dht, out_dht_len);
 }
 
-GIMG_Result gimg_jpeg_encode_lossless_planes(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_lossless_planes(const GIMG_Allocator * alloc,
     const int32_t * const * planes, const size_t * plane_stride, uint32_t width,
     uint32_t height, int num_comp, int precision, int psv,
     uint16_t restart_interval, int arithmetic,

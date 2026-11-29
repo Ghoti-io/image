@@ -34,6 +34,7 @@
 #include <string.h>
 
 #include "../../core/alloc_internal.h"
+#include "../../core/diagnostics_internal.h"
 #include "jpeg_internal.h"
 
 /**
@@ -110,7 +111,7 @@ int jpeg_frame_is_rgb(
       sof->comp_id[2] == (uint8_t)'B';
 }
 
-GIMG_Result jpeg_parse_sof(const unsigned char * payload, size_t len,
+GIMG_NODISCARD GIMG_Result jpeg_parse_sof(const unsigned char * payload, size_t len,
     uint8_t sof_marker, gimg_jpeg_sof_t * sof) {
   if (len < 8) {
     return GIMG_ERR_FORMAT;
@@ -201,7 +202,7 @@ GIMG_Result jpeg_parse_sof(const unsigned char * payload, size_t len,
   return GIMG_OK;
 }
 
-GIMG_Result jpeg_apply_dht_payload(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_apply_dht_payload(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload_buf, size_t payload_size,
     const GIMG_Allocator * alloc) {
   const unsigned char * p = payload_buf;
@@ -265,7 +266,7 @@ GIMG_Result jpeg_apply_dht_payload(gimg_jpeg_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_Result jpeg_record_dht_payload(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_record_dht_payload(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload_buf, size_t payload_size,
     const GIMG_Allocator * alloc) {
   const unsigned char * p = payload_buf;
@@ -303,7 +304,7 @@ GIMG_Result jpeg_record_dht_payload(gimg_jpeg_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_Result jpeg_append_scan_data(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_append_scan_data(gimg_jpeg_doc_state_t * state,
     const unsigned char * data, size_t len) {
   // In a hierarchical sequence the scan being read belongs to one of frames[],
   // not to state->scans, so the loader records which one rather than letting
@@ -347,7 +348,7 @@ GIMG_Result jpeg_append_scan_data(gimg_jpeg_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_Result jpeg_append_unknown_app(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_append_unknown_app(gimg_jpeg_doc_state_t * state,
     uint8_t marker, const unsigned char * payload, size_t payload_size,
     const GIMG_Allocator * alloc, GIMG_Diagnostics * diagnostics,
     size_t seg_start) {
@@ -360,8 +361,7 @@ GIMG_Result jpeg_append_unknown_app(gimg_jpeg_doc_state_t * state,
       (unsigned char *)gimg_realloc(alloc, state->unknown_app_combined, need);
   if (!new_buf && need > 0) {
     if (diagnostics) {
-      (void)gimg_diagnostics_append(
-          diagnostics, "jpeg", (uint32_t)seg_start, (uint32_t)marker,
+      gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, (uint32_t)seg_start, (uint32_t)marker,
           GIMG_DIAG_ERROR, "unknown APP append OOM");
     }
     return GIMG_ERR_OOM;

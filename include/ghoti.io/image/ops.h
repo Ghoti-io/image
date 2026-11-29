@@ -110,7 +110,7 @@ extern "C" {
  * @param orientation Source orientation (e.g. from GIMG_META_COMMON).
  * @return GIMG_OK or GIMG_ERR_UNSUPPORTED for unimplemented orientation.
  */
-GIMG_API GIMG_Result gimg_ops_apply_orientation(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_apply_orientation(
     GIMG_Raster * raster, GIMG_Orientation orientation);
 
 /**
@@ -125,7 +125,7 @@ GIMG_API GIMG_Result gimg_ops_apply_orientation(
  * as it was.
  * @param limits NULL for none, which is gimg_ops_apply_orientation().
  */
-GIMG_API GIMG_Result gimg_ops_apply_orientation_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_apply_orientation_with_limits(
     GIMG_Raster * raster, GIMG_Orientation orientation,
     const GIMG_Limits * limits);
 
@@ -143,30 +143,30 @@ GIMG_API GIMG_Result gimg_ops_apply_orientation_with_limits(
  */
 
 /** @brief Mirror left to right. */
-GIMG_API GIMG_Result gimg_ops_flip_horizontal(GIMG_Raster * raster);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_flip_horizontal(GIMG_Raster * raster);
 /** @brief Mirror top to bottom. */
-GIMG_API GIMG_Result gimg_ops_flip_vertical(GIMG_Raster * raster);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_flip_vertical(GIMG_Raster * raster);
 /** @brief Turn a quarter clockwise; width and height exchange. */
-GIMG_API GIMG_Result gimg_ops_rotate_90_cw(GIMG_Raster * raster);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_90_cw(GIMG_Raster * raster);
 /** @brief Turn a quarter anticlockwise; width and height exchange. */
-GIMG_API GIMG_Result gimg_ops_rotate_90_ccw(GIMG_Raster * raster);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_90_ccw(GIMG_Raster * raster);
 /** @brief Turn a half. */
-GIMG_API GIMG_Result gimg_ops_rotate_180(GIMG_Raster * raster);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_180(GIMG_Raster * raster);
 
 /** @brief As gimg_ops_flip_horizontal(), held to @p limits (NULL for none). */
-GIMG_API GIMG_Result gimg_ops_flip_horizontal_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_flip_horizontal_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits);
 /** @brief As gimg_ops_flip_vertical(), held to @p limits (NULL for none). */
-GIMG_API GIMG_Result gimg_ops_flip_vertical_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_flip_vertical_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits);
 /** @brief As gimg_ops_rotate_90_cw(), held to @p limits (NULL for none). */
-GIMG_API GIMG_Result gimg_ops_rotate_90_cw_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_90_cw_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits);
 /** @brief As gimg_ops_rotate_90_ccw(), held to @p limits (NULL for none). */
-GIMG_API GIMG_Result gimg_ops_rotate_90_ccw_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_90_ccw_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits);
 /** @brief As gimg_ops_rotate_180(), held to @p limits (NULL for none). */
-GIMG_API GIMG_Result gimg_ops_rotate_180_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_180_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits);
 /** @} */
 
@@ -216,7 +216,7 @@ typedef enum {
  *   GIMG_ERR_INTERNAL for a null argument; GIMG_ERR_UNSUPPORTED for
  *   mismatched formats, an unknown operator, or OVER without alpha.
  */
-GIMG_API GIMG_Result gimg_ops_composite(GIMG_Raster * dst,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_composite(GIMG_Raster * dst,
     const GIMG_Raster * src, int32_t x, int32_t y, GIMG_Composite_Op op);
 
 /**
@@ -377,7 +377,7 @@ GIMG_API void gimg_resize_options_init(
  *   GIMG_ERR_LIMIT if the coefficient table overflows or @a options->limits
  *   refuses the result or its working set; GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
     uint32_t dst_width, uint32_t dst_height,
     const GIMG_Resize_Options * options, GIMG_Raster ** out_raster);
 
@@ -414,7 +414,7 @@ GIMG_API GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
  *   format with no whole-byte pixel size; GIMG_ERR_LIMIT if the row length
  *   overflows; GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_ops_crop(const GIMG_Raster * src, uint32_t x,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop(const GIMG_Raster * src, uint32_t x,
     uint32_t y, uint32_t width, uint32_t height, GIMG_Raster ** out_raster);
 
 /**
@@ -423,7 +423,7 @@ GIMG_API GIMG_Result gimg_ops_crop(const GIMG_Raster * src, uint32_t x,
  * max_memory live. GIMG_ERR_LIMIT, with @a out_raster NULL, when it would.
  * @param limits NULL for none, which is gimg_ops_crop().
  */
-GIMG_API GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster * src,
     uint32_t x, uint32_t y, uint32_t width, uint32_t height,
     GIMG_Raster ** out_raster, const GIMG_Limits * limits);
 
@@ -474,7 +474,7 @@ GIMG_API GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster * src,
  *   a CMYK source with no stated polarity, or for a width change (that is
  *   gimg_ops_convert_bit_depth's job).
  */
-GIMG_API GIMG_Result gimg_ops_convert_pixel_format(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_pixel_format(const GIMG_Raster * src,
     const GIMG_Pixel_Format * dst_format, GIMG_Raster ** out_raster);
 
 /**
@@ -483,7 +483,7 @@ GIMG_API GIMG_Result gimg_ops_convert_pixel_format(const GIMG_Raster * src,
  * past max_memory, is GIMG_ERR_LIMIT with @a out_raster NULL.
  * @param limits NULL for none, which is gimg_ops_convert_pixel_format().
  */
-GIMG_API GIMG_Result gimg_ops_convert_pixel_format_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_pixel_format_with_limits(
     const GIMG_Raster * src, const GIMG_Pixel_Format * dst_format,
     GIMG_Raster ** out_raster, const GIMG_Limits * limits);
 
@@ -503,7 +503,7 @@ GIMG_API GIMG_Result gimg_ops_convert_pixel_format_with_limits(
  * @param dst_bits Target bits per channel (8, 12, or 16).
  * @param out_raster On success, new raster in target bit depth; caller owns it.
  */
-GIMG_API GIMG_Result gimg_ops_convert_bit_depth(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_bit_depth(const GIMG_Raster * src,
     uint8_t dst_bits, GIMG_Raster ** out_raster);
 
 /**
@@ -512,7 +512,7 @@ GIMG_API GIMG_Result gimg_ops_convert_bit_depth(const GIMG_Raster * src,
  * or a result past max_memory.
  * @param limits NULL for none, which is gimg_ops_convert_bit_depth().
  */
-GIMG_API GIMG_Result gimg_ops_convert_bit_depth_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_bit_depth_with_limits(
     const GIMG_Raster * src, uint8_t dst_bits, GIMG_Raster ** out_raster,
     const GIMG_Limits * limits);
 
@@ -619,7 +619,7 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * @return GIMG_ERR_LIMIT when @a options->limits refuses the result or its
  *   working set.
  */
-GIMG_API GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,
     const GIMG_Color_Transform_Options * options, GIMG_Raster ** out_raster);
 
 /**
@@ -632,7 +632,7 @@ GIMG_API GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,
  * @return GIMG_OK, or GIMG_ERR_UNSUPPORTED if the format is not RGBA8 or the
  *   raster is not straight; the pixels are untouched in that case.
  */
-GIMG_API GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster);
 
 /**
  * @brief Unpremultiply alpha (premultiplied -> straight).
@@ -643,7 +643,7 @@ GIMG_API GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster);
  * @return GIMG_OK, or GIMG_ERR_UNSUPPORTED if the format is not RGBA8 or the
  *   raster is not premultiplied; the pixels are untouched in that case.
  */
-GIMG_API GIMG_Result gimg_alpha_unpremultiply(GIMG_Raster * raster);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_unpremultiply(GIMG_Raster * raster);
 
 /** @name Palettes and colour reduction
  *
@@ -808,7 +808,7 @@ GIMG_API void gimg_quantize_options_init(
  *   the whole answer.
  * @return GIMG_OK, GIMG_ERR_UNSUPPORTED for another format, or GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_ops_count_colors(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_count_colors(const GIMG_Raster * src,
     size_t limit, size_t * out_count, bool * out_exact);
 
 /**
@@ -818,7 +818,7 @@ GIMG_API GIMG_Result gimg_ops_count_colors(const GIMG_Raster * src,
  * bounds it.
  * @param limits NULL for none, which is gimg_ops_count_colors().
  */
-GIMG_API GIMG_Result gimg_ops_count_colors_with_limits(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_count_colors_with_limits(const GIMG_Raster * src,
     size_t limit, size_t * out_count, bool * out_exact,
     const GIMG_Limits * limits);
 
@@ -838,7 +838,7 @@ GIMG_API GIMG_Result gimg_ops_count_colors_with_limits(const GIMG_Raster * src,
  * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (too many colours, or another pixel
  *   format), or GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_ops_palette_from_raster(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster(
     const GIMG_Raster * src, uint16_t max_colors, GIMG_Palette * out_palette);
 
 /**
@@ -846,7 +846,7 @@ GIMG_API GIMG_Result gimg_ops_palette_from_raster(
  * max_memory: GIMG_ERR_LIMIT when it would not fit.
  * @param limits NULL for none, which is gimg_ops_palette_from_raster().
  */
-GIMG_API GIMG_Result gimg_ops_palette_from_raster_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster_with_limits(
     const GIMG_Raster * src, uint16_t max_colors, GIMG_Palette * out_palette,
     const GIMG_Limits * limits);
 
@@ -875,7 +875,7 @@ GIMG_API GIMG_Result gimg_ops_palette_from_raster_with_limits(
  *   rasters that disagree about it, GIMG_ERR_OOM, GIMG_ERR_LIMIT when
  *   @a options->limits refuses the histogram, or GIMG_ERR_INTERNAL.
  */
-GIMG_API GIMG_Result gimg_ops_palette_build(const GIMG_Raster * const * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_build(const GIMG_Raster * const * src,
     size_t count, const GIMG_Quantize_Options * options,
     GIMG_Palette * out_palette);
 
@@ -900,7 +900,7 @@ GIMG_API GIMG_Result gimg_ops_palette_build(const GIMG_Raster * const * src,
  *   a nearby one does not change what the samples mean.
  * @return GIMG_OK, GIMG_ERR_UNSUPPORTED, GIMG_ERR_INTERNAL, or GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_ops_palette_apply(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply(const GIMG_Raster * src,
     const GIMG_Palette * palette, GIMG_Dither dither,
     GIMG_Raster ** out_raster);
 
@@ -910,7 +910,7 @@ GIMG_API GIMG_Result gimg_ops_palette_apply(const GIMG_Raster * src,
  * result and error-diffusion rows past max_memory.
  * @param limits NULL for none, which is gimg_ops_palette_apply().
  */
-GIMG_API GIMG_Result gimg_ops_palette_apply_with_limits(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply_with_limits(const GIMG_Raster * src,
     const GIMG_Palette * palette, GIMG_Dither dither,
     GIMG_Raster ** out_raster, const GIMG_Limits * limits);
 
@@ -946,7 +946,7 @@ GIMG_API GIMG_Result gimg_ops_palette_apply_with_limits(const GIMG_Raster * src,
  *   when @a options->limits refuses it (@a out_raster is NULL and
  *   @a out_palette is not written).
  */
-GIMG_API GIMG_Result gimg_ops_quantize(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_quantize(const GIMG_Raster * src,
     const GIMG_Quantize_Options * options, GIMG_Raster ** out_raster,
     GIMG_Palette * out_palette);
 

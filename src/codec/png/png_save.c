@@ -1220,7 +1220,7 @@ static bool gimg_png_sub_byte_sample_at(const GIMG_Raster * raster,
     uint8_t color_type, uint8_t bit_depth, const gimg_png_doc_state_t * state,
     uint32_t x, uint32_t y, uint8_t * out_sample);
 
-static GIMG_Result gimg_png_raster_to_raw_rows(const GIMG_Raster * raster,
+GIMG_NODISCARD static GIMG_Result gimg_png_raster_to_raw_rows(const GIMG_Raster * raster,
     uint8_t color_type, uint8_t bit_depth, const gimg_png_doc_state_t * state,
     unsigned char * raw, size_t raw_size, unsigned int filter_choice) {
   uint32_t w = gimg_raster_width(raster);
@@ -1534,7 +1534,7 @@ static size_t gimg_png_write_pixel_at(const GIMG_Raster * raster,
 
 /** Fill raw buffer with Adam7 pass-ordered rows (filter byte + row per pass
  * row). */
-static GIMG_Result gimg_png_raster_to_raw_rows_adam7(const GIMG_Raster * raster,
+GIMG_NODISCARD static GIMG_Result gimg_png_raster_to_raw_rows_adam7(const GIMG_Raster * raster,
     uint8_t color_type, uint8_t bit_depth, const gimg_png_doc_state_t * state,
     unsigned char * raw, size_t raw_size, unsigned int filter_choice) {
   uint32_t w = gimg_raster_width(raster);
@@ -1624,7 +1624,7 @@ static GIMG_Result gimg_png_raster_to_raw_rows_adam7(const GIMG_Raster * raster,
  *   skipped rather than fatal: the picture is not wrong because its color
  *   annotation could not be written.
  */
-static GIMG_Result gimg_png_write_color_from_info(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(GIMG_Stream * stream,
     const GCOL_Color_Info * info, const GIMG_Allocator * alloc,
     GIMG_Save_Report * report) {
   GIMG_Result r = GIMG_OK;
@@ -1841,7 +1841,7 @@ static bool gimg_png_doc_fits_palette(const GIMG_Doc * doc,
  * Encode one raster to zlib-wrapped DEFLATE (same format as IDAT/fdAT).
  * On success, *out_zlib is allocated and must be freed by caller.
  */
-static GIMG_Result gimg_png_raster_to_zlib(const GIMG_Raster * raster,
+GIMG_NODISCARD static GIMG_Result gimg_png_raster_to_zlib(const GIMG_Raster * raster,
     uint8_t color_type, uint8_t bit_depth, const gimg_png_doc_state_t * state,
     int do_interlaced, unsigned int filter_choice,
     const GIMG_Allocator * allocator,
@@ -1950,7 +1950,7 @@ static GIMG_Result gimg_png_raster_to_zlib(const GIMG_Raster * raster,
   return GIMG_OK;
 }
 
-static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report,
     void ** out_icc_copy) {
@@ -3083,7 +3083,7 @@ static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
  * a failing sink can still leave a partial file, and that is reported as the
  * error it is.
  */
-static GIMG_Result png_flush(
+GIMG_NODISCARD static GIMG_Result png_flush(
     GIMG_Stream * stream, const unsigned char * data, size_t size) {
   size_t done = 0;
   while (done < size) {
@@ -3110,7 +3110,7 @@ static GIMG_Result png_flush(
  * body hands back the one allocation behind the captured profile, which is
  * freed here however the body returned.
  */
-GIMG_Result gimg_png_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_png_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   if (!codec || !doc || !stream || !report) {

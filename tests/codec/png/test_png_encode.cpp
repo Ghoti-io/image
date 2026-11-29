@@ -230,7 +230,7 @@ GIMG_Doc * png_gray_doc() {
   }
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
   GIMG_Doc * doc = nullptr;
-  gimg_doc_from_raster(raster, &doc);
+  EXPECT_EQ(gimg_doc_from_raster(raster, &doc), GIMG_OK);
   gimg_raster_destroy(raster);
   return doc;
 }
@@ -4391,7 +4391,7 @@ NarrowResult save_after_editing(
     return nr;
   }
   GIMG_Item * item = gimg_doc_item(doc, 0);
-  gimg_item_ensure_decoded(item, nullptr);
+  EXPECT_EQ(gimg_item_ensure_decoded(item, nullptr), GIMG_OK);
   GIMG_Raster * raster = gimg_item_raster(item);
   if (raster) {
     edit(raster);

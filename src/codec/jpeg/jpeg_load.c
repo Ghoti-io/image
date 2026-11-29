@@ -50,6 +50,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/budget_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../core/resolution_internal.h"
@@ -79,8 +80,7 @@ static void jpeg_load_diag(GIMG_Diagnostics * d, size_t offset, uint8_t marker,
   if (!d) {
     return;
   }
-  (void)gimg_diagnostics_append(
-      d, "jpeg", offset, (uint32_t)marker, GIMG_DIAG_ERROR, action);
+  gimg_diag_add(d, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, (uint32_t)marker, GIMG_DIAG_ERROR, action);
   (void)r;
 }
 
@@ -91,8 +91,7 @@ static void jpeg_load_warn(GIMG_Diagnostics * d, size_t offset, uint8_t marker,
   if (!d) {
     return;
   }
-  (void)gimg_diagnostics_append(
-      d, "jpeg", offset, (uint32_t)marker, GIMG_DIAG_WARNING, what);
+  gimg_diag_add(d, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, (uint32_t)marker, GIMG_DIAG_WARNING, what);
 }
 
 /** Record where the current scan's entropy-coded data ends in the file: the
@@ -336,7 +335,7 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
  * @param seen_sof Whether a frame header has already been read, which decides
  *   whether the Pq-against-precision rule can be checked yet.
  */
-GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size, bool seen_sof,
     const char ** out_why) {
   *out_why = NULL;
@@ -405,7 +404,7 @@ GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_apply_dri(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dri(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size, const char ** out_why) {
   *out_why = NULL;
   if (payload_size != 2 || !payload) {
@@ -424,7 +423,7 @@ GIMG_Result gimg_jpeg_apply_dri(gimg_jpeg_doc_state_t * state,
  * and L must not exceed U; for an AC table (Tc = 1) it is Kx, which B.2.4.3
  * bounds to 1..63.  Like DRI, this may appear between scans and change.
  */
-GIMG_Result gimg_jpeg_apply_dac(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dac(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size, const char ** out_why) {
   *out_why = NULL;
   if (!payload) {
@@ -468,7 +467,7 @@ GIMG_Result gimg_jpeg_apply_dac(gimg_jpeg_doc_state_t * state,
   return GIMG_OK;
 }
 
-static GIMG_Result jpeg_apply_dnl(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result jpeg_apply_dnl(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size, const char ** out_why) {
   *out_why = NULL;
   if (state->num_scans < 1) {
@@ -518,7 +517,7 @@ static uint64_t jpeg_frame_blocks(const gimg_jpeg_sof_t * sof) {
  *
  * Returns GIMG_OK and sets *out_frame, or an error with *out_why set.
  */
-static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_state_t * state,
     uint8_t marker, const gimg_jpeg_sof_t * sof, unsigned char exp_h,
     unsigned char exp_v, gimg_jpeg_frame_t ** out_frame, const char ** out_why) {
   *out_frame = NULL;
@@ -607,8 +606,13 @@ static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_state_t * state,
  * single place in the file; its caller passes the offset of the segment that
  * holds it with @p exact clear, and every offset becomes that.  @p at of 0
  * means unknown.
+ *
+ * @return GIMG_OK whether or not a thumbnail was added; another code only
+ *   when the document could not be left in a consistent state (a thumbnail
+ *   whose recovery log could not be kept, and which could not be taken off
+ *   the document again), which fails the load.
  */
-static void jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
     GIMG_Doc * doc, const GIMG_Load_Options * options,
     GIMG_Diagnostics * diagnostics, const unsigned char * data, size_t len,
     size_t at, int exact, int * added) {
@@ -619,7 +623,11 @@ static void jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
   GIMG_Result r =
       gimg_stream_create_memory_with_allocator(alloc, data, len, &stream);
   if (r != GIMG_OK || !stream) {
-    return;
+    // Dropped like any thumbnail that cannot be read, and said so.
+    gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
+        at, 0u, GIMG_DIAG_WARNING,
+        "an embedded thumbnail could not be read and was dropped");
+    return GIMG_OK;
   }
   GIMG_Doc * thumb_doc = NULL;
   r = gimg_jpeg_load_nested(stream, options, diagnostics, &thumb_doc);
@@ -669,23 +677,72 @@ static void jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
     gimg_diag_rebase(&recovered, 0u, at, 1u);
     if (gimg_recovery_log_set(&state->thumb_log, alloc, &recovered, 0u) !=
         GIMG_OK) {
-      (void)gimg_doc_set_item_count(doc, 1);
+      // Taking the item off again allocates the shorter item array; if that
+      // is refused too, a thumbnail without its log would decode under strict
+      // as though it had nothing to recover from, so the load fails.
+      const GIMG_Result shrink = gimg_doc_set_item_count(doc, 1);
+      if (shrink != GIMG_OK) {
+        gimg_diagnostics_destroy(&recovered);
+        return shrink;
+      }
       *added = 0;
     }
   }
   if (diagnostics) {
     gimg_diag_rebase(diagnostics, mark, at, 1u);
-    if (*added) {
-      (void)gimg_diag_forward(diagnostics, &recovered);
+    if (*added && gimg_diag_forward(diagnostics, &recovered) != GIMG_OK) {
+      gimg_budget_note_diag_lost();
     }
     else if (r != GIMG_OK) {
       gimg_diag_demote(diagnostics, mark);
-      (void)gimg_diag_append_located(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX,
+      gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX,
           GIMG_DIAG_NO_INDEX, at, 0u, GIMG_DIAG_WARNING,
           "an embedded thumbnail could not be read and was dropped");
     }
   }
   gimg_diagnostics_destroy(&recovered);
+  return GIMG_OK;
+}
+
+/**
+ * Read the one byte gimg_stream_peek() has just shown. It is there, so a read
+ * that does not return it is the stream failing (a caller's read callback),
+ * and the scan is not walked on from a position nobody knows.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_consume_peeked(
+    GIMG_Stream * stream, unsigned char * out) {
+  size_t n = 0;
+  const GIMG_Result r = gimg_stream_read(stream, out, 1, &n);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  return n == 1u ? GIMG_OK : GIMG_ERR_IO;
+}
+
+/**
+ * Set the document's common description to @p len bytes of @p text, making
+ * the common metadata first when @p *common is NULL. A refused copy fails
+ * the load (GIMG_ERR_OOM): a document whose description silently went
+ * missing would say the file had none.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_load_set_description(GIMG_Doc * doc,
+    GIMG_Meta_Common ** common, const GIMG_Allocator * alloc,
+    const unsigned char * text, size_t len) {
+  if (!*common) {
+    const GIMG_Result r = gimg_doc_ensure_meta_common(doc, common);
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
+  char * buf = (char *)gimg_malloc(alloc, len + 1u);
+  if (!buf) {
+    return GIMG_ERR_OOM;
+  }
+  memcpy(buf, text, len);
+  buf[len] = '\0';
+  const GIMG_Result r = gimg_meta_common_set_description(*common, buf);
+  gimg_free(alloc, buf);
+  return r;
 }
 
 /**
@@ -695,7 +752,7 @@ static void jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
  * and following them made the depth of the recursion the file's to choose,
  * at about twenty-seven bytes a level.
  */
-static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc, bool nested) {
   if (!codec || !stream || !out_doc) {
@@ -707,7 +764,7 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
   if (r != GIMG_OK) {
     jpeg_load_fmt_debug("verify_soi failed", 0, 0);
     if (diagnostics) {
-      (void)gimg_diagnostics_append(diagnostics, "jpeg", 0u,
+      gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, 0u,
           (uint32_t)GIMG_JPEG_MARKER_SOI, GIMG_DIAG_ERROR,
           "missing or invalid SOI");
     }
@@ -1489,8 +1546,11 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
           int fill_ran_out = 0;
           while (b == 0xFF) {
             unsigned char fill = 0;
-            size_t fn = 0;
-            (void)gimg_stream_read(stream, &fill, 1, &fn);
+            r = jpeg_consume_peeked(stream, &fill);
+            if (r != GIMG_OK) {
+              gimg_jpeg_free_doc_state(codec, state);
+              return r;
+            }
             r = gimg_stream_peek(stream, &b, 1, &n);
             if (r != GIMG_OK || n == 0) {
               fill_ran_out = 1;
@@ -1510,7 +1570,11 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
         if (b == 0x00) {
           // T.81 B.2.2: 0x00 after 0xFF is stuffing; include both in scan data
           // so the entropy decoder can skip the 0x00 when it advances past 0xFF.
-          (void)gimg_stream_read(stream, &b, 1, &n);
+          r = jpeg_consume_peeked(stream, &b);
+          if (r != GIMG_OK) {
+            gimg_jpeg_free_doc_state(codec, state);
+            return r;
+          }
           r = jpeg_append_scan_data(
               state, (const unsigned char *)"\xFF\x00", 2);
           if (r != GIMG_OK) {
@@ -1522,7 +1586,11 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
         if (b >= 0xD0 && b <= 0xD7) {
           // RST0..RST7: part of scan data (2-byte marker); append both bytes
           // so entropy decoder can skip them; continue same scan.
-          (void)gimg_stream_read(stream, &b, 1, &n);
+          r = jpeg_consume_peeked(stream, &b);
+          if (r != GIMG_OK) {
+            gimg_jpeg_free_doc_state(codec, state);
+            return r;
+          }
           r = jpeg_append_scan_data(state, (const unsigned char *)"\xFF", 1);
           if (r != GIMG_OK) {
             gimg_jpeg_free_doc_state(codec, state);
@@ -1538,7 +1606,11 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
         // The marker begins at the 0xFF just read: one byte back.
         jpeg_note_scan_end(state, stream, 1u);
         // Consume the marker byte.
-        (void)gimg_stream_read(stream, &b, 1, &n);
+        r = jpeg_consume_peeked(stream, &b);
+        if (r != GIMG_OK) {
+          gimg_jpeg_free_doc_state(codec, state);
+          return r;
+        }
         // End of this scan's entropy data only at next SOS or EOI (T.81 B.2.4:
         // marker segments such as DHT may appear between scans; 0xFF before
         // them is the start of the marker, not entropy — do not append it).
@@ -2316,9 +2388,12 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
     if (gimg_exif_parse_orientation(state->app1_exif + 6,
             state->app1_exif_len - 6, &orient) == GIMG_OK &&
         orient != GIMG_ORIENTATION_UNKNOWN) {
-      if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
-        gimg_meta_common_set_orientation(meta_common, orient);
+      r = gimg_doc_ensure_meta_common(doc, &meta_common);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
       }
+      gimg_meta_common_set_orientation(meta_common, orient);
     }
   }
   if (state->app0_jfif && state->app0_jfif_len >= 14) {
@@ -2327,19 +2402,22 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
         (unsigned char)state->app0_jfif[9]);
     const uint32_t yd = (uint32_t)(((unsigned char)state->app0_jfif[10] << 8) |
         (unsigned char)state->app0_jfif[11]);
-    if (units == 1) {
-      if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
-        gimg_meta_common_set_dpi(meta_common, xd, yd);
+    if (units == 1 || units == 2) {
+      r = gimg_doc_ensure_meta_common(doc, &meta_common);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
       }
+    }
+    if (units == 1) {
+      gimg_meta_common_set_dpi(meta_common, xd, yd);
     }
     else if (units == 2) {
       // Dots per centimetre (JFIF 1.02), converted the way PNG's pixels per
       // metre are.  It used to be ignored, so the file's resolution never
       // reached the document (and a writer could not carry it on).
-      if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
-        gimg_meta_common_set_dpi(meta_common, gimg_dots_per_cm_to_dpi(xd, 1u),
-            gimg_dots_per_cm_to_dpi(yd, 1u));
-      }
+      gimg_meta_common_set_dpi(meta_common, gimg_dots_per_cm_to_dpi(xd, 1u),
+          gimg_dots_per_cm_to_dpi(yd, 1u));
     }
     else if (units == 0 && xd > 0u && yd > 0u && xd != yd) {
       // JFIF 1.02: units 0 means the density fields are not a resolution at
@@ -2366,37 +2444,28 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
     size_t text_len = 0;
     if (jpeg_first_com_looks_like_text(state->com_combined,
             state->com_combined_size, &text_ptr, &text_len)) {
-      if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
-        char * buf = (char *)gimg_malloc(alloc, text_len + 1u);
-        if (buf) {
-          memcpy(buf, text_ptr, text_len);
-          buf[text_len] = '\0';
-          (void)gimg_meta_common_set_description(meta_common, buf);
-          gimg_free(alloc, buf);
-        }
+      r = jpeg_load_set_description(doc, &meta_common, alloc, text_ptr,
+          text_len);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
       }
     }
   }
   // Populate meta_common description from APP13 IPTC Caption/Abstract
   // (2:120) when not already set.
-  if (state->app13 && state->app13_len >= 14) {
-    if (!meta_common &&
-        gimg_doc_ensure_meta_common(doc, &meta_common) != GIMG_OK) {
-      meta_common = NULL;
-    }
-    if (meta_common && !gimg_meta_common_description(meta_common)) {
-      const unsigned char * cap_ptr = NULL;
-      size_t cap_len = 0;
-      if (jpeg_app13_iptc_caption(
-              state->app13, state->app13_len, &cap_ptr, &cap_len) &&
-          cap_len > 0) {
-        char * buf = (char *)gimg_malloc(alloc, cap_len + 1u);
-        if (buf) {
-          memcpy(buf, cap_ptr, cap_len);
-          buf[cap_len] = '\0';
-          (void)gimg_meta_common_set_description(meta_common, buf);
-          gimg_free(alloc, buf);
-        }
+  if (state->app13 && state->app13_len >= 14 &&
+      (!meta_common || !gimg_meta_common_description(meta_common))) {
+    const unsigned char * cap_ptr = NULL;
+    size_t cap_len = 0;
+    if (jpeg_app13_iptc_caption(
+            state->app13, state->app13_len, &cap_ptr, &cap_len) &&
+        cap_len > 0) {
+      r = jpeg_load_set_description(doc, &meta_common, alloc, cap_ptr,
+          cap_len);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
       }
     }
   }
@@ -2419,8 +2488,12 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
           ? state->app1_exif_offset +
               (size_t)((const unsigned char *)thumb_data - state->app1_exif)
           : 0u;
-      jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
+      r = jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
           (const unsigned char *)thumb_data, thumb_len, at, 1, &thumb_added);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
+      }
     }
 
     // 2) Compression=1: Uncompressed (strip data -> raster)
@@ -2518,11 +2591,15 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
         // Assembled from the strips IFD1 names, so a position inside it is
         // not a position in the file: its diagnostics carry the offset of
         // the APP1 segment that holds it.
-        jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
+        r = jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
             (const unsigned char *)tiff_jpeg_buf, tiff_jpeg_len,
             state->app1_exif_offset, 0, &thumb_added);
         gimg_free(alloc, tiff_jpeg_buf);
         tiff_jpeg_buf = NULL;
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
+        }
       }
     }
   }
@@ -2619,10 +2696,14 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
     if (ext_code == 0x10 && jfxx_data_len > 0) {
       // JPEG thumbnail: decode as full JPEG stream.
       int jfxx_added = 0;
-      jpeg_thumbnail_from_bytes(state, doc, options, diagnostics, jfxx_data,
-          jfxx_data_len,
+      r = jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
+          jfxx_data, jfxx_data_len,
           state->app0_jfxx_offset ? state->app0_jfxx_offset + 6u : 0u, 1,
           &jfxx_added);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
+      }
     }
     else if ((ext_code == 0x11 || ext_code == 0x13) && state->app0_jfif &&
         jfxx_data_len >= 2u) {
@@ -2729,13 +2810,13 @@ static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   return jpeg_load_impl(codec, stream, options, diagnostics, out_doc, false);
 }
 
-GIMG_Result gimg_jpeg_load_nested(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_load_nested(GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!stream || !out_doc) {

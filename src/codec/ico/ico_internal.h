@@ -100,14 +100,14 @@ typedef struct {
 int gimg_ico_probe(
     GIMG_Stream * stream, const unsigned char * peek, size_t peeked);
 
-GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
-GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
-GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report);
 
@@ -129,7 +129,7 @@ void gimg_ico_free_doc_state(GIMG_Codec * codec, void * codec_private);
  *   image opaque for want of a complete mask (a recovery the caller reports),
  *   0 otherwise.
  */
-GIMG_Result gimg_ico_apply_and_mask(GIMG_Raster * raster,
+GIMG_NODISCARD GIMG_Result gimg_ico_apply_and_mask(GIMG_Raster * raster,
     const unsigned char * mask, size_t mask_size, int force, int top_down,
     int * out_made_opaque);
 

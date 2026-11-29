@@ -53,7 +53,7 @@ extern "C" {
  * @param out_count Output pixel count (only set on success).
  * @return GIMG_OK on success, GIMG_ERR_LIMIT if width*height would overflow.
  */
-static inline GIMG_Result gimg_safe_pixel_count(
+GIMG_NODISCARD static inline GIMG_Result gimg_safe_pixel_count(
     uint32_t width, uint32_t height, size_t * out_count) {
   if (!gcu_safe_mul_size((size_t)width, (size_t)height, out_count)) {
     return GIMG_ERR_LIMIT;

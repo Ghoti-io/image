@@ -130,7 +130,7 @@ GIMG_Result save_tiff(GIMG_Meta_Policy policy, Bytes & file) {
   EXPECT_EQ(gimg_doc_ensure_meta_common(doc, &common), GIMG_OK);
   EXPECT_NE(common, nullptr);
   if (common) {
-    gimg_meta_common_set_description(common, "DESCRIBED-HERE");
+    EXPECT_EQ(gimg_meta_common_set_description(common, "DESCRIBED-HERE"), GIMG_OK);
   }
   GIMG_Meta_Raw * raw = nullptr;
   EXPECT_EQ(gimg_doc_ensure_meta_raw(doc, &raw), GIMG_OK);

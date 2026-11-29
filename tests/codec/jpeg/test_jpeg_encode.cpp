@@ -76,7 +76,7 @@ GIMG_Doc * load(const char * name, GIMG_Stream ** keep,
   if (gimg_doc_load(*keep, nullptr, nullptr, &doc) != GIMG_OK) {
     return nullptr;
   }
-  gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr);
+  EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
   return doc;
 }
 

@@ -116,7 +116,7 @@ struct GIMG_Codec {
  *
  * @return GIMG_OK, or GIMG_ERR_OOM with the codec's existing magics intact.
  */
-GIMG_Result gimg_codec_add_magic(
+GIMG_NODISCARD GIMG_Result gimg_codec_add_magic(
     GIMG_Codec * codec, const void * bytes, size_t length, size_t offset);
 
 /**
@@ -131,7 +131,7 @@ GIMG_Result gimg_codec_add_magic(
  * report->bytes_written is the size of the file on success and zero on any
  * failure.
  */
-GIMG_Result gimg_codec_save_staged(GIMG_Codec * codec, gimg_codec_save_fn body,
+GIMG_NODISCARD GIMG_Result gimg_codec_save_staged(GIMG_Codec * codec, gimg_codec_save_fn body,
     const GIMG_Doc * doc, GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report);
 
@@ -162,6 +162,22 @@ void gimg_codec_set_free_doc_private(GIMG_Codec * codec,
 void gimg_codec_set_probe_cb(GIMG_Codec * codec, gimg_codec_probe_fn fn);
 
 /**
+ * Register one of the built-in codecs from its constructor, which has no one
+ * to report to. A codec that cannot be registered (no memory for the
+ * registry, or a name already taken) is freed rather than leaked, and its
+ * format is then GIMG_ERR_UNSUPPORTED like any format with no codec.
+ */
+void gimg_codec_register_builtin(GIMG_Codec * codec);
+
+/**
+ * Free a codec that was never registered: its name, its magic numbers (every
+ * one of which it owns) and itself. For a constructor that could not finish
+ * setting a codec up, so that a half-made codec is neither leaked nor
+ * registered.
+ */
+void gimg_codec_discard(GIMG_Codec * codec);
+
+/**
  * A decoder met damage it has a defined recovery for.  Call it at the point
  * of recovery, before making it, and act on the result:
  *
@@ -179,7 +195,7 @@ void gimg_codec_set_probe_cb(GIMG_Codec * codec, gimg_codec_probe_fn fn);
  * GIMG_Diagnostic describes them; GIMG_DIAG_NO_INDEX where they do not
  * apply, and an offset of 0 where none is known.
  */
-GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, const char * what);
 
@@ -190,7 +206,7 @@ GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
  * GIMG_ERR_CORRUPT; GIMG_ERR_OOM when the list cannot grow.
  * gimg_decode_recovered() is this with a decode's options.
  */
-GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
+GIMG_NODISCARD GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, const char * what);
 
@@ -203,7 +219,7 @@ GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
  * GIMG_ERR_CORRUPT; with no warning the result is GIMG_OK and @p d is
  * untouched.  NULL @p d is GIMG_OK.
  */
-GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark);
+GIMG_NODISCARD GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark);
 
 /** True when @p options asks for recoveries to be refused. */
 static inline int gimg_decode_is_strict(const GIMG_Decode_Options * options) {
@@ -239,7 +255,7 @@ typedef struct {
 
 /** Replace @p log's contents with the diagnostics of @p d from @p mark on.
  * @return GIMG_OK or GIMG_ERR_OOM (the log is then empty). */
-GIMG_Result gimg_recovery_log_set(gimg_recovery_log_t * log,
+GIMG_NODISCARD GIMG_Result gimg_recovery_log_set(gimg_recovery_log_t * log,
     const GIMG_Allocator * alloc, const GIMG_Diagnostics * d, size_t mark);
 
 /** Free @p log's contents and empty it. */
@@ -249,12 +265,12 @@ void gimg_recovery_log_free(
 /** Report each recovery in @p log through gimg_decode_recovered(), in order,
  * as of @p item_index when that is not GIMG_DIAG_NO_INDEX.  @return the first
  * code other than GIMG_OK, or GIMG_OK. */
-GIMG_Result gimg_recovery_log_replay(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result gimg_recovery_log_replay(const GIMG_Decode_Options * options,
     const gimg_recovery_log_t * log, uint32_t item_index);
 
 /** Append every diagnostic of @p from to @p to (NULL: nothing to do).
  * @return GIMG_OK or GIMG_ERR_OOM. */
-GIMG_Result gimg_diag_forward(
+GIMG_NODISCARD GIMG_Result gimg_diag_forward(
     GIMG_Diagnostics * to, const GIMG_Diagnostics * from);
 
 #ifdef __cplusplus

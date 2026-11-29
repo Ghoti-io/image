@@ -45,7 +45,7 @@ static void webp_load_diag(GIMG_Diagnostics * d, size_t offset,
   if (!d) {
     return;
   }
-  (void)gimg_diagnostics_append(d, "webp", offset, 0u, severity, action);
+  gimg_diag_add(d, "webp", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, 0u, severity, action);
 }
 
 /** A load-time recovery, located: what the load adjusted or set aside and
@@ -59,7 +59,7 @@ static void webp_load_warn(GIMG_Diagnostics * d, uint32_t item, size_t offset,
   // big-endian number, so 'ANMF' is 0x414E4D46.
   const uint32_t id = ((fourcc & 0xFFu) << 24) | ((fourcc & 0xFF00u) << 8) |
       ((fourcc >> 8) & 0xFF00u) | (fourcc >> 24);
-  (void)gimg_diag_append_located(d, "webp", item, GIMG_DIAG_NO_INDEX, offset,
+  gimg_diag_add(d, "webp", item, GIMG_DIAG_NO_INDEX, offset,
       id, GIMG_DIAG_WARNING, what);
 }
 
@@ -72,7 +72,7 @@ static uint32_t webp_u24(const unsigned char * p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
 }
 
-static GIMG_Result webp_push_chunk(gimg_webp_doc_state_t * st, uint32_t fourcc,
+GIMG_NODISCARD static GIMG_Result webp_push_chunk(gimg_webp_doc_state_t * st, uint32_t fourcc,
     size_t header_offset, uint32_t size, const GIMG_Limits * limits,
     GIMG_Diagnostics * diagnostics) {
   // A RIFF file is nothing but length-prefixed chunks, which is the one
@@ -108,7 +108,7 @@ static GIMG_Result webp_push_chunk(gimg_webp_doc_state_t * st, uint32_t fourcc,
  * after the 16-byte ANMF header, optional ALPH then VP8 / VP8L.
  * When @a frame is non-NULL, also records payload spans on that frame.
  */
-static GIMG_Result webp_walk_anmf_payload(gimg_webp_doc_state_t * st,
+GIMG_NODISCARD static GIMG_Result webp_walk_anmf_payload(gimg_webp_doc_state_t * st,
     size_t anmf_payload_off, uint32_t anmf_payload_size,
     gimg_webp_frame_t * frame, const GIMG_Limits * limits,
     GIMG_Diagnostics * diagnostics) {
@@ -195,7 +195,7 @@ static GIMG_Result webp_walk_anmf_payload(gimg_webp_doc_state_t * st,
   return GIMG_OK;
 }
 
-static GIMG_Result webp_push_frame(gimg_webp_doc_state_t * st,
+GIMG_NODISCARD static GIMG_Result webp_push_frame(gimg_webp_doc_state_t * st,
     const gimg_webp_frame_t * frame, size_t max_frames,
     GIMG_Diagnostics * diagnostics, size_t diag_off) {
   if (st->frame_count >= max_frames) {
@@ -218,7 +218,7 @@ static GIMG_Result webp_push_frame(gimg_webp_doc_state_t * st,
 static void webp_seq_destroy(const GIMG_Allocator * alloc, void * seq) {
   gimg_vp8_seq_destroy(alloc, (gimg_vp8_seq *)seq);
 }
-static GIMG_Result webp_seq_clone(
+GIMG_NODISCARD static GIMG_Result webp_seq_clone(
     const GIMG_Allocator * alloc, const void * seq, void ** out) {
   gimg_vp8_seq * copy = NULL;
   const GIMG_Result r =
@@ -246,7 +246,7 @@ void gimg_webp_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   gimg_free(alloc, state);
 }
 
-GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!codec || !stream || !out_doc) {
@@ -580,9 +580,13 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
 
   if (state->exif && state->exif_size > 0u) {
     GIMG_Meta_Raw * raw = NULL;
-    if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
-      (void)gimg_meta_raw_attach(
+    r = gimg_doc_ensure_meta_raw(doc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(
           raw, "webp", GIMG_WEBP_EXIF, state->exif, state->exif_size);
+    }
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
     // Orientation: payload may start with "Exif\0\0" or be raw TIFF.
     const unsigned char * tiff = state->exif;
@@ -595,23 +599,33 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
     if (gimg_exif_parse_orientation(tiff, tiff_size, &orient) == GIMG_OK &&
         orient != GIMG_ORIENTATION_UNKNOWN) {
       GIMG_Meta_Common * common = NULL;
-      if (gimg_doc_ensure_meta_common(doc, &common) == GIMG_OK && common) {
-        gimg_meta_common_set_orientation(common, orient);
+      r = gimg_doc_ensure_meta_common(doc, &common);
+      if (r != GIMG_OK) {
+        goto meta_failed;
       }
+      gimg_meta_common_set_orientation(common, orient);
     }
   }
   if (state->xmp && state->xmp_size > 0u) {
     GIMG_Meta_Raw * raw = NULL;
-    if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
-      (void)gimg_meta_raw_attach(
+    r = gimg_doc_ensure_meta_raw(doc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(
           raw, "webp", GIMG_WEBP_XMP, state->xmp, state->xmp_size);
+    }
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
   }
   if (state->iccp && state->iccp_size > 0u) {
     GIMG_Meta_Raw * raw = NULL;
-    if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
-      (void)gimg_meta_raw_attach(
+    r = gimg_doc_ensure_meta_raw(doc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(
           raw, "webp", GIMG_WEBP_ICCP, state->iccp, state->iccp_size);
+    }
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
   }
 
@@ -626,9 +640,17 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
   doc->codec_private = state;
   *out_doc = doc;
   return GIMG_OK;
+
+meta_failed:
+  // A copy of a metadata chunk was refused. The document is not returned
+  // without it: one missing its Exif, XMP or profile would say the file had
+  // none.
+  gimg_doc_destroy(doc);
+  gimg_webp_free_doc_state(codec, state);
+  return r;
 }
 
-GIMG_Result gimg_webp_check_bitstream_size(const unsigned char * vp8,
+GIMG_NODISCARD GIMG_Result gimg_webp_check_bitstream_size(const unsigned char * vp8,
     size_t vp8_size, const unsigned char * vp8l, size_t vp8l_size,
     uint32_t want_w, uint32_t want_h) {
   uint32_t w = 0, h = 0;
@@ -649,7 +671,7 @@ GIMG_Result gimg_webp_check_bitstream_size(const unsigned char * vp8,
   return (w == want_w && h == want_h) ? GIMG_OK : GIMG_ERR_CORRUPT;
 }
 
-static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
+GIMG_NODISCARD static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
     const GIMG_Item * item, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster);
 
@@ -658,13 +680,13 @@ static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
  * JPEG and TIFF decoders put theirs on theirs, so that a save into any format
  * that reads the profile from the raster carries it.  The chunk stays in the
  * document's raw blocks as well, which is what a WebP save reads.  The profile
- * is copied by the raster; failing to attach it (no memory) leaves the picture
- * as it was without one, as it is for those decoders.
+ * is copied by the raster; a copy that is refused fails the decode, as it does
+ * in those decoders, rather than return the picture without its profile.
  */
-static void webp_attach_profile(
+GIMG_NODISCARD static GIMG_Result webp_attach_profile(
     const gimg_webp_doc_state_t * st, GIMG_Raster * raster) {
   if (!raster || !st->iccp || st->iccp_size == 0u) {
-    return;
+    return GIMG_OK;
   }
   GCOL_Color_Info info;
   gcol_color_info_default(&info);
@@ -674,22 +696,26 @@ static void webp_attach_profile(
   }
   info.icc_bytes = st->iccp;
   info.icc_size = st->iccp_size;
-  (void)gimg_raster_set_color_info(raster, &info);
+  return gimg_raster_set_color_info(raster, &info);
 }
 
-GIMG_Result gimg_webp_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_webp_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
-  const GIMG_Result r =
+  GIMG_Result r =
       webp_decode_picture_or_frame(codec, item, options, out_raster);
   if (r == GIMG_OK && out_raster && item && item->doc &&
       item->doc->codec_private) {
-    webp_attach_profile(
+    r = webp_attach_profile(
         (const gimg_webp_doc_state_t *)item->doc->codec_private, *out_raster);
+    if (r != GIMG_OK) {
+      gimg_raster_destroy(*out_raster);
+      *out_raster = NULL;
+    }
   }
   return r;
 }
 
-static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
+GIMG_NODISCARD static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
     const GIMG_Item * item, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster) {
   if (out_raster) {

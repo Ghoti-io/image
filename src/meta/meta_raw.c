@@ -33,11 +33,11 @@
 
 #define INITIAL_CAPACITY 8
 
-GIMG_API GIMG_Result gimg_meta_raw_create(GIMG_Meta_Raw ** out_raw) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create(GIMG_Meta_Raw ** out_raw) {
   return gimg_meta_raw_create_with_allocator(NULL, out_raw);
 }
 
-GIMG_API GIMG_Result gimg_meta_raw_create_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Meta_Raw ** out_raw) {
   if (!out_raw) {
     return GIMG_ERR_INTERNAL;
@@ -69,7 +69,7 @@ GIMG_API void gimg_meta_raw_destroy(GIMG_Meta_Raw * raw) {
   gimg_free(alloc, raw);
 }
 
-GIMG_API GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, const void * data,
     size_t size) {
   if (!raw || !format_id) {
@@ -109,7 +109,7 @@ GIMG_API GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, void * data,
     size_t * size) {
   if (!raw || !format_id || !size) {
@@ -138,12 +138,12 @@ GIMG_API GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
   return GIMG_ERR_UNSUPPORTED; // Not found
 }
 
-GIMG_API GIMG_Result gimg_meta_raw_copy(const GIMG_Meta_Raw * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy(const GIMG_Meta_Raw * src,
     GIMG_Meta_Raw ** out_raw) {
   return gimg_meta_raw_copy_with_allocator(NULL, src, out_raw);
 }
 
-GIMG_API GIMG_Result gimg_meta_raw_copy_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Meta_Raw * src,
     GIMG_Meta_Raw ** out_raw) {
   if (!out_raw) {

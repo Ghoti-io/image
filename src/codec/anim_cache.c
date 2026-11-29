@@ -239,7 +239,7 @@ bool gimg_anim_pass_retry(gimg_anim_pass_t * pass, GIMG_Result r) {
   return pass_release(pass);
 }
 
-GIMG_Result gimg_anim_pass_forward(gimg_anim_pass_t * pass,
+GIMG_NODISCARD GIMG_Result gimg_anim_pass_forward(gimg_anim_pass_t * pass,
     GIMG_Diagnostics * to, const GIMG_Diagnostics * from) {
   if (!to || !from) {
     return GIMG_OK;
@@ -293,7 +293,7 @@ static size_t log_prefix(const gimg_anim_cache_t * cache, size_t next) {
   return lo;
 }
 
-GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_t index,
+GIMG_NODISCARD GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_t index,
     const gimg_anim_view_t * view, const GIMG_Decode_Options * replay_to,
     size_t * out_start, int * out_flag, void ** out_seq) {
   *out_start = 0u;

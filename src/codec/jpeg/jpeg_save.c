@@ -131,7 +131,7 @@ void gimg_jpeg_default_quant_scaled_12bit(
 }
 
 /** Write a 2-byte segment length (big-endian). */
-static GIMG_Result jpeg_write_u16(
+GIMG_NODISCARD static GIMG_Result jpeg_write_u16(
     GIMG_Stream * stream, uint16_t val, size_t * out_n) {
   unsigned char buf[2] = {
       (unsigned char)(val >> 8), (unsigned char)(val & 0xFF)};
@@ -144,7 +144,7 @@ static GIMG_Result jpeg_write_u16(
 }
 
 /** Write marker (0xFF + byte). */
-static GIMG_Result jpeg_write_marker(
+GIMG_NODISCARD static GIMG_Result jpeg_write_marker(
     GIMG_Stream * stream, uint8_t marker, size_t * out_n) {
   unsigned char buf[2] = {0xFF, marker};
   size_t n = 0;
@@ -159,7 +159,7 @@ static GIMG_Result jpeg_write_marker(
  * data must be followed by a stuffed 0x00 so the next 0xFF is not misread).
  * Do not insert stuffing when the encoder already stuffed (next byte is 0x00)
  * or when the next byte is RST (0xD0..0xD7): 0xFF 0xDn is the RST marker. */
-static GIMG_Result jpeg_write_scan_data_with_stuffing(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_write_scan_data_with_stuffing(GIMG_Stream * stream,
     const unsigned char * scan_data, size_t scan_size, size_t * out_n) {
   size_t total = 0;
   for (size_t i = 0; i < scan_size; i++) {
@@ -193,7 +193,7 @@ static GIMG_Result jpeg_write_scan_data_with_stuffing(GIMG_Stream * stream,
 }
 
 /** Write APP segment: marker + length (2 + payload_len) + payload. */
-static GIMG_Result jpeg_write_app_segment(GIMG_Stream * stream, uint8_t marker,
+GIMG_NODISCARD static GIMG_Result jpeg_write_app_segment(GIMG_Stream * stream, uint8_t marker,
     const void * payload, size_t payload_len, size_t * out_n) {
   if (payload_len > GIMG_JPEG_MAX_APP_PAYLOAD) {
     return GIMG_ERR_LIMIT;
@@ -253,7 +253,7 @@ static GIMG_Result jpeg_write_app_segment(GIMG_Stream * stream, uint8_t marker,
  *   skipped rather than fatal: the picture is not wrong because its color
  *   annotation could not be carried.
  */
-static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
     const GCOL_Color_Info * info, int num_components,
     const GIMG_Allocator * alloc, GIMG_Save_Report * report) {
   if (!info) {
@@ -528,7 +528,7 @@ static void jpeg_extra_planes_free(const GIMG_Allocator * alloc,
 
 /** 12-bit path: GRAY12/RGBA12 (0..4095). Progressive: fill coef and return;
  * baseline: fill coef then encode one scan (Ss=0,Se=63) via extended tables. */
-static GIMG_Result jpeg_raster_to_scan_data_12bit(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result jpeg_raster_to_scan_data_12bit(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, unsigned quality, unsigned chroma_subsampling,
     bool progressive, bool arithmetic, const jpeg_arith_cond_t * cond,
     unsigned fdct_method, uint16_t restart_interval,
@@ -1024,7 +1024,7 @@ static void jpeg_planes_free(
  * @param out_adobe_transform  Out: the transform actually used, or -1 when the
  *                        frame needs no Adobe marker.
  */
-static GIMG_Result jpeg_raster_to_scan_data(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result jpeg_raster_to_scan_data(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, unsigned quality, unsigned chroma_subsampling,
     bool progressive, bool arithmetic, const jpeg_arith_cond_t * cond,
     uint16_t restart_interval,
@@ -1523,7 +1523,7 @@ static GIMG_Result jpeg_raster_to_scan_data(const GIMG_Allocator * alloc,
 /** Copy raster to a contiguous strip for EXIF uncompressed thumbnail (format
  * 1). Supports GRAY8 and RGB/RGBA 8-bit; output is 1 or 3 bytes per pixel.
  * Caller frees *out_strip. */
-static GIMG_Result jpeg_raster_to_uncompressed_strip(
+GIMG_NODISCARD static GIMG_Result jpeg_raster_to_uncompressed_strip(
     const GIMG_Allocator * alloc, const GIMG_Raster * raster,
     unsigned char ** out_strip, size_t * out_size, uint32_t * out_width,
     uint32_t * out_height, uint16_t * out_samples_per_pixel) {
@@ -1589,7 +1589,7 @@ static GIMG_Result jpeg_raster_to_uncompressed_strip(
 }
 
 /** Write DRI segment (restart interval in MCUs). Ri=0 means no restarts. */
-static GIMG_Result jpeg_write_dri(
+GIMG_NODISCARD static GIMG_Result jpeg_write_dri(
     GIMG_Stream * stream, uint16_t restart_interval, size_t * out_n) {
   if (restart_interval == 0) {
     return GIMG_OK;
@@ -1614,7 +1614,7 @@ static GIMG_Result jpeg_write_dri(
 }
 
 /** Write one DHT segment containing a single table (T.81 B.2.4). */
-static GIMG_Result jpeg_write_one_dht(GIMG_Stream * stream, unsigned char tc_th,
+GIMG_NODISCARD static GIMG_Result jpeg_write_one_dht(GIMG_Stream * stream, unsigned char tc_th,
     const unsigned char bits[16], const unsigned char * vals, int nvals,
     size_t * out_n) {
   size_t payload_len = (size_t)(1 + 16 + nvals);
@@ -1655,7 +1655,7 @@ static GIMG_Result jpeg_write_one_dht(GIMG_Stream * stream, unsigned char tc_th,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_write_standard_dht(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_write_standard_dht(
     GIMG_Stream * stream, size_t * out_bytes_written) {
   size_t total = 0;
   GIMG_Result r = jpeg_write_one_dht(
@@ -1686,7 +1686,7 @@ GIMG_Result gimg_jpeg_write_standard_dht(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_write_standard_dht_extended(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_write_standard_dht_extended(
     GIMG_Stream * stream, size_t * out_bytes_written) {
   size_t total = 0;
   GIMG_Result r = jpeg_write_one_dht(stream, 0x00, gimg_jpeg_ext_dc_lum_bits,
@@ -1715,7 +1715,7 @@ GIMG_Result gimg_jpeg_write_standard_dht_extended(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_write_ac_refine_dht(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_write_ac_refine_dht(
     GIMG_Stream * stream, size_t * out_bytes_written) {
   size_t total = 0;
   // Th=2 (table 2) so SOS Ta=2 selects this refinement table (T.81 B.2.4).
@@ -1738,7 +1738,7 @@ GIMG_Result gimg_jpeg_write_ac_refine_dht(
 
 /** Write one 8-bit DQT segment: marker, length (2+65), then exactly 65 payload
  * bytes (T.81 B.2.4). */
-static GIMG_Result jpeg_write_dqt_8bit_segment(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_write_dqt_8bit_segment(GIMG_Stream * stream,
     const unsigned char payload[GIMG_JPEG_DQT_8BIT_PAYLOAD], size_t * out_n) {
   GIMG_Result r = jpeg_write_marker(stream, GIMG_JPEG_MARKER_DQT, out_n);
   if (r != GIMG_OK) {
@@ -1756,7 +1756,7 @@ static GIMG_Result jpeg_write_dqt_8bit_segment(GIMG_Stream * stream,
   return r;
 }
 
-static GIMG_Result jpeg_write_dqt_16bit(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_write_dqt_16bit(GIMG_Stream * stream,
     int num_components, const uint8_t * tbl_sel,
     const uint16_t quant_luma[GIMG_JPEG_DQT_ENTRIES],
     const uint16_t quant_chroma[GIMG_JPEG_DQT_ENTRIES], size_t * out_n) {
@@ -1830,7 +1830,7 @@ static GIMG_Result jpeg_write_dqt_16bit(GIMG_Stream * stream,
  * coefficients generated, because Table J.2's extra AC category is in no Annex
  * K table.
  */
-static GIMG_Result jpeg_write_image_body_hierarchical(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_write_image_body_hierarchical(GIMG_Stream * stream,
     uint32_t width, uint32_t height, int num_components,
     const uint8_t * tbl_sel,
     const uint16_t quant_luma[GIMG_JPEG_DQT_ENTRIES],
@@ -2139,7 +2139,7 @@ static void jpeg_gather_component_blocks(int16_t * interleaved,
  * gives that meaning, and it is a different placement of RST markers from the
  * interleaved scan of the same image - correctly so.
  */
-static GIMG_Result jpeg_write_noninterleaved_scans(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_write_noninterleaved_scans(GIMG_Stream * stream,
     uint32_t width, uint32_t height, int num_components,
     const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     const int16_t * coef_buffer,
@@ -2262,7 +2262,7 @@ static GIMG_Result jpeg_write_noninterleaved_scans(GIMG_Stream * stream,
   return GIMG_OK;
 }
 
-static GIMG_Result jpeg_write_image_body(GIMG_Stream * stream, uint32_t width,
+GIMG_NODISCARD static GIMG_Result jpeg_write_image_body(GIMG_Stream * stream, uint32_t width,
     uint32_t height, int num_components, const uint8_t * h_samp,
     const uint8_t * v_samp, const uint8_t * tbl_sel,
     const uint16_t quant_luma[GIMG_JPEG_DQT_ENTRIES],
@@ -2506,7 +2506,7 @@ static const unsigned gimg_jpeg_default_progressive_scan_count = 2;
  * scan_count in limit. T.81 Annex G: spectral selection bands are coded in
  * separate scans and bands must not overlap (successive bands). We reject
  * overlapping [Ss,Se] ranges between initial AC scans (Ah=0, Ss>=1). */
-static GIMG_Result jpeg_validate_progressive_config(
+GIMG_NODISCARD static GIMG_Result jpeg_validate_progressive_config(
     const GIMG_JPEG_Progressive_Config * config) {
   if (!config || config->scan_count == 0) {
     return GIMG_OK;
@@ -2663,7 +2663,7 @@ static void jpeg_gather_component_blocks(int16_t * interleaved,
  * an Adobe APP14 saying transform 0, which is how libjpeg marks the same thing.
  * A YCbCr conversion would make the result not lossless.
  */
-static GIMG_Result jpeg_write_image_body_lossless(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_write_image_body_lossless(GIMG_Stream * stream,
     uint32_t width, uint32_t height, int num_components, int precision,
     int psv, int arithmetic, const jpeg_arith_cond_t * cond,
     const gimg_jpeg_lossless_scan_t * scans, unsigned num_scans,
@@ -2845,7 +2845,7 @@ static GIMG_Result jpeg_write_image_body_lossless(GIMG_Stream * stream,
  *
  * With Huffman coding the frame is SOF2 and the tables are DHT; with arithmetic
  * coding it is SOF10 and the tables are DAC. */
-static GIMG_Result jpeg_write_image_body_progressive(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result jpeg_write_image_body_progressive(GIMG_Stream * stream,
     uint32_t width, uint32_t height, int num_components, const uint8_t * h_samp,
     const uint8_t * v_samp, const uint8_t * tbl_sel,
     const uint16_t quant_luma[GIMG_JPEG_DQT_ENTRIES],
@@ -3199,7 +3199,7 @@ after_prog_tables:
   return GIMG_OK;
 }
 
-static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report,
     GCOL_Color_Info * out_color, void ** out_icc_copy) {
@@ -3982,6 +3982,12 @@ have_scan:;
                 }
               }
             }
+            if (r == GIMG_ERR_OOM) {
+              if (thumb_raster_owned) {
+                gimg_raster_destroy(thumb_raster);
+              }
+              goto done;
+            }
 
             if (thumb_fmt == GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED) {
               unsigned char * thumb_strip = NULL;
@@ -4503,7 +4509,7 @@ done:
  * body fills in the colour and hands back the one allocation behind it, which
  * is freed here however the body returned.
  */
-GIMG_Result gimg_jpeg_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   GCOL_Color_Info color;

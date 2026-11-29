@@ -35,7 +35,7 @@
 const unsigned char gimg_gif_signature[GIMG_GIF_SIGNATURE_LEN] = {
     0x47, 0x49, 0x46};
 
-GIMG_Result gimg_gif_verify_signature(GIMG_Stream * stream) {
+GIMG_NODISCARD GIMG_Result gimg_gif_verify_signature(GIMG_Stream * stream) {
   unsigned char magic[GIMG_GIF_SIGNATURE_LEN];
   GIMG_Result r = gimg_stream_read_exact(stream, magic, sizeof(magic));
   if (r != GIMG_OK) {

@@ -1226,7 +1226,7 @@ static void vp8_loop_filter(uint8_t * y, int y_stride, uint8_t * u,
 /** The encoder searches levels against a copy of its reconstruction.
  *  The decoder has already parsed the same level. A level of 0 is a
  *  no-op, matching a frame header that skips the filter. */
-GIMG_Result gimg_vp8_loop_filter(uint8_t * y, int y_stride, uint8_t * u,
+GIMG_NODISCARD GIMG_Result gimg_vp8_loop_filter(uint8_t * y, int y_stride, uint8_t * u,
     uint8_t * v, int uv_stride, const uint8_t * y_mode, const uint8_t * mb_nz,
     uint32_t mb_w, uint32_t mb_h, int level, const GIMG_Allocator * alloc) {
   vp8_mb stack_mb[9];
@@ -1455,7 +1455,7 @@ static void vp8_seq_free_planes(const GIMG_Allocator * alloc, gimg_vp8_seq * seq
   seq->mb_h = 0;
 }
 
-GIMG_Result gimg_vp8_seq_create(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_vp8_seq_create(const GIMG_Allocator * alloc,
     gimg_vp8_seq ** out) {
   gimg_vp8_seq * seq;
   if (!out) {
@@ -1536,7 +1536,7 @@ static vp8_pic * vp8_pic_copy(const GIMG_Allocator * alloc,
   return pic;
 }
 
-GIMG_Result gimg_vp8_seq_clone(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_vp8_seq_clone(const GIMG_Allocator * alloc,
     const gimg_vp8_seq * src, gimg_vp8_seq ** out) {
   if (!out || !src) {
     return GIMG_ERR_INTERNAL;
@@ -2230,7 +2230,7 @@ static int vp8_predict_inter_mb(uint8_t * y, int y_stride, uint8_t * u,
   return 1;
 }
 
-GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
     const GIMG_Allocator * alloc, gimg_vp8_seq * seq, GIMG_Raster ** out_raster) {
   uint32_t tag;
   uint32_t part0_size;
@@ -3238,7 +3238,7 @@ const gimg_webp_vp8_dry_t * gimg_vp8_seq_dry(const gimg_vp8_seq * seq) {
   return &seq->dry;
 }
 
-GIMG_Result gimg_webp_vp8_check_modes(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8_check_modes(const unsigned char * data, size_t size,
     const GIMG_Allocator * alloc) {
   gimg_vp8_seq * seq = NULL;
   GIMG_Raster * none = NULL;
@@ -3253,7 +3253,7 @@ GIMG_Result gimg_webp_vp8_check_modes(const unsigned char * data, size_t size,
   return r;
 }
 
-GIMG_Result gimg_webp_vp8_decode(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8_decode(const unsigned char * data, size_t size,
     const GIMG_Allocator * alloc, GIMG_Raster ** out_raster) {
   gimg_vp8_seq * seq = NULL;
   GIMG_Result r = gimg_vp8_seq_create(alloc, &seq);

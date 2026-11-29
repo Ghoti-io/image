@@ -277,25 +277,25 @@ void decode_in_order(GIMG_Doc * doc, int order) {
     break; // nothing decoded; the writer decodes what it needs
   case 1:
     if (n) {
-      gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr);
+      EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
     }
     break;
   case 2:
     for (size_t i = 0; i < n; i++) {
-      gimg_item_ensure_decoded(gimg_doc_item(doc, i), nullptr);
+      EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, i), nullptr), GIMG_OK);
     }
     break;
   case 3:
     for (size_t i = n; i-- > 0;) {
-      gimg_item_ensure_decoded(gimg_doc_item(doc, i), nullptr);
+      EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, i), nullptr), GIMG_OK);
     }
     break;
   default: // everything, then the first again: the canvas cache is monotone
     for (size_t i = 0; i < n; i++) {
-      gimg_item_ensure_decoded(gimg_doc_item(doc, i), nullptr);
+      EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, i), nullptr), GIMG_OK);
     }
     if (n) {
-      gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr);
+      EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
     }
     break;
   }

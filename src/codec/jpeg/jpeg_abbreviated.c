@@ -55,7 +55,7 @@
 #include "jpeg_internal.h"
 
 /** Read a big-endian 16-bit segment length. */
-static GIMG_Result jpeg_tables_read_u16(GIMG_Stream * stream, uint16_t * out) {
+GIMG_NODISCARD static GIMG_Result jpeg_tables_read_u16(GIMG_Stream * stream, uint16_t * out) {
   unsigned char b[2];
   size_t n = 0;
   GIMG_Result r = gimg_stream_read(stream, b, 2, &n);
@@ -66,7 +66,7 @@ static GIMG_Result jpeg_tables_read_u16(GIMG_Stream * stream, uint16_t * out) {
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_jpeg_tables_load(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_load(
     GIMG_Stream * stream, GIMG_JPEG_Tables ** out_tables) {
   if (!stream || !out_tables) {
     return GIMG_ERR_INTERNAL;
@@ -189,7 +189,7 @@ GIMG_API void gimg_jpeg_tables_destroy(GIMG_JPEG_Tables * tables) {
   gimg_free(alloc, tables);
 }
 
-GIMG_Result gimg_jpeg_tables_install(const GIMG_JPEG_Tables * tables,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_install(const GIMG_JPEG_Tables * tables,
     gimg_jpeg_doc_state_t * state, const GIMG_Allocator * alloc,
     const char ** out_why) {
   if (out_why) {

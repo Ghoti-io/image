@@ -52,7 +52,7 @@ const unsigned char gimg_tiff_magic_le_big[GIMG_TIFF_SIGNATURE_LEN] = {
 const unsigned char gimg_tiff_magic_be_big[GIMG_TIFF_SIGNATURE_LEN] = {
     'M', 'M', 0, 43};
 
-GIMG_Result gimg_tiff_read_header(const unsigned char * bytes, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_tiff_read_header(const unsigned char * bytes, size_t size,
     bool * out_big_endian, bool * out_bigtiff) {
   if (!bytes || !out_big_endian || !out_bigtiff) {
     return GIMG_ERR_INTERNAL;

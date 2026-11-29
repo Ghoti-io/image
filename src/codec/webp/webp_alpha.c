@@ -127,7 +127,7 @@ static void apply_filter_inplace(uint8_t * plane, int width, int height,
   }
 }
 
-GIMG_Result gimg_webp_alpha_decode(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_alpha_decode(const unsigned char * data, size_t size,
     uint32_t width, uint32_t height, const GIMG_Allocator * alloc,
     uint8_t ** out_alpha) {
   if (!data || !out_alpha || width == 0u || height == 0u) {

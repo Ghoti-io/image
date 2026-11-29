@@ -179,7 +179,7 @@ GIMG_API uint8_t gimg_pixel_format_channel_bits(
  *   0..4095; a JPEG frame at P=12 decodes to 16 bits, left-justified.
  * @return GIMG_ERR_UNSUPPORTED for any other count or depth.
  */
-GIMG_API GIMG_Result gimg_pixel_format_multichannel(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_pixel_format_multichannel(
     uint8_t channel_count, uint8_t bits, GIMG_Pixel_Format * out_format);
 
 /**
@@ -264,7 +264,7 @@ typedef enum {
  * @return GIMG_ERR_UNSUPPORTED for a format with no whole-byte pixel, or a
  *   GIMG_CHANNEL_FLOAT format with any channel not 32 bits wide.
  */
-GIMG_API GIMG_Result gimg_raster_create(uint32_t width, uint32_t height,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create(uint32_t width, uint32_t height,
     const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
     void * buffer, size_t stride_bytes, GIMG_Raster ** out_raster);
 
@@ -274,7 +274,7 @@ GIMG_API GIMG_Result gimg_raster_create(uint32_t width, uint32_t height,
  * for the pixel buffer. When OWNED and @a buffer is non-NULL, @a buffer must have been
  * allocated with this same allocator (freed with it on destroy). NULL = default allocator.
  */
-GIMG_API GIMG_Result gimg_raster_create_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator(
     const GIMG_Allocator * allocator, uint32_t width, uint32_t height,
     const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
     void * buffer, size_t stride_bytes, GIMG_Raster ** out_raster);
@@ -303,7 +303,7 @@ GIMG_API GIMG_Result gimg_raster_create_with_allocator(
  *
  * @param limits NULL for none, which is gimg_raster_create().
  */
-GIMG_API GIMG_Result gimg_raster_create_with_limits(const GIMG_Limits * limits,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_limits(const GIMG_Limits * limits,
     uint32_t width, uint32_t height, const GIMG_Pixel_Format * format,
     GIMG_Raster_Ownership ownership, void * buffer, size_t stride_bytes,
     GIMG_Raster ** out_raster);
@@ -312,7 +312,7 @@ GIMG_API GIMG_Result gimg_raster_create_with_limits(const GIMG_Limits * limits,
  * @brief As gimg_raster_create_with_limits(), with a specific allocator (NULL
  * = default; see gimg_raster_create_with_allocator()).
  */
-GIMG_API GIMG_Result gimg_raster_create_with_allocator_and_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     uint32_t width, uint32_t height, const GIMG_Pixel_Format * format,
     GIMG_Raster_Ownership ownership, void * buffer, size_t stride_bytes,
@@ -373,7 +373,7 @@ GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
  * @brief Set color info on the raster. If @a info->icc_size > 0, the library
  * copies the ICC bytes and owns them (freed with the raster).
  */
-GIMG_API GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
     const GCOL_Color_Info * info);
 
 /**
@@ -384,7 +384,7 @@ GIMG_API GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
  * @param out_raster On success, new raster; caller owns it.
  * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (e.g. planar format), GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
     GIMG_Raster ** out_raster);
 
 /**
@@ -392,7 +392,7 @@ GIMG_API GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
  * gimg_raster_copy; the new raster and its buffer use @a allocator (NULL =
  * default).
  */
-GIMG_API GIMG_Result gimg_raster_copy_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Raster * src,
     GIMG_Raster ** out_raster);
 
@@ -403,14 +403,14 @@ GIMG_API GIMG_Result gimg_raster_copy_with_allocator(
  * GIMG_ERR_LIMIT with @a out_raster NULL. See gimg_raster_create_with_limits().
  * @param limits NULL for none, which is gimg_raster_copy().
  */
-GIMG_API GIMG_Result gimg_raster_copy_with_limits(const GIMG_Limits * limits,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy_with_limits(const GIMG_Limits * limits,
     const GIMG_Raster * src, GIMG_Raster ** out_raster);
 
 /**
  * @brief As gimg_raster_copy_with_limits(), with a specific allocator (NULL =
  * default).
  */
-GIMG_API GIMG_Result gimg_raster_copy_with_allocator_and_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Raster * src, GIMG_Raster ** out_raster);
 

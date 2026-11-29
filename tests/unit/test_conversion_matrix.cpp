@@ -140,7 +140,7 @@ GIMG_Result convert(const std::vector<uint8_t> & bytes, const char * format,
   }
   // The decode is the caller's own first step in a conversion, and the save
   // has to work from whatever it produced.
-  gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr);
+  EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
   GIMG_Stream * sink = nullptr;
   if (gimg_stream_create_memory_output(&sink) != GIMG_OK) {
     gimg_doc_destroy(doc);
@@ -214,7 +214,7 @@ TEST(ConversionMatrix, RefusingACmykFrameFreesTheRasterItDecoded) {
       return r;
     }
     if (decode_first) {
-      gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr);
+      EXPECT_EQ(gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr), GIMG_OK);
     }
     GIMG_Stream * sink = nullptr;
     EXPECT_EQ(gimg_stream_create_memory_output(&sink), GIMG_OK);

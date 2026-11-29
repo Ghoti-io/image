@@ -63,6 +63,7 @@ extern "C" {
 typedef struct {
   size_t prev_cap;
   bool prev_hit;
+  bool prev_diag_lost;
 } gimg_budget_scope_t;
 
 /**
@@ -86,6 +87,21 @@ bool gimg_budget_leave(gimg_budget_scope_t * scope);
  * allocator failing.
  */
 bool gimg_budget_allows(size_t size);
+
+/**
+ * A diagnostic the library meant to append inside the innermost open scope
+ * could not be (gimg_diag_add() found no room). A no-op when no scope is open.
+ * The mark reaches every enclosing scope when the inner one closes.
+ */
+void gimg_budget_note_diag_lost(void);
+
+/**
+ * Whether a diagnostic has been lost inside the innermost open scope so far.
+ * The load, decode and save entry points ask before they close their scope,
+ * and fail a call that would otherwise succeed with GIMG_ERR_OOM: a list the
+ * caller asked to have filled that came back short is a silent truncation.
+ */
+bool gimg_budget_diag_was_lost(void);
 
 /** As gimg_budget_allows(), for @p old resized to @p size (old may be NULL). */
 bool gimg_budget_allows_realloc(const void * old, size_t size);

@@ -51,14 +51,15 @@
 #include "../../raster/raster_internal.h"
 #include "jpeg_internal.h"
 
-void gimg_jpeg_attach_color(const gimg_jpeg_doc_state_t * state,
-    uint8_t num_comp, GIMG_Raster * raster) {
+GIMG_NODISCARD GIMG_Result gimg_jpeg_attach_color(
+    const gimg_jpeg_doc_state_t * state, uint8_t num_comp,
+    GIMG_Raster * raster) {
   if (!raster) {
-    return;
+    return GIMG_OK;
   }
   bool have_icc = state && state->app2_icc && state->app2_icc_len > 0u;
   if (num_comp != 4u && !have_icc) {
-    return;
+    return GIMG_OK;
   }
 
   GCOL_Color_Info color_info;
@@ -79,10 +80,10 @@ void gimg_jpeg_attach_color(const gimg_jpeg_doc_state_t * state,
       color_info.icc_size = state->app2_icc_len - 14u;
     }
   }
-  (void)gimg_raster_set_color_info(raster, &color_info);
+  return gimg_raster_set_color_info(raster, &color_info);
 }
 
-GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
     const GIMG_Raster * raster, GIMG_Raster ** out_raster) {
   *out_raster = NULL;
   const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);

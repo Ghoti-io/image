@@ -158,7 +158,7 @@ static bool ojpeg_write_dht(ojpeg_out_t * o, const gimg_tiff_doc_state_t * st,
   return true;
 }
 
-GIMG_Result gimg_tiff_ojpeg_assemble(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_tiff_ojpeg_assemble(const gimg_tiff_doc_state_t * st,
     const gimg_tiff_ifd_t * ifd, size_t block, uint32_t rows,
     unsigned char ** out_stream, size_t * out_size) {
   *out_stream = NULL;
@@ -266,7 +266,7 @@ GIMG_Result gimg_tiff_ojpeg_assemble(const gimg_tiff_doc_state_t * st,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_tiff_ojpeg_fix_interchange(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_tiff_ojpeg_fix_interchange(const gimg_tiff_doc_state_t * st,
     const unsigned char * bytes, size_t size, unsigned char ** out_stream,
     size_t * out_size) {
   *out_stream = NULL;

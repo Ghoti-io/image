@@ -94,8 +94,7 @@ static void tiff_diag(
   if (!d) {
     return;
   }
-  (void)gimg_diagnostics_append(
-      d, "tiff", offset, 0u, GIMG_DIAG_ERROR, action);
+  gimg_diag_add(d, "tiff", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_ERROR, action);
 }
 
 /** A load diagnostic about page @p page (GIMG_DIAG_ERROR), at @p offset. */
@@ -104,7 +103,7 @@ static void tiff_diag_page(GIMG_Diagnostics * d, size_t page, size_t offset,
   if (!d) {
     return;
   }
-  (void)gimg_diag_append_located(d, "tiff", (uint32_t)page,
+  gimg_diag_add(d, "tiff", (uint32_t)page,
       GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_ERROR, action);
 }
 
@@ -115,7 +114,7 @@ static void tiff_warn(GIMG_Diagnostics * d, size_t page, size_t offset,
   if (!d) {
     return;
   }
-  (void)gimg_diag_append_located(d, "tiff", (uint32_t)page,
+  gimg_diag_add(d, "tiff", (uint32_t)page,
       GIMG_DIAG_NO_INDEX, offset, (uint32_t)tag, GIMG_DIAG_WARNING, what);
 }
 
@@ -173,7 +172,7 @@ static void tiff_diag_damaged(GIMG_Diagnostics * d, size_t mark, size_t page,
     d->items[i].severity = GIMG_DIAG_WARNING;
     d->items[i].item_index = (uint32_t)page;
   }
-  (void)gimg_diag_append_located(d, "tiff", (uint32_t)page,
+  gimg_diag_add(d, "tiff", (uint32_t)page,
       GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_WARNING, what);
 }
 
@@ -358,7 +357,7 @@ static bool tiff_retain_fits(
 
 /** The refusal of a value the retained budget does not allow, at entry
  * @p entry_at of page @p page. */
-static GIMG_Result tiff_retain_refused(
+GIMG_NODISCARD static GIMG_Result tiff_retain_refused(
     GIMG_Diagnostics * d, size_t page, size_t entry_at) {
   tiff_diag_page(d, page, entry_at, tiff_msg_retained);
   return GIMG_ERR_LIMIT;
@@ -366,14 +365,14 @@ static GIMG_Result tiff_retain_refused(
 
 /** The refusal of a metadata value larger than the caller's
  * max_metadata_size. */
-static GIMG_Result tiff_metadata_refused(
+GIMG_NODISCARD static GIMG_Result tiff_metadata_refused(
     GIMG_Diagnostics * d, size_t page, size_t entry_at) {
   tiff_diag_page(d, page, entry_at, "increase max_metadata_size");
   return GIMG_ERR_LIMIT;
 }
 
 /** Copy an entry's values into a freshly allocated uint64_t array. */
-static GIMG_Result tiff_value_array(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD static GIMG_Result tiff_value_array(const gimg_tiff_doc_state_t * st,
     const tiff_entry_t * e, GIMG_Diagnostics * diag, size_t page,
     size_t entry_at, uint64_t ** out_values, size_t * out_count) {
   *out_values = NULL;
@@ -434,7 +433,7 @@ static bool tiff_ascii_blank(const unsigned char * p, size_t n) {
  * keeps every byte: strlen would keep only the first notice, and a leading
  * NUL is a missing photographer notice rather than an absent tag.
  */
-static GIMG_Result tiff_take_ascii(gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD static GIMG_Result tiff_take_ascii(gimg_tiff_doc_state_t * st,
     const GIMG_Limits * limits, const tiff_entry_t * e, GIMG_Diagnostics * diag,
     size_t page, size_t entry_at, char ** slot, size_t * slot_size) {
   const gimg_metadata_verdict_t v =
@@ -599,7 +598,7 @@ static uint64_t tiff_field_max(uint16_t tag, bool * decisive) {
   }
 }
 
-static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
+GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
     const GIMG_Limits * limits, GIMG_Diagnostics * diag, size_t page,
     gimg_tiff_ifd_t * ifd, uint64_t * out_next) {
   tiff_ifd_defaults(ifd);
@@ -1368,7 +1367,7 @@ static bool tiff_expected_block_count(
  * The checks every directory gets whatever its samples are: the blocks add
  * up, lie inside the file, and the picture is within the pixel limit.
  */
-static GIMG_Result tiff_check_blocks(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD static GIMG_Result tiff_check_blocks(const gimg_tiff_doc_state_t * st,
     gimg_tiff_ifd_t * ifd, const GIMG_Limits * limits,
     GIMG_Diagnostics * diag, size_t which) {
   size_t want_blocks = 0;
@@ -1508,7 +1507,7 @@ static const char tiff_msg_dot_range[] =
  * other than 8 or 16, and JPEG compression of other than four inks (the JPEG
  * decoder would read three components as YCbCr).
  */
-static GIMG_Result tiff_check_separated(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result tiff_check_separated(const GIMG_Allocator * alloc,
     gimg_tiff_ifd_t * ifd, GIMG_Diagnostics * diag, size_t which) {
   const size_t at = (size_t)ifd->at;
   if (ifd->has_extra_samples) {
@@ -1619,7 +1618,7 @@ static GIMG_Result tiff_check_separated(const GIMG_Allocator * alloc,
   return GIMG_OK;
 }
 
-static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     gimg_tiff_ifd_t * ifd, const GIMG_Limits * limits,
     GIMG_Diagnostics * diag, size_t which) {
   if (ifd->width == 0u || ifd->height == 0u) {
@@ -1893,7 +1892,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
  * a SubIFD could also be a directory. One function, so a check added to it
  * cannot be added to only one kind of directory.
  */
-static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
+GIMG_NODISCARD static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
     gimg_tiff_doc_state_t * st, uint64_t at, const GIMG_Limits * limits,
     GIMG_Diagnostics * diagnostics, size_t * out_index, uint64_t * out_next) {
   *out_index = 0;
@@ -1979,7 +1978,7 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!codec || !stream || !out_doc) {
@@ -2174,22 +2173,32 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
   if (st->ifd_count == 1u && first->orientation >= 1u &&
       first->orientation <= 8u) {
     GIMG_Meta_Common * common = NULL;
-    if (gimg_doc_ensure_meta_common(doc, &common) == GIMG_OK && common) {
-      gimg_meta_common_set_orientation(
-          common, (GIMG_Orientation)first->orientation);
+    r = gimg_doc_ensure_meta_common(doc, &common);
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
+    gimg_meta_common_set_orientation(
+        common, (GIMG_Orientation)first->orientation);
   }
   if (first->description && first->description[0] != '\0') {
     GIMG_Meta_Common * common = NULL;
-    if (gimg_doc_ensure_meta_common(doc, &common) == GIMG_OK && common) {
-      (void)gimg_meta_common_set_description(common, first->description);
+    r = gimg_doc_ensure_meta_common(doc, &common);
+    if (r == GIMG_OK) {
+      r = gimg_meta_common_set_description(common, first->description);
+    }
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
   }
   if (first->xmp && first->xmp_size > 0u) {
     GIMG_Meta_Raw * raw = NULL;
-    if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
-      (void)gimg_meta_raw_attach(
+    r = gimg_doc_ensure_meta_raw(doc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(
           raw, "tiff", GIMG_TIFF_TAG_XMP, first->xmp, first->xmp_size);
+    }
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
   }
   for (size_t i = 0; i < GIMG_TIFF_INFO_COUNT; i++) {
@@ -2199,9 +2208,13 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
       continue;
     }
     GIMG_Meta_Raw * raw = NULL;
-    if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
-      (void)gimg_meta_raw_attach(raw, "tiff", gimg_tiff_info_tags[i], text,
+    r = gimg_doc_ensure_meta_raw(doc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(raw, "tiff", gimg_tiff_info_tags[i], text,
           first->info_size[i]);
+    }
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
   }
   // InkNames, from a separated first page, as the file stored them: one
@@ -2213,9 +2226,13 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
   if (first->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK && first->ink_names &&
       first->ink_names_size > 0u) {
     GIMG_Meta_Raw * raw = NULL;
-    if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
-      (void)gimg_meta_raw_attach(raw, "tiff", GIMG_TIFF_TAG_INK_NAMES,
+    r = gimg_doc_ensure_meta_raw(doc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(raw, "tiff", GIMG_TIFF_TAG_INK_NAMES,
           first->ink_names, first->ink_names_size);
+    }
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
   }
 
@@ -2225,17 +2242,19 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
   if ((first->resolution_unit == 2u || first->resolution_unit == 3u) &&
       first->has_x_res && first->has_y_res) {
     GIMG_Meta_Common * common = NULL;
-    if (gimg_doc_ensure_meta_common(doc, &common) == GIMG_OK && common) {
-      if (first->resolution_unit == 2u) {
-        gimg_meta_common_set_dpi(common,
-            gimg_rational_to_dpi(first->x_res_num, first->x_res_den),
-            gimg_rational_to_dpi(first->y_res_num, first->y_res_den));
-      }
-      else {
-        gimg_meta_common_set_dpi(common,
-            gimg_dots_per_cm_to_dpi(first->x_res_num, first->x_res_den),
-            gimg_dots_per_cm_to_dpi(first->y_res_num, first->y_res_den));
-      }
+    r = gimg_doc_ensure_meta_common(doc, &common);
+    if (r != GIMG_OK) {
+      goto meta_failed;
+    }
+    if (first->resolution_unit == 2u) {
+      gimg_meta_common_set_dpi(common,
+          gimg_rational_to_dpi(first->x_res_num, first->x_res_den),
+          gimg_rational_to_dpi(first->y_res_num, first->y_res_den));
+    }
+    else {
+      gimg_meta_common_set_dpi(common,
+          gimg_dots_per_cm_to_dpi(first->x_res_num, first->x_res_den),
+          gimg_dots_per_cm_to_dpi(first->y_res_num, first->y_res_den));
     }
   }
   // ResolutionUnit 1, "no absolute unit of measurement" (TIFF 6.0 section
@@ -2273,4 +2292,12 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
   doc->codec_private = st;
   *out_doc = doc;
   return GIMG_OK;
+
+meta_failed:
+  // A copy of the metadata was refused. The document is not returned
+  // without it: one that came back missing its description or XMP would say
+  // the file had none.
+  gimg_doc_destroy(doc);
+  gimg_tiff_free_doc_state(codec, st);
+  return r;
 }

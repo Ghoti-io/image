@@ -66,7 +66,7 @@ static void henc_plane_free(const GIMG_Allocator * alloc, henc_plane_t * p) {
   p->h = 0;
 }
 
-static GIMG_Result henc_plane_alloc(
+GIMG_NODISCARD static GIMG_Result henc_plane_alloc(
     const GIMG_Allocator * alloc, henc_plane_t * p, uint32_t w, uint32_t h) {
   size_t n = 0;
   p->s = NULL;
@@ -108,7 +108,7 @@ static GIMG_Result henc_plane_alloc(
  * the filter to the encoder, but it is the example written to match the
  * normative upsampler, so it is the one to use.
  */
-static GIMG_Result henc_downsample(
+GIMG_NODISCARD static GIMG_Result henc_downsample(
     const GIMG_Allocator * alloc, const henc_plane_t * in, henc_plane_t * out) {
   uint32_t nw = (in->w + 1u) / 2u;
   uint32_t nh = (in->h + 1u) / 2u;
@@ -174,7 +174,7 @@ static GIMG_Result henc_downsample(
  * predicting what the decoder will hold.  See hier_expand in
  * jpeg_hierarchical.c for the rule quoted in full.
  */
-static GIMG_Result henc_expand_to(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result henc_expand_to(const GIMG_Allocator * alloc,
     henc_plane_t * p, uint32_t want_w, uint32_t want_h) {
   henc_plane_t out;
   uint32_t nw = p->w * 2u, nh = p->h * 2u;
@@ -338,7 +338,7 @@ static void henc_set_whole_block_scan(
  * and this note is here so that a coverage sweep does not read it as work
  * outstanding.
  */
-static GIMG_Result henc_split_scans(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result henc_split_scans(const GIMG_Allocator * alloc,
     uint32_t width, uint32_t height, int num_components, const int16_t * coef,
     size_t total_blocks, int arithmetic, const jpeg_arith_cond_t * cond,
     uint16_t restart_interval, int differential,
@@ -423,7 +423,7 @@ static GIMG_Result henc_split_scans(const GIMG_Allocator * alloc,
  * differential coefficients; J.1.3.1 changes what the coefficients mean, not
  * how a progressive scan is arranged.
  */
-static GIMG_Result henc_progressive_scans(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result henc_progressive_scans(const GIMG_Allocator * alloc,
     uint32_t width, uint32_t height, int num_components,
     const int16_t * coef, size_t total_blocks, int arithmetic,
     const jpeg_arith_cond_t * cond, uint16_t restart_interval,
@@ -539,7 +539,7 @@ void gimg_jpeg_free_enc_frames(const GIMG_Allocator * alloc,
   }
 }
 
-GIMG_Result gimg_jpeg_encode_hierarchical(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_hierarchical(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, int levels, int arithmetic,
     gimg_jpeg_hier_process_t process, int lossless_psv,
     const jpeg_arith_cond_t * cond, unsigned fdct_method,

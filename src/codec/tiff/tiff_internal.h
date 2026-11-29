@@ -443,10 +443,10 @@ typedef struct {
  *   is not checked here; the loader refuses one that is not 8.
  * @return GIMG_OK with the two outs set, GIMG_ERR_FORMAT if the bytes are not
  *   a TIFF header. */
-GIMG_Result gimg_tiff_read_header(const unsigned char * bytes, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_tiff_read_header(const unsigned char * bytes, size_t size,
     bool * out_big_endian, bool * out_bigtiff);
 
-GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
@@ -470,7 +470,7 @@ typedef enum {
  * @param out_state Whether the block was whole, short or sparse; the caller
  *   reports the last two as recoveries.
  */
-GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
     const gimg_tiff_ifd_t * ifd, size_t block, size_t want,
     const unsigned char ** out_bytes, size_t * out_size, bool * out_owned,
     gimg_tiff_block_state_t * out_state);
@@ -488,7 +488,7 @@ void gimg_tiff_undo_block_predictor(const gimg_tiff_ifd_t * ifd,
  * @return GIMG_OK when at least one row decoded, GIMG_ERR_CORRUPT when none
  *   did.
  */
-GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
+GIMG_NODISCARD GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
     const gimg_tiff_ifd_t * ifd, const unsigned char * src, size_t src_size,
     unsigned char * out, size_t out_size, size_t * out_rows);
 
@@ -502,7 +502,7 @@ GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
  * offsets in the TIFF file (a strip assembled from compression 6 tags has no
  * single place in the file, and its diagnostics carry the strip's offset).
  */
-GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
     const gimg_tiff_ifd_t * ifd, size_t block,
     const GIMG_Decode_Options * options, uint32_t page,
     GIMG_Raster ** out_raster);
@@ -530,18 +530,18 @@ static inline bool gimg_tiff_ojpeg_interchange_usable(
  * Copy a compression-6 interchange stream, correcting the scan header the
  * 1992 spelling left meaningless. In tiff_ojpeg.c.
  */
-GIMG_Result gimg_tiff_ojpeg_fix_interchange(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_tiff_ojpeg_fix_interchange(const gimg_tiff_doc_state_t * st,
     const unsigned char * bytes, size_t size, unsigned char ** out_stream,
     size_t * out_size);
 
-GIMG_Result gimg_tiff_ojpeg_assemble(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_tiff_ojpeg_assemble(const gimg_tiff_doc_state_t * st,
     const gimg_tiff_ifd_t * ifd, size_t block, uint32_t rows,
     unsigned char ** out_stream, size_t * out_size);
 
 /**
  * Expand one ThunderScan block into packed four-bit rows. In tiff_thunder.c.
  */
-GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
+GIMG_NODISCARD GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
     const unsigned char * src, size_t src_size, unsigned char * out,
     size_t out_size, size_t * out_rows);
 
@@ -582,11 +582,11 @@ void gimg_tiff_logluv_to_float(const gimg_tiff_ifd_t * ifd,
 
 /** @} */
 
-GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report);
 
-GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 void gimg_tiff_free_doc_state(GIMG_Codec * codec, void * codec_private);

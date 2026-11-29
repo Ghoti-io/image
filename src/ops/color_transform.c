@@ -45,7 +45,7 @@
 #define GIMG_ICC_SIG_CMYK 0x434D594Bu /* 'CMYK' */
 #define GIMG_ICC_SIG_GRAY 0x47524159u /* 'GRAY' */
 
-static GIMG_Result gimg_map_gcol_result(GCOL_Result r) {
+GIMG_NODISCARD static GIMG_Result gimg_map_gcol_result(GCOL_Result r) {
   switch (r) {
   case GCOL_OK:
     return GIMG_OK;
@@ -149,7 +149,7 @@ static void gimg_counted_allocator_init(
  * as a profile. A description without ICC needs primaries, white and
  * transfer, or for gray a white and a transfer.
  */
-static GIMG_Result gimg_color_endpoint_from_info(
+GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
     const GIMG_Allocator * allocator, const GCOL_Color_Info * in,
     bool is_cmyk_raster, gimg_color_endpoint * out) {
   memset(out, 0, sizeof(*out));
@@ -351,7 +351,7 @@ static void gimg_xf_write(
   memcpy(row + i * 2u, &w, sizeof w);
 }
 
-static GIMG_Result ops_transform_color(const GIMG_Raster * src,
+GIMG_NODISCARD static GIMG_Result ops_transform_color(const GIMG_Raster * src,
     const GIMG_Color_Transform_Options * options, GIMG_Raster ** out_raster) {
   if (out_raster) {
     *out_raster = NULL;
@@ -613,7 +613,7 @@ static GIMG_Result ops_transform_color(const GIMG_Raster * src,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,
     const GIMG_Color_Transform_Options * options, GIMG_Raster ** out_raster) {
   if (out_raster) {
     *out_raster = NULL;

@@ -89,7 +89,7 @@ extern "C" {
  * @return GIMG_OK if parsed (even when orientation missing/unknown),
  * GIMG_ERR_CORRUPT if not valid TIFF/Exif.
  */
-GIMG_Result gimg_exif_parse_orientation(
+GIMG_NODISCARD GIMG_Result gimg_exif_parse_orientation(
     const void * exif, size_t size, GIMG_Orientation * out);
 
 /**
@@ -102,7 +102,7 @@ GIMG_Result gimg_exif_parse_orientation(
  * @param out_size On success, set to new blob size.
  * @return GIMG_OK or GIMG_ERR_CORRUPT / GIMG_ERR_OOM.
  */
-GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
+GIMG_NODISCARD GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
     const void * exif, size_t size, void ** out, size_t * out_size);
 
 /**
@@ -115,7 +115,7 @@ GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
  * @param out_size On success, set to new blob size.
  * @return GIMG_OK or GIMG_ERR_CORRUPT / GIMG_ERR_OOM.
  */
-GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
+GIMG_NODISCARD GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
     const void * exif, size_t size, void ** out, size_t * out_size);
 
 /**
@@ -138,7 +138,7 @@ GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
  * @param out On success the new blob (caller frees with @p allocator), or
  *   NULL when the original is to be written as it is.
  */
-GIMG_Result gimg_exif_for_save(const GIMG_Allocator * allocator,
+GIMG_NODISCARD GIMG_Result gimg_exif_for_save(const GIMG_Allocator * allocator,
     GIMG_Meta_Policy policy, const void * exif, size_t size, void ** out,
     size_t * out_size);
 
@@ -154,7 +154,7 @@ GIMG_Result gimg_exif_for_save(const GIMG_Allocator * allocator,
  *   GIMG_ERR_CORRUPT if invalid; no thumbnail is not an error (caller checks
  *   out_size).
  */
-GIMG_Result gimg_exif_embedded_thumbnail_jpeg(
+GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_jpeg(
     const void * tiff, size_t size, const void ** out_data, size_t * out_size);
 
 /**
@@ -175,7 +175,7 @@ GIMG_Result gimg_exif_embedded_thumbnail_jpeg(
  * @return GIMG_OK if IFD1 has Compression=1 and valid tags; GIMG_ERR_CORRUPT if
  * invalid; no thumbnail is not an error (caller checks out_size).
  */
-GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
+GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
     const GIMG_Allocator * allocator, const void * tiff, size_t size,
     uint32_t * out_width, uint32_t * out_height, uint8_t * out_bits_per_sample,
     uint16_t * out_photometric, void ** out_data, size_t * out_size);
@@ -194,7 +194,7 @@ GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
  * @return GIMG_OK if IFD1 has Compression=7 and valid strip data;
  * GIMG_ERR_CORRUPT if invalid; no thumbnail is not an error.
  */
-GIMG_Result gimg_exif_embedded_thumbnail_tiff_jpeg(
+GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_tiff_jpeg(
     const GIMG_Allocator * allocator, const void * tiff, size_t size,
     void ** out_data, size_t * out_size);
 
@@ -205,7 +205,7 @@ GIMG_Result gimg_exif_embedded_thumbnail_tiff_jpeg(
  * Compression=6, ImageWidth/ImageLength (from JPEG SOF), JPEGInterchangeFormat,
  * JPEGInterchangeFormatLength. Caller must free *out with the same allocator.
  */
-GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
     const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size);
 
@@ -215,7 +215,7 @@ GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
  * or RGB 8-bit (R,G,B per pixel). samples_per_pixel 1 or 3; bits_per_sample 8.
  * Caller must free *out with the same allocator.
  */
-GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
     const void * strip_data, size_t strip_size, uint32_t width, uint32_t height,
     uint16_t samples_per_pixel, uint8_t bits_per_sample, void ** out,
@@ -227,7 +227,7 @@ GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
  * as a single strip (no JPEGTables). Caller must free *out with the same
  * allocator.
  */
-GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
     const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size);
 

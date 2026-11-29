@@ -65,7 +65,7 @@ typedef struct {
 
 /** Open the guard for @p limits (NULL opens nothing). GIMG_ERR_INVALID,
  * with nothing opened, when @p limits was not made by its initialiser. */
-static inline GIMG_Result gimg_limits_guard_open(
+GIMG_NODISCARD static inline GIMG_Result gimg_limits_guard_open(
     gimg_limits_guard_t * g, const GIMG_Limits * limits) {
   g->active = false;
   if (!gimg_limits_valid(limits)) {
@@ -102,7 +102,7 @@ static inline bool gimg_limits_guard_leave(gimg_limits_guard_t * g) {
  * raster the call made in spite of one is destroyed and @p out_raster (which
  * may be NULL) set to NULL, so a refused call leaves nothing behind.
  */
-static inline GIMG_Result gimg_limits_guard_close(gimg_limits_guard_t * g,
+GIMG_NODISCARD static inline GIMG_Result gimg_limits_guard_close(gimg_limits_guard_t * g,
     GIMG_Result r, GIMG_Raster ** out_raster) {
   const bool refused = gimg_limits_guard_leave(g);
   if (refused && r != GIMG_ERR_LIMIT) {

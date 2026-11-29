@@ -143,7 +143,7 @@ static void write_u32(unsigned char * p, uint32_t v, int little) {
   }
 }
 
-GIMG_Result gimg_exif_parse_orientation(
+GIMG_NODISCARD GIMG_Result gimg_exif_parse_orientation(
     const void * exif, size_t size, GIMG_Orientation * out) {
   if (!exif || size < GIMG_EXIF_MIN_SIZE || !out) {
     return GIMG_ERR_INTERNAL;
@@ -291,7 +291,7 @@ static size_t exif_entry_payload(const unsigned char * buf, size_t size,
   return (size_t)bytes;
 }
 
-GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
+GIMG_NODISCARD GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
     const void * exif, size_t size, void ** out, size_t * out_size) {
   if (!exif || !out || !out_size) {
     return GIMG_ERR_INTERNAL; // A null argument is the caller's bug.
@@ -492,7 +492,7 @@ GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_exif_for_save(const GIMG_Allocator * allocator,
+GIMG_NODISCARD GIMG_Result gimg_exif_for_save(const GIMG_Allocator * allocator,
     GIMG_Meta_Policy policy, const void * exif, size_t size, void ** out,
     size_t * out_size) {
   *out = NULL;
@@ -540,7 +540,7 @@ GIMG_Result gimg_exif_for_save(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
+GIMG_NODISCARD GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
     const void * exif, size_t size, void ** out, size_t * out_size) {
   if (!exif || !out || !out_size) {
     return GIMG_ERR_INTERNAL; // A null argument is the caller's bug.
@@ -593,7 +593,7 @@ GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_exif_embedded_thumbnail_jpeg(
+GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_jpeg(
     const void * tiff, size_t size, const void ** out_data, size_t * out_size) {
   if (!tiff || !out_data || !out_size) {
     return GIMG_ERR_INTERNAL;
@@ -767,7 +767,7 @@ static bool exif_strip_at(const unsigned char * buf, size_t size, int le,
   return true;
 }
 
-GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
+GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
     const GIMG_Allocator * allocator, const void * tiff, size_t size,
     uint32_t * out_width, uint32_t * out_height, uint8_t * out_bits_per_sample,
     uint16_t * out_photometric, void ** out_data, size_t * out_size) {
@@ -919,7 +919,7 @@ GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_exif_embedded_thumbnail_tiff_jpeg(
+GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_tiff_jpeg(
     const GIMG_Allocator * allocator, const void * tiff, size_t size,
     void ** out_data, size_t * out_size) {
   if (!tiff || !out_data || !out_size) {
@@ -1078,7 +1078,7 @@ static void exif_jpeg_sof_dimensions(const unsigned char * jpeg,
   }
 }
 
-GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
     const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size) {
   if (!jpeg_data || jpeg_size == 0 || !out || !out_size) {
@@ -1098,7 +1098,12 @@ GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
 
   GIMG_Orientation orientation = GIMG_ORIENTATION_UNKNOWN;
   if (base_exif && base_size >= GIMG_EXIF_MIN_SIZE) {
-    (void)gimg_exif_parse_orientation(base_exif, base_size, &orientation);
+    // A base whose Exif cannot be read gives the thumbnail no orientation
+    // tag, which is the most the base can be said to have stated.
+    if (gimg_exif_parse_orientation(base_exif, base_size, &orientation) !=
+        GIMG_OK) {
+      orientation = GIMG_ORIENTATION_UNKNOWN;
+    }
   }
   int le = 1; // Little-endian (II)
   allocator = gimg_alloc_or_default(allocator);
@@ -1174,7 +1179,7 @@ GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
     const void * strip_data, size_t strip_size, uint32_t width, uint32_t height,
     uint16_t samples_per_pixel, uint8_t bits_per_sample, void ** out,
@@ -1198,7 +1203,12 @@ GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
 
   GIMG_Orientation orientation = GIMG_ORIENTATION_UNKNOWN;
   if (base_exif && base_size >= GIMG_EXIF_MIN_SIZE) {
-    (void)gimg_exif_parse_orientation(base_exif, base_size, &orientation);
+    // A base whose Exif cannot be read gives the thumbnail no orientation
+    // tag, which is the most the base can be said to have stated.
+    if (gimg_exif_parse_orientation(base_exif, base_size, &orientation) !=
+        GIMG_OK) {
+      orientation = GIMG_ORIENTATION_UNKNOWN;
+    }
   }
   int le = 1;
   allocator = gimg_alloc_or_default(allocator);
@@ -1299,7 +1309,7 @@ GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
     const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size) {
   if (!jpeg_data || jpeg_size == 0 || !out || !out_size) {
@@ -1310,7 +1320,12 @@ GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
 
   GIMG_Orientation orientation = GIMG_ORIENTATION_UNKNOWN;
   if (base_exif && base_size >= GIMG_EXIF_MIN_SIZE) {
-    (void)gimg_exif_parse_orientation(base_exif, base_size, &orientation);
+    // A base whose Exif cannot be read gives the thumbnail no orientation
+    // tag, which is the most the base can be said to have stated.
+    if (gimg_exif_parse_orientation(base_exif, base_size, &orientation) !=
+        GIMG_OK) {
+      orientation = GIMG_ORIENTATION_UNKNOWN;
+    }
   }
   int le = 1;
   allocator = gimg_alloc_or_default(allocator);

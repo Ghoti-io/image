@@ -144,7 +144,7 @@ GIMG_API GIMG_Item * gimg_doc_item(const GIMG_Doc * doc, size_t index);
  * @param count New item count (must be >= 1).
  * @return GIMG_OK or GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size_t count);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size_t count);
 
 /**
  * @brief Get how many times the animation asks to be played.
@@ -374,13 +374,13 @@ GIMG_API void gimg_item_set_raster(GIMG_Item * item, GIMG_Raster * raster);
 /**
  * @brief Create a minimal document with one item (uses default allocator).
  */
-GIMG_API GIMG_Result gimg_doc_create(GIMG_Doc ** out_doc);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create(GIMG_Doc ** out_doc);
 
 /**
  * @brief Create a minimal document with one item using a specific allocator.
  * @param allocator Allocator for doc and items (NULL = default).
  */
-GIMG_API GIMG_Result gimg_doc_create_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Doc ** out_doc);
 
 /**
@@ -401,7 +401,7 @@ GIMG_API GIMG_Meta_Raw * gimg_doc_meta_raw(const GIMG_Doc * doc);
  * blocks).
  * @return GIMG_OK or GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_doc_ensure_meta_raw(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_raw(
     GIMG_Doc * doc, GIMG_Meta_Raw ** out_raw);
 
 /**
@@ -416,7 +416,7 @@ GIMG_API GIMG_Meta_Common * gimg_doc_meta_common(const GIMG_Doc * doc);
  * @param out_meta On success, set to the document's meta_common.
  * @return GIMG_OK or GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_doc_ensure_meta_common(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_common(
     GIMG_Doc * doc, GIMG_Meta_Common ** out_meta);
 
 /**
@@ -426,11 +426,11 @@ GIMG_API GIMG_Result gimg_doc_ensure_meta_common(
  * codec_private are not copied (the copy is a synthetic document). Caller owns
  * the returned document.
  */
-GIMG_API GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc ** out_doc);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc ** out_doc);
 /**
  * @brief Copy document with a specific allocator (NULL = default).
  */
-GIMG_API GIMG_Result gimg_doc_copy_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Doc * src, GIMG_Doc ** out_doc);
 
 /**
@@ -443,11 +443,11 @@ GIMG_API GIMG_Result gimg_doc_copy_with_allocator(
  * gimg_raster_create_with_limits() for how the fields read.
  * @param limits NULL for none, which is gimg_doc_copy().
  */
-GIMG_API GIMG_Result gimg_doc_copy_with_limits(const GIMG_Limits * limits,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_limits(const GIMG_Limits * limits,
     const GIMG_Doc * src, GIMG_Doc ** out_doc);
 
 /** @brief As gimg_doc_copy_with_limits(), with a specific allocator (NULL = default). */
-GIMG_API GIMG_Result gimg_doc_copy_with_allocator_and_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Doc * src, GIMG_Doc ** out_doc);
 
@@ -456,12 +456,12 @@ GIMG_API GIMG_Result gimg_doc_copy_with_allocator_and_limits(
  * item 0. Caller keeps ownership of the original raster. Use with
  * gimg_doc_save to "save this one raster".
  */
-GIMG_API GIMG_Result gimg_doc_from_raster(const GIMG_Raster * raster,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster(const GIMG_Raster * raster,
     GIMG_Doc ** out_doc);
 /**
  * @brief Same as gimg_doc_from_raster with a specific allocator (NULL = default).
  */
-GIMG_API GIMG_Result gimg_doc_from_raster_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Raster * raster,
     GIMG_Doc ** out_doc);
 
@@ -472,12 +472,12 @@ GIMG_API GIMG_Result gimg_doc_from_raster_with_allocator(
  * with @a out_doc NULL, when it would.
  * @param limits NULL for none, which is gimg_doc_from_raster().
  */
-GIMG_API GIMG_Result gimg_doc_from_raster_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_limits(
     const GIMG_Limits * limits, const GIMG_Raster * raster,
     GIMG_Doc ** out_doc);
 
 /** @brief As gimg_doc_from_raster_with_limits(), with a specific allocator (NULL = default). */
-GIMG_API GIMG_Result gimg_doc_from_raster_with_allocator_and_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Raster * raster, GIMG_Doc ** out_doc);
 
@@ -487,7 +487,7 @@ GIMG_API GIMG_Result gimg_doc_from_raster_with_allocator_and_limits(
  * the same or different documents. Any existing raster on @a dst_item is
  * destroyed and replaced.
  */
-GIMG_API GIMG_Result gimg_item_copy(const GIMG_Item * src_item,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_copy(const GIMG_Item * src_item,
     GIMG_Item * dst_item);
 
 /**
@@ -496,7 +496,7 @@ GIMG_API GIMG_Result gimg_item_copy(const GIMG_Item * src_item,
  * @a dst_item as it was.
  * @param limits NULL for none, which is gimg_item_copy().
  */
-GIMG_API GIMG_Result gimg_item_copy_with_limits(const GIMG_Item * src_item,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_copy_with_limits(const GIMG_Item * src_item,
     GIMG_Item * dst_item, const GIMG_Limits * limits);
 
 #ifdef __cplusplus

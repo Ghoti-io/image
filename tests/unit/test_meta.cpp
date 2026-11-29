@@ -23,7 +23,7 @@ TEST(MetaCommon, CreateSetGetOrientation) {
 
 TEST(MetaCommon, SetGetDpi) {
   GIMG_Meta_Common * m = nullptr;
-  gimg_meta_common_create(&m);
+  EXPECT_EQ(gimg_meta_common_create(&m), GIMG_OK);
   gimg_meta_common_set_dpi(m, 300, 150);
   uint32_t x = 0, y = 0;
   gimg_meta_common_dpi(m, &x, &y);
@@ -73,7 +73,7 @@ TEST(MetaRaw, AttachAndGet) {
 
 TEST(MetaRaw, GetNotFound) {
   GIMG_Meta_Raw * raw = nullptr;
-  gimg_meta_raw_create(&raw);
+  EXPECT_EQ(gimg_meta_raw_create(&raw), GIMG_OK);
   size_t size = 0;
   GIMG_Result r = gimg_meta_raw_get(raw, "x", 1, nullptr, &size);
   EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);

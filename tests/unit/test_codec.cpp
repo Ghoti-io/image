@@ -31,7 +31,7 @@ TEST(Codec, RegisterAndList) {
 
 TEST(Codec, ProbeEmptyStream) {
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(nullptr, 0, &s);
+  EXPECT_EQ(gimg_stream_create_memory(nullptr, 0, &s), GIMG_OK);
   GIMG_Probe_Result result = {};
   GIMG_Result r = gimg_probe(s, &result);
   ASSERT_EQ(r, GIMG_OK);
@@ -86,7 +86,7 @@ TEST(Codec, ProbeJpegReturnsJpeg) {
 TEST(Codec, DocLoadReturnsUnsupported) {
   unsigned char buf[1] = {0};
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf, 1, &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf, 1, &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);
@@ -96,7 +96,7 @@ TEST(Codec, DocLoadReturnsUnsupported) {
 
 TEST(Codec, ItemDecodeReturnsUnsupported) {
   GIMG_Doc * doc = nullptr;
-  gimg_doc_create(&doc);
+  EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   GIMG_Item * item = gimg_doc_item(doc, 0);
   GIMG_Raster * raster = nullptr;
   GIMG_Result r = gimg_item_decode(item, nullptr, &raster);

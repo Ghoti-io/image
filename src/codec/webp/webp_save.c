@@ -53,7 +53,7 @@
  * than passing through.  XMP can carry a location too and is not parsed, so
  * STRIP_GPS leaves it out.
  */
-static GIMG_Result webp_apply_exif_policy(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result webp_apply_exif_policy(const GIMG_Allocator * alloc,
     GIMG_Meta_Policy policy, unsigned char ** exif, size_t * exif_size,
     unsigned char ** xmp, size_t * xmp_size) {
   if (policy != GIMG_META_STRIP_GPS && policy != GIMG_META_NORMALIZE_EXIF &&
@@ -184,7 +184,7 @@ static void flatten_transparent_rgba(uint8_t * rgba, uint32_t width, uint32_t he
 
 /** ALPH method 0, no filter, no level reduction. One header byte, then
  *  the straight alpha plane in row order. */
-static GIMG_Result encode_alpha_raw(const uint8_t * rgba, uint32_t width,
+GIMG_NODISCARD static GIMG_Result encode_alpha_raw(const uint8_t * rgba, uint32_t width,
     uint32_t height, size_t stride, const GIMG_Allocator * alloc,
     unsigned char ** out, size_t * out_size) {
   const size_t n = 1u + (size_t)width * (size_t)height;
@@ -210,7 +210,7 @@ static GIMG_Result encode_alpha_raw(const uint8_t * rgba, uint32_t width,
  *  shorter. The decoder reads that green channel back as the plane.
  *  Method 1, no filter, no level reduction: one header byte, then the
  *  transform stream with the five-byte VP8L frame header left off. */
-static GIMG_Result encode_alpha(const uint8_t * rgba, uint32_t width,
+GIMG_NODISCARD static GIMG_Result encode_alpha(const uint8_t * rgba, uint32_t width,
     uint32_t height, size_t stride, int effort, int exact,
     const GIMG_Allocator * alloc, unsigned char ** out, size_t * out_size) {
   unsigned char * raw = NULL;
@@ -231,9 +231,8 @@ static GIMG_Result encode_alpha(const uint8_t * rgba, uint32_t width,
   n = (size_t)width * (size_t)height;
   gray = (uint8_t *)gimg_malloc(alloc, n * 4u);
   if (!gray) {
-    *out = raw;
-    *out_size = raw_size;
-    return GIMG_OK;
+    gimg_free(alloc, raw);
+    return GIMG_ERR_OOM;
   }
   for (y = 0; y < height; ++y) {
     const uint8_t * row = rgba + (size_t)y * stride;
@@ -316,7 +315,7 @@ static int sample_rgba8(const GIMG_Raster * raster, uint32_t x, uint32_t y,
   return 0;
 }
 
-static GIMG_Result raster_to_rgba8(const GIMG_Raster * raster,
+GIMG_NODISCARD static GIMG_Result raster_to_rgba8(const GIMG_Raster * raster,
     const GIMG_Allocator * alloc, uint8_t ** out_rgba, size_t * out_stride,
     int * out_has_alpha) {
   uint32_t w = gimg_raster_width(raster);
@@ -402,7 +401,7 @@ static int append_anmf(webp_buf_t * file, uint32_t x, uint32_t y,
   return ok;
 }
 
-static GIMG_Result take_item_raster(GIMG_Item * item, GIMG_Raster ** out,
+GIMG_NODISCARD static GIMG_Result take_item_raster(GIMG_Item * item, GIMG_Raster ** out,
     int * owned) {
   *out = NULL;
   *owned = 0;
@@ -525,7 +524,7 @@ static void clear_rect(uint8_t * screen, size_t screen_stride, uint32_t x,
  * to omit either, and an absent one is written as 0 (repeat forever,
  * transparent black).
  */
-static GIMG_Result webp_save_animation(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const GIMG_Save_Options * options,
     GIMG_Save_Report * report) {
   const GIMG_Allocator * alloc = gimg_alloc_or_default(codec->allocator);
@@ -892,7 +891,7 @@ Done:
   return r;
 }
 
-GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   const GIMG_Allocator * alloc;

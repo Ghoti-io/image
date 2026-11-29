@@ -93,7 +93,7 @@ static void bmp_write_u16(unsigned char * p, uint16_t value) {
 
 
 /** Write a whole buffer, treating a short write as an I/O error. */
-static GIMG_Result bmp_write_all(
+GIMG_NODISCARD static GIMG_Result bmp_write_all(
     GIMG_Stream * stream, const void * buffer, size_t size) {
   size_t written = 0;
   GIMG_Result r = gimg_stream_write(stream, buffer, size, &written);
@@ -608,7 +608,7 @@ static size_t bmp_rle24_row(const unsigned char * bgr, uint32_t width,
  * the embedded stream carries its own depth, and stating a second one here
  * would be a claim this writer cannot keep.
  */
-static GIMG_Result bmp_save_wrapper(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result bmp_save_wrapper(GIMG_Stream * stream,
     const GIMG_Raster * raster, uint8_t wrapper, const GIMG_Allocator * alloc,
     GIMG_Save_Report * report) {
   const char * format_name =
@@ -723,7 +723,7 @@ typedef struct {
   size_t profile_bytes;     ///< Its length; 0 when there is none.
 } bmp_plan_t;
 
-GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   (void)format_name;

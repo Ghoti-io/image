@@ -329,7 +329,7 @@ uint32_t gimg_bmp_color_to_header(
  * @return GIMG_OK, GIMG_ERR_LIMIT if the profile exceeds max_memory, or
  *   GIMG_ERR_OOM.
  */
-GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
     const gimg_bmp_header_t * header, const GIMG_Limits * limits,
     const GIMG_Allocator * alloc, GIMG_Diagnostics * diagnostics,
     void ** out_profile, size_t * out_size);
@@ -352,7 +352,7 @@ GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
  *   refusing the image, the same trade an unreadable embedded profile gets -
  *   or GIMG_ERR_OOM.
  */
-GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
     const gimg_bmp_header_t * header, const GIMG_Allocator * alloc,
     GIMG_Diagnostics * diagnostics, char ** out_path);
 
@@ -380,7 +380,7 @@ GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
  * @return GIMG_OK, or GIMG_ERR_CORRUPT if the stream ends early or holds bits
  *   no code matches.
  */
-GIMG_Result gimg_bmp_huffman_expand(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_bmp_huffman_expand(const unsigned char * data, size_t size,
     uint32_t width, uint32_t height, size_t stride, unsigned char * out,
     size_t * out_clipped_at);
 
@@ -402,14 +402,14 @@ GIMG_Result gimg_bmp_huffman_expand(const unsigned char * data, size_t size,
  *   GIMG_ERR_INTERNAL if a run had no code, which cannot happen for runs
  *   inside a row.
  */
-GIMG_Result gimg_bmp_huffman_encode(const unsigned char * rows, uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_bmp_huffman_encode(const unsigned char * rows, uint32_t width,
     uint32_t height, size_t stride, unsigned char * out, size_t capacity,
     size_t * out_size);
 
-GIMG_Result gimg_bmp_verify_signature(GIMG_Stream * stream);
+GIMG_NODISCARD GIMG_Result gimg_bmp_verify_signature(GIMG_Stream * stream);
 
 /** @brief Load callback: stream -> document with gimg_bmp_doc_state_t. */
-GIMG_Result gimg_bmp_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_bmp_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
@@ -426,16 +426,16 @@ GIMG_Result gimg_bmp_load(GIMG_Codec * codec, GIMG_Stream * stream,
  *   (XOR bitmap plus AND mask); pass the real height so only the XOR rows
  *   are consumed.
  */
-GIMG_Result gimg_bmp_load_dib(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_bmp_load_dib(GIMG_Codec * codec, GIMG_Stream * stream,
     uint32_t height_override, const GIMG_Load_Options * options,
     GIMG_Diagnostics * diagnostics, GIMG_Doc ** out_doc);
 
 /** @brief Decode callback: document state -> RGBA8 raster. */
-GIMG_Result gimg_bmp_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_bmp_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /** @brief Save callback: document -> uncompressed BMP. */
-GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report);
 
@@ -450,7 +450,7 @@ void gimg_bmp_free_doc_state(GIMG_Codec * codec, void * codec_private);
  * @param out_stride Receives the padded row size.
  * @return GIMG_OK, or GIMG_ERR_LIMIT if the computation overflows.
  */
-GIMG_Result gimg_bmp_row_stride(
+GIMG_NODISCARD GIMG_Result gimg_bmp_row_stride(
     uint32_t width, uint16_t bit_count, size_t * out_stride);
 
 #ifdef __cplusplus

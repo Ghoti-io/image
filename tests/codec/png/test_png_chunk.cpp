@@ -99,7 +99,7 @@ TEST(PngChunk, MinimalPngLoadSucceeds) {
 TEST(PngChunk, InvalidSignatureRejected) {
   std::vector<uint8_t> buf = {0x00, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   EXPECT_NE(r, GIMG_OK);
@@ -113,7 +113,7 @@ TEST(PngChunk, TruncatedAfterSignatureFails) {
   append(buf, kPngSignature, sizeof(kPngSignature));
 
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   EXPECT_NE(r, GIMG_OK);
@@ -128,7 +128,7 @@ TEST(PngChunk, NoIhdrRejected) {
   append(buf, kIendChunk, sizeof(kIendChunk));
 
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   EXPECT_EQ(r, GIMG_ERR_FORMAT);
@@ -166,7 +166,7 @@ TEST(PngChunk, BadCrcRejected) {
   buf.back() ^= 0xFF; // corrupt IEND CRC
 
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   EXPECT_EQ(r, GIMG_ERR_CORRUPT);
@@ -181,7 +181,7 @@ TEST(PngChunk, ProbeReturnsPng) {
   append(buf, kIendChunk, sizeof(kIendChunk));
 
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Probe_Result result = {};
   GIMG_Result r = gimg_probe(s, &result);
   ASSERT_EQ(r, GIMG_OK);
@@ -230,7 +230,7 @@ TEST(PngChunk, BadCrcFillsDiagnostics) {
   buf.back() ^= 0xFF; // corrupt IEND CRC
 
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Diagnostics diag = {};
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, &diag, &doc);

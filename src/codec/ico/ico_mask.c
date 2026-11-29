@@ -29,7 +29,7 @@
 
 #include "ico_internal.h"
 
-GIMG_Result gimg_ico_apply_and_mask(GIMG_Raster * raster,
+GIMG_NODISCARD GIMG_Result gimg_ico_apply_and_mask(GIMG_Raster * raster,
     const unsigned char * mask, size_t mask_size, int force, int top_down,
     int * out_made_opaque) {
   if (out_made_opaque) {

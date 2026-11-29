@@ -90,7 +90,7 @@ static void g31d_skip_eol(gimg_ccitt_bits_t * b) {
   }
 }
 
-GIMG_Result gimg_bmp_huffman_expand(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_bmp_huffman_expand(const unsigned char * data, size_t size,
     uint32_t width, uint32_t height, size_t stride, unsigned char * out,
     size_t * out_clipped_at) {
   if (out_clipped_at) {
@@ -205,7 +205,7 @@ static bool g31d_put_run(
   return true;
 }
 
-GIMG_Result gimg_bmp_huffman_encode(const unsigned char * rows, uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_bmp_huffman_encode(const unsigned char * rows, uint32_t width,
     uint32_t height, size_t stride, unsigned char * out, size_t capacity,
     size_t * out_size) {
   if (!rows || !width || !height || !out_size) {

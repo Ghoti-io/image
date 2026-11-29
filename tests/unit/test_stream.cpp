@@ -31,7 +31,7 @@ TEST(StreamMemory, CreateAndRead) {
 TEST(StreamMemory, PeekDoesNotConsume) {
   const unsigned char data[] = {10, 20};
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(data, 2, &s);
+  EXPECT_EQ(gimg_stream_create_memory(data, 2, &s), GIMG_OK);
   unsigned char buf[2];
   size_t avail = 0;
   GIMG_Result r = gimg_stream_peek(s, buf, 2, &avail);
@@ -49,7 +49,7 @@ TEST(StreamMemory, PeekDoesNotConsume) {
 TEST(StreamMemory, Skip) {
   const unsigned char data[] = {1, 2, 3, 4};
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(data, 4, &s);
+  EXPECT_EQ(gimg_stream_create_memory(data, 4, &s), GIMG_OK);
   size_t skipped = 0;
   GIMG_Result r = gimg_stream_skip(s, 2, &skipped);
   ASSERT_EQ(r, GIMG_OK);
@@ -66,7 +66,7 @@ TEST(StreamMemory, Skip) {
 TEST(StreamMemory, SeekAndTell) {
   const unsigned char data[] = {1, 2, 3};
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(data, 3, &s);
+  EXPECT_EQ(gimg_stream_create_memory(data, 3, &s), GIMG_OK);
   GIMG_Result r = gimg_stream_seek(s, 2);
   ASSERT_EQ(r, GIMG_OK);
   EXPECT_EQ(gimg_stream_tell(s), 2u);

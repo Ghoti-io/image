@@ -38,6 +38,6 @@
  * changes what a sample means, such as the CMYK to RGBA conversion,
  * deliberately does not call this.  See ops.c for why it exists.
  */
-GIMG_Result gimg_ops_carry_color(const GIMG_Raster * src, GIMG_Raster * dst);
+GIMG_NODISCARD GIMG_Result gimg_ops_carry_color(const GIMG_Raster * src, GIMG_Raster * dst);
 
 #endif // GHOTI_IO_GIMG_SRC_OPS_OPS_INTERNAL_H

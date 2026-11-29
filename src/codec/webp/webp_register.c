@@ -61,5 +61,5 @@ static void gimg_webp_register(void) {
   gimg_codec_set_decode_cb(codec, (gimg_codec_decode_fn)gimg_webp_decode);
   gimg_codec_set_free_doc_private(codec, gimg_webp_free_doc_state);
   gimg_codec_set_probe_cb(codec, gimg_webp_probe);
-  (void)gimg_codec_register(codec);
+  gimg_codec_register_builtin(codec);
 }

@@ -216,7 +216,7 @@ bool gimg_anim_pass_retry(gimg_anim_pass_t * pass, GIMG_Result r);
  * those are given back (the pass takes no more) and the rest are forwarded
  * again, so that a list the checkpoints left no room for still fills.
  */
-GIMG_Result gimg_anim_pass_forward(gimg_anim_pass_t * pass,
+GIMG_NODISCARD GIMG_Result gimg_anim_pass_forward(gimg_anim_pass_t * pass,
     GIMG_Diagnostics * to, const GIMG_Diagnostics * from);
 
 /** What a codec says about starting at frame @p next: 0 it cannot,
@@ -250,7 +250,7 @@ typedef struct {
  * @return What the replay returned: GIMG_OK, or the strict refusal of a
  *   recovery.  The out parameters are set either way.
  */
-GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_t index,
+GIMG_NODISCARD GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_t index,
     const gimg_anim_view_t * view, const GIMG_Decode_Options * replay_to,
     size_t * out_start, int * out_flag, void ** out_seq);
 

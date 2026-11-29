@@ -188,7 +188,7 @@ GIMG_API uint8_t gimg_pixel_format_channel_bits(
                       : format->bits_per_channel[0];
 }
 
-GIMG_API GIMG_Result gimg_pixel_format_multichannel(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_pixel_format_multichannel(
     uint8_t channel_count, uint8_t bits, GIMG_Pixel_Format * out_format) {
   if (!out_format || channel_count == 0u ||
       (bits != 8u && bits != 12u && bits != 16u)) {
@@ -256,7 +256,7 @@ static size_t align_stride(size_t stride, uint8_t alignment) {
   return (stride + (size_t)(alignment - 1)) & ~(size_t)(alignment - 1);
 }
 
-GIMG_API GIMG_Result gimg_raster_create(uint32_t width, uint32_t height,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create(uint32_t width, uint32_t height,
     const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
     void * buffer, size_t stride_bytes, GIMG_Raster ** out_raster) {
   return gimg_raster_create_with_allocator(
@@ -267,7 +267,7 @@ GIMG_API GIMG_Result gimg_raster_create(uint32_t width, uint32_t height,
 // for none; the memory cap is the scope the guard has already opened, so the
 // only thing it is asked here is whether the size is within the pixel cap,
 // once the arguments are known to describe a raster at all.
-static GIMG_Result raster_create(const GIMG_Allocator * allocator,
+GIMG_NODISCARD static GIMG_Result raster_create(const GIMG_Allocator * allocator,
     const gimg_limits_guard_t * guard, uint32_t width, uint32_t height,
     const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
     void * buffer, size_t stride_bytes, GIMG_Raster ** out_raster) {
@@ -443,7 +443,7 @@ static GIMG_Result raster_create(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_raster_create_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator(
     const GIMG_Allocator * allocator, uint32_t width, uint32_t height,
     const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
     void * buffer, size_t stride_bytes, GIMG_Raster ** out_raster) {
@@ -451,7 +451,7 @@ GIMG_API GIMG_Result gimg_raster_create_with_allocator(
       buffer, stride_bytes, out_raster);
 }
 
-GIMG_API GIMG_Result gimg_raster_create_with_allocator_and_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     uint32_t width, uint32_t height, const GIMG_Pixel_Format * format,
     GIMG_Raster_Ownership ownership, void * buffer, size_t stride_bytes,
@@ -468,7 +468,7 @@ GIMG_API GIMG_Result gimg_raster_create_with_allocator_and_limits(
   return gimg_limits_guard_close(&guard, r, out_raster);
 }
 
-GIMG_API GIMG_Result gimg_raster_create_with_limits(const GIMG_Limits * limits,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_limits(const GIMG_Limits * limits,
     uint32_t width, uint32_t height, const GIMG_Pixel_Format * format,
     GIMG_Raster_Ownership ownership, void * buffer, size_t stride_bytes,
     GIMG_Raster ** out_raster) {
@@ -535,7 +535,7 @@ GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
   return raster ? &raster->color_info : NULL;
 }
 
-GIMG_API GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
     const GCOL_Color_Info * info) {
   if (!raster || !info) {
     return GIMG_ERR_INTERNAL;
@@ -581,7 +581,7 @@ GIMG_API GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
     GIMG_Raster ** out_raster) {
   return gimg_raster_copy_with_allocator(NULL, src, out_raster);
 }
@@ -591,7 +591,7 @@ GIMG_API GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
 // is respected and destination gets library stride. Color info (including ICC
 // if present) is deep-copied. Planar formats return GIMG_ERR_UNSUPPORTED
 // (bpp == 0). Caller owns the returned raster.
-static GIMG_Result raster_copy(const GIMG_Allocator * allocator,
+GIMG_NODISCARD static GIMG_Result raster_copy(const GIMG_Allocator * allocator,
     const GIMG_Raster * src, GIMG_Raster ** out_raster) {
   if (!src || !out_raster) {
     return GIMG_ERR_INTERNAL;
@@ -632,13 +632,13 @@ static GIMG_Result raster_copy(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_raster_copy_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Raster * src,
     GIMG_Raster ** out_raster) {
   return raster_copy(allocator, src, out_raster);
 }
 
-GIMG_API GIMG_Result gimg_raster_copy_with_allocator_and_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Raster * src, GIMG_Raster ** out_raster) {
   if (!src || !out_raster) {
@@ -657,7 +657,7 @@ GIMG_API GIMG_Result gimg_raster_copy_with_allocator_and_limits(
   return gimg_limits_guard_close(&guard, r, out_raster);
 }
 
-GIMG_API GIMG_Result gimg_raster_copy_with_limits(const GIMG_Limits * limits,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy_with_limits(const GIMG_Limits * limits,
     const GIMG_Raster * src, GIMG_Raster ** out_raster) {
   return gimg_raster_copy_with_allocator_and_limits(
       NULL, limits, src, out_raster);

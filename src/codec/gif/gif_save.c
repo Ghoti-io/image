@@ -433,7 +433,7 @@ typedef struct {
  * Transparent pixels - masked or genuine - all take one reserved index, so a
  * frame that uses transparency has 255 colours available rather than 256.
  */
-static GIMG_Result gif_plan_frame_once(const uint8_t * pixels, size_t stride,
+GIMG_NODISCARD static GIMG_Result gif_plan_frame_once(const uint8_t * pixels, size_t stride,
     uint32_t width, uint32_t height, const uint8_t * screen,
     const GIMG_Allocator * alloc, uint16_t alpha_threshold,
     gif_frame_plan_t * plan) {
@@ -566,7 +566,7 @@ static GIMG_Result gif_plan_frame_once(const uint8_t * pixels, size_t stride,
  * retry costs a second pass over a frame that is about to be refused anyway
  * when the colours are genuinely too many.
  */
-static GIMG_Result gif_plan_frame(const uint8_t * pixels, size_t stride,
+GIMG_NODISCARD static GIMG_Result gif_plan_frame(const uint8_t * pixels, size_t stride,
     uint32_t width, uint32_t height, const uint8_t * screen,
     const GIMG_Allocator * alloc, uint16_t alpha_threshold,
     gif_frame_plan_t * plan) {
@@ -746,7 +746,7 @@ static uint8_t gif_background_index(const GIMG_Doc * doc,
  * collected from these very frames.  A pixel equal to the screen, or
  * transparent, takes index 0.
  */
-static GIMG_Result gif_plan_frame_global(const uint8_t * pixels, size_t stride,
+GIMG_NODISCARD static GIMG_Result gif_plan_frame_global(const uint8_t * pixels, size_t stride,
     uint32_t width, uint32_t height, const uint8_t * screen,
     const GIMG_Allocator * alloc, uint16_t alpha_threshold,
     const gif_color_lut_t * lut, gif_frame_plan_t * plan) {
@@ -811,7 +811,7 @@ static GIMG_Result gif_plan_frame_global(const uint8_t * pixels, size_t stride,
  * call sites, and a short write that reads as success is how a truncated file
  * gets produced without an error.
  */
-static GIMG_Result gif_write(
+GIMG_NODISCARD static GIMG_Result gif_write(
     GIMG_Stream * stream, const void * data, size_t size) {
   size_t written = 0;
   const GIMG_Result r = gimg_stream_write(stream, data, size, &written);
@@ -839,14 +839,14 @@ static uint8_t gif_min_code_size(uint16_t count) {
   return size;
 }
 
-static GIMG_Result gif_write_u16(GIMG_Stream * stream, uint16_t v) {
+GIMG_NODISCARD static GIMG_Result gif_write_u16(GIMG_Stream * stream, uint16_t v) {
   unsigned char b[2] = {(unsigned char)(v & 0xFFu),
       (unsigned char)((v >> 8) & 0xFFu)};
   return gif_write(stream, b, sizeof(b));
 }
 
 /** Write a colour table padded to the 2^(bits+1) entries the field implies. */
-static GIMG_Result gif_write_table(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gif_write_table(GIMG_Stream * stream,
     const gimg_gif_rgb_t * palette, uint16_t count, uint8_t bits) {
   const uint32_t entries = 1u << (bits + 1u);
   for (uint32_t i = 0; i < entries; i++) {
@@ -865,7 +865,7 @@ static GIMG_Result gif_write_table(GIMG_Stream * stream,
 }
 
 /** Chop a payload into the length-prefixed chain the format uses (89a 15). */
-static GIMG_Result gif_write_sub_blocks(
+GIMG_NODISCARD static GIMG_Result gif_write_sub_blocks(
     GIMG_Stream * stream, const unsigned char * data, size_t size) {
   size_t offset = 0;
   while (offset < size) {
@@ -892,7 +892,7 @@ static GIMG_Result gif_write_sub_blocks(
  * Write one Comment Extension: the introducer, the label, and the text as a
  * sub-block chain (89a 24).
  */
-static GIMG_Result gif_write_comment(
+GIMG_NODISCARD static GIMG_Result gif_write_comment(
     GIMG_Stream * stream, const unsigned char * text, size_t len) {
   const unsigned char head[2] = {0x21u, 0xFEu};
   GIMG_Result r = gif_write(stream, head, sizeof(head));
@@ -917,7 +917,7 @@ static GIMG_Result gif_write_comment(
  * more specific statement.  Dropping the raw block (GIMG_META_KEEP_COMMON_ONLY)
  * is how the caller says the description is the one they mean.
  */
-static GIMG_Result gif_write_comments(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gif_write_comments(GIMG_Stream * stream,
     const GIMG_Doc * doc, const GIMG_Save_Options * options,
     const GIMG_Allocator * alloc) {
   const GIMG_Meta_Policy policy =
@@ -994,7 +994,7 @@ static void gif_interlace_rows(const unsigned char * src, unsigned char * dst,
 }
 
 /** Compress one frame's indices with the GIF LZW profile. */
-static GIMG_Result gif_compress_indices(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result gif_compress_indices(const GIMG_Allocator * alloc,
     const unsigned char * indices, size_t count, uint8_t min_code_size,
     unsigned char ** out_data, size_t * out_size) {
   *out_data = NULL;
@@ -1046,7 +1046,7 @@ static GIMG_Result gif_compress_indices(const GIMG_Allocator * alloc,
  * Table: no local table is written, and `global_count` says how wide the
  * indices are.
  */
-static GIMG_Result gif_emit_frame(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gif_emit_frame(GIMG_Stream * stream,
     const GIMG_Allocator * alloc, const gif_frame_plan_t * plan,
     gif_rect_t rect, uint32_t canvas_w, uint32_t canvas_h,
     unsigned char disposal, uint16_t delay_cs, bool interlace,
@@ -1185,7 +1185,7 @@ static unsigned char gif_aspect_byte(const GIMG_Doc * doc) {
   return (unsigned char)(scaled - 15u);
 }
 
-static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   (void)format_name;
@@ -1623,7 +1623,7 @@ done:
  * it was found.  Only a failing sink can still leave a partial file, and that
  * is reported as the error it is.
  */
-static GIMG_Result gif_flush(
+GIMG_NODISCARD static GIMG_Result gif_flush(
     GIMG_Stream * stream, const unsigned char * data, size_t size) {
   size_t done = 0;
   while (done < size) {
@@ -1641,7 +1641,7 @@ static GIMG_Result gif_flush(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_gif_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_gif_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   if (!codec || !doc || !stream || !report) {

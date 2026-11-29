@@ -196,14 +196,14 @@ typedef struct {
   /** @} */
 } gimg_webp_doc_state_t;
 
-GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
-GIMG_Result gimg_webp_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_webp_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
-GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report);
 
@@ -230,7 +230,7 @@ int gimg_webp_peek_vp8l_dims(const unsigned char * data, size_t size,
  *
  * @return GIMG_OK, or GIMG_ERR_CORRUPT when the sizes disagree.
  */
-GIMG_Result gimg_webp_check_bitstream_size(const unsigned char * vp8,
+GIMG_NODISCARD GIMG_Result gimg_webp_check_bitstream_size(const unsigned char * vp8,
     size_t vp8_size, const unsigned char * vp8l, size_t vp8l_size,
     uint32_t want_w, uint32_t want_h);
 
@@ -240,7 +240,7 @@ GIMG_Result gimg_webp_check_bitstream_size(const unsigned char * vp8,
  * @param data  VP8L chunk payload (starts with magic 0x2f).
  * @param size  Payload byte count.
  */
-GIMG_Result gimg_webp_vp8l_decode(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8l_decode(const unsigned char * data, size_t size,
     const GIMG_Allocator * alloc, GIMG_Raster ** out_raster);
 
 /**
@@ -249,7 +249,7 @@ GIMG_Result gimg_webp_vp8l_decode(const unsigned char * data, size_t size,
  * @param exact  Non-zero preserves RGB under fully transparent pixels.
  * @param effort 0–9; >=1 applies the subtract-green transform.
  */
-GIMG_Result gimg_webp_vp8l_encode(const uint8_t * rgba, uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8l_encode(const uint8_t * rgba, uint32_t width,
     uint32_t height, size_t stride, int has_alpha_hint, int exact, int effort,
     const GIMG_Allocator * alloc, unsigned char ** out_bytes,
     size_t * out_size);
@@ -266,7 +266,7 @@ void gimg_vp8_pred_b4(uint8_t * dst, const uint8_t * above,
  *  there is no segment or mode delta. @a y_mode is the macroblock mode
  *  (4 is B_PRED). @a mb_nz is 1 when the macroblock had a nonzero
  *  coefficient. The planes are filtered in place. */
-GIMG_Result gimg_vp8_loop_filter(uint8_t * y, int y_stride, uint8_t * u,
+GIMG_NODISCARD GIMG_Result gimg_vp8_loop_filter(uint8_t * y, int y_stride, uint8_t * u,
     uint8_t * v, int uv_stride, const uint8_t * y_mode, const uint8_t * mb_nz,
     uint32_t mb_w, uint32_t mb_h, int level, const GIMG_Allocator * alloc);
 
@@ -278,7 +278,7 @@ GIMG_Result gimg_vp8_loop_filter(uint8_t * y, int y_stride, uint8_t * u,
  * No alpha plane; the container writes ALPH. @a effort 0–9 maps to a
  * coarse Q ladder.
  */
-GIMG_Result gimg_webp_vp8_encode(const uint8_t * rgba, uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8_encode(const uint8_t * rgba, uint32_t width,
     uint32_t height, size_t stride, int effort, const GIMG_Allocator * alloc,
     unsigned char ** out_bytes, size_t * out_size);
 
@@ -292,7 +292,7 @@ GIMG_Result gimg_webp_vp8_encode(const uint8_t * rgba, uint32_t width,
  * caller owns the buffer. ALPH spatial filtering is applied by
  * @ref gimg_webp_alpha_decode, not here.
  */
-GIMG_Result gimg_webp_vp8l_decode_alpha(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8l_decode_alpha(const unsigned char * data, size_t size,
     uint32_t width, uint32_t height, const GIMG_Allocator * alloc,
     uint8_t ** out_alpha);
 
@@ -305,7 +305,7 @@ GIMG_Result gimg_webp_vp8l_decode_alpha(const unsigned char * data, size_t size,
  * @param height Canvas / picture height.
  * @param out_alpha Receives a @a width * @a height buffer of A samples.
  */
-GIMG_Result gimg_webp_alpha_decode(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_alpha_decode(const unsigned char * data, size_t size,
     uint32_t width, uint32_t height, const GIMG_Allocator * alloc,
     uint8_t ** out_alpha);
 
@@ -324,7 +324,7 @@ GIMG_Result gimg_webp_alpha_decode(const unsigned char * data, size_t size,
  * @param data  VP8 chunk payload (frame tag at byte 0).
  * @param size  Payload byte count.
  */
-GIMG_Result gimg_webp_vp8_decode(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8_decode(const unsigned char * data, size_t size,
     const GIMG_Allocator * alloc, GIMG_Raster ** out_raster);
 
 /** Reference pictures and probabilities carried across one VP8 sequence. */
@@ -352,7 +352,7 @@ typedef struct {
 /** What the last gimg_webp_vp8_decode_frame() on @p seq ran dry in. */
 const gimg_webp_vp8_dry_t * gimg_vp8_seq_dry(const gimg_vp8_seq * seq);
 
-GIMG_Result gimg_vp8_seq_create(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_vp8_seq_create(const GIMG_Allocator * alloc,
     gimg_vp8_seq ** out);
 void gimg_vp8_seq_destroy(const GIMG_Allocator * alloc, gimg_vp8_seq * seq);
 /** Drop reference pictures. The next frame has to be a keyframe. */
@@ -364,7 +364,7 @@ void gimg_vp8_seq_reset(const GIMG_Allocator * alloc, gimg_vp8_seq * seq);
  * animation keeps one, so that it never shares a picture with a decoder on
  * another thread (the pictures' counts are not atomic).
  */
-GIMG_Result gimg_vp8_seq_clone(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_vp8_seq_clone(const GIMG_Allocator * alloc,
     const gimg_vp8_seq * src, gimg_vp8_seq ** out);
 /** What gimg_vp8_seq_clone() of @p seq allocates, in total. */
 size_t gimg_vp8_seq_bytes(const gimg_vp8_seq * seq);
@@ -382,7 +382,7 @@ void gimg_vp8_seq_keep_refs(gimg_vp8_seq * seq, int keep);
  * pictures. An interframe reads them. @a seq is not freed. References are made
  * only while gimg_vp8_seq_keep_refs() has been turned on.
  */
-GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
     const GIMG_Allocator * alloc, gimg_vp8_seq * seq, GIMG_Raster ** out_raster);
 
 /**
@@ -394,7 +394,7 @@ GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
  * picture, so a decode that has other work to do for the same file (a
  * picture-sized alpha plane) can ask first and not do it for nothing.
  */
-GIMG_Result gimg_webp_vp8_check_modes(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8_check_modes(const unsigned char * data, size_t size,
     const GIMG_Allocator * alloc);
 
 /**
@@ -404,7 +404,7 @@ GIMG_Result gimg_webp_vp8_check_modes(const unsigned char * data, size_t size,
  * @a vp8 / @a vp8l must be non-NULL.  When @a dry is not NULL it receives the
  * partitions a VP8 bitstream ran dry in (count 0 for VP8L).
  */
-GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
+GIMG_NODISCARD GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
     const unsigned char * vp8l, size_t vp8l_size, const unsigned char * alph,
     size_t alph_size, const GIMG_Allocator * alloc, gimg_vp8_seq * seq,
     gimg_webp_vp8_dry_t * dry, GIMG_Raster ** out_raster);
@@ -413,7 +413,7 @@ GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
  * @brief Parse the 16-byte ANMF header into @a frame geometry and flags.
  * @return GIMG_OK, or GIMG_ERR_CORRUPT when the rectangle is empty.
  */
-GIMG_Result gimg_webp_parse_anmf_header(const unsigned char * header16,
+GIMG_NODISCARD GIMG_Result gimg_webp_parse_anmf_header(const unsigned char * header16,
     gimg_webp_frame_t * frame);
 
 /**
@@ -422,7 +422,7 @@ GIMG_Result gimg_webp_parse_anmf_header(const unsigned char * header16,
  * Matches libwebp `anim_dump`: dispose-to-background clears the previous
  * frame rectangle to transparent; blend OVER is non-premultiplied alpha.
  */
-GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
     size_t index, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster);
 
@@ -430,7 +430,7 @@ GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
  * Report the partitions @p dry names as recoveries of item @p item, whose VP8
  * payload begins at file offset @p payload_off; see gimg_decode_recovered().
  */
-GIMG_Result gimg_webp_report_dry(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result gimg_webp_report_dry(const GIMG_Decode_Options * options,
     uint32_t item, size_t payload_off, const gimg_webp_vp8_dry_t * dry);
 
 /** VP8L transform types (bitstream order). */

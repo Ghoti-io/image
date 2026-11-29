@@ -221,12 +221,12 @@ void gimg_bmp_color_from_header(
 static void bmp_color_dropped(
     GIMG_Diagnostics * diagnostics, size_t at, const char * what) {
   if (diagnostics) {
-    (void)gimg_diag_append_located(diagnostics, "bmp", 0u,
+    gimg_diag_add(diagnostics, "bmp", 0u,
         GIMG_DIAG_NO_INDEX, at, 0u, GIMG_DIAG_WARNING, what);
   }
 }
 
-GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
     const gimg_bmp_header_t * header, const GIMG_Limits * limits,
     const GIMG_Allocator * alloc, GIMG_Diagnostics * diagnostics,
     void ** out_profile, size_t * out_size) {
@@ -285,13 +285,21 @@ GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
     return GIMG_OK;
   }
 
+  // The load fails on GIMG_ERR_OOM whatever the position, so going back is
+  // only tried; on every other path a position that cannot be restored would
+  // have the rest of the header read from the profile, and fails the load.
   void * profile = gimg_malloc(alloc, size);
   if (!profile) {
-    (void)gimg_stream_seek(stream, resume);
+    const GIMG_Result back = gimg_stream_seek(stream, resume);
+    (void)back;
     return GIMG_ERR_OOM;
   }
   r = gimg_stream_read_exact(stream, profile, size);
-  (void)gimg_stream_seek(stream, resume);
+  const GIMG_Result back = gimg_stream_seek(stream, resume);
+  if (back != GIMG_OK) {
+    gimg_free(alloc, profile);
+    return back;
+  }
   if (r != GIMG_OK) {
     gimg_free(alloc, profile);
     bmp_color_dropped(diagnostics, at,
@@ -415,7 +423,7 @@ uint32_t gimg_bmp_color_to_header(
   return GIMG_BMP_V4HEADER_SIZE;
 }
 
-GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
     const gimg_bmp_header_t * header, const GIMG_Allocator * alloc,
     GIMG_Diagnostics * diagnostics, char ** out_path) {
   *out_path = NULL;
@@ -452,13 +460,20 @@ GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
         "the linked ICC profile's path could not be read and was dropped");
     return GIMG_OK;
   }
+  // As for the embedded profile above: restoring the position is only tried
+  // on the way out of an OOM, and required on every other path.
   char * path = (char *)gimg_malloc(alloc, size + 1u);
   if (!path) {
-    (void)gimg_stream_seek(stream, resume);
+    const GIMG_Result back = gimg_stream_seek(stream, resume);
+    (void)back;
     return GIMG_ERR_OOM;
   }
   GIMG_Result r = gimg_stream_read_exact(stream, path, size);
-  (void)gimg_stream_seek(stream, resume);
+  const GIMG_Result back = gimg_stream_seek(stream, resume);
+  if (back != GIMG_OK) {
+    gimg_free(alloc, path);
+    return back;
+  }
   if (r != GIMG_OK) {
     gimg_free(alloc, path);
     bmp_color_dropped(diagnostics, at,

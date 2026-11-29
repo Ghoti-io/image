@@ -64,7 +64,7 @@
 #include "../jpeg/jpeg_internal.h"
 #include "tiff_internal.h"
 
-GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
     const gimg_tiff_ifd_t * ifd, size_t block,
     const GIMG_Decode_Options * options, uint32_t page,
     GIMG_Raster ** out_raster) {

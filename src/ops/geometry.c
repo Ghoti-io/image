@@ -48,7 +48,7 @@
 #include "../raster/raster_internal.h"
 #include "ops_internal.h"
 
-static GIMG_Result ops_crop(const GIMG_Raster * src, uint32_t x, uint32_t y,
+GIMG_NODISCARD static GIMG_Result ops_crop(const GIMG_Raster * src, uint32_t x, uint32_t y,
     uint32_t width, uint32_t height, GIMG_Raster ** out_raster) {
   if (!src || !out_raster) {
     return GIMG_ERR_INTERNAL;
@@ -117,7 +117,7 @@ static GIMG_Result ops_crop(const GIMG_Raster * src, uint32_t x, uint32_t y,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster * src,
     uint32_t x, uint32_t y, uint32_t width, uint32_t height,
     GIMG_Raster ** out_raster, const GIMG_Limits * limits) {
   if (!src || !out_raster) {
@@ -138,7 +138,7 @@ GIMG_API GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster * src,
   return gimg_limits_guard_close(&guard, r, out_raster);
 }
 
-GIMG_API GIMG_Result gimg_ops_crop(const GIMG_Raster * src, uint32_t x,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop(const GIMG_Raster * src, uint32_t x,
     uint32_t y, uint32_t width, uint32_t height, GIMG_Raster ** out_raster) {
   return gimg_ops_crop_with_limits(src, x, y, width, height, out_raster, NULL);
 }
@@ -233,7 +233,7 @@ static void gimg_composite_over_pixel(unsigned char * dst_pixel,
   }
 }
 
-GIMG_API GIMG_Result gimg_ops_composite(GIMG_Raster * dst,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_composite(GIMG_Raster * dst,
     const GIMG_Raster * src, int32_t x, int32_t y, GIMG_Composite_Op op) {
   if (!dst || !src) {
     return GIMG_ERR_INTERNAL;
@@ -347,52 +347,52 @@ GIMG_API GIMG_Result gimg_ops_composite(GIMG_Raster * dst,
 // remap are two things to keep in step.
 //
 
-GIMG_API GIMG_Result gimg_ops_flip_horizontal_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_flip_horizontal_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits) {
   return gimg_ops_apply_orientation_with_limits(
       raster, GIMG_ORIENTATION_FLIP_H, limits);
 }
 
-GIMG_API GIMG_Result gimg_ops_flip_vertical_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_flip_vertical_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits) {
   return gimg_ops_apply_orientation_with_limits(
       raster, GIMG_ORIENTATION_FLIP_V, limits);
 }
 
-GIMG_API GIMG_Result gimg_ops_rotate_90_cw_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_90_cw_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits) {
   return gimg_ops_apply_orientation_with_limits(
       raster, GIMG_ORIENTATION_ROTATE_90_CW, limits);
 }
 
-GIMG_API GIMG_Result gimg_ops_rotate_90_ccw_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_90_ccw_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits) {
   return gimg_ops_apply_orientation_with_limits(
       raster, GIMG_ORIENTATION_ROTATE_90_CCW, limits);
 }
 
-GIMG_API GIMG_Result gimg_ops_rotate_180_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_180_with_limits(
     GIMG_Raster * raster, const GIMG_Limits * limits) {
   return gimg_ops_apply_orientation_with_limits(
       raster, GIMG_ORIENTATION_ROTATE_180, limits);
 }
 
-GIMG_API GIMG_Result gimg_ops_flip_horizontal(GIMG_Raster * raster) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_flip_horizontal(GIMG_Raster * raster) {
   return gimg_ops_apply_orientation(raster, GIMG_ORIENTATION_FLIP_H);
 }
 
-GIMG_API GIMG_Result gimg_ops_flip_vertical(GIMG_Raster * raster) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_flip_vertical(GIMG_Raster * raster) {
   return gimg_ops_apply_orientation(raster, GIMG_ORIENTATION_FLIP_V);
 }
 
-GIMG_API GIMG_Result gimg_ops_rotate_90_cw(GIMG_Raster * raster) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_90_cw(GIMG_Raster * raster) {
   return gimg_ops_apply_orientation(raster, GIMG_ORIENTATION_ROTATE_90_CW);
 }
 
-GIMG_API GIMG_Result gimg_ops_rotate_90_ccw(GIMG_Raster * raster) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_90_ccw(GIMG_Raster * raster) {
   return gimg_ops_apply_orientation(raster, GIMG_ORIENTATION_ROTATE_90_CCW);
 }
 
-GIMG_API GIMG_Result gimg_ops_rotate_180(GIMG_Raster * raster) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_rotate_180(GIMG_Raster * raster) {
   return gimg_ops_apply_orientation(raster, GIMG_ORIENTATION_ROTATE_180);
 }

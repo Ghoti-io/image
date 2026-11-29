@@ -38,7 +38,7 @@ static uint32_t webp_u24(const unsigned char * p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
 }
 
-GIMG_Result gimg_webp_parse_anmf_header(const unsigned char * header16,
+GIMG_NODISCARD GIMG_Result gimg_webp_parse_anmf_header(const unsigned char * header16,
     gimg_webp_frame_t * frame) {
   if (!header16 || !frame) {
     return GIMG_ERR_INTERNAL;
@@ -72,7 +72,7 @@ static void webp_apply_alpha_plane(GIMG_Raster * raster, const uint8_t * alpha) 
   }
 }
 
-GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
+GIMG_NODISCARD GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
     const unsigned char * vp8l, size_t vp8l_size, const unsigned char * alph,
     size_t alph_size, const GIMG_Allocator * alloc, gimg_vp8_seq * seq,
     gimg_webp_vp8_dry_t * dry, GIMG_Raster ** out_raster) {
@@ -277,7 +277,7 @@ static int webp_is_key_frame(const gimg_webp_doc_state_t * st, size_t index,
   return prev_full || prev_was_key_frame;
 }
 
-GIMG_Result gimg_webp_report_dry(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result gimg_webp_report_dry(const GIMG_Decode_Options * options,
     uint32_t item, size_t payload_off, const gimg_webp_vp8_dry_t * dry) {
   for (unsigned i = 0u; i < dry->count; ++i) {
     const GIMG_Result r = gimg_decode_recovered(options, "webp", item,
@@ -292,7 +292,7 @@ GIMG_Result gimg_webp_report_dry(const GIMG_Decode_Options * options,
   return GIMG_OK;
 }
 
-static GIMG_Result webp_decode_one_frame(const gimg_webp_doc_state_t * st,
+GIMG_NODISCARD static GIMG_Result webp_decode_one_frame(const gimg_webp_doc_state_t * st,
     const gimg_webp_frame_t * fr, gimg_vp8_seq * seq,
     gimg_webp_vp8_dry_t * dry, GIMG_Raster ** out) {
   const unsigned char * vp8 = NULL;
@@ -406,7 +406,7 @@ static int webp_resume_needs(const void * ctx, size_t next) {
  * last frame left (the caller's), and @p out_last_key whether that frame was
  * a key frame.
  */
-static GIMG_Result webp_draw(const gimg_webp_doc_state_t * st,
+GIMG_NODISCARD static GIMG_Result webp_draw(const gimg_webp_doc_state_t * st,
     gimg_anim_pass_t * pass, size_t index, const GIMG_Decode_Options * lopt,
     GIMG_Raster ** out_canvas, gimg_vp8_seq ** out_seq, int * out_last_key) {
   *out_canvas = NULL;
@@ -524,7 +524,7 @@ static GIMG_Result webp_draw(const gimg_webp_doc_state_t * st,
  * replays those of the frames under it from the cache's log.  Everything is
  * collected in `local`, which extends the log; the caller's list gets a copy.
  */
-GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
     size_t index, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster) {
   if (!st || !out_raster) {

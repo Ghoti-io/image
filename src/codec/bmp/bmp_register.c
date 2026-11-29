@@ -64,25 +64,17 @@ static void gimg_bmp_register(void) {
 
   // A second magic for the OS/2 'BA' bitmap array, so that such a file is
   // claimed by this codec rather than falling through as an unrecognized
-  // format.  The stub creator takes one magic; the registry has always
-  // iterated however many a codec carries.
-  gimg_codec_magic_t * magics = (gimg_codec_magic_t *)gimg_malloc(
-      gimg_alloc_or_default(codec->allocator),
-      2u * sizeof(gimg_codec_magic_t));
-  if (magics) {
-    magics[0] = codec->magics[0];
-    magics[1].bytes = gimg_bmp_array_signature;
-    magics[1].length = GIMG_BMP_SIGNATURE_LEN;
-    magics[1].offset = 0;
-    // magics[0] still owns the copied 'BM' bytes; only the array itself is
-    // replaced, and the old one is freed here rather than leaked.
-    gimg_free(gimg_alloc_or_default(codec->allocator), codec->magics);
-    codec->magics = magics;
-    codec->magic_count = 2;
+  // format. Without it the codec would register and refuse every bitmap
+  // array as an unknown format, so a codec that cannot have it is not
+  // registered at all.
+  if (gimg_codec_add_magic(codec, gimg_bmp_array_signature,
+          GIMG_BMP_SIGNATURE_LEN, 0u) != GIMG_OK) {
+    gimg_codec_discard(codec);
+    return;
   }
   gimg_codec_set_load_cb(codec, (gimg_codec_load_fn)gimg_bmp_load);
   gimg_codec_set_save_cb(codec, (gimg_codec_save_fn)gimg_bmp_save);
   gimg_codec_set_decode_cb(codec, (gimg_codec_decode_fn)gimg_bmp_decode);
   gimg_codec_set_free_doc_private(codec, gimg_bmp_free_doc_state);
-  (void)gimg_codec_register(codec);
+  gimg_codec_register_builtin(codec);
 }

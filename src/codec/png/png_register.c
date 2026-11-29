@@ -54,5 +54,5 @@ static void gimg_png_register(void) {
   gimg_codec_set_save_cb(codec, (gimg_codec_save_fn)gimg_png_save);
   gimg_codec_set_decode_cb(codec, (gimg_codec_decode_fn)gimg_png_decode);
   gimg_codec_set_free_doc_private(codec, gimg_png_free_doc_state);
-  (void)gimg_codec_register(codec);
+  gimg_codec_register_builtin(codec);
 }

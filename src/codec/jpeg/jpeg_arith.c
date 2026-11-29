@@ -330,7 +330,7 @@ void jpeg_arith_cond_defaults(jpeg_arith_cond_t * cond) {
   }
 }
 
-GIMG_Result gimg_jpeg_cond_from_options(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_cond_from_options(
     const GIMG_Save_Options * options, jpeg_arith_cond_t * cond) {
   if (!cond) {
     return GIMG_ERR_INTERNAL;
@@ -429,7 +429,7 @@ static int32_t jpeg_arith_decode_magnitude_bits(
  * the five-way classification that selects which group of bins to use next.
  * That is why dc_context is per component and survives from block to block.
  */
-static GIMG_Result jpeg_arith_decode_dc(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD static GIMG_Result jpeg_arith_decode_dc(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, const jpeg_arith_cond_t * cond, uint8_t comp,
     uint8_t dc_tbl, int16_t * block) {
   uint8_t * area = stats->dc[dc_tbl];
@@ -493,7 +493,7 @@ static GIMG_Result jpeg_arith_decode_dc(jpeg_arith_decoder_t * d,
  * block?" and "is this coefficient zero?".  Each position has its own bins, so
  * the model learns where in a block coefficients tend to stop.
  */
-static GIMG_Result jpeg_arith_decode_ac(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD static GIMG_Result jpeg_arith_decode_ac(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, const jpeg_arith_cond_t * cond, uint8_t ac_tbl,
     int se, int16_t * block) {
   uint8_t * area = stats->ac[ac_tbl];
@@ -544,7 +544,7 @@ static GIMG_Result jpeg_arith_decode_ac(jpeg_arith_decoder_t * d,
   return GIMG_OK;
 }
 
-GIMG_Result jpeg_arith_decode_block_sequential(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_sequential(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, const jpeg_arith_cond_t * cond, uint8_t comp,
     uint8_t dc_tbl, uint8_t ac_tbl, int se, int16_t * block) {
   memset(block, 0, 64 * sizeof(int16_t));
@@ -619,7 +619,7 @@ static size_t jpeg_arith_lossless_x1(int db_cat) {
       : 100u;
 }
 
-GIMG_Result jpeg_arith_lossless_decode_diff(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_lossless_decode_diff(jpeg_arith_decoder_t * d,
     jpeg_arith_lossless_stats_t * stats, const jpeg_arith_cond_t * cond,
     uint8_t tbl, int da_cat, int db_cat, int32_t * out_diff, int * out_cat) {
   uint8_t * area = stats->ll[tbl];
@@ -705,7 +705,7 @@ void jpeg_arith_lossless_encode_diff(jpeg_arith_encoder_t * e,
   }
 }
 
-GIMG_Result jpeg_arith_lossless_restart(
+GIMG_NODISCARD GIMG_Result jpeg_arith_lossless_restart(
     jpeg_arith_decoder_t * d, jpeg_arith_lossless_stats_t * stats) {
   size_t p = d->pos;
   if (d->marker >= 0xD0u && d->marker <= 0xD7u) {
@@ -732,7 +732,7 @@ GIMG_Result jpeg_arith_lossless_restart(
   return GIMG_OK;
 }
 
-GIMG_Result jpeg_arith_restart(
+GIMG_NODISCARD GIMG_Result jpeg_arith_restart(
     jpeg_arith_decoder_t * d, jpeg_arith_stats_t * stats) {
   size_t p = d->pos;
   if (d->marker >= 0xD0u && d->marker <= 0xD7u) {
@@ -778,7 +778,7 @@ GIMG_Result jpeg_arith_restart(
  */
 
 /** DC coefficient, first scan of a component (T.81 G.2, Figure G.4). */
-GIMG_Result jpeg_arith_decode_block_prog_dc_first(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_prog_dc_first(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, const jpeg_arith_cond_t * cond, uint8_t comp,
     uint8_t dc_tbl, int al, int16_t * block) {
   int16_t tmp[64];
@@ -794,7 +794,7 @@ GIMG_Result jpeg_arith_decode_block_prog_dc_first(jpeg_arith_decoder_t * d,
 }
 
 /** DC coefficient, refinement scan (T.81 G.2, Figure G.5). */
-GIMG_Result jpeg_arith_decode_block_prog_dc_refine(
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_prog_dc_refine(
     jpeg_arith_decoder_t * d, jpeg_arith_stats_t * stats, int al,
     int16_t * block) {
   // G.1.2.1: a DC refinement sends one bit of the coefficient and nothing else.
@@ -807,7 +807,7 @@ GIMG_Result jpeg_arith_decode_block_prog_dc_refine(
 }
 
 /** AC coefficients, first scan of a band (T.81 G.2, Figure G.6). */
-GIMG_Result jpeg_arith_decode_block_prog_ac_first(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_prog_ac_first(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, const jpeg_arith_cond_t * cond, uint8_t ac_tbl,
     int ss, int se, int al, int16_t * block) {
   uint8_t * area = stats->ac[ac_tbl];
@@ -851,7 +851,7 @@ GIMG_Result jpeg_arith_decode_block_prog_ac_first(jpeg_arith_decoder_t * d,
 }
 
 /** AC coefficients, refinement scan (T.81 G.2, Figure G.7). */
-GIMG_Result jpeg_arith_decode_block_prog_ac_refine(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_prog_ac_refine(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, uint8_t ac_tbl, int ss, int se, int al,
     int16_t * block) {
   uint8_t * area = stats->ac[ac_tbl];

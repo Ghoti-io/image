@@ -728,7 +728,7 @@ TEST(JpegLoad, NoSofReturnsFormat) {
   // SOI then EOI: no SOF.
   unsigned char buf[] = {0xFF, 0xD8, 0xFF, 0xD9};
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf, sizeof(buf), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf, sizeof(buf), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   EXPECT_EQ(r, GIMG_ERR_FORMAT);
@@ -746,7 +746,7 @@ TEST(JpegLoad, Sof0Precision12Rejected) {
                              "\x00",
       13);
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   EXPECT_EQ(r, GIMG_ERR_FORMAT);
@@ -764,7 +764,7 @@ TEST(JpegLoad, Sof1Precision16Rejected) {
                              "\x00",
       13);
   GIMG_Stream * stream = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &stream);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &stream), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(stream, nullptr, nullptr, &doc);
   EXPECT_NE(r, GIMG_OK);
@@ -787,7 +787,7 @@ TEST(JpegLoad, Sof2Precision16Rejected) {
                              "\x00",
       13);
   GIMG_Stream * stream = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &stream);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &stream), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(stream, nullptr, nullptr, &doc);
   EXPECT_NE(r, GIMG_OK);
@@ -807,7 +807,7 @@ TEST(JpegLoad, Sof2Precision12Accepted) {
       13);
   append(buf, (const unsigned char *)"\xFF\xD9", 2);
   GIMG_Stream * stream = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &stream);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &stream), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(stream, nullptr, nullptr, &doc);
   EXPECT_NE(r, GIMG_ERR_UNSUPPORTED)
@@ -975,7 +975,7 @@ TEST(JpegLoad, UnsupportedSofRejected) {
                              "\x00",
       13);
   GIMG_Stream * stream = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &stream);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &stream), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(stream, nullptr, nullptr, &doc);
   EXPECT_NE(r, GIMG_OK);
@@ -1007,7 +1007,7 @@ TEST(JpegLoad, Sof1AcceptedFor8bit) {
       10);
   append(buf, (const unsigned char *)"\xFF\xD9", 2);
   GIMG_Stream * stream = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &stream);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &stream), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(stream, nullptr, nullptr, &doc);
   EXPECT_EQ(r, GIMG_OK);
@@ -1037,7 +1037,7 @@ TEST(JpegLoad, TruncatedSosRejected) {
   // SOS: L=10, but only 2 bytes after length (truncated; need Ns=1 + 2*Ns + 3 = 6 more)
   append(buf, (const unsigned char *)"\xFF\xDA\x00\x0A\x01\x00", 6);
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   EXPECT_NE(r, GIMG_OK) << "truncated SOS should be rejected";
@@ -1072,7 +1072,7 @@ TEST(JpegLoad, DhtValueBytesMismatchRejected) {
       10);
   append(buf, (const unsigned char *)"\xFF\xD9", 2);
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   GIMG_Result r = gimg_doc_load(s, nullptr, nullptr, &doc);
   if (r != GIMG_OK) {
@@ -1105,7 +1105,7 @@ TEST(JpegLoad, SegmentOverLimitReturnsLimit) {
     buf.push_back(0);
   }
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf.data(), buf.size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
   GIMG_Limits limits = GIMG_LIMITS_INIT;
   limits.max_chunk_size = 8;
   GIMG_Load_Options opts = GIMG_LOAD_OPTIONS_INIT;
@@ -1123,7 +1123,7 @@ TEST(JpegLoad, InvalidMarkerDiagnostics) {
       0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x02 // DQT with L=2 (payload 0), invalid
   };
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(buf, sizeof(buf), &s);
+  EXPECT_EQ(gimg_stream_create_memory(buf, sizeof(buf), &s), GIMG_OK);
   GIMG_Diagnostics diag = {};
   gimg_diagnostics_init(&diag, nullptr);
   GIMG_Doc * doc = nullptr;

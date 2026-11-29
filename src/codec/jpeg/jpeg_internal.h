@@ -536,7 +536,7 @@ void jpeg_arith_lossless_stats_reset(jpeg_arith_lossless_stats_t * s);
  * coded to the left and above; @p out_cat receives this difference's category
  * so the caller can carry it on.
  */
-GIMG_Result jpeg_arith_lossless_decode_diff(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_lossless_decode_diff(jpeg_arith_decoder_t * d,
     jpeg_arith_lossless_stats_t * stats, const jpeg_arith_cond_t * cond,
     uint8_t tbl, int da_cat, int db_cat, int32_t * out_diff, int * out_cat);
 
@@ -548,7 +548,7 @@ void jpeg_arith_lossless_encode_diff(jpeg_arith_encoder_t * e,
 
 /** Resynchronize at a restart marker in a lossless arithmetic scan
  * (T.81 D.2.9 and H.1.2.3.4). */
-GIMG_Result jpeg_arith_lossless_restart(
+GIMG_NODISCARD GIMG_Result jpeg_arith_lossless_restart(
     jpeg_arith_decoder_t * d, jpeg_arith_lossless_stats_t * stats);
 
 /** Set the conditioning defaults of T.81 B.2.4.3. */
@@ -565,7 +565,7 @@ void jpeg_arith_cond_defaults(jpeg_arith_cond_t * cond);
  *
  * @p options may be NULL, which is the defaults.
  */
-GIMG_Result gimg_jpeg_cond_from_options(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_cond_from_options(
     const GIMG_Save_Options * options, jpeg_arith_cond_t * cond);
 
 /**
@@ -617,7 +617,7 @@ void jpeg_arith_stats_reset(jpeg_arith_stats_t * s);
  * Decode one block of a sequential arithmetic scan (T.81 F.2.4.2 and F.2.4.3).
  * @p block is 64 coefficients in zigzag order, as the Huffman path produces.
  */
-GIMG_Result jpeg_arith_decode_block_sequential(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_sequential(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, const jpeg_arith_cond_t * cond, uint8_t comp,
     uint8_t dc_tbl, uint8_t ac_tbl, int se, int16_t * block);
 
@@ -658,7 +658,7 @@ void jpeg_arith_encode_block_prog_ac_refine(jpeg_arith_encoder_t * e,
 
 /** Resynchronize at a restart marker: skip it, restart the decoder and reset
  * the statistics and predictors (T.81 F.2.4.1). */
-GIMG_Result jpeg_arith_restart(
+GIMG_NODISCARD GIMG_Result jpeg_arith_restart(
     jpeg_arith_decoder_t * d, jpeg_arith_stats_t * stats);
 
 /** @name Progressive arithmetic decoding (T.81 G.2).  These are the arithmetic
@@ -666,16 +666,16 @@ GIMG_Result jpeg_arith_restart(
  * EOB run to carry between blocks: the arithmetic coder sends an end-of-block
  * decision per block rather than a run across blocks (G.1.2.3). */
 /** @{ */
-GIMG_Result jpeg_arith_decode_block_prog_dc_first(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_prog_dc_first(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, const jpeg_arith_cond_t * cond, uint8_t comp,
     uint8_t dc_tbl, int al, int16_t * block);
-GIMG_Result jpeg_arith_decode_block_prog_dc_refine(
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_prog_dc_refine(
     jpeg_arith_decoder_t * d, jpeg_arith_stats_t * stats, int al,
     int16_t * block);
-GIMG_Result jpeg_arith_decode_block_prog_ac_first(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_prog_ac_first(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, const jpeg_arith_cond_t * cond, uint8_t ac_tbl,
     int ss, int se, int al, int16_t * block);
-GIMG_Result jpeg_arith_decode_block_prog_ac_refine(jpeg_arith_decoder_t * d,
+GIMG_NODISCARD GIMG_Result jpeg_arith_decode_block_prog_ac_refine(jpeg_arith_decoder_t * d,
     jpeg_arith_stats_t * stats, uint8_t ac_tbl, int ss, int se, int al,
     int16_t * block);
 /** @} */
@@ -926,9 +926,12 @@ static inline const uint16_t * gimg_jpeg_component_quant(
  * @param state The document state holding any assembled APP2 profile.
  * @param num_comp Components in the frame.
  * @param raster The raster to tag.
+ * @return GIMG_OK, or GIMG_ERR_OOM when the raster could not take its copy of
+ *   the profile (the raster is then as it was; the caller fails the decode).
  */
-void gimg_jpeg_attach_color(const gimg_jpeg_doc_state_t * state,
-    uint8_t num_comp, GIMG_Raster * raster);
+GIMG_NODISCARD GIMG_Result gimg_jpeg_attach_color(
+    const gimg_jpeg_doc_state_t * state, uint8_t num_comp,
+    GIMG_Raster * raster);
 
 /**
  * @brief Put a CMYK raster's samples the way a JPEG holds them.
@@ -948,7 +951,7 @@ void gimg_jpeg_attach_color(const gimg_jpeg_doc_state_t * state,
  * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_UNSUPPORTED for a sample width
  *   this cannot complement.
  */
-GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
     const GIMG_Raster * raster, GIMG_Raster ** out_raster);
 
 
@@ -1014,7 +1017,7 @@ static inline int jpeg_bitstream_last_block_short(
  * @param stream Stream positioned at expected SOI.
  * @return GIMG_OK if SOI present, GIMG_ERR_FORMAT otherwise.
  */
-GIMG_Result gimg_jpeg_verify_soi(GIMG_Stream * stream);
+GIMG_NODISCARD GIMG_Result gimg_jpeg_verify_soi(GIMG_Stream * stream);
 
 /**
  * Read next marker (0xFF + marker_byte). Handles byte stuffing (0xFF 0x00).
@@ -1025,7 +1028,7 @@ GIMG_Result gimg_jpeg_verify_soi(GIMG_Stream * stream);
  * @return GIMG_OK, GIMG_ERR_IO, or GIMG_ERR_FORMAT if stream ends before
  * marker.
  */
-GIMG_Result gimg_jpeg_read_marker(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_read_marker(
     GIMG_Stream * stream, uint8_t * out_marker, size_t * out_skipped);
 
 /** True for the markers T.81 B.1.1.3 Table B.1 gives no length field: SOI,
@@ -1033,23 +1036,23 @@ GIMG_Result gimg_jpeg_read_marker(
 bool gimg_jpeg_marker_has_no_length(uint8_t marker);
 
 /** Install a DQT segment's tables (T.81 B.2.4.1).  Defined in jpeg_load.c. */
-GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size, bool seen_sof,
     const char ** out_why);
 
 /** Install a DAC segment's conditioning (T.81 B.2.4.3).  In jpeg_load.c. */
-GIMG_Result gimg_jpeg_apply_dac(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dac(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size, const char ** out_why);
 
 /** Install a DRI segment's restart interval (T.81 B.2.4.4).  In jpeg_load.c. */
-GIMG_Result gimg_jpeg_apply_dri(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dri(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size, const char ** out_why);
 
 /**
  * Install a table set read from an abbreviated table-specification stream
  * (T.81 B.4) into a fresh document state.  Defined in jpeg_abbreviated.c.
  */
-GIMG_Result gimg_jpeg_tables_install(const GIMG_JPEG_Tables * tables,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_install(const GIMG_JPEG_Tables * tables,
     gimg_jpeg_doc_state_t * state, const GIMG_Allocator * alloc,
     const char ** out_why);
 
@@ -1061,7 +1064,7 @@ GIMG_Result gimg_jpeg_tables_install(const GIMG_JPEG_Tables * tables,
  * @param out_length Filled with length (includes the 2 length bytes).
  * @return GIMG_OK or GIMG_ERR_FORMAT.
  */
-GIMG_Result gimg_jpeg_read_segment_length(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_read_segment_length(
     GIMG_Stream * stream, uint16_t * out_length);
 
 /**
@@ -1069,7 +1072,7 @@ GIMG_Result gimg_jpeg_read_segment_length(
  * item. Enforces GIMG_Limits (max_chunk_size for segment payload). Fills
  * diagnostics on error (codec "jpeg", offset, marker).
  */
-GIMG_Result gimg_jpeg_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
@@ -1083,7 +1086,7 @@ GIMG_Result gimg_jpeg_load(GIMG_Codec * codec, GIMG_Stream * stream,
  * here.  A caller's limits are carried on the document as gimg_doc_load()
  * carries them.
  */
-GIMG_Result gimg_jpeg_load_nested(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_load_nested(GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
@@ -1105,14 +1108,14 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private);
  * @param out_raster Output raster (set to NULL on error).
  * @return GIMG_OK, GIMG_ERR_INTERNAL, GIMG_ERR_UNSUPPORTED, or codec result.
  */
-GIMG_Result gimg_jpeg_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /**
  * Baseline decode: entropy decode, dequant, IDCT, upsample, color convert.
  * Used by gimg_jpeg_decode when !is_progressive. Internal.
  */
-GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /**
@@ -1158,14 +1161,14 @@ void jpeg_gen_huff_table(uint32_t * freq, int num_symbols,
  * Sampling is 4:4:4, so the buffer is blocks in raster order with the
  * components interleaved.
  */
-GIMG_Result gimg_jpeg_fill_coef_buffer_differential(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_fill_coef_buffer_differential(uint32_t width,
     uint32_t height, int num_components, const int32_t * const * planes,
     const size_t * plane_stride, const uint8_t * tbl_sel,
     const uint16_t * quant_luma,
     const uint16_t * quant_chroma, unsigned fdct_method, int16_t * coef_buffer,
     size_t * out_total_blocks);
 
-GIMG_Result gimg_jpeg_encode_differential_scan(uint32_t width, uint32_t height,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_differential_scan(uint32_t width, uint32_t height,
     int num_components, const int16_t * coef_buffer, size_t total_blocks,
     const uint8_t * h_samp, const uint8_t * v_samp,
     const GIMG_Allocator * alloc, uint16_t restart_interval,
@@ -1180,7 +1183,7 @@ GIMG_Result gimg_jpeg_encode_differential_scan(uint32_t width, uint32_t height,
  * path - whose planes are levels of a pyramid and never were a raster - runs
  * the identical prediction walk.
  */
-GIMG_Result gimg_jpeg_encode_lossless_planes(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_lossless_planes(const GIMG_Allocator * alloc,
     const int32_t * const * planes, const size_t * plane_stride, uint32_t width,
     uint32_t height, int num_comp, int precision, int psv,
     uint16_t restart_interval, int arithmetic,
@@ -1195,7 +1198,7 @@ GIMG_Result gimg_jpeg_encode_lossless_planes(const GIMG_Allocator * alloc,
  * difference image's own value, and the frame reconstructs exactly.  The
  * planes are signed because a difference is.
  */
-GIMG_Result gimg_jpeg_encode_lossless_differential(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_lossless_differential(const GIMG_Allocator * alloc,
     const int32_t * const * planes, const size_t * plane_stride, uint32_t width,
     uint32_t height, int num_comp, uint16_t restart_interval, int arithmetic,
     const jpeg_arith_cond_t * cond, unsigned char ** out_scan_data,
@@ -1222,7 +1225,7 @@ typedef struct {
  * scan per component beyond that, because B.2.3 Table B.3 caps Ns at 4 whatever
  * Nf is.  @p out_scans must have room for GIMG_JPEG_MAX_COMPONENTS entries.
  */
-GIMG_Result gimg_jpeg_encode_lossless(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_lossless(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, int psv, uint16_t restart_interval,
     int arithmetic, const jpeg_arith_cond_t * cond,
     gimg_jpeg_lossless_scan_t * out_scans,
@@ -1249,7 +1252,7 @@ uint32_t jpeg_sample_widen(uint32_t v, int from, int to);
  * and 16 is a special case that carries no additional bits and always means
  * 32768.
  */
-GIMG_Result jpeg_lossless_decode_diff(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_lossless_decode_diff(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * tbl, int32_t * out_diff);
 
 /** Predict a sample from its neighbors (T.81 H.1.2.1, Table H.1).  Defined in
@@ -1257,7 +1260,7 @@ GIMG_Result jpeg_lossless_decode_diff(gimg_jpeg_bitstream_t * bs,
  * lossless frames of a sequence. */
 int32_t jpeg_lossless_predict(int psv, int32_t ra, int32_t rb, int32_t rc);
 
-GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /**
@@ -1324,7 +1327,7 @@ typedef enum {
   GIMG_JPEG_HIER_LOSSLESS        ///< SOF3/SOF7, or SOF11/SOF15 arithmetic.
 } gimg_jpeg_hier_process_t;
 
-GIMG_Result gimg_jpeg_encode_hierarchical(const GIMG_Allocator * alloc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_hierarchical(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, int levels, int arithmetic,
     gimg_jpeg_hier_process_t process, int lossless_psv,
     const jpeg_arith_cond_t * cond, unsigned fdct_method,
@@ -1346,7 +1349,7 @@ void gimg_jpeg_free_enc_frames(const GIMG_Allocator * alloc,
  * asked for it.  The completed components are then converted to a raster at
  * the DHP size.
  */
-GIMG_Result gimg_jpeg_decode_hierarchical(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_hierarchical(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /**
@@ -1358,7 +1361,7 @@ GIMG_Result gimg_jpeg_decode_hierarchical(const gimg_jpeg_doc_state_t * state,
  * points of J.2.3.1 - @p differential covers the one that belongs here, the DC
  * coefficient decoded directly rather than predicted.
  */
-GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options,
     const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
     unsigned num_scans, int is_arithmetic, int differential, int sequential,
@@ -1366,13 +1369,13 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
     uint32_t mcu_per_col, const uint32_t * blk_w, const uint32_t * blk_h,
     const uint32_t * grid_w, int16_t * const * coef_blocks);
 
-GIMG_Result gimg_jpeg_decode_progressive(const gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_progressive(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /**
  * Save document to JPEG stream.
  */
-GIMG_Result gimg_jpeg_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report);
 
@@ -1382,7 +1385,7 @@ GIMG_Result gimg_jpeg_save(GIMG_Codec * codec, const GIMG_Doc * doc,
  * v_samp[c] for each component (1 or 2 for 4:2:0/4:2:2). Caller frees
  * *out_scan_data with document allocator.
  */
-GIMG_Result gimg_jpeg_encode_baseline_scan(uint32_t width, uint32_t height,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_baseline_scan(uint32_t width, uint32_t height,
     int num_components, const unsigned char * comp0,
     const unsigned char * comp1, const unsigned char * comp2, size_t stride0,
     size_t stride1, size_t stride2, const uint8_t * h_samp,
@@ -1394,7 +1397,7 @@ GIMG_Result gimg_jpeg_encode_baseline_scan(uint32_t width, uint32_t height,
 /** Encode baseline (single scan) from coefficient buffer; same block order as
  * gimg_jpeg_progressive_fill_coef_buffer. Used so baseline and progressive
  * use identical coefficients and decode to identical pixels. */
-GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer(
     uint32_t GIMG_MAYBE_UNUSED(width), uint32_t GIMG_MAYBE_UNUSED(height),
     int num_components, const int16_t * coef_buffer, size_t total_blocks,
     const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
@@ -1404,14 +1407,14 @@ GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer(
 /** Baseline sequential from coef buffer with extended DHT (12-bit). */
 /** Sequential scan with arithmetic entropy coding (SOF9).  Same coefficient
  * buffer and MCU walk as the Huffman version; see the definition. */
-GIMG_Result gimg_jpeg_encode_arith_scan_from_coef_buffer(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_arith_scan_from_coef_buffer(uint32_t width,
     uint32_t height, int num_components, const int16_t * coef_buffer,
     size_t total_blocks, const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     const jpeg_arith_cond_t * cond, const GIMG_Allocator * alloc,
     uint16_t restart_interval, int differential,
     unsigned char ** out_scan_data, size_t * out_scan_size);
 
-GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer_extended(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer_extended(
     uint32_t width, uint32_t height, int num_components,
     const int16_t * coef_buffer, size_t total_blocks, const uint8_t * h_samp,
     const uint8_t * v_samp, const uint8_t * tbl_sel, const GIMG_Allocator * alloc,
@@ -1422,7 +1425,7 @@ GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer_extended(
  * order). Caller allocates coef_buffer for *out_total_blocks * 64 int16_t.
  * fdct_method: GIMG_JPEG_FDCT_LOEFFLER (0) or GIMG_JPEG_FDCT_REF (1).
  * quant_method: GIMG_JPEG_QUANT_RECIP (0) or GIMG_JPEG_QUANT_DIV (1). */
-GIMG_Result gimg_jpeg_progressive_fill_coef_buffer(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_progressive_fill_coef_buffer(uint32_t width,
     uint32_t height, int num_components, const unsigned char * const * comps,
     const size_t * strides, const uint8_t * h_samp, const uint8_t * v_samp,
     const uint8_t * tbl_sel, const uint16_t * quant_luma,
@@ -1436,7 +1439,7 @@ GIMG_Result gimg_jpeg_progressive_fill_coef_buffer(uint32_t width,
  * used. */
 /** One progressive scan with arithmetic entropy coding (SOF10).  See the
  * definition; it needs no previous-scan state. */
-GIMG_Result gimg_jpeg_encode_arith_progressive_scan(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_arith_progressive_scan(uint32_t width,
     uint32_t height, int num_components, const int16_t * coef_buffer,
     size_t total_blocks, const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     int differential, uint8_t Ss, uint8_t Se, uint8_t Ah, uint8_t Al,
@@ -1444,7 +1447,7 @@ GIMG_Result gimg_jpeg_encode_arith_progressive_scan(uint32_t width,
     uint16_t restart_interval, unsigned char ** out_scan_data,
     size_t * out_scan_size);
 
-GIMG_Result gimg_jpeg_encode_progressive_scan(uint32_t width, uint32_t height,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_progressive_scan(uint32_t width, uint32_t height,
     int num_components, const int16_t * coef_buffer, size_t total_blocks,
     const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     uint8_t Ss, uint8_t Se, uint8_t Ah, uint8_t Al, const GIMG_Allocator * alloc,
@@ -1464,15 +1467,15 @@ void gimg_jpeg_default_quant_scaled_12bit(
     unsigned quality, uint16_t * quant_luma, uint16_t * quant_chroma);
 
 /** Write standard DHT segments (DC0, AC0, DC1, AC1) to stream. */
-GIMG_Result gimg_jpeg_write_standard_dht(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_write_standard_dht(
     GIMG_Stream * stream, size_t * out_bytes_written);
 
 /** Write extended DHT for 12-bit (DC 0..16, AC 242 symbols). */
-GIMG_Result gimg_jpeg_write_standard_dht_extended(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_write_standard_dht_extended(
     GIMG_Stream * stream, size_t * out_bytes_written);
 
 /** Fill coefficient buffer for 12-bit (samples 0..4095, level shift 2048). */
-GIMG_Result gimg_jpeg_progressive_fill_coef_buffer_12bit(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_progressive_fill_coef_buffer_12bit(uint32_t width,
     uint32_t height, int num_components, const uint16_t * const * comps,
     const size_t * strides, const uint8_t * h_samp, const uint8_t * v_samp,
     const uint8_t * tbl_sel, const uint16_t * quant_luma,
@@ -1480,7 +1483,7 @@ GIMG_Result gimg_jpeg_progressive_fill_coef_buffer_12bit(uint32_t width,
     size_t * out_total_blocks);
 
 /** Progressive scan encode with extended tables (12-bit). */
-GIMG_Result gimg_jpeg_encode_progressive_scan_extended(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_progressive_scan_extended(uint32_t width,
     uint32_t height, int num_components, const int16_t * coef_buffer,
     size_t total_blocks, const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     int differential, uint8_t Ss, uint8_t Se, uint8_t Ah, uint8_t Al,
@@ -1488,7 +1491,7 @@ GIMG_Result gimg_jpeg_encode_progressive_scan_extended(uint32_t width,
     unsigned char ** out_scan_data, size_t * out_scan_size);
 
 /** Write AC refinement DHT (Th=2) for progressive scans with Ah>0. */
-GIMG_Result gimg_jpeg_write_ac_refine_dht(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_write_ac_refine_dht(
     GIMG_Stream * stream, size_t * out_bytes_written);
 
 /** @name IDCT module (dezigzag, dequantize, 8×8 inverse DCT; used by
@@ -1516,11 +1519,11 @@ void jpeg_bitstream_restart(gimg_jpeg_bitstream_t * bs);
 /** Report what @p bs recovered from while decoding @p scan (frame item 0):
  * see gimg_decode_recovered().  @p bs may be NULL (an arithmetic scan).
  * @return GIMG_OK, or the code the decode must fail with. */
-GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
     const gimg_jpeg_scan_t * scan, const gimg_jpeg_bitstream_t * bs);
 /** Report a component of @p sof that none of @p scans codes (item 0).
  * @return GIMG_OK, or the code the decode must fail with. */
-GIMG_Result jpeg_report_uncoded(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result jpeg_report_uncoded(const GIMG_Decode_Options * options,
     const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
     unsigned num_scans);
 /** Initialize bitstream over scan data; caller sets zero_fill if needed. */
@@ -1548,24 +1551,24 @@ void jpeg_bitstream_align_skip_rst(gimg_jpeg_bitstream_t * bs);
  * progressive) */
 /** @{ */
 /** Baseline: one DC then AC (run,size) to EOB. Updates dc_predictor. */
-GIMG_Result jpeg_decode_block(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * dc_tbl,
     const gimg_jpeg_huff_table_t * ac_tbl, int16_t * block,
     int16_t * dc_predictor, int is_last_block);
 /** Progressive DC initial: decode single DC coefficient (Al bits). */
-GIMG_Result jpeg_decode_block_progressive_dc(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block_progressive_dc(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * dc_tbl, int16_t * block,
     int16_t * dc_predictor, int al, int is_last_block);
 /** Progressive DC refinement: decode one bit, refine block[0]. */
-GIMG_Result jpeg_decode_block_progressive_dc_refine(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block_progressive_dc_refine(gimg_jpeg_bitstream_t * bs,
     int16_t * block, int16_t * dc_predictor, unsigned int al,
     int is_last_block);
 /** Progressive AC initial: decode coefficients in band [ss..se] with Al. */
-GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * ac_tbl, int16_t * block, int ss, int se,
     int al, unsigned int * out_eobrun, int is_last_block);
 /** Progressive AC refinement: decode one bit per coefficient in band. */
-GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * ac_tbl, int16_t * block, int ss, int se,
     int al, unsigned int * out_eobrun, int is_last_block);
 /** @} */
@@ -1653,7 +1656,7 @@ static inline size_t jpeg_component_index(uint32_t cw, uint32_t ch, size_t strid
 /** @{ */
 /** Parse SOF0/SOF1/SOF2 payload into sof. Validates dimensions and precision.
  */
-GIMG_Result jpeg_parse_sof(const unsigned char * payload, size_t len,
+GIMG_NODISCARD GIMG_Result jpeg_parse_sof(const unsigned char * payload, size_t len,
     uint8_t sof_marker, gimg_jpeg_sof_t * sof);
 
 /** @name Frame header marker classification (T.81 Table B.1, B.3.1).
@@ -1680,18 +1683,18 @@ int jpeg_sof_is_lossless(uint8_t m);
 int jpeg_sof_is_arithmetic(uint8_t m);
 /** @} */
 /** Apply DHT payload to state (store DC/AC tables). Uses alloc for storage. */
-GIMG_Result jpeg_apply_dht_payload(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_apply_dht_payload(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload_buf, size_t payload_size,
     const GIMG_Allocator * alloc);
 /** Record DHT for “first DHT after previous scan” (progressive). */
-GIMG_Result jpeg_record_dht_payload(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_record_dht_payload(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload_buf, size_t payload_size,
     const GIMG_Allocator * alloc);
 /** Append SOS scan data to current scan. */
-GIMG_Result jpeg_append_scan_data(
+GIMG_NODISCARD GIMG_Result jpeg_append_scan_data(
     gimg_jpeg_doc_state_t * state, const unsigned char * data, size_t len);
 /** Append unknown APP segment to state for round-trip; append diagnostic. */
-GIMG_Result jpeg_append_unknown_app(gimg_jpeg_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result jpeg_append_unknown_app(gimg_jpeg_doc_state_t * state,
     uint8_t marker, const unsigned char * payload, size_t payload_size,
     const GIMG_Allocator * alloc, GIMG_Diagnostics * diagnostics,
     size_t seg_start);

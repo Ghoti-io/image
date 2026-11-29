@@ -148,7 +148,7 @@ static bool gimg_png_unfilter_row(unsigned char * row, size_t row_bytes,
   return true;
 }
 
-GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, const unsigned char * idat_ptr,
     size_t idat_len, uint32_t w, uint32_t h, const GIMG_Pixel_Format * format,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
@@ -320,7 +320,7 @@ GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_decode_one_apng_frame(const gimg_png_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_png_decode_one_apng_frame(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, size_t frame_index,
     const GIMG_Pixel_Format * format, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, void ** out_pixels, size_t * out_stride,

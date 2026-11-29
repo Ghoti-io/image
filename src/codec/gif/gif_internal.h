@@ -237,19 +237,19 @@ typedef struct {
 } gimg_gif_doc_state_t;
 
 /** @brief Read and check the three signature bytes, leaving the version. */
-GIMG_Result gimg_gif_verify_signature(GIMG_Stream * stream);
+GIMG_NODISCARD GIMG_Result gimg_gif_verify_signature(GIMG_Stream * stream);
 
 /** @brief Load callback: stream -> document with gimg_gif_doc_state_t. */
-GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
 /** @brief Decode callback: one frame, composited onto the logical screen. */
-GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /** @brief Save callback: document -> GIF, one image block per frame. */
-GIMG_Result gimg_gif_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_gif_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report);
 
@@ -292,7 +292,7 @@ void gimg_gif_cache_reset(gimg_gif_doc_state_t * state);
  * @return GIMG_OK, GIMG_ERR_CORRUPT if the code stream does not yield that
  *         many pixels, or GIMG_ERR_OOM.
  */
-GIMG_Result gimg_gif_expand_lzw(const gimg_gif_frame_t * frame,
+GIMG_NODISCARD GIMG_Result gimg_gif_expand_lzw(const gimg_gif_frame_t * frame,
     const GIMG_Allocator * alloc, unsigned char * out, size_t out_size,
     bool * out_damaged_tail);
 

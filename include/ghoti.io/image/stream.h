@@ -48,7 +48,7 @@ typedef struct GIMG_Stream GIMG_Stream;
  * size).
  * @return GIMG_OK, GIMG_ERR_IO, or stream's stored error.
  */
-GIMG_API GIMG_Result gimg_stream_read(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read(
     GIMG_Stream * stream, void * buffer, size_t size, size_t * out_bytes_read);
 
 /**
@@ -56,7 +56,7 @@ GIMG_API GIMG_Result gimg_stream_read(
  * read or an error/EOF occurs. Use with chunked or non-seekable streams.
  * @return GIMG_OK if size bytes read, GIMG_ERR_IO or GIMG_ERR_FORMAT on error/EOF.
  */
-GIMG_API GIMG_Result gimg_stream_read_exact(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read_exact(
     GIMG_Stream * stream, void * buffer, size_t size);
 
 /**
@@ -67,7 +67,7 @@ GIMG_API GIMG_Result gimg_stream_read_exact(
  * @param out_bytes_written On success, bytes actually written.
  * @return GIMG_OK, GIMG_ERR_IO, GIMG_ERR_UNSUPPORTED if stream is read-only.
  */
-GIMG_API GIMG_Result gimg_stream_write(GIMG_Stream * stream,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
     const void * buffer, size_t size, size_t * out_bytes_written);
 
 /**
@@ -78,7 +78,7 @@ GIMG_API GIMG_Result gimg_stream_write(GIMG_Stream * stream,
  * @param out_bytes_available Bytes actually available (may be less than size).
  * @return GIMG_OK or error.
  */
-GIMG_API GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void * buffer,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void * buffer,
     size_t size, size_t * out_bytes_available);
 
 /**
@@ -88,14 +88,14 @@ GIMG_API GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void * buffer,
  * @param out_bytes_skipped Bytes actually skipped.
  * @return GIMG_OK or error.
  */
-GIMG_API GIMG_Result gimg_stream_skip(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_skip(
     GIMG_Stream * stream, size_t count, size_t * out_bytes_skipped);
 
 /**
  * @brief Seek to offset (if stream supports seeking).
  * @return GIMG_OK or GIMG_ERR_UNSUPPORTED / GIMG_ERR_IO.
  */
-GIMG_API GIMG_Result gimg_stream_seek(GIMG_Stream * stream, size_t offset);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_seek(GIMG_Stream * stream, size_t offset);
 
 /**
  * @brief Current position (if stream supports tell).
@@ -123,7 +123,7 @@ GIMG_API size_t gimg_stream_size(const GIMG_Stream * stream);
 /**
  * @brief Get last error stored on stream.
  */
-GIMG_API GIMG_Result gimg_stream_error(const GIMG_Stream * stream);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_error(const GIMG_Stream * stream);
 
 /**
  * @brief A stream the caller supplies: a socket, a decompressor, a file read
@@ -168,11 +168,11 @@ typedef struct GIMG_Stream_Callbacks {
  * @return GIMG_OK, GIMG_ERR_INVALID when neither @a read nor @a write is set
  *   (or both are), or GIMG_ERR_OOM.
  */
-GIMG_API GIMG_Result gimg_stream_create_callbacks(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks(
     const GIMG_Stream_Callbacks * callbacks, GIMG_Stream ** out_stream);
 
 /** @brief As gimg_stream_create_callbacks() with an allocator. */
-GIMG_API GIMG_Result gimg_stream_create_callbacks_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Stream_Callbacks * callbacks,
     GIMG_Stream ** out_stream);
 
@@ -180,14 +180,14 @@ GIMG_API GIMG_Result gimg_stream_create_callbacks_with_allocator(
  * @brief Create a memory stream from a buffer (borrowed; not freed).
  * Uses default allocator for the stream object.
  */
-GIMG_API GIMG_Result gimg_stream_create_memory(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory(
     const void * data, size_t size, GIMG_Stream ** out_stream);
 
 /**
  * @brief Create a memory stream with a specific allocator.
  * @param allocator Allocator for the stream object (NULL = default).
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     GIMG_Stream ** out_stream);
 
@@ -197,13 +197,13 @@ GIMG_API GIMG_Result gimg_stream_create_memory_with_allocator(
  * (size_t)-1, gimg_stream_seek returns GIMG_ERR_UNSUPPORTED, and
  * gimg_stream_size returns ::GIMG_STREAM_SIZE_UNKNOWN.
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_no_seek(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek(
     const void * data, size_t size, GIMG_Stream ** out_stream);
 
 /**
  * @brief Create a non-seekable memory stream with a specific allocator.
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     GIMG_Stream ** out_stream);
 
@@ -212,28 +212,28 @@ GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_with_allocator(
  * max_bytes_per_read bytes (e.g. 1 for byte-at-a-time). Use to exercise
  * partial read handling; seek/tell supported.
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_chunked(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_chunked(
     const void * data, size_t size, size_t max_bytes_per_read,
     GIMG_Stream ** out_stream);
 
 /**
  * @brief Create a chunked memory stream with a specific allocator.
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_chunked_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_chunked_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     size_t max_bytes_per_read, GIMG_Stream ** out_stream);
 
 /**
  * @brief Create a non-seekable, chunked memory stream (short reads, no seek).
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_chunked(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_chunked(
     const void * data, size_t size, size_t max_bytes_per_read,
     GIMG_Stream ** out_stream);
 
 /**
  * @brief Create a non-seekable chunked memory stream with a specific allocator.
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_chunked_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_chunked_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     size_t max_bytes_per_read, GIMG_Stream ** out_stream);
 
@@ -242,13 +242,13 @@ GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_chunked_with_allocator(
  * Data is appended on write; buffer grows as needed.
  * @param out_stream On success, a stream that supports gimg_stream_write.
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_output(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output(
     GIMG_Stream ** out_stream);
 
 /**
  * @brief Create a writable memory stream with a specific allocator.
  */
-GIMG_API GIMG_Result gimg_stream_create_memory_output_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Stream ** out_stream);
 
 /**

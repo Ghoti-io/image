@@ -54,7 +54,7 @@ static void gif_load_diag(
   if (!d) {
     return;
   }
-  (void)gimg_diagnostics_append(d, "gif", offset, 0u, GIMG_DIAG_ERROR, action);
+  gimg_diag_add(d, "gif", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_ERROR, action);
 }
 
 /** A load-time recovery: the load goes on without, or around, what is said.
@@ -65,7 +65,7 @@ static void gif_load_warn(GIMG_Diagnostics * d, uint32_t item_index,
   if (!d) {
     return;
   }
-  (void)gimg_diag_append_located(d, "gif", item_index, GIMG_DIAG_NO_INDEX,
+  gimg_diag_add(d, "gif", item_index, GIMG_DIAG_NO_INDEX,
       offset, block, GIMG_DIAG_WARNING, what);
 }
 
@@ -94,7 +94,7 @@ static uint16_t gif_palette_entries(uint8_t packed) {
  * Passing NULL for `out_data` skips the chain instead of keeping it, which is
  * what the extensions this codec does not interpret need.
  */
-static GIMG_Result gif_read_sub_blocks(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gif_read_sub_blocks(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, unsigned char ** out_data, size_t * out_size) {
   if (out_data) {
@@ -182,7 +182,7 @@ static GIMG_Result gif_read_sub_blocks(GIMG_Stream * stream,
 // Colour tables
 // ---------------------------------------------------------------------------
 
-static GIMG_Result gif_read_palette(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gif_read_palette(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, uint16_t entries, gimg_gif_rgb_t * out) {
   unsigned char raw[GIMG_GIF_MAX_PALETTE * 3u];
   size_t bytes = (size_t)entries * 3u;
@@ -214,7 +214,7 @@ typedef struct {
   size_t offset; ///< Where the extension's introducer is in the file.
 } gif_pending_control_t;
 
-static GIMG_Result gif_append_frame(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result gif_append_frame(const GIMG_Allocator * alloc,
     gimg_gif_doc_state_t * state, gimg_gif_frame_t ** out_frame) {
   size_t next = 0;
   if (!gcu_safe_add_size(state->frame_count, 1u, &next)) {
@@ -240,7 +240,7 @@ static GIMG_Result gif_append_frame(const GIMG_Allocator * alloc,
  * Read one Image Descriptor, its Local Color Table if it has one, and its LZW
  * code stream (89a 20, 22).
  */
-static GIMG_Result gif_read_image(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gif_read_image(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, gimg_gif_doc_state_t * state,
     const gif_pending_control_t * control) {
@@ -342,7 +342,7 @@ static GIMG_Result gif_read_image(GIMG_Stream * stream,
  * that says something else is not silently accepted: the fields are at fixed
  * offsets and a different length means the block is not the one named.
  */
-static GIMG_Result gif_read_graphic_control(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gif_read_graphic_control(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, gif_pending_control_t * control,
     size_t ext_offset) {
   unsigned char len = 0;
@@ -394,7 +394,7 @@ static GIMG_Result gif_read_graphic_control(GIMG_Stream * stream,
  * Read an Application Extension (89a 26), keeping only the NETSCAPE2.0 loop
  * count that everything uses to make a GIF repeat.
  */
-static GIMG_Result gif_read_application(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result gif_read_application(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, gimg_gif_doc_state_t * state) {
   unsigned char len = 0;
@@ -452,7 +452,7 @@ static GIMG_Result gif_read_application(GIMG_Stream * stream,
  *
  * Takes ownership of neither argument; the caller frees `text`.
  */
-static GIMG_Result gif_append_comment(gimg_gif_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result gif_append_comment(gimg_gif_doc_state_t * state,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
     const unsigned char * text, size_t len, bool * out_dropped) {
   *out_dropped = false;
@@ -549,7 +549,7 @@ void gimg_gif_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   gimg_free(alloc, state);
 }
 
-GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!codec || !stream || !out_doc) {
@@ -846,10 +846,15 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
   // description, which is the field a caller reads without knowing what format
   // it loaded.  A caller that wants them all reads the raw block - which is
   // what the description's own documentation says to do.
+  //
+  // Both copies are made or the load fails: a document that came back
+  // without its comments because a copy was refused would be a document that
+  // says the file had none.
   if (state->comments && state->comments_size > 0u) {
     GIMG_Meta_Raw * raw = NULL;
-    if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
-      (void)gimg_meta_raw_attach(raw, "gif", GIMG_GIF_RAW_COMMENT,
+    r = gimg_doc_ensure_meta_raw(doc, &raw);
+    if (r == GIMG_OK) {
+      r = gimg_meta_raw_attach(raw, "gif", GIMG_GIF_RAW_COMMENT,
           state->comments, state->comments_size);
     }
     size_t text_len = 0;
@@ -858,19 +863,28 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const size_t first_len = ((size_t)state->comments[0] << 24) |
         ((size_t)state->comments[1] << 16) |
         ((size_t)state->comments[2] << 8) | (size_t)state->comments[3];
-    if (first_len > 0u &&
+    if (r == GIMG_OK && first_len > 0u &&
         gif_comment_looks_like_text(first, first_len, &text_len) &&
         text_len > 0u) {
       GIMG_Meta_Common * common = NULL;
-      if (gimg_doc_ensure_meta_common(doc, &common) == GIMG_OK && common) {
+      r = gimg_doc_ensure_meta_common(doc, &common);
+      if (r == GIMG_OK) {
         char * buf = (char *)gimg_malloc(alloc, text_len + 1u);
-        if (buf) {
+        if (!buf) {
+          r = GIMG_ERR_OOM;
+        }
+        else {
           memcpy(buf, first, text_len);
           buf[text_len] = '\0';
-          (void)gimg_meta_common_set_description(common, buf);
+          r = gimg_meta_common_set_description(common, buf);
           gimg_free(alloc, buf);
         }
       }
+    }
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      gimg_gif_free_doc_state(codec, state);
+      return r;
     }
   }
 

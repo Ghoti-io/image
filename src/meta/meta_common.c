@@ -32,11 +32,11 @@
 #include "../core/alloc_internal.h"
 #include "meta_internal.h"
 
-GIMG_API GIMG_Result gimg_meta_common_create(GIMG_Meta_Common ** out_meta) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create(GIMG_Meta_Common ** out_meta) {
   return gimg_meta_common_create_with_allocator(NULL, out_meta);
 }
 
-GIMG_API GIMG_Result gimg_meta_common_create_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Meta_Common ** out_meta) {
   if (!out_meta) {
     return GIMG_ERR_INTERNAL;
@@ -92,7 +92,7 @@ GIMG_API void gimg_meta_common_dpi(
   }
 }
 
-GIMG_API GIMG_Result gimg_meta_common_set_description(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_description(
     GIMG_Meta_Common * meta, const char * description) {
   if (!meta) {
     return GIMG_ERR_INTERNAL;

@@ -16,8 +16,8 @@
 
 TEST(Ops, ApplyOrientationIdentity) {
   GIMG_Raster * r = nullptr;
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r), GIMG_OK);
   ASSERT_NE(r, nullptr);
   GIMG_Result res = gimg_ops_apply_orientation(r, GIMG_ORIENTATION_NORMAL);
   EXPECT_EQ(res, GIMG_OK);
@@ -26,8 +26,8 @@ TEST(Ops, ApplyOrientationIdentity) {
 
 TEST(Ops, ApplyOrientation180) {
   GIMG_Raster * r = nullptr;
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r), GIMG_OK);
   ASSERT_NE(r, nullptr);
   unsigned char * p = (unsigned char *)gimg_raster_pixels(r);
   p[0] = 1;
@@ -48,8 +48,8 @@ TEST(Ops, ApplyOrientation180) {
 
 TEST(Ops, ConvertSameFormatCopy) {
   GIMG_Raster * src = nullptr;
-  gimg_raster_create(
-      3, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &src);
+  EXPECT_EQ(gimg_raster_create(
+      3, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &src), GIMG_OK);
   ASSERT_NE(src, nullptr);
   GIMG_Raster * dst = nullptr;
   GIMG_Result r = gimg_ops_convert_pixel_format(src, &GIMG_PIXEL_RGBA8, &dst);
@@ -63,8 +63,8 @@ TEST(Ops, ConvertSameFormatCopy) {
 
 TEST(Ops, ConvertUnsupportedReturnsError) {
   GIMG_Raster * src = nullptr;
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &src);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &src), GIMG_OK);
   ASSERT_NE(src, nullptr);
   GIMG_Raster * dst = nullptr;
   GIMG_Result r = gimg_ops_convert_pixel_format(src, &GIMG_PIXEL_GRAY8, &dst);
@@ -179,8 +179,8 @@ TEST(Ops, BitdepthWideningIsConsistent) {
 
 TEST(Ops, ConvertBitDepthGray8To16) {
   GIMG_Raster * src = nullptr;
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, nullptr, 0, &src);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, nullptr, 0, &src), GIMG_OK);
   ASSERT_NE(src, nullptr);
   size_t src_stride = gimg_raster_stride_bytes(src);
   unsigned char * p = (unsigned char *)gimg_raster_pixels(src);
@@ -210,8 +210,8 @@ TEST(Ops, ConvertBitDepthGray8To16) {
 
 TEST(Ops, ConvertBitDepthGray16To12) {
   GIMG_Raster * src = nullptr;
-  gimg_raster_create(
-      1, 2, &GIMG_PIXEL_GRAY16, GIMG_RASTER_OWNED, nullptr, 0, &src);
+  EXPECT_EQ(gimg_raster_create(
+      1, 2, &GIMG_PIXEL_GRAY16, GIMG_RASTER_OWNED, nullptr, 0, &src), GIMG_OK);
   ASSERT_NE(src, nullptr);
   size_t src_stride = gimg_raster_stride_bytes(src);
   unsigned char * base = (unsigned char *)gimg_raster_pixels(src);
@@ -411,8 +411,8 @@ TEST(Ops, ConvertBitDepthRefusesWhatItCannotName) {
 
 TEST(Ops, ConvertBitDepthInvalidDstBitsReturnsError) {
   GIMG_Raster * src = nullptr;
-  gimg_raster_create(
-      1, 1, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, nullptr, 0, &src);
+  EXPECT_EQ(gimg_raster_create(
+      1, 1, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, nullptr, 0, &src), GIMG_OK);
   ASSERT_NE(src, nullptr);
   GIMG_Raster * dst = nullptr;
   GIMG_Result r = gimg_ops_convert_bit_depth(src, 7, &dst);
@@ -423,8 +423,8 @@ TEST(Ops, ConvertBitDepthInvalidDstBitsReturnsError) {
 
 TEST(Ops, AlphaPremultiplyUnpremultiplyRoundTrip) {
   GIMG_Raster * r = nullptr;
-  gimg_raster_create(
-      1, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r);
+  EXPECT_EQ(gimg_raster_create(
+      1, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r), GIMG_OK);
   ASSERT_NE(r, nullptr);
   unsigned char * p = (unsigned char *)gimg_raster_pixels(r);
   p[0] = 100;
@@ -445,10 +445,10 @@ TEST(Ops, AlphaPremultiplyUnpremultiplyRoundTrip) {
 TEST(Ops, RasterEqualIdentical) {
   GIMG_Raster * a = nullptr;
   GIMG_Raster * b = nullptr;
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &a);
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &b);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &a), GIMG_OK);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &b), GIMG_OK);
   ASSERT_NE(a, nullptr);
   ASSERT_NE(b, nullptr);
   unsigned char * pa = (unsigned char *)gimg_raster_pixels(a);
@@ -464,10 +464,10 @@ TEST(Ops, RasterEqualIdentical) {
 TEST(Ops, RasterEqualDifferentDimensions) {
   GIMG_Raster * a = nullptr;
   GIMG_Raster * b = nullptr;
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &a);
-  gimg_raster_create(
-      2, 3, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &b);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &a), GIMG_OK);
+  EXPECT_EQ(gimg_raster_create(
+      2, 3, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &b), GIMG_OK);
   ASSERT_NE(a, nullptr);
   ASSERT_NE(b, nullptr);
   EXPECT_FALSE(gimg_ops_raster_equal(a, b));
@@ -478,10 +478,10 @@ TEST(Ops, RasterEqualDifferentDimensions) {
 TEST(Ops, RasterEqualOnePixelDifferent) {
   GIMG_Raster * a = nullptr;
   GIMG_Raster * b = nullptr;
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &a);
-  gimg_raster_create(
-      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &b);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &a), GIMG_OK);
+  EXPECT_EQ(gimg_raster_create(
+      2, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &b), GIMG_OK);
   ASSERT_NE(a, nullptr);
   ASSERT_NE(b, nullptr);
   unsigned char * pa = (unsigned char *)gimg_raster_pixels(a);
@@ -497,8 +497,8 @@ TEST(Ops, RasterEqualOnePixelDifferent) {
 
 TEST(Ops, RasterEqualNull) {
   GIMG_Raster * a = nullptr;
-  gimg_raster_create(
-      1, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &a);
+  EXPECT_EQ(gimg_raster_create(
+      1, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &a), GIMG_OK);
   ASSERT_NE(a, nullptr);
   EXPECT_FALSE(gimg_ops_raster_equal(nullptr, a));
   EXPECT_FALSE(gimg_ops_raster_equal(a, nullptr));
@@ -515,8 +515,8 @@ TEST(Ops, RasterEqualNull) {
 // alpha 128.
 TEST(Ops, ATransparentPixelIsZeroedGoingInAndLeftAloneComingBack) {
   GIMG_Raster * r = nullptr;
-  gimg_raster_create(
-      2, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r);
+  EXPECT_EQ(gimg_raster_create(
+      2, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r), GIMG_OK);
   ASSERT_NE(r, nullptr);
   unsigned char * p = (unsigned char *)gimg_raster_pixels(r);
   // Transparent, with colour under it that nobody can see.

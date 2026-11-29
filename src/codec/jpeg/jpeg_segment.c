@@ -34,7 +34,7 @@
 
 #include "jpeg_internal.h"
 
-GIMG_Result gimg_jpeg_verify_soi(GIMG_Stream * stream) {
+GIMG_NODISCARD GIMG_Result gimg_jpeg_verify_soi(GIMG_Stream * stream) {
   unsigned char buf[GIMG_JPEG_SIGNATURE_LEN];
   GIMG_Result r = gimg_stream_read_exact(stream, buf, GIMG_JPEG_SIGNATURE_LEN);
   if (r != GIMG_OK) {
@@ -46,7 +46,7 @@ GIMG_Result gimg_jpeg_verify_soi(GIMG_Stream * stream) {
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_read_marker(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_read_marker(
     GIMG_Stream * stream, uint8_t * out_marker, size_t * out_skipped) {
   size_t skipped = 0;
   if (out_skipped) {
@@ -88,7 +88,7 @@ GIMG_Result gimg_jpeg_read_marker(
   }
 }
 
-GIMG_Result gimg_jpeg_read_segment_length(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_read_segment_length(
     GIMG_Stream * stream, uint16_t * out_length) {
   unsigned char buf[2];
   GIMG_Result r = gimg_stream_read_exact(stream, buf, 2);

@@ -55,7 +55,7 @@
 const unsigned char gimg_png_signature[GIMG_PNG_SIGNATURE_LEN] = {
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
 
-GIMG_Result gimg_png_verify_signature(GIMG_Stream * stream) {
+GIMG_NODISCARD GIMG_Result gimg_png_verify_signature(GIMG_Stream * stream) {
   unsigned char buf[GIMG_PNG_SIGNATURE_LEN];
   size_t n = 0;
   GIMG_Result r = gimg_stream_read(stream, buf, GIMG_PNG_SIGNATURE_LEN, &n);
@@ -71,7 +71,7 @@ GIMG_Result gimg_png_verify_signature(GIMG_Stream * stream) {
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_read_chunk_header(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_png_read_chunk_header(GIMG_Stream * stream,
     uint32_t * out_length, gimg_png_chunk_type_t * out_type) {
   unsigned char buf[GIMG_PNG_CHUNK_HEADER_LEN];
   size_t n = 0;
@@ -102,7 +102,7 @@ GIMG_Result gimg_png_read_chunk_header(GIMG_Stream * stream,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_read_chunk_payload_and_crc(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_png_read_chunk_payload_and_crc(GIMG_Stream * stream,
     uint32_t length, gimg_png_chunk_type_t type, unsigned char * payload_buf,
     const GIMG_Limits * limits, const GIMG_Allocator * alloc) {
   if (limits && limits->max_chunk_size != 0 &&
@@ -180,7 +180,7 @@ GIMG_Result gimg_png_read_chunk_payload_and_crc(GIMG_Stream * stream,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_write_chunk(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_png_write_chunk(GIMG_Stream * stream,
     gimg_png_chunk_type_t type, const unsigned char * payload,
     size_t payload_size) {
   if (!stream) {
@@ -234,7 +234,7 @@ GIMG_Result gimg_png_write_chunk(GIMG_Stream * stream,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_parse_ihdr(const unsigned char * payload,
+GIMG_NODISCARD GIMG_Result gimg_png_parse_ihdr(const unsigned char * payload,
     gimg_png_ihdr_t * ihdr, const char ** out_why) {
   if (out_why) {
     *out_why = NULL;
@@ -328,7 +328,7 @@ GIMG_Result gimg_png_parse_ihdr(const unsigned char * payload,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_parse_actl(const unsigned char * payload,
+GIMG_NODISCARD GIMG_Result gimg_png_parse_actl(const unsigned char * payload,
     uint32_t * num_frames, uint32_t * num_plays) {
   if (!payload || !num_frames || !num_plays) {
     return GIMG_ERR_INTERNAL;
@@ -345,7 +345,7 @@ GIMG_Result gimg_png_parse_actl(const unsigned char * payload,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_parse_fctl(const unsigned char * payload,
+GIMG_NODISCARD GIMG_Result gimg_png_parse_fctl(const unsigned char * payload,
     gimg_png_fctl_t * fctl, const char ** out_why) {
   if (out_why) {
     *out_why = NULL;

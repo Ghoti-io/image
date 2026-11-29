@@ -50,6 +50,7 @@ static void gimg_ico_register(void) {
   r = gimg_codec_add_magic(
       codec, gimg_cur_signature, GIMG_ICO_SIGNATURE_LEN, 0u);
   if (r != GIMG_OK) {
+    gimg_codec_discard(codec);
     return;
   }
   codec->capabilities = ICO_CAPABILITIES;
@@ -58,5 +59,5 @@ static void gimg_ico_register(void) {
   gimg_codec_set_decode_cb(codec, (gimg_codec_decode_fn)gimg_ico_decode);
   gimg_codec_set_free_doc_private(codec, gimg_ico_free_doc_state);
   gimg_codec_set_probe_cb(codec, gimg_ico_probe);
-  (void)gimg_codec_register(codec);
+  gimg_codec_register_builtin(codec);
 }

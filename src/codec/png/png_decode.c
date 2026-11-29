@@ -572,7 +572,7 @@ static void apng_clip(const gimg_png_fctl_t * fctl, uint32_t canvas_w,
  * previous content (only that frame's rectangle is ever read back).  The
  * checkpoints this decode draws through are taken when @p pass may.
  */
-static GIMG_Result apng_draw(gimg_png_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result apng_draw(gimg_png_doc_state_t * state,
     gimg_anim_pass_t * pass, const GIMG_Allocator * a, const GIMG_Limits * lim,
     size_t index, const GIMG_Pixel_Format * fmt, size_t bpp_out,
     const gimg_anim_view_t * view, const GIMG_Decode_Options * lopt) {
@@ -667,7 +667,7 @@ static GIMG_Result apng_draw(gimg_png_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!codec || !item || !out_raster) {
     return GIMG_ERR_INTERNAL;
@@ -823,9 +823,16 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
                     options ? options->limits : NULL, &color_info, &icc_owned,
                     &icc_size, &icc_refused, &lopt, (uint32_t)item->index,
                     &cr)) {
-              gimg_raster_set_color_info(*out_raster, &color_info);
+              // As for a still image: a canvas whose description could not
+              // be attached (the profile's copy refused) is not returned
+              // without it.
+              ar = gimg_raster_set_color_info(*out_raster, &color_info);
               if (icc_owned) {
                 gimg_free(a, icc_owned);
+              }
+              if (ar != GIMG_OK) {
+                gimg_raster_destroy(*out_raster);
+                *out_raster = NULL;
               }
             }
             else if (icc_refused || cr != GIMG_OK) {

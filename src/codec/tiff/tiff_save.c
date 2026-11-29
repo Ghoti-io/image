@@ -191,7 +191,7 @@ static void tiff_put_u64(unsigned char * p, uint64_t v, bool be) {
 }
 
 /** Write @p size bytes, refusing a short write rather than reporting one. */
-static GIMG_Result tiff_write(
+GIMG_NODISCARD static GIMG_Result tiff_write(
     GIMG_Stream * stream, const void * data, size_t size, size_t * total) {
   size_t wrote = 0;
   const GIMG_Result r = gimg_stream_write(stream, data, size, &wrote);
@@ -419,7 +419,7 @@ static void tiff_free_page(const GIMG_Allocator * alloc, tiff_page_t * page) {
  * has to be written before the strips are, and a compressed strip's length
  * is not known until it exists.
  */
-static GIMG_Result tiff_build_strips(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result tiff_build_strips(const GIMG_Allocator * alloc,
     tiff_page_t * page, const GIMG_Save_Options * options, bool be) {
   const uint8_t compression = options ? options->tiff_compression : 0u;
   const char * method = tiff_save_method(compression);
@@ -562,7 +562,7 @@ static void tiff_add_info(tiff_page_t * page, size_t slot) {
 }
 
 /** Build one page's directory entries into its value pool. */
-static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
     tiff_page_t * page, const GIMG_Save_Options * options, bool be) {
   // Room for every value that could need the pool. tiff_add_entry decides
   // which actually do, and this is only an upper bound on what it may use.
@@ -842,7 +842,7 @@ static size_t tiff_level_parent(
  * absolute, so a SubIFD may sit anywhere, and item order keeps the file in
  * the order the document was given in.
  */
-static GIMG_Result tiff_lay_out(
+GIMG_NODISCARD static GIMG_Result tiff_lay_out(
     tiff_page_t * plan, size_t pages, bool bigtiff, size_t * directory_at) {
   const size_t header = bigtiff ? 16u : 8u;
   const size_t entry_bytes = bigtiff ? 20u : 12u;
@@ -890,7 +890,7 @@ static GIMG_Result tiff_lay_out(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   (void)format_name;

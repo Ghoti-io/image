@@ -392,7 +392,7 @@ static void jpeg_comp_pixels(uint32_t width, uint32_t height, uint8_t h_samp,
       (height * (uint32_t)v_samp + (uint32_t)v_max - 1u) / (uint32_t)v_max;
 }
 
-GIMG_Result gimg_jpeg_progressive_fill_coef_buffer(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_progressive_fill_coef_buffer(uint32_t width,
     uint32_t height, int num_components, const unsigned char * const * comps,
     const size_t * strides, const uint8_t * h_samp, const uint8_t * v_samp,
     const uint8_t * tbl_sel, const uint16_t * quant_luma,
@@ -773,7 +773,7 @@ static int jpeg_nbits(int val) {
   return n;
 }
 
-GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer(uint32_t width,
     uint32_t height, int num_components, const int16_t * coef_buffer,
     size_t total_blocks, const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     const GIMG_Allocator * alloc, uint16_t restart_interval,
@@ -974,7 +974,7 @@ static void jpeg_arith_sink_emit(void * ctx, unsigned char b) {
  * statistics and predictors reset (F.2.4.1) - the arithmetic coder has no bit
  * alignment to do, because its output is a byte stream already.
  */
-GIMG_Result gimg_jpeg_encode_arith_scan_from_coef_buffer(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_arith_scan_from_coef_buffer(uint32_t width,
     uint32_t height, int num_components, const int16_t * coef_buffer,
     size_t total_blocks, const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     const jpeg_arith_cond_t * cond, const GIMG_Allocator * alloc,
@@ -1076,7 +1076,7 @@ GIMG_Result gimg_jpeg_encode_arith_scan_from_coef_buffer(uint32_t width,
 /** Baseline sequential (single scan) from coefficient buffer using extended
  * DHT (DC 0..16, AC 242 symbols). T.81 Annex F: per block DC then AC.
  * Used for 12-bit SOF1 and any single-scan extended precision. */
-GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer_extended(
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer_extended(
     uint32_t width, uint32_t height, int num_components,
     const int16_t * coef_buffer, size_t total_blocks, const uint8_t * h_samp,
     const uint8_t * v_samp, const uint8_t * tbl_sel, const GIMG_Allocator * alloc,
@@ -1237,7 +1237,7 @@ GIMG_Result gimg_jpeg_encode_baseline_scan_from_coef_buffer_extended(
 }
 
 /** 12-bit variant: samples 0..4095, level shift 2048 (T.81). */
-GIMG_Result gimg_jpeg_progressive_fill_coef_buffer_12bit(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_progressive_fill_coef_buffer_12bit(uint32_t width,
     uint32_t height, int num_components, const uint16_t * const * comps,
     const size_t * strides, const uint8_t * h_samp, const uint8_t * v_samp,
     const uint8_t * tbl_sel, const uint16_t * quant_luma,
@@ -1346,7 +1346,7 @@ GIMG_Result gimg_jpeg_progressive_fill_coef_buffer_12bit(uint32_t width,
  * an EOB run spanning blocks (T.81 G.2).  @p stats and @p e belong to this scan
  * alone: F.2.4.1 starts the statistics afresh for every scan.
  */
-GIMG_Result gimg_jpeg_encode_arith_progressive_scan(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_arith_progressive_scan(uint32_t width,
     uint32_t height, int num_components, const int16_t * coef_buffer,
     size_t total_blocks, const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     int differential, uint8_t Ss, uint8_t Se, uint8_t Ah, uint8_t Al,
@@ -1495,7 +1495,7 @@ static int jpeg_dc_point_transform(int v, int al) {
  * `jpeg_simple_progression` unwritable, because there the DC refinement sits
  * between the two AC refinements.
  */
-GIMG_Result gimg_jpeg_encode_progressive_scan(uint32_t width, uint32_t height,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_progressive_scan(uint32_t width, uint32_t height,
     int num_components, const int16_t * coef_buffer, size_t total_blocks,
     const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     uint8_t Ss, uint8_t Se, uint8_t Ah, uint8_t Al, const GIMG_Allocator * alloc,
@@ -1847,7 +1847,7 @@ GIMG_Result gimg_jpeg_encode_progressive_scan(uint32_t width, uint32_t height,
  * handled both - `jpeg_decode_progressive_scans` is shared between the two
  * precisions - so the gap was on this side only.
  */
-GIMG_Result gimg_jpeg_encode_progressive_scan_extended(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_progressive_scan_extended(uint32_t width,
     uint32_t height, int num_components, const int16_t * coef_buffer,
     size_t total_blocks, const uint8_t * h_samp, const uint8_t * v_samp, const uint8_t * tbl_sel,
     int differential, uint8_t Ss, uint8_t Se, uint8_t Ah, uint8_t Al,
@@ -2319,7 +2319,7 @@ static size_t jpeg_append_dht_table(unsigned char * out, uint8_t tc, uint8_t th,
   return n;
 }
 
-GIMG_Result gimg_jpeg_encode_differential_scan(uint32_t width, uint32_t height,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_differential_scan(uint32_t width, uint32_t height,
     int num_components, const int16_t * coef_buffer, size_t total_blocks,
     const uint8_t * h_samp, const uint8_t * v_samp, const GIMG_Allocator * alloc,
     uint16_t restart_interval, unsigned char ** out_scan_data,
@@ -2414,7 +2414,7 @@ GIMG_Result gimg_jpeg_encode_differential_scan(uint32_t width, uint32_t height,
  * blocks in MCU raster order with the components interleaved - the same layout
  * the sequential encoders and the decoder both expect.
  */
-GIMG_Result gimg_jpeg_fill_coef_buffer_differential(uint32_t width,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_fill_coef_buffer_differential(uint32_t width,
     uint32_t height, int num_components, const int32_t * const * planes,
     const size_t * plane_stride, const uint8_t * tbl_sel,
     const uint16_t * quant_luma,

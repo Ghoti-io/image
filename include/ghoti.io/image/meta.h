@@ -105,7 +105,7 @@ GIMG_API void gimg_meta_common_dpi(
  * anyway, matching every GIF writer in use rather than the text of the
  * specification. A reader that assumes ASCII will see the encoded bytes.
  */
-GIMG_API GIMG_Result gimg_meta_common_set_description(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_description(
     GIMG_Meta_Common * meta, const char * description);
 GIMG_API const char * gimg_meta_common_description(
     const GIMG_Meta_Common * meta);
@@ -113,8 +113,8 @@ GIMG_API const char * gimg_meta_common_description(
 /**
  * @brief Create/destroy common metadata block (create uses default allocator).
  */
-GIMG_API GIMG_Result gimg_meta_common_create(GIMG_Meta_Common ** out_meta);
-GIMG_API GIMG_Result gimg_meta_common_create_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create(GIMG_Meta_Common ** out_meta);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Meta_Common ** out_meta);
 GIMG_API void gimg_meta_common_destroy(GIMG_Meta_Common * meta);
 
@@ -125,7 +125,7 @@ GIMG_API void gimg_meta_common_destroy(GIMG_Meta_Common * meta);
 /**
  * @brief Attach raw block (format_id + tag/chunk id, bytes). Library copies.
  */
-GIMG_API GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, const void * data,
     size_t size);
 
@@ -141,7 +141,7 @@ GIMG_API GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
  * @return GIMG_OK; GIMG_ERR_UNSUPPORTED if there is no such block;
  *   GIMG_ERR_LIMIT if @p data is too small.
  */
-GIMG_API GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, void * data,
     size_t * size);
 
@@ -149,21 +149,21 @@ GIMG_API GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
  * @brief Create/destroy raw metadata container (create uses default
  * allocator).
  */
-GIMG_API GIMG_Result gimg_meta_raw_create(GIMG_Meta_Raw ** out_raw);
-GIMG_API GIMG_Result gimg_meta_raw_create_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create(GIMG_Meta_Raw ** out_raw);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Meta_Raw ** out_raw);
 GIMG_API void gimg_meta_raw_destroy(GIMG_Meta_Raw * raw);
 
 /**
  * @brief Deep-copy raw metadata (all blocks). Uses default allocator.
  */
-GIMG_API GIMG_Result gimg_meta_raw_copy(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy(
     const GIMG_Meta_Raw * src, GIMG_Meta_Raw ** out_raw);
 
 /**
  * @brief Deep-copy raw metadata with a specific allocator (NULL = default).
  */
-GIMG_API GIMG_Result gimg_meta_raw_copy_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Meta_Raw * src,
     GIMG_Meta_Raw ** out_raw);
 

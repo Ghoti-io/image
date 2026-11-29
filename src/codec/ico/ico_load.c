@@ -41,7 +41,7 @@ static void ico_load_diag(GIMG_Diagnostics * d, size_t offset,
   if (!d) {
     return;
   }
-  (void)gimg_diagnostics_append(d, "ico", offset, 0u, severity, action);
+  gimg_diag_add(d, "ico", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, 0u, severity, action);
 }
 
 static uint16_t ico_u16(const unsigned char * p) {
@@ -72,7 +72,7 @@ void gimg_ico_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   gimg_free(alloc, state);
 }
 
-GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!codec || !stream || !out_doc) {
@@ -184,7 +184,7 @@ GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * stream,
         bi_h /= 2u;
       }
       if ((bi_w != dir_w || bi_h != dir_h) && diagnostics) {
-        (void)gimg_diag_append_located(diagnostics, "ico", (uint32_t)i,
+        gimg_diag_add(diagnostics, "ico", (uint32_t)i,
             GIMG_DIAG_NO_INDEX, (size_t)ent->offset, 0u, GIMG_DIAG_WARNING,
             "directory dimensions disagree with the DIB payload");
       }

@@ -66,7 +66,7 @@ void gimg_jpeg_work_add(uint64_t blocks) {
  * is what this field did for its whole life before it was implemented, and a
  * caller who writes 10 has misunderstood something that silence will not fix.
  */
-static GIMG_Result jpeg_apply_decode_precision(
+GIMG_NODISCARD static GIMG_Result jpeg_apply_decode_precision(
     const GIMG_Decode_Options * options, GIMG_Raster ** raster) {
   if (!options || options->jpeg_precision == 0) {
     return GIMG_OK;
@@ -93,7 +93,7 @@ static GIMG_Result jpeg_apply_decode_precision(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_jpeg_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!codec || !item || !out_raster) {
     return GIMG_ERR_INTERNAL;

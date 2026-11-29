@@ -63,7 +63,7 @@ static const struct {
   uint16_t step;
 } gif_interlace_passes[4] = {{0u, 8u}, {4u, 8u}, {2u, 4u}, {1u, 2u}};
 
-GIMG_Result gimg_gif_expand_lzw(const gimg_gif_frame_t * frame,
+GIMG_NODISCARD GIMG_Result gimg_gif_expand_lzw(const gimg_gif_frame_t * frame,
     const GIMG_Allocator * alloc, unsigned char * out, size_t out_size,
     bool * out_damaged_tail) {
   if (out_damaged_tail) {
@@ -330,7 +330,7 @@ void gimg_gif_cache_reset(gimg_gif_doc_state_t * state) {
  * the last frame was painted, when that frame disposes to it (NULL
  * otherwise), which the head needs; the caller frees it.
  */
-static GIMG_Result gif_draw(const gimg_gif_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result gif_draw(const gimg_gif_doc_state_t * state,
     gimg_anim_pass_t * pass, const GIMG_Allocator * alloc, size_t index,
     uint8_t background, GIMG_Raster * raster,
     const GIMG_Decode_Options * lopt, uint8_t ** out_saved) {
@@ -471,7 +471,7 @@ static GIMG_Result gif_draw(const gimg_gif_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!codec || !item || !out_raster) {
     return GIMG_ERR_INTERNAL;

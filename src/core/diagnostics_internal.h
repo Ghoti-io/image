@@ -43,7 +43,7 @@ extern "C" {
  * @return GIMG_OK, GIMG_ERR_OOM when the list could not grow, or
  *   GIMG_ERR_INTERNAL for a NULL list.
  */
-GIMG_Result gimg_diag_append_located(GIMG_Diagnostics * diagnostics,
+GIMG_NODISCARD GIMG_Result gimg_diag_append_located(GIMG_Diagnostics * diagnostics,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,
     const char * recommended_action);
@@ -54,7 +54,21 @@ GIMG_Result gimg_diag_append_located(GIMG_Diagnostics * diagnostics,
  *
  * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INTERNAL for a NULL list.
  */
-GIMG_Result gimg_diag_reserve(GIMG_Diagnostics * diagnostics, size_t n);
+GIMG_NODISCARD GIMG_Result gimg_diag_reserve(GIMG_Diagnostics * diagnostics, size_t n);
+
+/**
+ * gimg_diag_append_located() for a caller with no way to fail on its own
+ * account: a codec reporting a recovery from deep in a parser, or a refusal
+ * whose own code it is about to return. When the list cannot take the entry,
+ * the loss is marked on the call's memory scope (gimg_budget_note_diag_lost()),
+ * and gimg_doc_load(), gimg_item_decode() and gimg_doc_save() fail what would
+ * otherwise have been a success with GIMG_ERR_OOM, so a caller is never handed
+ * a list that is silently short. A NULL @p diagnostics asks for nothing.
+ */
+void gimg_diag_add(GIMG_Diagnostics * diagnostics, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,
+    const char * recommended_action);
 
 #ifdef __cplusplus
 }

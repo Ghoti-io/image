@@ -49,6 +49,7 @@ typedef struct {
 static _Thread_local size_t gimg_budget_depth = 0;
 static _Thread_local size_t gimg_budget_cap = GIMG_LIMIT_NONE;
 static _Thread_local bool gimg_budget_hit = false;
+static _Thread_local bool gimg_budget_lost = false;
 static _Thread_local size_t gimg_budget_live = 0;
 static _Thread_local gimg_budget_slot_t * gimg_budget_table = NULL;
 static _Thread_local size_t gimg_budget_slots = 0;  // a power of two, or 0
@@ -151,6 +152,7 @@ static void forget(void * ptr) {
 void gimg_budget_enter(gimg_budget_scope_t * scope, size_t cap) {
   scope->prev_cap = gimg_budget_cap;
   scope->prev_hit = gimg_budget_hit;
+  scope->prev_diag_lost = gimg_budget_lost;
   if (cap == 0) {
     cap = GIMG_LIMIT_NONE;
   }
@@ -167,13 +169,25 @@ void gimg_budget_enter(gimg_budget_scope_t * scope, size_t cap) {
   }
   gimg_budget_cap = absolute;
   gimg_budget_hit = false;
+  gimg_budget_lost = false;
   gimg_budget_depth++;
+}
+
+void gimg_budget_note_diag_lost(void) {
+  if (gimg_budget_depth != 0) {
+    gimg_budget_lost = true;
+  }
+}
+
+bool gimg_budget_diag_was_lost(void) {
+  return gimg_budget_depth != 0 && gimg_budget_lost;
 }
 
 bool gimg_budget_leave(gimg_budget_scope_t * scope) {
   const bool hit = gimg_budget_hit;
   gimg_budget_cap = scope->prev_cap;
   gimg_budget_hit = scope->prev_hit || hit;
+  gimg_budget_lost = scope->prev_diag_lost || gimg_budget_lost;
   if (--gimg_budget_depth == 0) {
     free(gimg_budget_table);
     gimg_budget_table = NULL;

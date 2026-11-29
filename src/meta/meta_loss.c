@@ -62,6 +62,7 @@
 #include "../codec/tiff/tiff_internal.h"
 #include "../codec/webp/webp_internal.h"
 #include "../container/doc_internal.h"
+#include "../core/diagnostics_internal.h"
 #include "meta_internal.h"
 #include "meta_loss.h"
 
@@ -946,7 +947,7 @@ static bool writes_playback(writer_t w, gimg_loss_kind_t kind, size_t n) {
 
 static void append_warning(GIMG_Diagnostics * d, const char * codec_name,
     const char * text) {
-  (void)gimg_diagnostics_append(d, codec_name, 0u, 0u, GIMG_DIAG_WARNING, text);
+  gimg_diag_add(d, codec_name, GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, 0u, 0u, GIMG_DIAG_WARNING, text);
 }
 
 void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,

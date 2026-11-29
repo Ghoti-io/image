@@ -33,19 +33,19 @@
 
 #define OUTPUT_INITIAL_CAP 4096
 
-GIMG_API GIMG_Result gimg_stream_create_memory(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory(
     const void * data, size_t size, GIMG_Stream ** out_stream) {
   return gimg_stream_create_memory_with_allocator(NULL, data, size,
       out_stream);
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_no_seek(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek(
     const void * data, size_t size, GIMG_Stream ** out_stream) {
   return gimg_stream_create_memory_no_seek_with_allocator(NULL, data, size,
       out_stream);
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     GIMG_Stream ** out_stream) {
   if (!out_stream) {
@@ -74,7 +74,7 @@ GIMG_API GIMG_Result gimg_stream_create_memory_with_allocator(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     GIMG_Stream ** out_stream) {
   if (!out_stream) {
@@ -103,14 +103,14 @@ GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_with_allocator(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_chunked(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_chunked(
     const void * data, size_t size, size_t max_bytes_per_read,
     GIMG_Stream ** out_stream) {
   return gimg_stream_create_memory_chunked_with_allocator(
       NULL, data, size, max_bytes_per_read, out_stream);
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_chunked_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_chunked_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     size_t max_bytes_per_read, GIMG_Stream ** out_stream) {
   if (!out_stream) {
@@ -139,14 +139,14 @@ GIMG_API GIMG_Result gimg_stream_create_memory_chunked_with_allocator(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_chunked(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_chunked(
     const void * data, size_t size, size_t max_bytes_per_read,
     GIMG_Stream ** out_stream) {
   return gimg_stream_create_memory_no_seek_chunked_with_allocator(
       NULL, data, size, max_bytes_per_read, out_stream);
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_chunked_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_chunked_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     size_t max_bytes_per_read, GIMG_Stream ** out_stream) {
   if (!out_stream) {
@@ -175,7 +175,7 @@ GIMG_API GIMG_Result gimg_stream_create_memory_no_seek_chunked_with_allocator(
   return GIMG_OK;
 }
 
-static GIMG_Result grow_output(GIMG_Stream * s, size_t need) {
+GIMG_NODISCARD static GIMG_Result grow_output(GIMG_Stream * s, size_t need) {
   size_t new_cap = s->size ? s->size : OUTPUT_INITIAL_CAP;
   while (new_cap < need) {
     if (new_cap > (size_t)-1 / 2) {
@@ -193,12 +193,12 @@ static GIMG_Result grow_output(GIMG_Stream * s, size_t need) {
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_output(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output(
     GIMG_Stream ** out_stream) {
   return gimg_stream_create_memory_output_with_allocator(NULL, out_stream);
 }
 
-GIMG_API GIMG_Result gimg_stream_create_memory_output_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Stream ** out_stream) {
   if (!out_stream) {
     return GIMG_ERR_INTERNAL;
@@ -232,13 +232,13 @@ GIMG_API void gimg_stream_output_buffer(const GIMG_Stream * stream,
   *out_size = stream->writable ? stream->position : 0;
 }
 
-GIMG_API GIMG_Result gimg_stream_create_callbacks(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks(
     const GIMG_Stream_Callbacks * callbacks, GIMG_Stream ** out_stream) {
   return gimg_stream_create_callbacks_with_allocator(
       NULL, callbacks, out_stream);
 }
 
-GIMG_API GIMG_Result gimg_stream_create_callbacks_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Stream_Callbacks * callbacks,
     GIMG_Stream ** out_stream) {
   if (!callbacks || !out_stream) {
@@ -294,7 +294,7 @@ GIMG_API void gimg_stream_destroy(GIMG_Stream * stream) {
   gimg_free(stream->allocator, stream);
 }
 
-GIMG_API GIMG_Result gimg_stream_write(GIMG_Stream * stream,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
     const void * buffer, size_t size, size_t * out_bytes_written) {
   if (!stream || !out_bytes_written) {
     return GIMG_ERR_INTERNAL;
@@ -340,7 +340,7 @@ GIMG_API GIMG_Result gimg_stream_write(GIMG_Stream * stream,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_read(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read(
     GIMG_Stream * stream, void * buffer, size_t size, size_t * out_bytes_read) {
   if (!stream || !buffer || !out_bytes_read) {
     return GIMG_ERR_INTERNAL;
@@ -405,7 +405,7 @@ GIMG_API GIMG_Result gimg_stream_read(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_read_exact(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read_exact(
     GIMG_Stream * stream, void * buffer, size_t size) {
   if (!stream || !buffer) {
     return GIMG_ERR_INTERNAL;
@@ -427,7 +427,7 @@ GIMG_API GIMG_Result gimg_stream_read_exact(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void * buffer,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void * buffer,
     size_t size, size_t * out_bytes_available) {
   if (!stream || !buffer || !out_bytes_available) {
     return GIMG_ERR_INTERNAL;
@@ -477,7 +477,7 @@ GIMG_API GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void * buffer,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_skip(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_skip(
     GIMG_Stream * stream, size_t count, size_t * out_bytes_skipped) {
   if (!stream || !out_bytes_skipped) {
     return GIMG_ERR_INTERNAL;
@@ -516,7 +516,7 @@ GIMG_API GIMG_Result gimg_stream_skip(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_stream_seek(GIMG_Stream * stream, size_t offset) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_seek(GIMG_Stream * stream, size_t offset) {
   if (!stream) {
     return GIMG_ERR_INTERNAL;
   }
@@ -563,7 +563,7 @@ GIMG_API size_t gimg_stream_size(const GIMG_Stream * stream) {
   return stream->size;
 }
 
-GIMG_API GIMG_Result gimg_stream_error(const GIMG_Stream * stream) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_error(const GIMG_Stream * stream) {
   return stream ? stream->error : GIMG_ERR_INTERNAL;
 }
 

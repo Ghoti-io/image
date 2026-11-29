@@ -65,6 +65,7 @@ static void gimg_tiff_register(void) {
   for (size_t i = 0; i < sizeof(rest) / sizeof(rest[0]); i++) {
     if (gimg_codec_add_magic(codec, rest[i], GIMG_TIFF_SIGNATURE_LEN, 0u) !=
         GIMG_OK) {
+      gimg_codec_discard(codec);
       return;
     }
   }
@@ -73,5 +74,5 @@ static void gimg_tiff_register(void) {
   gimg_codec_set_save_cb(codec, (gimg_codec_save_fn)gimg_tiff_save);
   gimg_codec_set_decode_cb(codec, (gimg_codec_decode_fn)gimg_tiff_decode);
   gimg_codec_set_free_doc_private(codec, gimg_tiff_free_doc_state);
-  (void)gimg_codec_register(codec);
+  gimg_codec_register_builtin(codec);
 }

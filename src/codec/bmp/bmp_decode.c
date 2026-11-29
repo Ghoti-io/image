@@ -149,7 +149,7 @@ static int16_t bmp_read_s16(const unsigned char * p) {
  * The channel order is the same BGRA every other BMP depth uses; only the
  * sample type differs.
  */
-static GIMG_Result bmp_decode_rgba64(
+GIMG_NODISCARD static GIMG_Result bmp_decode_rgba64(
     const gimg_bmp_doc_state_t * state, GIMG_Raster * raster) {
   const gimg_bmp_header_t * h = &state->header;
 
@@ -212,7 +212,7 @@ static bool bmp_rgb32_has_alpha(const gimg_bmp_doc_state_t * state,
   return false;
 }
 
-static GIMG_Result bmp_decode_uncompressed(
+GIMG_NODISCARD static GIMG_Result bmp_decode_uncompressed(
     const gimg_bmp_doc_state_t * state, GIMG_Raster * raster) {
   const gimg_bmp_header_t * h = &state->header;
 
@@ -313,7 +313,7 @@ static void bmp_rle_put(const gimg_bmp_header_t * h, uint8_t * dest,
 }
 
 /** Plot one palette index, refusing an index the file has no entry for. */
-static GIMG_Result bmp_rle_plot(const gimg_bmp_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result bmp_rle_plot(const gimg_bmp_doc_state_t * state,
     uint8_t * dest, size_t dest_stride, uint32_t x, uint32_t y,
     unsigned int index) {
   if (index >= state->palette_count) {
@@ -333,7 +333,7 @@ static GIMG_Result bmp_rle_plot(const gimg_bmp_doc_state_t * state,
  * carries a BGR triple per pixel and uses no palette at all, which is why the
  * plotting is split into an index form and a literal form.
  */
-static GIMG_Result bmp_decode_rle(const gimg_bmp_doc_state_t * state,
+GIMG_NODISCARD static GIMG_Result bmp_decode_rle(const gimg_bmp_doc_state_t * state,
     GIMG_Raster * raster, const GIMG_Decode_Options * options,
     uint32_t item_index) {
   const gimg_bmp_header_t * h = &state->header;
@@ -468,7 +468,7 @@ static GIMG_Result bmp_decode_rle(const gimg_bmp_doc_state_t * state,
 // Entry point
 // ---------------------------------------------------------------------------
 
-GIMG_Result gimg_bmp_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_bmp_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!codec || !item || !out_raster) {
     return GIMG_ERR_INTERNAL;

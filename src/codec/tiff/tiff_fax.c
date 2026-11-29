@@ -347,7 +347,7 @@ static bool fax_row_2d(gimg_ccitt_bits_t * bits, unsigned char * row,
   return true;
 }
 
-GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
+GIMG_NODISCARD GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
     const gimg_tiff_ifd_t * ifd, const unsigned char * src, size_t src_size,
     unsigned char * out, size_t out_size, size_t * out_rows) {
   *out_rows = 0;

@@ -1086,7 +1086,7 @@ End:
  * to the end of the buffer first.  The buffer is 4 bytes a pixel and is the
  * only canvas-sized allocation until the caller converts it.
  */
-static GIMG_Result decode_level0_argb(vp8l_dec_t * dec, uint32_t ** out_argb) {
+GIMG_NODISCARD static GIMG_Result decode_level0_argb(vp8l_dec_t * dec, uint32_t ** out_argb) {
   const size_t full_n = (size_t)dec->canvas_width * (size_t)dec->canvas_height;
   const size_t coded_n = (size_t)dec->width * (size_t)dec->height;
   uint32_t * pixels;
@@ -1124,7 +1124,7 @@ static GIMG_Result decode_level0_argb(vp8l_dec_t * dec, uint32_t ** out_argb) {
   return GIMG_OK;
 }
 
-GIMG_Result gimg_webp_vp8l_decode(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8l_decode(const unsigned char * data, size_t size,
     const GIMG_Allocator * alloc, GIMG_Raster ** out_raster) {
   vp8l_dec_t dec;
   uint32_t * argb = NULL;
@@ -1213,7 +1213,7 @@ Done:
   return r;
 }
 
-GIMG_Result gimg_webp_vp8l_decode_alpha(const unsigned char * data, size_t size,
+GIMG_NODISCARD GIMG_Result gimg_webp_vp8l_decode_alpha(const unsigned char * data, size_t size,
     uint32_t width, uint32_t height, const GIMG_Allocator * alloc,
     uint8_t ** out_alpha) {
   vp8l_dec_t dec;

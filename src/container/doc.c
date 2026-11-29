@@ -37,11 +37,11 @@
 #include "../core/safe_math_internal.h"
 #include "doc_internal.h"
 
-GIMG_API GIMG_Result gimg_doc_create(GIMG_Doc ** out_doc) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create(GIMG_Doc ** out_doc) {
   return gimg_doc_create_with_allocator(NULL, out_doc);
 }
 
-GIMG_API GIMG_Result gimg_doc_create_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Doc ** out_doc) {
   if (!out_doc) {
     return GIMG_ERR_INTERNAL;
@@ -126,7 +126,7 @@ void gimg_item_init(GIMG_Item * item, GIMG_Doc * doc, size_t index) {
   item->role_subject = index;
 }
 
-GIMG_API GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size_t count) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size_t count) {
   if (!doc || count < 1) {
     return GIMG_ERR_INTERNAL;
   }
@@ -337,7 +337,7 @@ GIMG_API GIMG_Meta_Raw * gimg_doc_meta_raw(const GIMG_Doc * doc) {
   return doc ? doc->meta_raw : NULL;
 }
 
-GIMG_API GIMG_Result gimg_doc_ensure_meta_raw(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_raw(
     GIMG_Doc * doc, GIMG_Meta_Raw ** out_raw) {
   if (!doc || !out_raw) {
     return GIMG_ERR_INTERNAL;
@@ -360,7 +360,7 @@ GIMG_API GIMG_Meta_Common * gimg_doc_meta_common(const GIMG_Doc * doc) {
   return doc ? doc->meta_common : NULL;
 }
 
-GIMG_API GIMG_Result gimg_doc_ensure_meta_common(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_common(
     GIMG_Doc * doc, GIMG_Meta_Common ** out_meta) {
   if (!doc || !out_meta) {
     return GIMG_ERR_INTERNAL;
@@ -379,7 +379,7 @@ GIMG_API GIMG_Result gimg_doc_ensure_meta_common(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc ** out_doc) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc ** out_doc) {
   return gimg_doc_copy_with_allocator(NULL, src, out_doc);
 }
 
@@ -391,7 +391,7 @@ GIMG_API GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc ** out_doc) {
 // codec_private — the result is
 // a synthetic document. Items without an attached raster (e.g. loaded but not
 // decoded) yield items with no raster in the copy. Caller owns the new doc.
-static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
+GIMG_NODISCARD static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
     const gimg_limits_guard_t * guard, const GIMG_Doc * src,
     GIMG_Doc ** out_doc) {
   if (!src || !out_doc) {
@@ -496,13 +496,13 @@ static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_doc_copy_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Doc * src,
     GIMG_Doc ** out_doc) {
   return doc_copy(allocator, NULL, src, out_doc);
 }
 
-GIMG_API GIMG_Result gimg_doc_copy_with_allocator_and_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Doc * src, GIMG_Doc ** out_doc) {
   if (!src || !out_doc) {
@@ -523,17 +523,17 @@ GIMG_API GIMG_Result gimg_doc_copy_with_allocator_and_limits(
   return r;
 }
 
-GIMG_API GIMG_Result gimg_doc_copy_with_limits(const GIMG_Limits * limits,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_limits(const GIMG_Limits * limits,
     const GIMG_Doc * src, GIMG_Doc ** out_doc) {
   return gimg_doc_copy_with_allocator_and_limits(NULL, limits, src, out_doc);
 }
 
-GIMG_API GIMG_Result gimg_doc_from_raster(const GIMG_Raster * raster,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster(const GIMG_Raster * raster,
     GIMG_Doc ** out_doc) {
   return gimg_doc_from_raster_with_allocator(NULL, raster, out_doc);
 }
 
-static GIMG_Result doc_from_raster(const GIMG_Allocator * allocator,
+GIMG_NODISCARD static GIMG_Result doc_from_raster(const GIMG_Allocator * allocator,
     const gimg_limits_guard_t * guard, const GIMG_Raster * raster,
     GIMG_Doc ** out_doc) {
   if (!raster || !out_doc) {
@@ -559,13 +559,13 @@ static GIMG_Result doc_from_raster(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_doc_from_raster_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Raster * raster,
     GIMG_Doc ** out_doc) {
   return doc_from_raster(allocator, NULL, raster, out_doc);
 }
 
-GIMG_API GIMG_Result gimg_doc_from_raster_with_allocator_and_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Raster * raster, GIMG_Doc ** out_doc) {
   if (!raster || !out_doc) {
@@ -586,7 +586,7 @@ GIMG_API GIMG_Result gimg_doc_from_raster_with_allocator_and_limits(
   return r;
 }
 
-GIMG_API GIMG_Result gimg_doc_from_raster_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_limits(
     const GIMG_Limits * limits, const GIMG_Raster * raster,
     GIMG_Doc ** out_doc) {
   return gimg_doc_from_raster_with_allocator_and_limits(
@@ -615,7 +615,7 @@ GIMG_API void gimg_item_set_role(
                                                            : subject;
 }
 
-static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
+GIMG_NODISCARD static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
     const GIMG_Item * src_item, GIMG_Item * dst_item) {
   if (!src_item || !dst_item) {
     return GIMG_ERR_INTERNAL;
@@ -648,12 +648,12 @@ static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_item_copy(const GIMG_Item * src_item,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_copy(const GIMG_Item * src_item,
     GIMG_Item * dst_item) {
   return item_copy(NULL, src_item, dst_item);
 }
 
-GIMG_API GIMG_Result gimg_item_copy_with_limits(const GIMG_Item * src_item,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_copy_with_limits(const GIMG_Item * src_item,
     GIMG_Item * dst_item, const GIMG_Limits * limits) {
   if (!src_item || !dst_item) {
     return GIMG_ERR_INTERNAL;

@@ -59,7 +59,7 @@ static GIMG_Diagnostics * ico_diag(const GIMG_Decode_Options * options) {
  * refuses it under strict; anything else (the reasons a load failed) is
  * passed on as it is.
  */
-static GIMG_Result ico_forward_nested_load(const GIMG_Decode_Options * options,
+GIMG_NODISCARD static GIMG_Result ico_forward_nested_load(const GIMG_Decode_Options * options,
     GIMG_Diagnostics * nested, size_t at, uint32_t index) {
   gimg_diag_rebase(nested, 0u, at, index);
   for (size_t i = 0; i < nested->count; i++) {
@@ -91,7 +91,7 @@ static GIMG_Result ico_forward_nested_load(const GIMG_Decode_Options * options,
  * everything they append is restated at @p at, the payload's offset in the
  * icon, and as of item @p index.
  */
-static GIMG_Result ico_decode_png(const unsigned char * bytes, size_t size,
+GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, size_t size,
     size_t at, uint32_t index, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster) {
   GIMG_Codec * png = gimg_codec_by_name("png");
@@ -143,7 +143,7 @@ static GIMG_Result ico_decode_png(const unsigned char * bytes, size_t size,
  * the caller's diagnostics, restated at the entry's offset and as of item
  * @p index; then this reports its own recoveries with the mask.
  */
-static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
+GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
     uint32_t index, const unsigned char * bytes, size_t size,
     GIMG_Codec * bmp_codec, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster) {
@@ -340,7 +340,7 @@ static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!codec || !item || !out_raster || !item->doc) {
     return GIMG_ERR_INTERNAL;

@@ -51,13 +51,13 @@ static size_t gimg_codec_registry_capacity = 0;
 // tests and embedders can use a custom allocator for registry storage.
 static const GIMG_Allocator * gimg_codec_registry_alloc = NULL;
 
-GIMG_API GIMG_Result gimg_codec_create_stub(const char * name,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub(const char * name,
     const void * magic_bytes, size_t magic_len, GIMG_Codec ** out_codec) {
   return gimg_codec_create_stub_with_allocator(
       NULL, name, magic_bytes, magic_len, out_codec);
 }
 
-GIMG_API GIMG_Result gimg_codec_create_stub_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub_with_allocator(
     const GIMG_Allocator * allocator, const char * name,
     const void * magic_bytes, size_t magic_len, GIMG_Codec ** out_codec) {
   if (!name || !out_codec) {
@@ -107,7 +107,7 @@ GIMG_API GIMG_Result gimg_codec_create_stub_with_allocator(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_codec_add_magic(
+GIMG_NODISCARD GIMG_Result gimg_codec_add_magic(
     GIMG_Codec * codec, const void * bytes, size_t length, size_t offset) {
   if (!codec || !bytes || length == 0) {
     return GIMG_ERR_INTERNAL;
@@ -165,7 +165,7 @@ void gimg_codec_set_probe_cb(GIMG_Codec * codec, gimg_codec_probe_fn fn) {
   }
 }
 
-GIMG_API GIMG_Result gimg_codec_register(GIMG_Codec * codec) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_register(GIMG_Codec * codec) {
   if (!codec || !codec->name) {
     return GIMG_ERR_INTERNAL;
   }
@@ -194,6 +194,25 @@ GIMG_API GIMG_Result gimg_codec_register(GIMG_Codec * codec) {
   }
   gimg_codec_registry[gimg_codec_registry_count++] = codec;
   return GIMG_OK;
+}
+
+void gimg_codec_discard(GIMG_Codec * codec) {
+  if (!codec) {
+    return;
+  }
+  const GIMG_Allocator * alloc = gimg_alloc_or_default(codec->allocator);
+  for (size_t i = 0; i < codec->magic_count; i++) {
+    gimg_free(alloc, (void *)codec->magics[i].bytes);
+  }
+  gimg_free(alloc, codec->magics);
+  gimg_free(alloc, codec->name);
+  gimg_free(alloc, codec);
+}
+
+void gimg_codec_register_builtin(GIMG_Codec * codec) {
+  if (gimg_codec_register(codec) != GIMG_OK) {
+    gimg_codec_discard(codec);
+  }
 }
 
 GIMG_API size_t gimg_codec_count(void) {
@@ -227,7 +246,7 @@ GIMG_API unsigned int gimg_codec_capabilities(const GIMG_Codec * codec) {
   return codec ? codec->capabilities : 0;
 }
 
-GIMG_API GIMG_Result gimg_probe(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_probe(
     GIMG_Stream * stream, GIMG_Probe_Result * result) {
   if (!stream || !result) {
     return GIMG_ERR_INTERNAL;
@@ -270,7 +289,7 @@ GIMG_API GIMG_Result gimg_probe(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!stream || !out_doc) {
@@ -358,11 +377,12 @@ GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
   gimg_budget_scope_t scope;
   gimg_budget_enter(&scope, limits.max_memory);
   r = codec->load_cb(codec, stream, &resolved, d, out_doc);
+  const bool lost = gimg_budget_diag_was_lost();
   const bool over_cap = gimg_budget_leave(&scope);
   if (over_cap && r != GIMG_OK) {
     // Whatever the codec made of the refused allocation, the cause is the cap.
     if (diagnostics) {
-      (void)gimg_diagnostics_append(diagnostics, codec->name,
+      gimg_diag_add(diagnostics, codec->name, GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
           gimg_stream_tell(stream), 0u, GIMG_DIAG_ERROR,
           "increase max_memory");
     }
@@ -374,6 +394,14 @@ GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     r = GIMG_ERR_CORRUPT;
   }
   gimg_diagnostics_destroy(&own);
+  if (r == GIMG_OK && lost) {
+    // The load meant to report something the list could not take. A list
+    // that came back short would be a silent truncation, so the load fails
+    // as a decode does when its list cannot grow.
+    gimg_doc_destroy(*out_doc);
+    *out_doc = NULL;
+    r = GIMG_ERR_OOM;
+  }
   // Remember the limits on the document.  A load only parses headers; the
   // pixels are decoded later, so without this the limits would apply to
   // nothing that actually allocates.  Copied by value: the caller owns the
@@ -385,7 +413,7 @@ GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
   return r;
 }
 
-GIMG_Result gimg_codec_save_staged(GIMG_Codec * codec, gimg_codec_save_fn body,
+GIMG_NODISCARD GIMG_Result gimg_codec_save_staged(GIMG_Codec * codec, gimg_codec_save_fn body,
     const GIMG_Doc * doc, GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   if (!codec || !body || !doc || !stream || !report) {
@@ -430,7 +458,7 @@ GIMG_Result gimg_codec_save_staged(GIMG_Codec * codec, gimg_codec_save_fn body,
  * @p saved is what the writer is handed, which differs from it only when
  * premultiplied rasters were copied.
  */
-static GIMG_Result gimg_codec_save_reporting(GIMG_Codec * codec,
+GIMG_NODISCARD static GIMG_Result gimg_codec_save_reporting(GIMG_Codec * codec,
     const GIMG_Doc * doc, const GIMG_Doc * saved, GIMG_Stream * stream,
     const char * format_name, const GIMG_Save_Options * options,
     GIMG_Save_Report * report, bool capped) {
@@ -457,7 +485,7 @@ static GIMG_Result gimg_codec_save_reporting(GIMG_Codec * codec,
   return r;
 }
 
-static GIMG_Result gimg_doc_save_in_scope(const GIMG_Doc * doc,
+GIMG_NODISCARD static GIMG_Result gimg_doc_save_in_scope(const GIMG_Doc * doc,
     GIMG_Stream * stream, GIMG_Codec * codec, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report,
     bool capped) {
@@ -522,7 +550,7 @@ static GIMG_Result gimg_doc_save_in_scope(const GIMG_Doc * doc,
   return r;
 }
 
-GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
     const char * format_name, const GIMG_Save_Options * options,
     GIMG_Save_Report * report) {
   if (!doc || !stream || !format_name) {
@@ -555,6 +583,17 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
     return GIMG_ERR_UNSUPPORTED;
   }
 
+  // The metadata-loss warnings are appended after the writer has handed the
+  // stream its file, too late to fail the save without leaving the file
+  // behind. Room for the most there can be, one for each kind, is made in
+  // the caller's list first, so that a list that cannot grow refuses the save
+  // before anything is written.
+  if (report->diagnostics &&
+      gimg_diag_reserve(report->diagnostics, (size_t)GIMG_LOSS_COUNT) !=
+          GIMG_OK) {
+    return GIMG_ERR_OOM;
+  }
+
   // The save is held to a cumulative memory cap, the one scope a load and a
   // decode use, so everything the writer takes - its working buffers, the
   // staged file, the straight copies of premultiplied rasters, an item it has
@@ -582,14 +621,20 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
   gimg_budget_enter(&scope, limits.max_memory);
   GIMG_Result r = gimg_doc_save_in_scope(doc, stream, codec, format_name,
       options, report, limits.max_memory != GIMG_LIMIT_NONE);
+  const bool lost = gimg_budget_diag_was_lost();
   if (gimg_budget_leave(&scope) && r != GIMG_OK) {
     // Whatever the writer made of the refused allocation, the cause is the cap.
     r = GIMG_ERR_LIMIT;
   }
+  if (r == GIMG_OK && lost) {
+    // Cannot happen with the room reserved above; kept so that a writer's
+    // own report that the list could not take is never a silent success.
+    r = GIMG_ERR_OOM;
+  }
   return r;
 }
 
-GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
+GIMG_NODISCARD GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, const char * what) {
   if (diagnostics) {
@@ -603,7 +648,7 @@ GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
   return strict ? GIMG_ERR_CORRUPT : GIMG_OK;
 }
 
-GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, const char * what) {
   if (!options) {
@@ -613,7 +658,7 @@ GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
       codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
 }
 
-GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark) {
+GIMG_NODISCARD GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark) {
   if (!d) {
     return GIMG_OK;
   }
@@ -651,7 +696,7 @@ void gimg_diag_demote(GIMG_Diagnostics * d, size_t mark) {
   }
 }
 
-GIMG_Result gimg_recovery_log_set(gimg_recovery_log_t * log,
+GIMG_NODISCARD GIMG_Result gimg_recovery_log_set(gimg_recovery_log_t * log,
     const GIMG_Allocator * alloc, const GIMG_Diagnostics * d, size_t mark) {
   gimg_recovery_log_free(log, alloc);
   if (!d || mark >= d->count) {
@@ -681,7 +726,7 @@ void gimg_recovery_log_free(
   log->count = 0;
 }
 
-GIMG_Result gimg_recovery_log_replay(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result gimg_recovery_log_replay(const GIMG_Decode_Options * options,
     const gimg_recovery_log_t * log, uint32_t item_index) {
   if (!log) {
     return GIMG_OK;
@@ -698,7 +743,7 @@ GIMG_Result gimg_recovery_log_replay(const GIMG_Decode_Options * options,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_diag_forward(
+GIMG_NODISCARD GIMG_Result gimg_diag_forward(
     GIMG_Diagnostics * to, const GIMG_Diagnostics * from) {
   if (!to || !from) {
     return GIMG_OK;
@@ -714,7 +759,7 @@ GIMG_Result gimg_diag_forward(
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!item || !out_raster) {
     return GIMG_ERR_INTERNAL;
@@ -808,8 +853,14 @@ GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
       }
     }
   }
+  const bool lost = gimg_budget_diag_was_lost();
   if (gimg_budget_leave(&scope) && r != GIMG_OK) {
     r = GIMG_ERR_LIMIT;
+  }
+  if (r == GIMG_OK && lost) {
+    // As at load: a recovery the caller's list could not take fails the
+    // decode rather than leave the list short.
+    r = GIMG_ERR_OOM;
   }
   if (r != GIMG_OK || !*out_raster) {
     if (*out_raster) {
@@ -825,7 +876,7 @@ GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
 // otherwise decode via the document's codec and attach the raster to the
 // item (document owns it). Simplifies load -> modify -> save without
 // managing decode ownership. Options (e.g. limits) passed to decode.
-GIMG_API GIMG_Result gimg_item_ensure_decoded(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_decoded(
     GIMG_Item * item, const GIMG_Decode_Options * options) {
   if (!item) {
     return GIMG_ERR_INTERNAL;

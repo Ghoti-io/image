@@ -91,28 +91,28 @@ inline void attach_jpeg_app_segments(GIMG_Doc * doc) {
   GIMG_Meta_Raw * raw = nullptr;
   if (gimg_doc_ensure_meta_raw(doc, &raw) != GIMG_OK || !raw) { return; }
   const std::vector<uint8_t> com = two_comments();
-  gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_COM, com.data(), com.size());
+  EXPECT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_COM, com.data(), com.size()), GIMG_OK);
   // JFXX extension code 0x10: a JPEG-compressed thumbnail follows.  The
   // writer copies the payload through without reading it.
   const std::vector<uint8_t> jfxx = {'J', 'F', 'X', 'X', 0, 0x10, 0xFF, 0xD8,
       0xFF, 0xD9};
-  gimg_meta_raw_attach(
-      raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX, jfxx.data(), jfxx.size());
+  EXPECT_EQ(gimg_meta_raw_attach(
+      raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX, jfxx.data(), jfxx.size()), GIMG_OK);
   const char xmp[] = "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>";
-  gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP, xmp, sizeof(xmp));
+  EXPECT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP, xmp, sizeof(xmp)), GIMG_OK);
   const std::vector<uint8_t> chunks = icc_in_two_chunks();
-  gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC_CHUNKS,
-      chunks.data(), chunks.size());
+  EXPECT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC_CHUNKS,
+      chunks.data(), chunks.size()), GIMG_OK);
   const std::vector<uint8_t> app13(24u, 0x31u);
-  gimg_meta_raw_attach(
-      raw, "jpeg", GIMG_JPEG_RAW_APP13, app13.data(), app13.size());
+  EXPECT_EQ(gimg_meta_raw_attach(
+      raw, "jpeg", GIMG_JPEG_RAW_APP13, app13.data(), app13.size()), GIMG_OK);
   const std::vector<uint8_t> app14 = {'A', 'd', 'o', 'b', 'e', 0, 100, 0, 0, 0,
       0, 0};
-  gimg_meta_raw_attach(
-      raw, "jpeg", GIMG_JPEG_RAW_APP14, app14.data(), app14.size());
+  EXPECT_EQ(gimg_meta_raw_attach(
+      raw, "jpeg", GIMG_JPEG_RAW_APP14, app14.data(), app14.size()), GIMG_OK);
   const std::vector<uint8_t> unknown = two_unknown_apps();
-  gimg_meta_raw_attach(
-      raw, "jpeg", GIMG_JPEG_RAW_APP_UNKNOWN, unknown.data(), unknown.size());
+  EXPECT_EQ(gimg_meta_raw_attach(
+      raw, "jpeg", GIMG_JPEG_RAW_APP_UNKNOWN, unknown.data(), unknown.size()), GIMG_OK);
 }
 
 /** A real Exif blob, with the APP1 prefix the writer expects to find on it. */
@@ -122,10 +122,10 @@ inline void attach_exif(GIMG_Doc * doc) {
   const std::vector<uint8_t> exif = exif_test::make_exif_with_gps();
   std::vector<uint8_t> app1 = {'E', 'x', 'i', 'f', 0, 0};
   app1.insert(app1.end(), exif.begin(), exif.end());
-  gimg_meta_raw_attach(
-      raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF, app1.data(), app1.size());
-  gimg_meta_raw_attach(
-      raw, "png", (uint32_t)GIMG_PNG_eXIf, exif.data(), exif.size());
+  EXPECT_EQ(gimg_meta_raw_attach(
+      raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF, app1.data(), app1.size()), GIMG_OK);
+  EXPECT_EQ(gimg_meta_raw_attach(
+      raw, "png", (uint32_t)GIMG_PNG_eXIf, exif.data(), exif.size()), GIMG_OK);
 }
 
 /**
@@ -144,14 +144,14 @@ inline void tag_adobe_rgb(GIMG_Doc * doc) {
   info.transfer = GCOL_TRANSFER_GAMMA;
   info.gamma_value = 2.19921875;
   info.intent = GCOL_INTENT_RELATIVE_COLORIMETRIC;
-  gimg_raster_set_color_info(raster, &info);
+  EXPECT_EQ(gimg_raster_set_color_info(raster, &info), GIMG_OK);
 }
 
 /** Description and resolution, which each format states in its own way. */
 inline void attach_common(GIMG_Doc * doc) {
   GIMG_Meta_Common * meta = nullptr;
   if (gimg_doc_ensure_meta_common(doc, &meta) != GIMG_OK || !meta) { return; }
-  gimg_meta_common_set_description(meta, "a description worth writing");
+  EXPECT_EQ(gimg_meta_common_set_description(meta, "a description worth writing"), GIMG_OK);
   gimg_meta_common_set_dpi(meta, 300u, 300u);
 }
 

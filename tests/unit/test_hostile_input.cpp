@@ -1250,7 +1250,7 @@ struct NestedLoad {
 
 void nested_load(NestedLoad * n) {
   GIMG_Stream * s = nullptr;
-  gimg_stream_create_memory(n->file->data(), n->file->size(), &s);
+  EXPECT_EQ(gimg_stream_create_memory(n->file->data(), n->file->size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   n->result = gimg_doc_load(s, nullptr, nullptr, &doc);
   if (doc) {

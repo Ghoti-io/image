@@ -166,7 +166,7 @@ static void gimg_resample_axis_free(
  * the defect that a constant image failing to resize to the same constant
  * detects.
  */
-static GIMG_Result gimg_resample_axis_build(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result gimg_resample_axis_build(const GIMG_Allocator * alloc,
     GIMG_Resample_Filter filter, uint32_t in_size, uint32_t out_size,
     gimg_resample_axis * out_axis) {
   memset(out_axis, 0, sizeof(*out_axis));
@@ -500,7 +500,7 @@ static bool gimg_transfer_info_usable(const GCOL_Color_Info * info) {
   }
 }
 
-static GIMG_Result gimg_transfer_build(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result gimg_transfer_build(const GIMG_Allocator * alloc,
     uint32_t max, const GCOL_Color_Info * info, gimg_transfer_tables * out) {
   memset(out, 0, sizeof(*out));
   if (!gimg_transfer_info_usable(info)) {
@@ -556,7 +556,7 @@ static GIMG_Result gimg_transfer_build(const GIMG_Allocator * alloc,
  * would be more accurate and would stop the result being comparable, byte for
  * byte, with the resampler this arrangement follows.
  */
-static GIMG_Result gimg_resample_two_pass(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result gimg_resample_two_pass(const GIMG_Allocator * alloc,
     const unsigned char * src, size_t src_stride, uint32_t src_w,
     uint32_t src_h, unsigned char * dst, size_t dst_stride, uint32_t dst_w,
     uint32_t dst_h, GIMG_Resample_Filter filter, uint8_t channels, bool wide,
@@ -620,7 +620,7 @@ static GIMG_Result gimg_resample_two_pass(const GIMG_Allocator * alloc,
  * level, and there is nothing non-linear about it to undo; running it through
  * the curve would make every partial transparency wrong.
  */
-static GIMG_Result gimg_resample_linear_light(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result gimg_resample_linear_light(const GIMG_Allocator * alloc,
     const GIMG_Raster * src, GIMG_Raster * dst, GIMG_Resample_Filter filter,
     uint8_t channels, uint8_t bits, uint32_t max, bool has_alpha,
     const GCOL_Color_Info * transfer) {
@@ -731,7 +731,7 @@ static GIMG_Resample_Filter gimg_resample_resolve(GIMG_Resample_Filter f) {
   return (f == GIMG_FILTER_AUTO) ? GIMG_FILTER_CATMULL_ROM : f;
 }
 
-static GIMG_Result ops_resize(const GIMG_Raster * src, uint32_t dst_width,
+GIMG_NODISCARD static GIMG_Result ops_resize(const GIMG_Raster * src, uint32_t dst_width,
     uint32_t dst_height, const GIMG_Resize_Options * options,
     GIMG_Raster ** out_raster) {
   if (!src || !out_raster) {
@@ -886,7 +886,7 @@ static GIMG_Result ops_resize(const GIMG_Raster * src, uint32_t dst_width,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
     uint32_t dst_width, uint32_t dst_height,
     const GIMG_Resize_Options * options, GIMG_Raster ** out_raster) {
   if (!src || !out_raster) {

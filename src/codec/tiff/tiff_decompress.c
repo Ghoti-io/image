@@ -107,7 +107,7 @@ static bool tiff_lzw_is_reversed(const unsigned char * stored, size_t size) {
   return size >= 2u && stored[0] == 0u && (stored[1] & 1u) != 0u;
 }
 
-static GIMG_Result tiff_method_options(uint16_t compression,
+GIMG_NODISCARD static GIMG_Result tiff_method_options(uint16_t compression,
     const unsigned char * stored, size_t stored_size,
     gcomp_options_t ** out_opts) {
   *out_opts = NULL;
@@ -184,7 +184,7 @@ static void tiff_undo_predictor(const gimg_tiff_ifd_t * ifd,
   }
 }
 
-GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
+GIMG_NODISCARD GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
     const gimg_tiff_ifd_t * ifd, size_t block, size_t want,
     const unsigned char ** out_bytes, size_t * out_size, bool * out_owned,
     gimg_tiff_block_state_t * out_state) {

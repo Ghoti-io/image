@@ -992,7 +992,7 @@ static const char tiff_msg_interchange[] =
 
 /** Report a recovery in block @p b of page @p page; see
  * gimg_decode_recovered(). */
-static GIMG_Result tiff_block_recovered(const GIMG_Decode_Options * options,
+GIMG_NODISCARD static GIMG_Result tiff_block_recovered(const GIMG_Decode_Options * options,
     const gimg_tiff_ifd_t * ifd, uint32_t page, size_t b, const char * what) {
   return gimg_decode_recovered(options, "tiff", page, (uint32_t)b,
       (size_t)ifd->block_offsets[b],
@@ -1000,7 +1000,7 @@ static GIMG_Result tiff_block_recovered(const GIMG_Decode_Options * options,
       what);
 }
 
-static GIMG_Result tiff_decode_fail(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result tiff_decode_fail(const GIMG_Allocator * alloc,
     GIMG_Raster * raster, void * lab, void * raw, GIMG_Result r) {
   gimg_free(alloc, lab);
   gimg_free(alloc, raw);
@@ -1008,7 +1008,7 @@ static GIMG_Result tiff_decode_fail(const GIMG_Allocator * alloc,
   return r;
 }
 
-GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!codec || !item || !out_raster) {
     return GIMG_ERR_INTERNAL;
@@ -1346,7 +1346,11 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
     // No ICC profile, even when the file carries one: the samples are CIE
     // XYZ, which needs no profile to interpret, and a profile describing
     // the file's device would not describe these numbers.
-    (void)gimg_raster_set_color_info(raster, &info);
+    const GIMG_Result cr = gimg_raster_set_color_info(raster, &info);
+    if (cr != GIMG_OK) {
+      gimg_raster_destroy(raster);
+      return cr;
+    }
   }
   else if (has_icc ||
       (!lab && (ifd->has_primaries || ifd->has_white_point))) {
@@ -1371,8 +1375,13 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
       info.icc_size = ifd->icc_size;
     }
     // set_color_info copies the profile, which is why the IFD may keep
-    // owning these bytes and the raster may outlive nothing.
-    (void)gimg_raster_set_color_info(raster, &info);
+    // owning these bytes and the raster may outlive nothing.  A copy that is
+    // refused fails the page rather than return it untagged.
+    const GIMG_Result cr = gimg_raster_set_color_info(raster, &info);
+    if (cr != GIMG_OK) {
+      gimg_raster_destroy(raster);
+      return cr;
+    }
   }
 
   // A separated page holds ink amounts. DotRange (section 16) says which

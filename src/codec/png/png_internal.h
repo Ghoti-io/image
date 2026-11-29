@@ -422,14 +422,14 @@ bool gimg_png_adam7_raw_size(uint32_t width, uint32_t height,
 /**
  * @brief Validate IHDR and parse into ihdr. Returns GIMG_ERR_FORMAT if invalid.
  */
-GIMG_Result gimg_png_parse_ihdr(const unsigned char * payload,
+GIMG_NODISCARD GIMG_Result gimg_png_parse_ihdr(const unsigned char * payload,
     gimg_png_ihdr_t * ihdr, const char ** out_why);
 
 /**
  * @brief Append one ancillary chunk (type + payload copy) to doc state.
  * Payload is copied; caller keeps ownership of original.
  */
-GIMG_Result gimg_png_append_ancillary(gimg_png_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_png_append_ancillary(gimg_png_doc_state_t * state,
     gimg_png_chunk_type_t type, const unsigned char * payload,
     size_t payload_size);
 
@@ -443,13 +443,13 @@ void gimg_png_free_doc_state(GIMG_Codec * codec, void * codec_private);
  * @return GIMG_OK if signature matches, GIMG_ERR_FORMAT if invalid,
  * GIMG_ERR_IO if stream read failed.
  */
-GIMG_Result gimg_png_verify_signature(GIMG_Stream * stream);
+GIMG_NODISCARD GIMG_Result gimg_png_verify_signature(GIMG_Stream * stream);
 
 /**
  * @brief Read chunk length (4 bytes big-endian) and type (4 bytes).
  * Does not read payload or CRC. Stream position advances by 8 bytes.
  */
-GIMG_Result gimg_png_read_chunk_header(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_png_read_chunk_header(GIMG_Stream * stream,
     uint32_t * out_length, gimg_png_chunk_type_t * out_type);
 
 /**
@@ -472,7 +472,7 @@ GIMG_Result gimg_png_read_chunk_header(GIMG_Stream * stream,
  * @return GIMG_OK, GIMG_ERR_CORRUPT (bad CRC), GIMG_ERR_LIMIT, GIMG_ERR_IO,
  *         GIMG_ERR_OOM.
  */
-GIMG_Result gimg_png_read_chunk_payload_and_crc(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_png_read_chunk_payload_and_crc(GIMG_Stream * stream,
     uint32_t length, gimg_png_chunk_type_t type, unsigned char * payload_buf,
     const GIMG_Limits * limits, const GIMG_Allocator * alloc);
 
@@ -480,20 +480,20 @@ GIMG_Result gimg_png_read_chunk_payload_and_crc(GIMG_Stream * stream,
  * @brief Parse acTL payload (8 bytes): num_frames, num_plays (big-endian).
  * @return GIMG_OK or GIMG_ERR_FORMAT if invalid.
  */
-GIMG_Result gimg_png_parse_actl(
+GIMG_NODISCARD GIMG_Result gimg_png_parse_actl(
     const unsigned char * payload, uint32_t * num_frames, uint32_t * num_plays);
 
 /**
  * @brief Parse fcTL payload (26 bytes) into fctl (big-endian where applicable).
  * @return GIMG_OK or GIMG_ERR_FORMAT if invalid.
  */
-GIMG_Result gimg_png_parse_fctl(const unsigned char * payload,
+GIMG_NODISCARD GIMG_Result gimg_png_parse_fctl(const unsigned char * payload,
     gimg_png_fctl_t * fctl, const char ** out_why);
 
 /**
  * @brief Append bytes to a frame's data buffer (realloc as needed).
  */
-GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * state,
     size_t frame_index, const unsigned char * data, size_t len);
 
 /**
@@ -517,11 +517,11 @@ GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * state,
  *   stream that does not inflate or whose Adler-32 disagrees, GIMG_ERR_LIMIT
  *   when the output would exceed @a out_capacity.
  */
-GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
     size_t zlib_size, unsigned char * out, size_t out_capacity,
     size_t * out_len);
 
-GIMG_Result gimg_png_zlib_options_for_decode(size_t max_output_bytes,
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(size_t max_output_bytes,
     gcomp_options_t ** out_opts);
 
 /**
@@ -529,14 +529,14 @@ GIMG_Result gimg_png_zlib_options_for_decode(size_t max_output_bytes,
  * Keyword is payload[0..keyword_len-1] (no null). *out_text is alloc'd,
  * null-terminated; caller frees. Returns GIMG_OK on success.
  */
-GIMG_Result gimg_png_text_chunk_decode(gimg_png_chunk_type_t type,
+GIMG_NODISCARD GIMG_Result gimg_png_text_chunk_decode(gimg_png_chunk_type_t type,
     const unsigned char * payload, size_t payload_size,
     const GIMG_Allocator * alloc, size_t * out_keyword_len, char ** out_text);
 
 /**
  * @brief PNG codec load callback (used by png_register).
  */
-GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
@@ -555,7 +555,7 @@ bool gimg_png_raw_full_to_pixels(const gimg_png_doc_state_t * state,
  * @brief Decode one frame's IDAT/fdAT (zlib) to pixels. DEFLATE + unfilter +
  * Adam7 reassembly + raw_to_pixels. Caller frees *out_pixels.
  */
-GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, const unsigned char * idat_ptr,
     size_t idat_len, uint32_t w, uint32_t h, const GIMG_Pixel_Format * format,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
@@ -567,7 +567,7 @@ GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
  * @brief Decode one APNG frame (fcTL + fdAT) to pixels. Thin wrapper around
  * gimg_png_decode_idat_to_pixels. Caller frees *out_pixels.
  */
-GIMG_Result gimg_png_decode_one_apng_frame(
+GIMG_NODISCARD GIMG_Result gimg_png_decode_one_apng_frame(
     const gimg_png_doc_state_t * state, const gimg_png_ihdr_t * ihdr,
     size_t frame_index, const GIMG_Pixel_Format * format,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
@@ -577,7 +577,7 @@ GIMG_Result gimg_png_decode_one_apng_frame(
 /**
  * @brief PNG codec decode callback: decode item to raster (DEFLATE + filters).
  */
-GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
+GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /**
@@ -590,14 +590,14 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
  * GIMG_ERR_INVALID.  The refusal is decided from @a payload_size alone, before
  * the payload is read.
  */
-GIMG_Result gimg_png_write_chunk(GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_png_write_chunk(GIMG_Stream * stream,
     gimg_png_chunk_type_t type, const unsigned char * payload,
     size_t payload_size);
 
 /**
  * @brief PNG codec save callback: document to PNG bytes.
  */
-GIMG_Result gimg_png_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_png_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report);
 

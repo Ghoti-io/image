@@ -72,7 +72,7 @@ typedef struct {
 /**
  * @brief Create a stub codec for registration (uses default allocator).
  */
-GIMG_API GIMG_Result gimg_codec_create_stub(const char * name,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub(const char * name,
     const void * magic_bytes, size_t magic_len, GIMG_Codec ** out_codec);
 
 /**
@@ -80,7 +80,7 @@ GIMG_API GIMG_Result gimg_codec_create_stub(const char * name,
  * @param allocator Allocator for codec and its name/magic copies (NULL =
  * default).
  */
-GIMG_API GIMG_Result gimg_codec_create_stub_with_allocator(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub_with_allocator(
     const GIMG_Allocator * allocator, const char * name,
     const void * magic_bytes, size_t magic_len, GIMG_Codec ** out_codec);
 
@@ -96,7 +96,7 @@ GIMG_API GIMG_Result gimg_codec_create_stub_with_allocator(
  * itself is not synchronised: add a codec of your own once, at start-up,
  * before another thread loads, probes or saves anything.
  */
-GIMG_API GIMG_Result gimg_codec_register(GIMG_Codec * codec);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_register(GIMG_Codec * codec);
 
 /**
  * @brief Get number of registered codecs.
@@ -129,7 +129,7 @@ GIMG_API unsigned int gimg_codec_capabilities(const GIMG_Codec * codec);
  * @param result Filled with format name and confidence.
  * @return GIMG_OK; result->format_name NULL if no codec matched.
  */
-GIMG_API GIMG_Result gimg_probe(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_probe(
     GIMG_Stream * stream, GIMG_Probe_Result * result);
 
 /**
@@ -157,7 +157,7 @@ typedef struct GIMG_JPEG_Tables GIMG_JPEG_Tables;
  * EOI, with no frame header.  A stream that carries a frame is not a
  * table-specification stream and returns GIMG_ERR_FORMAT.
  */
-GIMG_API GIMG_Result gimg_jpeg_tables_load(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_load(
     GIMG_Stream * stream, GIMG_JPEG_Tables ** out_tables);
 
 /** @brief Free a table set from gimg_jpeg_tables_load(). */
@@ -324,13 +324,21 @@ GIMG_API void gimg_load_options_init(
  * metadata; pixels are decoded later by gimg_item_decode(), and the limits
  * passed here are remembered on the document and applied there too.
  *
+ * @p diagnostics, when given, receives every rule the file broke and every
+ * recovery the load made. A load that would succeed but could not append one
+ * of them (the list's allocator refused to grow it) fails with GIMG_ERR_OOM
+ * and returns no document, so a list that comes back from a successful load
+ * is never short. A load that fails keeps its own result, and the list may
+ * then lack its reason.
+ *
  * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, when @p options
  *   or its `limits` was not made by its initialiser (see
  *   \ref GIMG_STRUCT_HEADER_INIT) or `strict` is out of range;
- *   GIMG_ERR_UNSUPPORTED when no registered codec claims the bytes; otherwise
+ *   GIMG_ERR_UNSUPPORTED when no registered codec claims the bytes;
+ *   GIMG_ERR_OOM when @p diagnostics could not take a diagnostic; otherwise
  *   the codec's result.
  */
-GIMG_API GIMG_Result gimg_doc_load(GIMG_Stream * stream,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
@@ -1020,6 +1028,9 @@ GIMG_API void gimg_save_report_init(
  *   saves exactly as it would with a default report. Otherwise its
  *   bytes_written is set (the file size on success) and its diagnostics, when
  *   set, receive the metadata-loss warnings described at GIMG_Save_Report.
+ *   Room for every warning the save could append is made in that list before
+ *   the writer runs, so a list that cannot grow fails the save with
+ *   GIMG_ERR_OOM before a byte is written, rather than leave it short after.
  * @return GIMG_OK; GIMG_ERR_UNSUPPORTED when the raster's pixel format is one
  *   the named codec cannot write, or when no codec has that name;
  *   GIMG_ERR_CORRUPT when @p options asks for a metadata policy that edits
@@ -1050,7 +1061,7 @@ GIMG_API void gimg_save_report_init(
  * file behind. Only max_memory is read from the limits; the other fields bound
  * what a reader allocates and are ignored by a save.
  */
-GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
     const char * format_name, const GIMG_Save_Options * options,
     GIMG_Save_Report * report);
 
@@ -1245,7 +1256,7 @@ GIMG_API void gimg_decode_options_init(
  *   decode found; GIMG_ERR_INTERNAL for a null argument.  No raster unless
  *   GIMG_OK.
  */
-GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
 
 /**
@@ -1257,7 +1268,7 @@ GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
  * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (no codec / not loaded), or decode
  * error.
  */
-GIMG_API GIMG_Result gimg_item_ensure_decoded(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_decoded(
     GIMG_Item * item, const GIMG_Decode_Options * options);
 
 #ifdef __cplusplus

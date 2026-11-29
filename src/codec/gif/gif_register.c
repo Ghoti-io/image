@@ -61,5 +61,5 @@ static void gimg_gif_register(void) {
   gimg_codec_set_save_cb(codec, (gimg_codec_save_fn)gimg_gif_save);
   gimg_codec_set_decode_cb(codec, (gimg_codec_decode_fn)gimg_gif_decode);
   gimg_codec_set_free_doc_private(codec, gimg_gif_free_doc_state);
-  (void)gimg_codec_register(codec);
+  gimg_codec_register_builtin(codec);
 }

@@ -73,8 +73,7 @@ static void bmp_load_diag(GIMG_Diagnostics * d, size_t offset,
   if (!d) {
     return;
   }
-  (void)gimg_diagnostics_append(
-      d, "bmp", offset, 0u, GIMG_DIAG_ERROR, action);
+  gimg_diag_add(d, "bmp", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_ERROR, action);
 }
 
 /** A load-time recovery: something the load adjusted or dropped and went on
@@ -85,7 +84,7 @@ static void bmp_load_warn(GIMG_Diagnostics * d, size_t offset,
     return;
   }
   // About the image, which is item 0 (an array entry's load restates it).
-  (void)gimg_diag_append_located(d, "bmp", 0u, GIMG_DIAG_NO_INDEX, offset, 0u,
+  gimg_diag_add(d, "bmp", 0u, GIMG_DIAG_NO_INDEX, offset, 0u,
       GIMG_DIAG_WARNING, what);
 }
 
@@ -177,7 +176,7 @@ static bool bmp_default_masks(gimg_bmp_header_t * h) {
 // Row stride
 // ---------------------------------------------------------------------------
 
-GIMG_Result gimg_bmp_row_stride(
+GIMG_NODISCARD GIMG_Result gimg_bmp_row_stride(
     uint32_t width, uint16_t bit_count, size_t * out_stride) {
   if (!out_stride) {
     return GIMG_ERR_INTERNAL;
@@ -245,7 +244,7 @@ static uint32_t bmp_default_palette_count(uint16_t bit_count) {
  * On return the stream sits immediately after the DIB header, i.e. at the
  * start of the palette when there is one.
  */
-static GIMG_Result bmp_read_dib_header(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result bmp_read_dib_header(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, gimg_bmp_header_t * out) {
   unsigned char size_bytes[4];
   GIMG_Result r = gimg_stream_read_exact(stream, size_bytes, 4);
@@ -584,7 +583,7 @@ static GIMG_Result bmp_read_dib_header(GIMG_Stream * stream,
  * Entries are 4 bytes in BITMAPINFOHEADER and later, 3 bytes in
  * BITMAPCOREHEADER, and are stored blue-green-red in both.
  */
-static GIMG_Result bmp_read_palette(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result bmp_read_palette(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, const gimg_bmp_header_t * header,
     const GIMG_Allocator * alloc, gimg_bmp_palette_entry_t ** out_palette) {
   *out_palette = NULL;
@@ -635,7 +634,7 @@ static GIMG_Result bmp_read_palette(GIMG_Stream * stream,
  * The caller's load options go down unchanged, so `GIMG_Limits` applies to
  * what is inside exactly as it would to a file that arrived on its own.
  */
-static GIMG_Result bmp_load_embedded(GIMG_Diagnostics * diagnostics,
+GIMG_NODISCARD static GIMG_Result bmp_load_embedded(GIMG_Diagnostics * diagnostics,
     const gimg_bmp_header_t * header, const unsigned char * bytes,
     size_t size, const GIMG_Load_Options * options, GIMG_Doc ** out_doc) {
   *out_doc = NULL;
@@ -684,7 +683,7 @@ static GIMG_Result bmp_load_embedded(GIMG_Diagnostics * diagnostics,
  * predictable, so everything from the offset to the end of the stream is
  * taken and the decoder stops at the end-of-bitmap marker.
  */
-static GIMG_Result bmp_read_pixels(GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result bmp_read_pixels(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, const gimg_bmp_header_t * header,
     uint32_t data_offset, uint32_t min_offset, const GIMG_Limits * limits,
     const GIMG_Allocator * alloc, unsigned char ** out_pixels,
@@ -854,7 +853,7 @@ void gimg_bmp_free_doc_state(GIMG_Codec * codec, void * codec_private) {
  * mechanism a BI_JPEG or BI_PNG wrapper already uses: an entry is a whole BMP,
  * and there is no reason to parse one a second way.
  */
-static GIMG_Result bmp_load_array(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result bmp_load_array(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     const GIMG_Allocator * alloc, GIMG_Doc *** out_entries,
     size_t * out_count) {
@@ -991,12 +990,12 @@ static GIMG_Result bmp_load_array(GIMG_Codec * codec, GIMG_Stream * stream,
   return GIMG_OK;
 }
 
-static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
     uint32_t height_override, uint32_t data_offset, uint32_t min_offset,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
-GIMG_Result gimg_bmp_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_bmp_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!codec || !stream || !out_doc) {
@@ -1091,7 +1090,7 @@ GIMG_Result gimg_bmp_load(GIMG_Codec * codec, GIMG_Stream * stream,
  * @param min_offset Lower bound for @a data_offset: file headers need 14,
  *   bare DIBs allow 0.
  */
-static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
     uint32_t height_override, uint32_t data_offset, uint32_t min_offset,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
@@ -1352,19 +1351,23 @@ static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
   // Both axes must be stated.  One alone describes a pixel's shape rather
   // than its size, which is not what dpi means.
   if (header.x_ppm && header.y_ppm) {
+    // The document owns the state by now, so destroying it frees both.
     GIMG_Meta_Common * meta_common = NULL;
-    if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
-      gimg_meta_common_set_dpi(meta_common,
-          gimg_pixels_per_meter_to_dpi(header.x_ppm),
-          gimg_pixels_per_meter_to_dpi(header.y_ppm));
+    r = gimg_doc_ensure_meta_common(doc, &meta_common);
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
     }
+    gimg_meta_common_set_dpi(meta_common,
+        gimg_pixels_per_meter_to_dpi(header.x_ppm),
+        gimg_pixels_per_meter_to_dpi(header.y_ppm));
   }
 
   *out_doc = doc;
   return GIMG_OK;
 }
 
-GIMG_Result gimg_bmp_load_dib(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_bmp_load_dib(GIMG_Codec * codec, GIMG_Stream * stream,
     uint32_t height_override, const GIMG_Load_Options * options,
     GIMG_Diagnostics * diagnostics, GIMG_Doc ** out_doc) {
   if (!codec || !stream || !out_doc) {

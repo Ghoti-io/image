@@ -137,7 +137,7 @@ static int ico_choose_png(const GIMG_Raster * raster, uint8_t payload_opt) {
 }
 
 /** Encode a supported 8-bit raster as a 32-bpp BI_RGB DIB with AND mask. */
-static GIMG_Result ico_encode_dib(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result ico_encode_dib(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, unsigned char ** out_bytes, size_t * out_size) {
   const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
   if (!ico_format_supported(fmt)) {
@@ -203,7 +203,7 @@ static GIMG_Result ico_encode_dib(const GIMG_Allocator * alloc,
   return GIMG_OK;
 }
 
-static GIMG_Result ico_encode_png(const GIMG_Allocator * alloc,
+GIMG_NODISCARD static GIMG_Result ico_encode_png(const GIMG_Allocator * alloc,
     const GIMG_Raster * raster, unsigned char ** out_bytes, size_t * out_size) {
   GIMG_Codec * png = gimg_codec_by_name("png");
   if (!png || !png->save_cb) {
@@ -246,7 +246,7 @@ static GIMG_Result ico_encode_png(const GIMG_Allocator * alloc,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * doc,
+GIMG_NODISCARD GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
   (void)format_name;

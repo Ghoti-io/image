@@ -49,7 +49,7 @@
 // upright, could not be decoded at all.
 //
 
-static GIMG_Result apply_orientation_180(GIMG_Raster * raster) {
+GIMG_NODISCARD static GIMG_Result apply_orientation_180(GIMG_Raster * raster) {
   const GIMG_Allocator * alloc = gimg_raster_allocator(raster);
   size_t stride = gimg_raster_stride_bytes(raster);
   size_t bpp = gimg_raster_bytes_per_pixel(gimg_raster_format(raster));
@@ -95,7 +95,7 @@ static GIMG_Result apply_orientation_180(GIMG_Raster * raster) {
  * The raster keeps its identity - the caller's pointer stays valid - and only
  * its buffer, dimensions and stride change.
  */
-static GIMG_Result apply_orientation_remap(
+GIMG_NODISCARD static GIMG_Result apply_orientation_remap(
     GIMG_Raster * raster, GIMG_Orientation orientation) {
   const GIMG_Allocator * alloc = gimg_raster_allocator(raster);
   const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
@@ -183,7 +183,7 @@ static bool format_is_rgba8(const GIMG_Pixel_Format * f) {
       f->bits_per_channel[2] == 8 && f->bits_per_channel[3] == 8;
 }
 
-static GIMG_Result ops_apply_orientation(
+GIMG_NODISCARD static GIMG_Result ops_apply_orientation(
     GIMG_Raster * raster, GIMG_Orientation orientation) {
   if (!raster) {
     return GIMG_ERR_INTERNAL;
@@ -225,7 +225,7 @@ static bool ops_orientation_moves_pixels(GIMG_Orientation orientation) {
   }
 }
 
-GIMG_API GIMG_Result gimg_ops_apply_orientation_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_apply_orientation_with_limits(
     GIMG_Raster * raster, GIMG_Orientation orientation,
     const GIMG_Limits * limits) {
   gimg_limits_guard_t guard;
@@ -242,7 +242,7 @@ GIMG_API GIMG_Result gimg_ops_apply_orientation_with_limits(
   return gimg_limits_guard_close(&guard, r, NULL);
 }
 
-GIMG_API GIMG_Result gimg_ops_apply_orientation(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_apply_orientation(
     GIMG_Raster * raster, GIMG_Orientation orientation) {
   return gimg_ops_apply_orientation_with_limits(raster, orientation, NULL);
 }
@@ -306,7 +306,7 @@ static inline uint32_t ops_cmyk_channel(
  * is true of the three-channel result.  Copying the profile across would
  * label the RGB pixels with a CMYK space and be worse than saying nothing.
  */
-static GIMG_Result ops_cmyk_to_rgba(const GIMG_Raster * src,
+GIMG_NODISCARD static GIMG_Result ops_cmyk_to_rgba(const GIMG_Raster * src,
     const GIMG_Pixel_Format * dst_format, GIMG_Raster ** out_raster) {
   const GIMG_Pixel_Format * src_f = gimg_raster_format(src);
   uint8_t bits = src_f->bits_per_channel[0];
@@ -418,7 +418,7 @@ static GIMG_Result ops_cmyk_to_rgba(const GIMG_Raster * src,
  * The profile is deep-copied by gimg_raster_set_color_info, so the result
  * does not point into the source.
  */
-GIMG_Result gimg_ops_carry_color(
+GIMG_NODISCARD GIMG_Result gimg_ops_carry_color(
     const GIMG_Raster * src, GIMG_Raster * dst) {
   const GCOL_Color_Info * ci = gimg_raster_color_info_const(src);
   if (!ci) {
@@ -434,7 +434,7 @@ GIMG_Result gimg_ops_carry_color(
  * its space.  The colour description is carried unless it holds a profile or
  * a profile path, which describe one gray channel and would mislabel three.
  */
-static GIMG_Result ops_gray_to_rgba(const GIMG_Raster * src,
+GIMG_NODISCARD static GIMG_Result ops_gray_to_rgba(const GIMG_Raster * src,
     const GIMG_Pixel_Format * dst_format, GIMG_Raster ** out_raster) {
   const GIMG_Pixel_Format * src_f = gimg_raster_format(src);
   uint8_t bits = src_f->bits_per_channel[0];
@@ -484,7 +484,7 @@ static GIMG_Result ops_gray_to_rgba(const GIMG_Raster * src,
   return GIMG_OK;
 }
 
-static GIMG_Result ops_convert_pixel_format(const GIMG_Raster * src,
+GIMG_NODISCARD static GIMG_Result ops_convert_pixel_format(const GIMG_Raster * src,
     const GIMG_Pixel_Format * dst_format, GIMG_Raster ** out_raster) {
   if (!src || !dst_format || !out_raster) {
     return GIMG_ERR_INTERNAL;
@@ -569,7 +569,7 @@ static GIMG_Result ops_convert_pixel_format(const GIMG_Raster * src,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_ops_convert_pixel_format_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_pixel_format_with_limits(
     const GIMG_Raster * src, const GIMG_Pixel_Format * dst_format,
     GIMG_Raster ** out_raster, const GIMG_Limits * limits) {
   if (!src || !dst_format || !out_raster) {
@@ -591,7 +591,7 @@ GIMG_API GIMG_Result gimg_ops_convert_pixel_format_with_limits(
   return gimg_limits_guard_close(&guard, r, out_raster);
 }
 
-GIMG_API GIMG_Result gimg_ops_convert_pixel_format(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_pixel_format(const GIMG_Raster * src,
     const GIMG_Pixel_Format * dst_format, GIMG_Raster ** out_raster) {
   return gimg_ops_convert_pixel_format_with_limits(
       src, dst_format, out_raster, NULL);
@@ -634,7 +634,7 @@ static const GIMG_Pixel_Format * format_for_bits(
   return NULL;
 }
 
-static GIMG_Result ops_convert_bit_depth(const GIMG_Raster * src,
+GIMG_NODISCARD static GIMG_Result ops_convert_bit_depth(const GIMG_Raster * src,
     uint8_t dst_bits, GIMG_Raster ** out_raster) {
   if (!src || !out_raster) {
     return GIMG_ERR_INTERNAL;
@@ -746,7 +746,7 @@ static GIMG_Result ops_convert_bit_depth(const GIMG_Raster * src,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_ops_convert_bit_depth_with_limits(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_bit_depth_with_limits(
     const GIMG_Raster * src, uint8_t dst_bits, GIMG_Raster ** out_raster,
     const GIMG_Limits * limits) {
   if (!src || !out_raster) {
@@ -768,13 +768,13 @@ GIMG_API GIMG_Result gimg_ops_convert_bit_depth_with_limits(
   return gimg_limits_guard_close(&guard, r, out_raster);
 }
 
-GIMG_API GIMG_Result gimg_ops_convert_bit_depth(const GIMG_Raster * src,
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_bit_depth(const GIMG_Raster * src,
     uint8_t dst_bits, GIMG_Raster ** out_raster) {
   return gimg_ops_convert_bit_depth_with_limits(
       src, dst_bits, out_raster, NULL);
 }
 
-GIMG_API GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster) {
   if (!raster) {
     return GIMG_ERR_INTERNAL;
   }
@@ -807,7 +807,7 @@ GIMG_API GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster) {
   return GIMG_OK;
 }
 
-GIMG_API GIMG_Result gimg_alpha_unpremultiply(GIMG_Raster * raster) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_unpremultiply(GIMG_Raster * raster) {
   if (!raster) {
     return GIMG_ERR_INTERNAL;
   }

@@ -117,7 +117,7 @@ size_t gimg_png_row_bytes_from_ihdr(
 // repeated create/set/destroy and ensures GCOMP_ERR_LIMIT is mapped
 // consistently to GIMG_ERR_LIMIT.
 //
-GIMG_Result gimg_png_zlib_options_for_decode(
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(
     size_t max_output_bytes, gcomp_options_t ** out_opts) {
   if (!out_opts) {
     return GIMG_ERR_INTERNAL;
@@ -196,7 +196,7 @@ bool gimg_png_adam7_raw_size(uint32_t width, uint32_t height, uint8_t color_type
 // only what PNG adds on top of RFC 1950.
 //
 
-GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
     size_t zlib_size, unsigned char * out, size_t out_capacity,
     size_t * out_len) {
   if (!zlib_data || !out_len) {
@@ -296,7 +296,7 @@ void gimg_png_set_sample_bits(
 //
 // Text chunk decode (tEXt/zTXt/iTXt) for meta_common description.
 //
-GIMG_Result gimg_png_text_chunk_decode(gimg_png_chunk_type_t type,
+GIMG_NODISCARD GIMG_Result gimg_png_text_chunk_decode(gimg_png_chunk_type_t type,
     const unsigned char * payload, size_t payload_size,
     const GIMG_Allocator * alloc, size_t * out_keyword_len, char ** out_text) {
   if (!payload || payload_size == 0 || !alloc || !out_keyword_len ||

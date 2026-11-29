@@ -36,7 +36,7 @@
 #include "jpeg_debug_internal.h"
 #include "jpeg_internal.h"
 
-GIMG_Result jpeg_decode_block(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * dc_tbl,
     const gimg_jpeg_huff_table_t * ac_tbl, int16_t * block,
     int16_t * dc_predictor, int is_last_block) {
@@ -130,7 +130,7 @@ GIMG_Result jpeg_decode_block(gimg_jpeg_bitstream_t * bs,
  * (position, sym, bits, computation). is_last_block: when 1, underflow is
  * treated as DC size 0 (T.81 B.2.2 does not specify padding value; supports 0-
  * or 1-bit padding from third-party encoders). */
-GIMG_Result jpeg_decode_block_progressive_dc(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block_progressive_dc(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * dc_tbl, int16_t * block,
     int16_t * dc_predictor, int al, int is_last_block) {
   int sym = jpeg_huff_decode(bs, dc_tbl);
@@ -176,7 +176,7 @@ GIMG_Result jpeg_decode_block_progressive_dc(gimg_jpeg_bitstream_t * bs,
  * bit 0.) When trace_all, log DC_REFINE_ENTER, DC_REFINE_BIT, DC_REFINE_VALUE.
  *  is_last_block: when 1, underflow treated as 0 (T.81 B.2.2 padding
  * unspecified). */
-GIMG_Result jpeg_decode_block_progressive_dc_refine(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block_progressive_dc_refine(gimg_jpeg_bitstream_t * bs,
     int16_t * block, int16_t * dc_predictor, unsigned int al,
     int is_last_block) {
   int b = jpeg_bitstream_read_bit(bs);
@@ -207,7 +207,7 @@ GIMG_Result jpeg_decode_block_progressive_dc_refine(gimg_jpeg_bitstream_t * bs,
  *  When trace_all, log every step: AC_INITIAL_HUFF_ENTER/EXIT,
  * EOB/ZRL/EOBRUN/COEFF. is_last_block: when 1, underflow treated as EOB (T.81
  * B.2.2 padding unspecified). */
-GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * ac_tbl, int16_t * block, int ss, int se,
     int al, unsigned int * out_eobrun, int is_last_block) {
   int k = ss;
@@ -343,7 +343,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
  * Summary: one refinement bit per coefficient in band [ss,se]; (r,0)+EOBRUN for
  * skipped blocks; then correction bits for already-nonzero coeffs (T.81
  * G.1.2.2). */
-GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
+GIMG_NODISCARD GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * ac_tbl, int16_t * block, int ss, int se,
     int al, unsigned int * out_eobrun, int is_last_block) {
   // Each guard below that answers jpeg_bitstream_last_block_short() is the

@@ -84,7 +84,7 @@ static void thunder_emit(thunder_row_t * r, int value) {
   r->at++;
 }
 
-GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
+GIMG_NODISCARD GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
     const unsigned char * src, size_t src_size, unsigned char * out,
     size_t out_size, size_t * out_rows) {
   *out_rows = 0;

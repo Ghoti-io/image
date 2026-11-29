@@ -65,6 +65,29 @@ extern "C" {
 #endif
 
 /**
+ * @brief Marks a function whose result must not be ignored.
+ *
+ * Every function of this library that returns a GIMG_Result carries it, the
+ * public ones and the internal ones alike: a GIMG_Result reports something
+ * that did not happen, and dropping one is how a failed allocation turns
+ * into a file written without the data it was meant to hold. The compiler
+ * then warns at every call that discards the result.
+ *
+ * In C++17 and later it is `[[nodiscard]]`, which an explicit cast to `void`
+ * silences; in C and older C++ it is GCC's and clang's `warn_unused_result`,
+ * which GCC reports even through a cast. It goes first in a declaration, or
+ * straight after GIMG_API, so that the C++ form is in a place the standard
+ * allows an attribute.
+ */
+#if defined(__cplusplus) && __cplusplus >= 201703L
+#define GIMG_NODISCARD [[nodiscard]]
+#elif defined(__GNUC__) || defined(__clang__)
+#define GIMG_NODISCARD __attribute__((warn_unused_result))
+#else
+#define GIMG_NODISCARD
+#endif
+
+/**
  * @brief Cross-compiler macro for marking a function as deprecated
  *
  * Use this macro to mark functions that are deprecated and will be

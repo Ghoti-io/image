@@ -77,8 +77,7 @@ static void png_load_diag(GIMG_Diagnostics * d, size_t offset,
   if (!d) {
     return;
   }
-  (void)gimg_diagnostics_append(
-      d, "png", offset, (uint32_t)type, GIMG_DIAG_ERROR, action);
+  gimg_diag_add(d, "png", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, (uint32_t)type, GIMG_DIAG_ERROR, action);
   (void)r;
 }
 
@@ -88,7 +87,7 @@ static void png_load_warn(GIMG_Diagnostics * d, uint32_t item_index,
   if (!d) {
     return;
   }
-  (void)gimg_diag_append_located(d, "png", item_index, GIMG_DIAG_NO_INDEX,
+  gimg_diag_add(d, "png", item_index, GIMG_DIAG_NO_INDEX,
       offset, (uint32_t)type, GIMG_DIAG_WARNING, what);
 }
 
@@ -109,7 +108,7 @@ static bool gimg_png_chunk_is_critical(gimg_png_chunk_type_t type) {
 
 #define ANCILLARY_INITIAL_CAP 8
 
-GIMG_Result gimg_png_append_ancillary(gimg_png_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_png_append_ancillary(gimg_png_doc_state_t * state,
     gimg_png_chunk_type_t type, const unsigned char * payload,
     size_t payload_size) {
   if (!state) {
@@ -169,7 +168,7 @@ void gimg_png_free_doc_state(GIMG_Codec * codec, void * codec_private) {
 }
 
 /** Append bytes to idat buffer; state->idat may be reallocated. */
-static GIMG_Result gimg_png_append_idat(
+GIMG_NODISCARD static GIMG_Result gimg_png_append_idat(
     gimg_png_doc_state_t * state, const unsigned char * data, size_t len) {
   const GIMG_Allocator * alloc = state->allocator;
   alloc = gimg_alloc_or_default(alloc);
@@ -201,7 +200,7 @@ static GIMG_Result gimg_png_append_idat(
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * state,
+GIMG_NODISCARD GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * state,
     size_t frame_index, const unsigned char * data, size_t len) {
   if (!state || !state->frames || frame_index >= state->frame_count) {
     return GIMG_ERR_INTERNAL;
@@ -237,7 +236,7 @@ GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
+GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!codec || !stream || !out_doc) {
@@ -262,7 +261,7 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
   r = gimg_png_read_chunk_header(stream, &length, &type);
   if (r != GIMG_OK) {
     if (diagnostics) {
-      (void)gimg_diagnostics_append(diagnostics, "png", 8u, 0u, GIMG_DIAG_ERROR,
+      gimg_diag_add(diagnostics, "png", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, 8u, 0u, GIMG_DIAG_ERROR,
           "truncated or invalid chunk header");
     }
     return r;
@@ -317,7 +316,7 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
     if (r != GIMG_OK) {
       if (diagnostics) {
         size_t pos = gimg_stream_tell(stream);
-        (void)gimg_diagnostics_append(diagnostics, "png",
+        gimg_diag_add(diagnostics, "png", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
             pos >= 8 ? pos - 8 : 0, 0u, GIMG_DIAG_ERROR,
             "truncated or invalid chunk header");
       }
@@ -983,9 +982,12 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
       }
       if (er == GIMG_OK && orient != GIMG_ORIENTATION_UNKNOWN) {
         GIMG_Meta_Common * meta_common = NULL;
-        if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
-          gimg_meta_common_set_orientation(meta_common, orient);
+        r = gimg_doc_ensure_meta_common(doc, &meta_common);
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
         }
+        gimg_meta_common_set_orientation(meta_common, orient);
       }
       break; // First eXIf chunk only per spec.
     }
@@ -1071,11 +1073,14 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
     uint32_t y_ppm = ((uint32_t)p[4] << 24) | ((uint32_t)p[5] << 16) |
         ((uint32_t)p[6] << 8) | (uint32_t)p[7];
     GIMG_Meta_Common * meta_common = NULL;
-    if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
-      gimg_meta_common_set_dpi(meta_common,
-          gimg_pixels_per_meter_to_dpi(x_ppm),
-          gimg_pixels_per_meter_to_dpi(y_ppm));
+    r = gimg_doc_ensure_meta_common(doc, &meta_common);
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
     }
+    gimg_meta_common_set_dpi(meta_common,
+        gimg_pixels_per_meter_to_dpi(x_ppm),
+        gimg_pixels_per_meter_to_dpi(y_ppm));
     break;
   }
 
@@ -1107,13 +1112,18 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
     char * text = NULL;
     r = gimg_png_text_chunk_decode(t, state->ancillary[i].payload,
         state->ancillary[i].payload_size, alloc, &kw_len, &text);
+    if (r == GIMG_ERR_OOM) {
+      // No memory to read it into is not a chunk that cannot be read: the
+      // load fails rather than return a document without its description
+      // and without a word.
+      gimg_doc_destroy(doc);
+      return r;
+    }
     if (r != GIMG_OK || !text) {
-      if (r != GIMG_ERR_OOM) {
-        png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
-            state->ancillary[i].offset, t,
-            "a Description or Comment text chunk could not be decoded; it "
-            "is kept, but not read as the description");
-      }
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+          state->ancillary[i].offset, t,
+          "a Description or Comment text chunk could not be decoded; it "
+          "is kept, but not read as the description");
       r = GIMG_OK;
       continue;
     }
@@ -1126,11 +1136,18 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
       match = true;
     }
     if (match) {
+      // A description that cannot be kept fails the load rather than leave
+      // a document that says the file had none.
       GIMG_Meta_Common * meta_common = NULL;
-      if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
-        (void)gimg_meta_common_set_description(meta_common, text);
+      r = gimg_doc_ensure_meta_common(doc, &meta_common);
+      if (r == GIMG_OK) {
+        r = gimg_meta_common_set_description(meta_common, text);
       }
       gimg_free(alloc, text);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
+      }
       break;
     }
     gimg_free(alloc, text);
