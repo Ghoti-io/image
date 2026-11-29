@@ -1,0 +1,121 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Image.
+ *
+ * Ghoti.io Image is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Image is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * What this library reads of an XMP packet, and how it splits one for JPEG.
+ *
+ * XMP is otherwise carried as bytes and never parsed. Two things need more:
+ * a JPEG holds at most 65,504 bytes of packet in its one APP1 segment (65,533
+ * bytes of payload after the 29-byte namespace signature), and a larger one is
+ * stored as a main packet plus *extended XMP* (Adobe XMP Specification Part 3,
+ * "Storage in files", JPEG). The main packet names the extended part with the
+ * property xmpNote:HasExtendedXMP (namespace http://ns.adobe.com/xmp/note/),
+ * whose value is the GUID: the MD5 digest of the extended serialization, as
+ * 32 hexadecimal digits. The extended serialization is a whole XMP tree of its
+ * own, without a packet wrapper, cut into portions that each go in an APP1 of
+ * their own (see jpeg_internal.h).
+ *
+ * The reader here is an XML 1.0 tokenizer scoped to what an XMP packet is: an
+ * optional x:xmpmeta (or x:xapmeta) element holding one rdf:RDF, whose
+ * children are rdf:Description elements, whose attributes (other than
+ * rdf:about, xml:lang and namespace declarations) and child elements are the
+ * properties. Names are resolved through their namespace declarations, never
+ * by prefix. A packet of any other shape - a DOCTYPE, a typed node, an
+ * rdf:ID or rdf:nodeID, text where properties go, a UTF-16 packet - is
+ * refused, not guessed at.
+ *
+ * Splitting keeps the packet's own x:xmpmeta and rdf:RDF start tags (and so
+ * every declaration in them), keeps each rdf:Description's start tag
+ * declarations, xml:lang and rdf:about, and copies each property byte for
+ * byte. The properties stay in the main packet, largest moved to the extended
+ * part first, until the main packet fits; a property is never cut in two.
+ * Comments and processing instructions inside the tree, the packet's padding
+ * and its original wrapper are not carried: the main packet gets a fresh
+ * wrapper (`<?xpacket begin="..." id="W5M0MpCehiHzreSzNTczkc9d"?>` and
+ * `<?xpacket end="w"?>`) and the extended part none. A stale
+ * xmpNote:HasExtendedXMP in the source is dropped, and the main packet gets
+ * one naming the new extended part.
+ */
+
+#ifndef GHOTI_IO_GIMG_SRC_META_XMP_INTERNAL_H
+#define GHOTI_IO_GIMG_SRC_META_XMP_INTERNAL_H
+
+#include <ghoti.io/image/macros.h>
+
+#include <ghoti.io/image/allocator.h>
+#include <ghoti.io/image/core.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** The most packet one JPEG APP1 holds: 65,533 bytes of payload less the
+ * 29 of "http://ns.adobe.com/xap/1.0/" and its NUL. */
+#define GIMG_XMP_JPEG_MAIN_MAX 65504u
+
+/**
+ * Whether the packet's main tree names extended XMP, and the GUID it names.
+ *
+ * @param packet The packet (an APP1 payload after its signature).
+ * @param len Its length.
+ * @param out_guid On GIMG_OK with *out_found set, the 32 hexadecimal digits of
+ *   xmpNote:HasExtendedXMP as the packet spells them, NUL-terminated.
+ * @param out_found Set when the property is there with a value of 32
+ *   hexadecimal digits.
+ * @return GIMG_OK (found or not); GIMG_ERR_CORRUPT when the packet is not an
+ *   XMP tree this reader takes, so whether it names extended XMP cannot be
+ *   told; GIMG_ERR_INTERNAL for a null argument.
+ */
+GIMG_NODISCARD GIMG_Result gimg_xmp_extended_guid(const unsigned char * packet,
+    size_t len, char out_guid[33], bool * out_found);
+
+/**
+ * Split @p packet into a main packet of at most @p main_max bytes and an
+ * extended serialization, as Part 3 lays out for JPEG (see the file comment).
+ *
+ * @param alloc Allocator for both outputs (NULL = default).
+ * @param out_main The main packet, allocated; it names the extended part by
+ *   its MD5 GUID through xmpNote:HasExtendedXMP.
+ * @param out_ext The extended serialization, allocated; NULL (and
+ *   *@p out_ext_len 0) when the tree, written without the source's padding,
+ *   comments and wrapper, fits in @p main_max on its own, in which case the
+ *   main packet names no extended XMP.
+ * @param out_why On GIMG_ERR_UNSUPPORTED or GIMG_ERR_LIMIT, a sentence (a
+ *   string literal) saying why the packet cannot be split.
+ * @return GIMG_OK; GIMG_ERR_UNSUPPORTED for a packet this reader does not take
+ *   (see the file comment); GIMG_ERR_LIMIT when the main packet does not fit
+ *   even with every property moved out, or the extended part would be past
+ *   the 4 GiB its 32-bit length can state; GIMG_ERR_OOM; GIMG_ERR_INTERNAL.
+ */
+GIMG_NODISCARD GIMG_Result gimg_xmp_split(const GIMG_Allocator * alloc,
+    const unsigned char * packet, size_t len, size_t main_max,
+    unsigned char ** out_main, size_t * out_main_len, unsigned char ** out_ext,
+    size_t * out_ext_len, const char ** out_why);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // GHOTI_IO_GIMG_SRC_META_XMP_INTERNAL_H

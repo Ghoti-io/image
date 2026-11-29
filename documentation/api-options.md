@@ -313,8 +313,10 @@ GIF, as built by hand) whose lengths run past its end is written up to that
 point. What a format holds without a limit is written whole: a GIF comment of
 any length goes out as a chain of sub-blocks, and a JPEG profile is split
 across APP2 segments (ICC.1 Annex B.4). What cannot be written correctly at all
-is refused, not reported: a raw Exif or XMP block larger than one JPEG APP1
-segment (`GIMG_ERR_LIMIT`; the library writes no extended XMP), a PNG chunk
+is refused, not reported: a raw Exif block larger than one JPEG APP1 segment
+(`GIMG_ERR_LIMIT`; an XMP packet that large is split into extended XMP, see
+@ref jpeg_extended_xmp "Extended XMP", and refused only when it cannot be), a
+PNG chunk
 longer than 2^31-1 bytes, and a WebP file past the 4 GiB its 32-bit RIFF size
 can state.
 

@@ -9,6 +9,7 @@ is bounded rather than absent. The library's format index is
 ## Normative references
 
 - **Specification:** ISO/IEC 10918-1 (ITU-T T.81) — Information technology – Digital compression and coding of continuous-tone still images: Requirements and guidelines.
+- **XMP in JPEG:** Adobe XMP Specification Part 3, Storage in Files (the APP1 main packet and extended XMP); see @ref jpeg_extended_xmp "Extended XMP".
 
 The JPEG codec uses the document/codec allocator for all codec-owned
 allocations.
@@ -66,7 +67,99 @@ All fourteen frame headers of T.81 Table B.1 are read: sequential (SOF0, SOF1), 
 - **DNL (Define Number of Lines, 0xFF 0xDC):** Optional. Segment length is 4 (2-byte length field + 2-byte payload). Payload is the number of lines (image height) as big-endian 16-bit. DNL may appear after the first scan (SOS + scan data). If SOF specified a non-zero height, DNL (when present) must match that height; otherwise the loader returns `GIMG_ERR_FORMAT`. If SOF specified height 0 (streaming case), the loader uses DNL to set the image height; if DNL is absent or height remains 0 after load, the loader returns `GIMG_ERR_FORMAT`. Save does not emit DNL; height is always written in SOF.
 - **APP segments:** APP0 (JFIF), APP1 (EXIF, XMP), APP2 (ICC profile). EXIF is parsed via the shared Exif module; metadata common (orientation, DPI, etc.) is populated. Raw APP payloads are preserved for round-trip. Save policies (PRESERVE_ALL, DROP_ALL, STRIP_GPS, NORMALIZE_EXIF, KEEP_RAW_ONLY, KEEP_COMMON_ONLY) are honored. **Save report:** every APP segment and COM is written from the document's raw metadata under the format id `"jpeg"` and from nothing else, so Exif, XMP, further comments and IPTC that arrived in another format are not carried, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). The JFIF density and the ICC profile are written from the common metadata and the raster, whatever the source. `GIMG_META_KEEP_COMMON_ONLY` writes no COM, so the description is reported dropped under it. A frame written without a JFIF header (CMYK, YCCK, lossless RGB, a non-color hierarchical sequence) reports its density and aspect ratio dropped; a ratio beside a resolution, or with a term past 16 bits, is reported; a description longer than the 65,533 bytes of one COM segment is left out and reported (it used to fail the save at 65,534 and 65,535 bytes and vanish past that); a profile past 255 APP2 segments is reported. The second item is written as the Exif thumbnail when it is one (a JPEG's own, or a hand-built document's) and the policy writes APP1; any other item is reported as dropped.
 - **JFIF density, both unit specifiers.** Units 1 makes the two density fields dots per inch, and they reach `gimg_meta_common_dpi()`. **Units 0 makes them a pixel aspect ratio and no size at all**, which is the same statement PNG makes with a `pHYs` of unit 0 and GIF with its Pixel Aspect Ratio byte, so all three reach `gimg_doc_pixel_aspect_ratio()`. Xdensity and Ydensity are pixels per unit across and down, so a pixel is 1/Xdensity wide and 1/Ydensity tall and its width over its height is Ydensity / Xdensity: a pixel twice as wide as it is tall is written Xdensity 1, Ydensity 2 (until 2026-11-28 this read and wrote Xdensity / Ydensity, the inverse of GIF and TIFF). Units 0 was previously ignored, so a JPEG declaring a non-square pixel declared nothing here. Equal densities under units 0 are **not** recorded: 1:1 is the boilerplate every encoder writes whether it knows anything or not, and treating it as a declaration would put a `pHYs` in every PNG converted from a JPEG. Units 2 (dots per centimetre) reaches `gimg_meta_common_dpi()` converted to dots per inch, rounded; it used to be ignored. The density fields are always written from the document, even into an APP0 preserved from the source: a resolution or ratio the caller sets or clears reaches the file (a preserved APP0 used to keep its own resolution over an edited one), and a segment that already states what the document does keeps its bytes, so an untouched round trip is exact. `GIMG_META_DROP_ALL` and `GIMG_META_KEEP_RAW_ONLY` remove the resolution and the ratio, as in the other writers, and `GIMG_META_KEEP_COMMON_ONLY` the ratio; with nothing to state, the fields say units 0 and 1:1, JFIF's "no information" (a JFIF header cannot leave them out). Under `GIMG_META_DROP_ALL` the document's resolution used to be written. A physical resolution wins over a ratio, the two sharing one pair of fields; a resolution with a term past 16 bits is not written and is reported (it used to be written cut to its low 16 bits). See \ref format_gif "GIF" for the model shared across the three formats and for what other decoders do with it.
+- **XMP, and extended XMP.** The APP1 segment whose payload begins `http://ns.adobe.com/xap/1.0/` and a NUL is the main packet, kept under `GIMG_JPEG_RAW_APP1_XMP` as it came. A packet larger than one APP1 is stored as extended XMP: see @ref jpeg_extended_xmp "below".
 - **No background colour.** JPEG has nowhere to state one: JFIF's APP0 carries a density and a thumbnail, Adobe's APP14 a colour transform, and neither Exif nor the JPEG standard itself has a field for the colour behind the image. So `gimg_doc_background_color()` reports nothing for a JPEG, and a background carried in from a PNG's `bKGD` or a GIF's Background Color Index is dropped on save rather than written somewhere it does not belong. The format also has no alpha, so there is nothing for a background to show through.
+
+@anchor jpeg_extended_xmp
+## Extended XMP
+
+One APP1 segment holds 65,533 bytes of payload, so a main XMP packet holds at
+most 65,504 (the namespace signature takes 29). Part 3 stores a larger one as
+two: a main packet, which names the rest through the property
+`xmpNote:HasExtendedXMP` (namespace `http://ns.adobe.com/xmp/note/`), and the
+**extended XMP**, a whole XMP tree of its own written without a packet
+wrapper, whose MD5 digest, as 32 hexadecimal digits, is the GUID that property
+holds. The extended serialization is cut into portions, each in an APP1 of its
+own: the signature `http://ns.adobe.com/xmp/extension/` and a NUL (35 bytes),
+the GUID (32), the full length and this portion's offset in it (32-bit
+big-endian each), then the portion, at most 65,458 bytes.
+
+**Reading.** Once every segment is read (a main packet may come after its
+extended segments), the loader reads the main packet's GUID - through the
+packet's namespace declarations, in attribute or element form - and puts back
+together the segments that carry it, by their offsets, in any order. It keeps
+the result under `GIMG_JPEG_RAW_APP1_XMP_EXTENDED` (the serialization alone, no
+segment headers) only when every segment of that GUID states the same length,
+none runs past it, they cover every byte (overlapping only where they agree:
+a repeated segment is harmless), and its MD5 digest is the GUID. The segments
+it was made of then leave the unknown APP segments. Anything less is a
+recovery: a warning (refused under `strict`) and the segments stay among the
+unknown APP segments as they came, so a save writes them back unchanged.
+Each case has its own sentence (see "What a decode or a load recovers from"
+below): extension segments with
+no main packet, a main packet that does not parse or names no GUID, segments
+of another GUID (or too short for their header), a GUID no segment carries,
+lengths that disagree, a portion past its length, a gap, bytes two segments
+disagree about, a zero length, a digest that does not match. The length is
+held to `max_metadata_size` before anything that size is taken
+(`GIMG_ERR_LIMIT` past a cap the caller set; past the built-in guard the
+segments stay as they came, and it is said).
+
+**Writing.** A main packet that fits one APP1 is written as it is. An extended
+part beside it is written behind it - cut afresh into portions of 65,458 bytes,
+in order - when the main packet names it by its digest; otherwise only the
+main packet is written and the save report says the extended XMP was dropped,
+since a reader ignores segments of a GUID the main packet does not name. A
+packet too large for one APP1 (which refused the save with `GIMG_ERR_LIMIT`
+until 2026-11-29) is **split**:
+
+- The packet is read as an XMP tree: an optional `x:xmpmeta` (or `x:xapmeta`)
+  holding one `rdf:RDF`, whose children are `rdf:Description` elements. Names
+  are resolved through their namespace declarations, never by prefix.
+- Both parts keep the source's own `x:xmpmeta` and `rdf:RDF` start tags, so
+  every declaration and the toolkit attribute in them. Each `rdf:Description`
+  keeps its `rdf:about`, its own declarations and its `xml:` attributes in
+  whichever part it has properties.
+- Every property - an attribute of a Description or a child element of one -
+  is copied byte for byte, whole, into one part. All start in the main packet,
+  and the largest move to the extended part first, until the main packet
+  fits. The main packet gets one more Description naming the extended part's
+  digest; a stale `xmpNote:HasExtendedXMP` in the source is dropped.
+- The main packet gets a fresh wrapper (`<?xpacket begin="..."
+  id="W5M0MpCehiHzreSzNTczkc9d"?>` ... `<?xpacket end="w"?>`) and no padding;
+  the extended part none. Comments and processing instructions inside the
+  tree, and the source's padding, are not carried. A packet that fits once
+  that padding is gone is written as one packet, naming no extended part.
+- Refused with `GIMG_ERR_LIMIT`, and a sentence in the save report saying why:
+  a block too large for one APP1 that does not start with the XMP signature; a
+  packet that is not a well-formed XMP tree, holds a DOCTYPE, a top-level
+  element other than `rdf:Description`, an RDF attribute other than
+  `rdf:about` on one, an attribute in no namespace, text between properties,
+  or puts `rdf:RDF` in the default namespace; a main packet that does not fit
+  even with every property moved out (its `rdf:RDF` or `x:xmpmeta` start tag is
+  larger than the room); and an oversized packet beside an extended part of
+  its own, which cannot be split again.
+
+`GIMG_META_STRIP_GPS` leaves both parts out, as it does the main packet. Other
+formats carry neither part (an extended XMP block is XMP that arrived in JPEG
+form, reported dropped by every other writer, as the main packet is).
+
+What other readers make of this writer's output is checked by
+`tests/codec/test_jpeg_extended_xmp.cpp` against two pinned references:
+ImageMagick reads the main packet byte for byte, and as its `app1` profile
+every extension segment's payload, which says where each segment begins and
+ends; Pillow reads the main packet, and `tests/data/jpeg/check_extended_xmp.py`
+reassembles the segments itself, checks the digest with Python's hashlib and
+parses the main packet, the extended part and the source with expat, comparing
+the properties. Neither reference reassembles extended XMP: no reader of it is
+pinned here, so reading another writer's extended XMP is tested on files
+built from Part 3's layout.
+
+**Not confirmed against Part 3 itself**, which is not in this repository: the
+layout above is the one Part 3 is commonly quoted as giving, and the writer's
+policy (largest properties out first, the fresh wrapper, no padding) is this
+library's choice, which Part 3 leaves to the writer as far as is known here.
+Hexadecimal digits are written in upper case and read in either.
 
 ## Color and sampling
 
@@ -318,6 +411,7 @@ marker's second byte.
 | A restart marker or a second SOI outside any scan; it is ignored | load | `0xD0`-`0xD7`, `0xD8` | the marker |
 | A JPEG thumbnail (Exif IFD1, JFXX) cannot be read; it is dropped, what its load refused is kept as warnings, and one more says it was dropped | load | 0 | where the thumbnail starts |
 | A thumbnail the file holds is not one this reader can take, and is dropped with the same warning: an Exif IFD1 that holds one (it has a Compression, JPEGInterchangeFormat or StripOffsets entry) whose entries the parser calls corrupt (a JPEG or strip past the block, a zero length), an uncompressed one whose strips are shorter than its pixels or overlap, or whose depth (other than 8 or 16, or 16-bit RGB), photometric interpretation (other than 0, 1 or 2), BitsPerSample or size (past 65,536 pixels) is not read here, or a compression none of the three readers takes; a JFIF or JFXX thumbnail whose segment holds fewer bytes than its pixels, of zero size, past the size bound, of an extension code JFIF 1.02 does not define, or a JFXX 1- or 3-byte one without the JFIF APP0 it follows. Until 2026-11-29 each of these was dropped silently | load | 0 | the Exif APP1 or the JFIF or JFXX APP0 that holds it |
+| Extended XMP segments that do not make one (each case its own sentence: see @ref jpeg_extended_xmp "Extended XMP"); they stay among the unknown APP segments as they came, and no `GIMG_JPEG_RAW_APP1_XMP_EXTENDED` block is made | load | `0xE1` | the main XMP packet's APP1, 0 when there is none |
 | The Exif directories up to IFD1's entry table cannot be read (IFD0 or IFD1 past the block, or cut short), so whether a thumbnail is there cannot be told: "the Exif directories could not be read, so a thumbnail they hold was not looked for" | load | 0 | the Exif APP1 |
 
 Not recoveries, though reported in the same place: a thumbnail dropped because

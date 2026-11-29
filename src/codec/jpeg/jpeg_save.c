@@ -47,7 +47,9 @@
 #include <ghoti.io/color/icc.h>
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
+#include "../../meta/md5_internal.h"
 #include "../../meta/meta_loss.h"
+#include "../../meta/xmp_internal.h"
 #include "../../raster/raster_internal.h"
 #include "../codec_internal.h"
 #include "jpeg_debug_internal.h"
@@ -217,6 +219,161 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_app_segment(GIMG_Stream * stream, u
     }
   }
   return GIMG_OK;
+}
+
+/**
+ * Write @p ext, an extended XMP serialization the main packet names by
+ * @p guid (32 hexadecimal digits, as the main packet spells them), as the APP1
+ * segments Part 3 lays out: each the extension signature, the GUID, the full
+ * length and this portion's offset (32-bit big-endian), and as much of the
+ * serialization as the segment has room for, in order.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_write_extended_xmp(GIMG_Stream * stream,
+    const GIMG_Allocator * alloc, const char * guid, const unsigned char * ext,
+    size_t ext_len, size_t * out_n) {
+  if (ext_len == 0u || ext_len > UINT32_MAX) {
+    gimg_save_refuse(GIMG_ERR_LIMIT,
+        "XMP not written: extended XMP past the 4 GiB its 32-bit length can "
+        "state");
+    return GIMG_ERR_LIMIT;
+  }
+  unsigned char * seg =
+      (unsigned char *)gimg_malloc(alloc, GIMG_JPEG_MAX_APP_PAYLOAD);
+  if (!seg) {
+    return GIMG_ERR_OOM;
+  }
+  const size_t room = GIMG_JPEG_MAX_APP_PAYLOAD - GIMG_JPEG_XMP_EXT_HEADER_LEN;
+  memcpy(seg, GIMG_JPEG_XMP_EXT_SIGNATURE, GIMG_JPEG_XMP_EXT_SIGNATURE_LEN);
+  memcpy(seg + GIMG_JPEG_XMP_EXT_SIGNATURE_LEN, guid, 32);
+  unsigned char * lengths = seg + GIMG_JPEG_XMP_EXT_SIGNATURE_LEN + 32u;
+  for (unsigned i = 0; i < 4u; i++) {
+    lengths[i] = (unsigned char)(ext_len >> (24u - 8u * i));
+  }
+  GIMG_Result r = GIMG_OK;
+  for (size_t off = 0; off < ext_len && r == GIMG_OK;) {
+    const size_t take = ext_len - off < room ? ext_len - off : room;
+    for (unsigned i = 0; i < 4u; i++) {
+      lengths[4u + i] = (unsigned char)(off >> (24u - 8u * i));
+    }
+    memcpy(seg + GIMG_JPEG_XMP_EXT_HEADER_LEN, ext + off, take);
+    r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1, seg,
+        GIMG_JPEG_XMP_EXT_HEADER_LEN + take, out_n);
+    off += take;
+  }
+  gimg_free(alloc, seg);
+  return r;
+}
+
+/** The main APP1 XMP segment: the signature and @p packet. */
+GIMG_NODISCARD static GIMG_Result jpeg_write_main_xmp(GIMG_Stream * stream,
+    const GIMG_Allocator * alloc, const unsigned char * packet, size_t len,
+    size_t * out_n) {
+  unsigned char * seg = (unsigned char *)gimg_malloc(
+      alloc, GIMG_JPEG_XMP_SIGNATURE_LEN + len);
+  if (!seg) {
+    return GIMG_ERR_OOM;
+  }
+  memcpy(seg, GIMG_JPEG_XMP_SIGNATURE, GIMG_JPEG_XMP_SIGNATURE_LEN);
+  memcpy(seg + GIMG_JPEG_XMP_SIGNATURE_LEN, packet, len);
+  const GIMG_Result r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1,
+      seg, GIMG_JPEG_XMP_SIGNATURE_LEN + len, out_n);
+  gimg_free(alloc, seg);
+  return r;
+}
+
+/**
+ * The document's XMP as APP1 segments (Adobe XMP Specification Part 3).
+ *
+ * @p xmp is the main segment's payload as the raw block holds it (signature
+ * and packet), @p ext the extended serialization or NULL.
+ *
+ * - A main payload that fits one APP1, with no extended part: written whole,
+ *   as it always was.
+ * - With an extended part: written behind the main packet when the main
+ *   packet names it by its digest; otherwise the main packet goes out alone
+ *   and the extended part is reported dropped, since a reader would ignore
+ *   segments of a GUID the main packet does not name.
+ * - A main payload too large for one APP1 (it used to refuse the save): split
+ *   into a main packet that fits and an extended part, which the main packet
+ *   names (xmp_internal.h). One that is not an XMP packet, cannot be split,
+ *   or comes with an extended part of its own, refuses the save with
+ *   GIMG_ERR_LIMIT and a sentence saying why.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
+    const GIMG_Allocator * alloc, const unsigned char * xmp, size_t xmp_size,
+    const unsigned char * ext, size_t ext_size, size_t * out_n) {
+  const bool signed_packet = xmp_size >= GIMG_JPEG_XMP_SIGNATURE_LEN &&
+      memcmp(xmp, GIMG_JPEG_XMP_SIGNATURE, GIMG_JPEG_XMP_SIGNATURE_LEN) == 0;
+  if (xmp_size <= GIMG_JPEG_MAX_APP_PAYLOAD) {
+    GIMG_Result r = jpeg_write_app_segment(
+        stream, GIMG_JPEG_MARKER_APP1, xmp, xmp_size, out_n);
+    if (r != GIMG_OK || !ext || ext_size == 0u) {
+      return r;
+    }
+    char guid[33];
+    bool named = false;
+    char digest[33];
+    gimg_md5_hex(ext, ext_size, digest);
+    if (signed_packet &&
+        gimg_xmp_extended_guid(xmp + GIMG_JPEG_XMP_SIGNATURE_LEN,
+            xmp_size - GIMG_JPEG_XMP_SIGNATURE_LEN, guid, &named) == GIMG_OK &&
+        named) {
+      bool same = true;
+      for (unsigned i = 0; i < 32u; i++) {
+        char g = guid[i];
+        if (g >= 'a' && g <= 'f') {
+          g = (char)(g - 'a' + 'A');
+        }
+        same = same && g == digest[i];
+      }
+      if (same) {
+        return jpeg_write_extended_xmp(stream, alloc, guid, ext, ext_size,
+            out_n);
+      }
+    }
+    gimg_save_loss_note_reason(GIMG_LOSS_XMP,
+        "XMP dropped: the extended XMP, which the main XMP packet does not "
+        "name by its digest (xmpNote:HasExtendedXMP)");
+    return GIMG_OK;
+  }
+  if (ext && ext_size > 0u) {
+    gimg_save_refuse(GIMG_ERR_LIMIT,
+        "XMP not written: a main XMP packet larger than one JPEG APP1 segment "
+        "beside extended XMP of its own; the two cannot be split again");
+    return GIMG_ERR_LIMIT;
+  }
+  if (!signed_packet) {
+    gimg_save_refuse(GIMG_ERR_LIMIT,
+        "XMP not written: a block larger than one JPEG APP1 segment that is "
+        "not an XMP packet, so it cannot be split into extended XMP");
+    return GIMG_ERR_LIMIT;
+  }
+  unsigned char * main_packet = NULL;
+  size_t main_len = 0;
+  unsigned char * split_ext = NULL;
+  size_t split_len = 0;
+  const char * why = NULL;
+  GIMG_Result r = gimg_xmp_split(alloc, xmp + GIMG_JPEG_XMP_SIGNATURE_LEN,
+      xmp_size - GIMG_JPEG_XMP_SIGNATURE_LEN, GIMG_XMP_JPEG_MAIN_MAX,
+      &main_packet, &main_len, &split_ext, &split_len, &why);
+  if (r == GIMG_ERR_UNSUPPORTED || r == GIMG_ERR_LIMIT) {
+    // why is one of xmp.c's sentences, which say what in the packet stops it.
+    gimg_save_refuse(GIMG_ERR_LIMIT, why);
+    return GIMG_ERR_LIMIT;
+  }
+  if (r != GIMG_OK) {
+    return r;
+  }
+  r = jpeg_write_main_xmp(stream, alloc, main_packet, main_len, out_n);
+  if (r == GIMG_OK && split_ext) {
+    char guid[33];
+    gimg_md5_hex(split_ext, split_len, guid);
+    r = jpeg_write_extended_xmp(stream, alloc, guid, split_ext, split_len,
+        out_n);
+  }
+  gimg_free(alloc, main_packet);
+  gimg_free(alloc, split_ext);
+  return r;
 }
 
 /**
@@ -4294,14 +4451,38 @@ have_scan:;
         else {
           r = gimg_meta_raw_get(
               meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP, xmp_buf, &xmp_size);
-          if (r == GIMG_OK) {
-            r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1, xmp_buf,
-                xmp_size, &report->bytes_written);
+          // Its extended part, when the document holds one.
+          size_t ext_size = 0;
+          unsigned char * ext_buf = NULL;
+          if (r == GIMG_OK &&
+              gimg_meta_raw_get(meta_raw, "jpeg",
+                  GIMG_JPEG_RAW_APP1_XMP_EXTENDED, NULL, &ext_size) == GIMG_OK &&
+              ext_size > 0) {
+            ext_buf = (unsigned char *)gimg_malloc(alloc, ext_size);
+            r = ext_buf ? gimg_meta_raw_get(meta_raw, "jpeg",
+                              GIMG_JPEG_RAW_APP1_XMP_EXTENDED, ext_buf,
+                              &ext_size)
+                        : GIMG_ERR_OOM;
           }
+          if (r == GIMG_OK) {
+            r = jpeg_write_xmp(stream, alloc, xmp_buf, xmp_size, ext_buf,
+                ext_buf ? ext_size : 0u, &report->bytes_written);
+          }
+          gimg_free(alloc, ext_buf);
           gimg_free(alloc, xmp_buf);
         }
         if (r != GIMG_OK) {
           goto done;
+        }
+      }
+      else if (meta_raw && policy != GIMG_META_STRIP_GPS) {
+        // Extended XMP with no main packet: nothing would name it.
+        size_t ext_size = 0;
+        if (gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP_EXTENDED,
+                NULL, &ext_size) == GIMG_OK &&
+            ext_size > 0) {
+          gimg_save_loss_note_reason(GIMG_LOSS_XMP,
+              "XMP dropped: extended XMP with no main XMP packet to name it");
         }
       }
 

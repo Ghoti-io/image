@@ -1966,6 +1966,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         }
         state->app1_xmp = payload_buf;
         state->app1_xmp_len = payload_size;
+        state->app1_xmp_offset = seg_start ? seg_start + 4u : 0u;
         payload_buf = NULL;
       }
       if (payload_buf) {
@@ -2404,9 +2405,32 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         return r;
       }
     }
+    // Extended XMP, put back together from the segments set aside as unknown
+    // (which it then leaves), now that every segment has been read: a main
+    // packet may follow its extended segments in the file. Before the unknown
+    // segments are attached, below.
+    unsigned char * xmp_ext = NULL;
+    size_t xmp_ext_len = 0;
+    r = gimg_jpeg_xmp_reassemble(state, limits, diagnostics, &xmp_ext,
+        &xmp_ext_len);
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
+    }
     if (state->app1_xmp && state->app1_xmp_len > 0) {
       r = gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP,
           state->app1_xmp, state->app1_xmp_len);
+      if (r != GIMG_OK) {
+        gimg_free(alloc, xmp_ext);
+        gimg_doc_destroy(doc);
+        return r;
+      }
+    }
+    if (xmp_ext) {
+      r = gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP_EXTENDED,
+          xmp_ext, xmp_ext_len);
+      gimg_free(alloc, xmp_ext);
+      xmp_ext = NULL;
       if (r != GIMG_OK) {
         gimg_doc_destroy(doc);
         return r;

@@ -106,6 +106,24 @@ extern const unsigned char gimg_jpeg_signature[GIMG_JPEG_SIGNATURE_LEN];
 #define GIMG_JPEG_RAW_APP0_JFXX 0xE001u
 #define GIMG_JPEG_RAW_APP1_EXIF 0xE100u
 #define GIMG_JPEG_RAW_APP1_XMP 0xE101u
+/**
+ * Extended XMP (Adobe XMP Specification Part 3): the serialization the main
+ * packet (GIMG_JPEG_RAW_APP1_XMP) names through xmpNote:HasExtendedXMP,
+ * reassembled from its APP1 segments, without their headers. The loader keeps
+ * it only when every byte of it arrived and its MD5 digest is the GUID the
+ * main packet names; the writer cuts it into segments again behind the main
+ * packet, and splits a main packet too large for one APP1 into the two.
+ */
+#define GIMG_JPEG_RAW_APP1_XMP_EXTENDED 0xE102u
+/** The signature of an extended XMP segment: the namespace and its NUL. */
+#define GIMG_JPEG_XMP_EXT_SIGNATURE "http://ns.adobe.com/xmp/extension/"
+#define GIMG_JPEG_XMP_EXT_SIGNATURE_LEN 35u
+/** Signature, the 32-digit GUID, the full length and this portion's offset
+ * (each 32-bit, big-endian): what comes before an extended XMP portion. */
+#define GIMG_JPEG_XMP_EXT_HEADER_LEN 75u
+/** The signature of the main XMP segment: the namespace and its NUL. */
+#define GIMG_JPEG_XMP_SIGNATURE "http://ns.adobe.com/xap/1.0/"
+#define GIMG_JPEG_XMP_SIGNATURE_LEN 29u
 #define GIMG_JPEG_RAW_APP2_ICC 0xE2u
 /** Multi-segment APP2 ICC round-trip: serialized [2B N][2B len1][payload1]...
  * Used when ICC profile was split across multiple APP2 segments. */
@@ -904,6 +922,7 @@ typedef struct gimg_jpeg_doc_state {
   gimg_recovery_log_t thumb_log;
   unsigned char * app1_xmp;
   size_t app1_xmp_len;
+  size_t app1_xmp_offset; ///< File offset of its payload, 0 if unknown.
   unsigned char * app2_icc;
   size_t app2_icc_len;
   /** For multi-segment ICC: number of chunks (0 = single segment or none).
@@ -1130,6 +1149,31 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_load(GIMG_Codec * codec, GIMG_Stream * stre
 GIMG_NODISCARD GIMG_Result gimg_jpeg_load_nested(GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
+
+/**
+ * Reassemble the file's extended XMP (Adobe XMP Specification Part 3) from the
+ * unknown APP segments the loader set aside, once every segment has been read.
+ *
+ * Kept only when the main packet names a GUID through xmpNote:HasExtendedXMP,
+ * the segments carrying that GUID agree about the full length, cover every
+ * byte of it (in any order, overlapping only where they agree), and the MD5
+ * digest of what they make is the GUID. The segments it is made of then leave
+ * the unknown list, so that a save does not write them twice. Anything less is
+ * a recovery (a warning, refused under strict) and the segments stay in the
+ * unknown list, as they were: one each for extended segments with no main
+ * packet, or a main packet that does not parse or names no GUID; segments of
+ * another GUID; a GUID no segment carries; segments that disagree, run past
+ * the length they state, leave a gap, or do not match the digest. A length
+ * past max_metadata_size is GIMG_ERR_LIMIT; past the built-in guard (no cap
+ * set) the segments are left as they are, and said.
+ *
+ * @param out On GIMG_OK, the reassembled serialization (allocated with the
+ *   state's allocator) or NULL when there is none to keep.
+ * @return GIMG_OK, GIMG_ERR_LIMIT, or GIMG_ERR_OOM.
+ */
+GIMG_NODISCARD GIMG_Result gimg_jpeg_xmp_reassemble(
+    gimg_jpeg_doc_state_t * state, const GIMG_Limits * limits,
+    GIMG_Diagnostics * diagnostics, unsigned char ** out, size_t * out_len);
 
 /**
  * Free codec-private state (called when document is destroyed).

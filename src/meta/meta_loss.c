@@ -703,6 +703,7 @@ static void classify_raw(
       add_raw(inv, GIMG_LOSS_EXIF, F_JPEG);
       return;
     case GIMG_JPEG_RAW_APP1_XMP:
+    case GIMG_JPEG_RAW_APP1_XMP_EXTENDED:
       add_raw(inv, GIMG_LOSS_XMP, F_JPEG);
       return;
     case GIMG_JPEG_RAW_COM:
