@@ -256,16 +256,73 @@ endif
 # at the level that actually ships, is a real question with honest arguments
 # both ways, and it is a suite-wide decision rather than this Makefile's.
 # Under BUILD=debug the gate follows to -O0.
-ifeq ($(BUILD),debug)
+#
+# BUILD is compared by its last segment: by this point the platform block above
+# has rewritten it to linux/debug (or mac/, win64/...), so the plain
+# `ifeq ($(BUILD),debug)` this used to be never matched, and BUILD=debug
+# compiled the library at -O3 under the -debug name after all.
+ifeq ($(notdir $(BUILD)),debug)
 OPT_CFLAGS := -O0
 else
 OPT_CFLAGS := -O3
 endif
 
 CXX := g++
-CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g $(EXTRA_CXXFLAGS)
 CC := cc
-CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -g $(EXTRA_CFLAGS)
+
+# Hardening, in everything this builds: the library, its tests and its tools,
+# so that the suite runs the code the way it ships.
+#
+#   -fstack-protector-strong   a canary in every function with a local array
+#                              or an address-taken local; a smashed one aborts
+#                              in __stack_chk_fail
+#   -fstack-clash-protection   probes each page of a large or variable stack
+#                              allocation, so one cannot step over the guard
+#                              page into another mapping
+#   -D_FORTIFY_SOURCE=3        glibc's checked memcpy, snprintf and the rest,
+#                              where the compiler can size the destination
+#                              (3: also sizes it is told at run time). It needs
+#                              optimization: at -O0 glibc does nothing and
+#                              says so in a #warning, which -Werror makes an
+#                              error. So BUILD=debug (-O0) builds without it;
+#                              the tests (CXXFLAGS, -O1) keep it in both
+#                              builds. It is undefined first because some
+#                              compilers define it already, and a second
+#                              definition is a warning too.
+#   -fcf-protection            on x86-64 only: endbr64 at every indirect-branch
+#                              target and the shadow-stack marking. Other
+#                              targets do not have it (GCC refuses it there).
+#   -Wl,-z,relro,-z,now        on ELF: every relocation is resolved at load and
+#                              the GOT made read-only before main runs.
+#
+# Windows and macOS take only the first two: the linker options are ELF's, and
+# glibc's fortification is glibc's. check-hardening reads the built library to
+# show that the linker flags, the canary and the checked calls are there.
+# A sanitizer build undefines _FORTIFY_SOURCE again (ASAN_CFLAGS below): a
+# checked call goes around the interceptor that would have reported the
+# overflow precisely.
+CC_MACHINE := $(shell $(CC) -dumpmachine 2>/dev/null)
+CXX_MACHINE := $(shell $(CXX) -dumpmachine 2>/dev/null)
+HARDEN_FLAGS := -fstack-protector-strong
+ifeq ($(OS_NAME), Linux)
+HARDEN_FLAGS += -fstack-clash-protection
+HARDEN_LDFLAGS := -Wl,-z,relro,-z,now
+FORTIFY_FLAGS := -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3
+endif
+ifneq ($(filter x86_64-%,$(CC_MACHINE)),)
+HARDEN_CFLAGS_ARCH := -fcf-protection
+endif
+ifneq ($(filter x86_64-%,$(CXX_MACHINE)),)
+HARDEN_CXXFLAGS_ARCH := -fcf-protection
+endif
+ifeq ($(OPT_CFLAGS),-O0)
+FORTIFY_CFLAGS :=
+else
+FORTIFY_CFLAGS := $(FORTIFY_FLAGS)
+endif
+
+CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g $(HARDEN_FLAGS) $(HARDEN_CXXFLAGS_ARCH) $(FORTIFY_FLAGS) $(EXTRA_CXXFLAGS)
+CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -g $(HARDEN_FLAGS) $(HARDEN_CFLAGS_ARCH) $(FORTIFY_CFLAGS) $(EXTRA_CFLAGS)
 
 # What compiles this tree: the first line of each compiler's --version and the
 # target it builds for. Both go into the flag stamp below, so changing the
@@ -275,8 +332,8 @@ CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfa
 # by another. `make test-run` reads them back to refuse binaries some other
 # compiler built. Single quotes are dropped because the stamp rule prints these
 # inside them.
-CC_IDENTITY := $(subst ',,$(shell $(CC) --version 2>/dev/null | head -n 1) [$(shell $(CC) -dumpmachine 2>/dev/null)])
-CXX_IDENTITY := $(subst ',,$(shell $(CXX) --version 2>/dev/null | head -n 1) [$(shell $(CXX) -dumpmachine 2>/dev/null)])
+CC_IDENTITY := $(subst ',,$(shell $(CC) --version 2>/dev/null | head -n 1) [$(CC_MACHINE)])
+CXX_IDENTITY := $(subst ',,$(shell $(CXX) --version 2>/dev/null | head -n 1) [$(CXX_MACHINE)])
 # Library-specific compile flags (export symbols on Windows, PIC on Linux)
 # GIMG_BUILD enables DLL export on Windows (checked by GIMG_API macro)
 # GIMG_TEST_BUILD enables export of internal functions for testing (checked by GIMG_INTERNAL_API macro)
@@ -292,7 +349,7 @@ CFLAGS += -DGIMG_STATIC
 CXXFLAGS += -DGIMG_STATIC
 endif
 LIB_CFLAGS := $(CFLAGS) -fvisibility=hidden -DGIMG_BUILD $(EXTRA_CFLAGS)
-LDFLAGS := -L /usr/lib -lstdc++ -lm $(EXTRA_LDFLAGS)
+LDFLAGS := -L /usr/lib -lstdc++ -lm $(HARDEN_LDFLAGS) $(EXTRA_LDFLAGS)
 ifdef PREFIX
 # So that a library, a test or an example finds its Ghoti.io dependencies in the
 # prefix at run time without LD_LIBRARY_PATH.
@@ -428,7 +485,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # $(APP_DIR)/$(TARGET), which the ASan targets do not build; making it a
 # dependency there would link a release library as a side effect of asking for
 # an instrumented run, to re-check exactly what `make test` already checked.
-TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-test-run
+TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-test-run check-hardening
 
 
 # Valgrind flags (exclude "still reachable" as it's not a leak)
@@ -1139,7 +1196,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 .PHONY: fuzz-run-webp_load fuzz-run-webp_encode
 .PHONY: bmp-dump-raster ico-dump-raster bmpsuite resample-tool
 # Release build commands
-.PHONY: all install test test-build test-run test-run-check check-test-run test-quiet test-asan test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
+.PHONY: all install test test-build test-run test-run-check check-test-run check-hardening test-quiet test-asan test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
 # Debug build commands
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -1370,6 +1427,50 @@ ifeq ($(OS_NAME), Linux)
 	@printf "\033[0;32mEvery source ends in a newline.\033[0m\n"
 else
 	@printf "check-symbols: skipped (Linux only)\n"
+endif
+
+# The hardening flags above, read back from the library they built: a flag the
+# compiler or the linker took and did nothing with looks exactly like one that
+# worked, and so does a flag lost from a variable. On ELF it requires
+#   - a PT_GNU_RELRO segment and BIND_NOW (-z relro, -z now);
+#   - a reference to __stack_chk_fail (-fstack-protector-strong), or on
+#     32-bit x86 to __stack_chk_fail_local, the hidden stub PIC code calls;
+#   - a reference to at least one glibc checked call, __*_chk, when the
+#     library was optimized (_FORTIFY_SOURCE; BUILD=debug builds without it).
+# -fstack-clash-protection and -fcf-protection leave nothing this reads
+# reliably: the probes are ordinary instructions, and the CET property note is
+# kept only when every object linked has it, startup files included, so its
+# absence says something about the toolchain rather than about these flags.
+# Both are in the flag stamp, which is where they are seen. Elsewhere this
+# reports that it did not look.
+check-hardening: ## Fail if the built library lacks RELRO, BIND_NOW, the stack canary or fortified calls
+check-hardening: $(APP_DIR)/$(TARGET)
+ifeq ($(OS_NAME), Linux)
+	@printf "\n### Checking the library's hardening ###\n"
+	@so='$(APP_DIR)/$(TARGET)'; bad=0; \
+	command -v readelf >/dev/null 2>&1 || { printf 'check-hardening: readelf is required\n' >&2; exit 1; }; \
+	dyn=$$(readelf -d -W "$$so") || exit 1; \
+	seg=$$(readelf -l -W "$$so") || exit 1; \
+	sym=$$(readelf --dyn-syms -W "$$so") || exit 1; \
+	allsym=$$(readelf -s -W "$$so") || exit 1; \
+	if printf '%s\n' "$$seg" | grep -q 'GNU_RELRO'; then printf '  PT_GNU_RELRO present\n'; \
+	else printf '  no PT_GNU_RELRO segment (-Wl,-z,relro)\n' >&2; bad=1; fi; \
+	if printf '%s\n' "$$dyn" | grep -E -q '\(BIND_NOW\)|\(FLAGS\).*BIND_NOW|\(FLAGS_1\).*NOW'; then printf '  BIND_NOW set\n'; \
+	else printf '  BIND_NOW not set (-Wl,-z,now)\n' >&2; bad=1; fi; \
+	if printf '%s\n' "$$allsym" | grep -E -q ' (UND|[0-9]+) __stack_chk_fail(_local)?(@| |$$)'; then printf '  calls __stack_chk_fail\n'; \
+	else printf '  no reference to __stack_chk_fail (-fstack-protector-strong)\n' >&2; bad=1; fi; \
+	chk=$$(printf '%s\n' "$$sym" | awk '$$7 == "UND" && $$8 ~ /^__[a-z0-9_]+_chk(@|$$)/ {sub(/@.*/, "", $$8); print $$8}' | sort -u); \
+	if [ '$(OPT_CFLAGS)' != -O0 ]; then \
+		if [ -n "$$chk" ]; then printf '  %s fortified calls: %s\n' "$$(printf '%s\n' $$chk | wc -l | tr -d ' ')" "$$(printf '%s ' $$chk)"; \
+		else printf '  no __*_chk reference in an optimized build (-D_FORTIFY_SOURCE=3)\n' >&2; bad=1; fi; \
+	else \
+		printf '  compiled at -O0 (BUILD=debug), which leaves _FORTIFY_SOURCE out: not required\n'; \
+	fi; \
+	if [ "$$bad" != 0 ]; then \
+		printf '\033[0;31m### %s is missing hardening its flags ask for ###\033[0m\n' "$$so" >&2; exit 1; fi; \
+	printf '\033[0;32mThe library carries RELRO, BIND_NOW, the stack canary and the fortified calls its flags ask for.\033[0m\n'
+else
+	@printf "check-hardening: not looked at (it reads ELF; this is $(OS_NAME))\n"
 endif
 
 # The committed include is what the library compiles. This fails when it is
@@ -1903,8 +2004,8 @@ ASAN_IMAGELIBRARY := -L $(ASAN_APP_DIR) -l$(SUITE)-$(PROJECT)$(BRANCH)-asan
 # refuses to start ("ASan runtime does not come first in initial library list").
 ASAN_RUNTIME := $(shell $(CC) -print-file-name=libasan.so)
 
-ASAN_CFLAGS := $(CFLAGS) $(ASAN_UBSAN_FLAGS) -DGIMG_BUILD -DGIMG_TEST_BUILD
-ASAN_CXXFLAGS := $(CXXFLAGS) $(ASAN_UBSAN_FLAGS)
+ASAN_CFLAGS := $(CFLAGS) $(ASAN_UBSAN_FLAGS) -U_FORTIFY_SOURCE -DGIMG_BUILD -DGIMG_TEST_BUILD
+ASAN_CXXFLAGS := $(CXXFLAGS) $(ASAN_UBSAN_FLAGS) -U_FORTIFY_SOURCE
 ASAN_LDFLAGS := $(LDFLAGS) $(ASAN_UBSAN_FLAGS)
 ifeq ($(UNAME_S), Linux)
 	ASAN_CFLAGS += -fPIC
@@ -2332,7 +2433,7 @@ coverage: ## Build instrumented, run the tests, and report line coverage
 # ever produced a report.
 	@status=0; \
 	$(MAKE) --no-print-directory test TEST_GATES= \
-		EXTRA_CFLAGS="--coverage -O0" \
+		EXTRA_CFLAGS="--coverage -O0 -U_FORTIFY_SOURCE" \
 		EXTRA_LDFLAGS="--coverage" > /dev/null || status=$$?; \
 	if [ $$status -eq 0 ]; then \
 		tools/coverage.sh $(OBJ_DIR) || status=$$?; \

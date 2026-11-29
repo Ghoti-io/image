@@ -35,6 +35,18 @@ of the suite.
 Python 3 is needed for the library's own tooling - the generators, the
 verification scripts and the coverage triage - and is not an oracle.
 
+### Build flags
+
+The release build compiles the library at `-O3` and `BUILD=debug` at `-O0`;
+the tests are `-O1` in both. Everything built here - library, tests, tools -
+also gets `-fstack-protector-strong`, and on Linux `-fstack-clash-protection`,
+`-D_FORTIFY_SOURCE=3` (not in a `-O0` compile, where glibc ignores it with a
+warning that `-Werror` makes fatal) and `-Wl,-z,relro,-z,now`; on x86-64 it
+gets `-fcf-protection`. The sanitizer builds undefine `_FORTIFY_SOURCE`, so the
+sanitizer rather than a checked call reports an overflow. `make check-hardening`
+(one of the gates of `make test`) reads the built library back for RELRO,
+BIND_NOW, the stack canary and the checked calls.
+
 ## Code layout
 
 Public API headers live under `include/ghoti.io/image/`. Internal implementation is under `src/` with the following structure:
