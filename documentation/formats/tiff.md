@@ -196,19 +196,31 @@ converted, because that field carries dots per inch and nothing else.
 
 ## Save
 
-**Every item becomes a page.** TIFF is the only format this library writes
+**Every item is written.** TIFF is the only format this library writes
 that holds several pictures as pictures rather than as frames of an animation
 or as a thumbnail, so a document of several items goes out whole - none of
 the "item 0 and a documented silence" that BMP and JPEG need.
 
-**A level stays a level.** An item whose role is `GIMG_ITEM_LEVEL` (other than
-the first item) is written as a directory in the main chain with
-`NewSubfileType` bit 0 set, the older of the two spellings the reader accepts.
-A reload makes it a level of the full-size page before it, which is what the
-loader produces, so a document read from either spelling comes back as a
-chain of one page followed by its levels. A level whose subject is not the
-page written just before it reloads as a level of that page. SubIFDs are not
-written.
+**A level stays a level, as a SubIFD of its page.** An item whose role is
+`GIMG_ITEM_LEVEL` (other than the first item) is written as a directory named
+by its page's `SubIFDs` entry (330, Technical Note 1), with `NewSubfileType`
+bit 0 set, and is left out of the main chain; every other item is a page in
+the chain. The page is the level's subject when that is a page, the page a
+subject level belongs to when the subject is itself a level, and otherwise the
+nearest page before the level. A page's `SubIFDs` lists its levels in item
+order, as type IFD (13) in classic TIFF and IFD8 (18) in BigTIFF, and each
+level's own next-directory offset is zero. A reload gives every page followed
+by its levels, each a level of that page: page count, level count, level order
+and pixels survive in either container, byte order and compression. A
+document whose levels did not already follow their pages comes back in that
+order instead, because that is the order the reader produces.
+
+The writer used to put levels in the main chain, the older of the two
+spellings the reader accepts. It no longer writes that form for any document:
+a reader that knows nothing of pyramids counts every directory in the chain
+as a page, so a pyramid written that way looked like a document of more pages
+than it had, while a SubIFD is invisible to such a reader and the page count
+is right. The reader still accepts both.
 
 Written: grayscale at 8 and 16 bits, RGB and RGBA at 8 and 16, and CMYK at 8
 and 16, always interleaved (PlanarConfiguration 1) and always in strips of

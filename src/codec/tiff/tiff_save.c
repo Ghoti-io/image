@@ -23,11 +23,18 @@
  *
  * Write a TIFF (TIFF 6.0 sections 2 and 8).
  *
- * **Every item becomes a page.** TIFF is the only format this library writes
- * that can hold several pictures as pictures rather than as frames of an
- * animation or as a thumbnail, so a document of several items goes out whole
- * and none of the "item 0 and a documented silence" that BMP and JPEG need.
- * A one-item document is an ordinary single-page TIFF.
+ * **Every item becomes a directory.** TIFF is the only format this library
+ * writes that can hold several pictures as pictures rather than as frames of
+ * an animation or as a thumbnail, so a document of several items goes out
+ * whole and none of the "item 0 and a documented silence" that BMP and JPEG
+ * need. A one-item document is an ordinary single-page TIFF.
+ *
+ * **A level is a SubIFD of its page** (Technical Note 1, tag 330), not a page
+ * of its own. Every item that is not a `GIMG_ITEM_LEVEL` is a directory in the
+ * main chain; each level is a directory named by its page's SubIFDs entry,
+ * with NewSubfileType bit 0 set, and is left out of the chain. A reader that
+ * knows nothing of pyramids then counts the pages right, which it did not
+ * when the levels were written into the chain: every level was another page.
  *
  * The file is laid out in one pass over a plan rather than written and
  * patched. Everything in a TIFF is found by absolute offset, so a writer
@@ -86,8 +93,19 @@ typedef struct {
   uint16_t bits;           ///< BitsPerSample, the same for every sample.
   uint16_t photometric;
   bool has_alpha;
-  /** A reduced-resolution item (not the first): NewSubfileType bit 0. */
+  /** A reduced-resolution item (not the first): NewSubfileType bit 0, and a
+   * SubIFD of `parent` rather than a directory in the main chain. */
   bool is_level;
+  size_t parent;           ///< For a level: the page whose SubIFDs names it.
+  size_t level_count;      ///< For a page: how many levels hang off it.
+  size_t levels_filled;    ///< Levels whose offsets are in its SubIFDs so far.
+  uint64_t next_at;        ///< For a page: the next page's directory, or 0.
+  unsigned char * sub_ifds_in_pool; ///< Where SubIFDs' values landed, or NULL
+                                    ///< when they fit in the entry.
+  size_t sub_ifds_entry;            ///< Its index in `entries`.
+  /** Set when an entry did not fit in `entries`: a directory missing a tag
+   * is refused rather than written. */
+  bool entries_overflowed;
   uint32_t rows_per_strip;
   size_t strip_count;
   unsigned char ** strips; ///< Each strip's bytes as they go into the file.
@@ -329,6 +347,7 @@ static unsigned char * tiff_add_entry(tiff_page_t * page, uint16_t tag,
     uint16_t type, uint32_t count, const unsigned char * values,
     size_t value_size) {
   if (page->entry_count >= sizeof(page->entries) / sizeof(page->entries[0])) {
+    page->entries_overflowed = true;
     return NULL;
   }
   tiff_entry_out_t * e = &page->entries[page->entry_count++];
@@ -546,6 +565,7 @@ static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
   // Offsets are 4 bytes in classic TIFF and 8 in BigTIFF. The larger figure
   // is only an upper bound; tiff_add_entry records what it actually used.
   need += page->strip_count * (page->bigtiff ? 8u : 4u) * 2u;
+  need += page->level_count * (page->bigtiff ? 8u : 4u); // SubIFDs
   need += 8u * 2u;                     // Two RATIONAL resolutions
   need += page->icc_size;              // The profile, if there is one
   need += page->icc_size > 4u ? (page->icc_size & 1u) : 0u;
@@ -566,9 +586,10 @@ static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
   page->pool_size = 0;
 
   unsigned char scratch[8];
-  // 254 sorts before every other tag, so it goes first. A reader that sees
-  // bit 0 on a directory in the main chain takes it for a smaller copy of the
-  // full-size page before it, which is what the item was.
+  // 254 sorts before every other tag, so it goes first. Bit 0 says "reduced
+  // resolution", which a level is wherever it is written; a reader that
+  // finds it in a SubIFD and one that finds it in the main chain both take
+  // the directory for a smaller copy of its page.
   if (page->is_level) {
     tiff_put_u32(scratch, 1u, be);
     tiff_add_entry(page, GIMG_TIFF_TAG_NEW_SUBFILE_TYPE, GIMG_TIFF_TYPE_LONG,
@@ -697,6 +718,29 @@ static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
     tiff_add_entry(page, GIMG_TIFF_TAG_PREDICTOR, GIMG_TIFF_TYPE_SHORT, 1u,
         scratch, 2u);
   }
+  // SubIFDs (330), between the predictor and ExtraSamples. The offsets are
+  // zeroes for now, like StripOffsets', and for the same reason: the levels'
+  // directories have no place in the file until it has a shape. IFD (13) in
+  // classic TIFF and IFD8 (18) in BigTIFF are the types Technical Note 1 and
+  // the BigTIFF proposal give the tag; LONG would read the same, but IFD says
+  // what the value is to a reader that walks a file it does not understand.
+  if (page->level_count > 0u) {
+    const size_t unit = page->bigtiff ? 8u : 4u;
+    size_t bytes = 0;
+    if (!gcu_safe_mul_size(page->level_count, unit, &bytes) ||
+        page->level_count > 0xFFFFFFFFu) {
+      return GIMG_ERR_LIMIT;
+    }
+    unsigned char * zeroes = (unsigned char *)gimg_calloc(alloc, bytes, 1u);
+    if (!zeroes) {
+      return GIMG_ERR_OOM;
+    }
+    page->sub_ifds_in_pool = tiff_add_entry(page, GIMG_TIFF_TAG_SUB_IFDS,
+        page->bigtiff ? GIMG_TIFF_TYPE_IFD8 : GIMG_TIFF_TYPE_IFD,
+        (uint32_t)page->level_count, zeroes, bytes);
+    page->sub_ifds_entry = page->entry_count - 1u;
+    gimg_free(alloc, zeroes);
+  }
   // **No Orientation tag, deliberately.**
   //
   // gimg_item_decode applies the orientation for every codec in this
@@ -734,7 +778,9 @@ static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
     tiff_add_entry(page, GIMG_TIFF_TAG_ICC_PROFILE, GIMG_TIFF_TYPE_UNDEFINED,
         (uint32_t)page->icc_size, page->icc, page->icc_size);
   }
-  return GIMG_OK;
+  // tiff_add_entry cannot fail the call it is in, so it says so here: a
+  // directory that lost a tag to a full table is not one to write.
+  return page->entries_overflowed ? GIMG_ERR_INTERNAL : GIMG_OK;
 }
 
 static void tiff_clear_entries(const GIMG_Allocator * alloc, tiff_page_t * page) {
@@ -744,12 +790,46 @@ static void tiff_clear_entries(const GIMG_Allocator * alloc, tiff_page_t * page)
   page->entry_count = 0;
   page->offsets_in_pool = NULL;
   page->offsets_entry = 0;
+  page->sub_ifds_in_pool = NULL;
+  page->sub_ifds_entry = 0;
+  page->levels_filled = 0;
+  page->entries_overflowed = false;
   page->pool_at = 0;
+}
+
+/**
+ * The page a level hangs off: its role's subject, when that is a page.
+ *
+ * A subject that is itself a level is followed to the page it belongs to - a
+ * level of a level is a smaller copy of the same picture, and the reader
+ * takes SubIFDs from pages only. A subject that leads nowhere (out of range,
+ * the item itself, a loop of levels) gives the nearest page before the item,
+ * which is the reading the main-chain spelling always had.
+ */
+static size_t tiff_level_parent(
+    const GIMG_Doc * doc, const tiff_page_t * plan, size_t pages, size_t i) {
+  size_t at = gimg_item_role_subject(gimg_doc_item((GIMG_Doc *)doc, i));
+  for (size_t step = 0; step < pages && at < pages && at != i; step++) {
+    if (!plan[at].is_level) {
+      return at;
+    }
+    at = gimg_item_role_subject(gimg_doc_item((GIMG_Doc *)doc, at));
+  }
+  for (size_t k = i; k-- > 0u;) {
+    if (!plan[k].is_level) {
+      return k;
+    }
+  }
+  return 0u; // Item 0 is never a level, so this is not reached.
 }
 
 /**
  * Assign every offset. Classic TIFF is refused when one of them, or the
  * file's end, does not fit in 32 bits.
+ *
+ * Directories are laid out in item order, levels among them: an offset is
+ * absolute, so a SubIFD may sit anywhere, and item order keeps the file in
+ * the order the document was given in.
  */
 static GIMG_Result tiff_lay_out(
     tiff_page_t * plan, size_t pages, bool bigtiff, size_t * directory_at) {
@@ -968,6 +1048,17 @@ GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     }
   }
 
+  // ---- Hang every level off its page ------------------------------------
+  //
+  // Before the entries are built, because a page's SubIFDs entry has one
+  // value per level and its length decides where everything after it goes.
+  for (size_t i = 0; i < pages && r == GIMG_OK; i++) {
+    if (plan[i].is_level) {
+      plan[i].parent = tiff_level_parent(doc, plan, pages, i);
+      plan[plan[i].parent].level_count++;
+    }
+  }
+
   // ---- Choose classic or BigTIFF, then lay the file out ----------------
   //
   // The strips are measured first. A default save is BigTIFF only when an
@@ -1016,9 +1107,24 @@ GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     }
   }
   // The strip offsets are known now, so the entry that names them can be
-  // filled in - it was reserved with the right length and nothing else.
+  // filled in - it was reserved with the right length and nothing else. The
+  // same goes for each page's SubIFDs, which name its levels' directories in
+  // item order.
   for (size_t i = 0; i < pages && r == GIMG_OK; i++) {
     tiff_page_t * page = &plan[i];
+    if (page->is_level) {
+      tiff_page_t * owner = &plan[page->parent];
+      const size_t slot = owner->levels_filled++;
+      unsigned char * dst = owner->sub_ifds_in_pool
+          ? owner->sub_ifds_in_pool
+          : owner->entries[owner->sub_ifds_entry].inline_bytes;
+      if (owner->bigtiff) {
+        tiff_put_u64(dst + (slot * 8u), (uint64_t)directory_at[i], be);
+      }
+      else {
+        tiff_put_u32(dst + (slot * 4u), (uint32_t)directory_at[i], be);
+      }
+    }
     if (page->offsets_in_pool) {
       for (size_t s = 0; s < page->strip_count; s++) {
         if (page->bigtiff) {
@@ -1040,6 +1146,17 @@ GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
       else {
         tiff_put_u32(page->entries[page->offsets_entry].inline_bytes,
             (uint32_t)page->strip_offsets[0], be);
+      }
+    }
+  }
+
+  // Each page's next pointer: the page after it in the chain, levels skipped.
+  if (r == GIMG_OK) {
+    uint64_t following = 0u;
+    for (size_t i = pages; i-- > 0u;) {
+      if (!plan[i].is_level) {
+        plan[i].next_at = following;
+        following = (uint64_t)directory_at[i];
       }
     }
   }
@@ -1119,9 +1236,12 @@ GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * doc,
       r = tiff_write(stream, raw, entry_len, &total);
     }
     if (r == GIMG_OK) {
+      // The main chain runs through the pages only. A level's own next
+      // pointer is zero: a SubIFD's chain is the list its page's tag holds,
+      // and a reader that followed a level's next pointer into the following
+      // page would read that page twice.
       unsigned char next[8];
-      const uint64_t nxt =
-          (i + 1u < pages) ? (uint64_t)directory_at[i + 1u] : 0u;
+      const uint64_t nxt = page->is_level ? 0u : page->next_at;
       if (page->bigtiff) {
         tiff_put_u64(next, nxt, be);
       }

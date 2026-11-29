@@ -60,6 +60,16 @@
  * turned to underscores>.raw, and prints one tab-separated line per file
  * saying what libtiff made of it. Sixty-one files went from sixty-one
  * container starts to one.
+ *
+ *        dump_tiff_pixels_libtiff --tree <base-dir> <out-dir>   (paths on stdin)
+ *
+ * --tree is --batch over every directory rather than the first: each page of
+ * the main chain, and each directory the page's SubIFDs tag (330) names,
+ * reached with TIFFSetSubDirectory the way a pyramid-aware reader reaches it.
+ * Page P is written to <name>.p<P>.raw and its K'th SubIFD to
+ * <name>.p<P>.l<K>.raw, and the line says how many pages there were, how
+ * many levels each had, and each directory's NewSubfileType, so the
+ * structure is libtiff's reading and not the library's.
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -195,6 +205,156 @@ static int batch(const char * base, const char * out_dir) {
   return 0;
 }
 
+/** Decode the current directory and write it to @p raw_path. */
+static int dump_current(TIFF * tif, const char * raw_path) {
+  uint32_t w = 0, h = 0;
+  TIFFGetField(tif, TIFFTAG_IMAGEWIDTH, &w);
+  TIFFGetField(tif, TIFFTAG_IMAGELENGTH, &h);
+  if (w == 0u || h == 0u || (uint64_t)w * h > (uint64_t)1 << 28) {
+    return 0;
+  }
+  uint16_t as_stored = ORIENTATION_TOPLEFT;
+  TIFFGetFieldDefaulted(tif, TIFFTAG_ORIENTATION, &as_stored);
+  uint32_t * raster = (uint32_t *)_TIFFmalloc((tmsize_t)w * h * 4);
+  if (!raster || !TIFFReadRGBAImageOriented(tif, w, h, raster, as_stored, 0)) {
+    if (raster) {
+      _TIFFfree(raster);
+    }
+    return 0;
+  }
+  FILE * out = fopen(raw_path, "wb");
+  if (!out) {
+    _TIFFfree(raster);
+    return 0;
+  }
+  fwrite("TIFO", 1, 4, out);
+  put_u32_le(out, w);
+  put_u32_le(out, h);
+  for (uint32_t i = 0; i < w * h; i++) {
+    const uint32_t p = raster[i];
+    const unsigned char rgba[4] = {(unsigned char)TIFFGetR(p),
+        (unsigned char)TIFFGetG(p), (unsigned char)TIFFGetB(p),
+        (unsigned char)TIFFGetA(p)};
+    fwrite(rgba, 1, 4, out);
+  }
+  fclose(out);
+  _TIFFfree(raster);
+  return 1;
+}
+
+/** Append @p text to @p buf without running past @p size. */
+static void append(char * buf, size_t size, const char * text) {
+  const size_t used = strlen(buf);
+  if (used + 1u < size) {
+    snprintf(buf + used, size - used, "%s", text);
+  }
+}
+
+/**
+ * Every page and every SubIFD of each file named on stdin. One line per file:
+ *   name \t status=ok \t pages=N \t levels=a,b,... \t subfile=p0:l0/l1,p1:...
+ * or status=refused \t at=<where libtiff stopped>.
+ */
+static int tree(const char * base, const char * out_dir) {
+  char line[4096];
+  while (fgets(line, (int)sizeof(line), stdin)) {
+    size_t n = strlen(line);
+    while (n > 0u && (line[n - 1u] == '\n' || line[n - 1u] == '\r')) {
+      line[--n] = '\0';
+    }
+    if (n == 0u) {
+      continue;
+    }
+    char full[8192];
+    snprintf(full, sizeof(full), "%s/%s", base, line);
+    char flat[4096];
+    flatten(line, flat, sizeof(flat));
+    TIFF * tif = TIFFOpen(full, "r");
+    if (!tif) {
+      printf("%s\tstatus=refused\tat=open\n", line);
+      continue;
+    }
+    char levels[4096] = "";
+    char subfile[4096] = "";
+    int page = 0;
+    int ok = 1;
+    char where[64] = "";
+    for (;;) {
+      char raw_path[8192];
+      snprintf(raw_path, sizeof(raw_path), "%s/%s.p%d.raw", out_dir, flat, page);
+      uint32_t kind = 0;
+      TIFFGetFieldDefaulted(tif, TIFFTAG_SUBFILETYPE, &kind);
+      char piece[64];
+      snprintf(piece, sizeof(piece), "%sp%d:%u", page ? "," : "", page,
+          (unsigned)kind);
+      append(subfile, sizeof(subfile), piece);
+      if (!dump_current(tif, raw_path)) {
+        snprintf(where, sizeof(where), "page%d", page);
+        ok = 0;
+        break;
+      }
+      // The SubIFDs entry, copied: the array belongs to the directory and is
+      // gone once another one is read.
+      uint16_t count = 0;
+      uint64_t * offsets = NULL;
+      uint64_t copy[256];
+      if (TIFFGetField(tif, TIFFTAG_SUBIFD, &count, &offsets) && offsets) {
+        if (count > 256u) {
+          snprintf(where, sizeof(where), "page%d-subifds", page);
+          ok = 0;
+          break;
+        }
+        memcpy(copy, offsets, count * sizeof(uint64_t));
+      }
+      else {
+        count = 0;
+      }
+      snprintf(piece, sizeof(piece), "%s%u", page ? "," : "", (unsigned)count);
+      append(levels, sizeof(levels), piece);
+      for (uint16_t k = 0; k < count && ok; k++) {
+        if (!TIFFSetSubDirectory(tif, copy[k])) {
+          snprintf(where, sizeof(where), "page%d-level%u", page, (unsigned)k);
+          ok = 0;
+          break;
+        }
+        kind = 0;
+        TIFFGetFieldDefaulted(tif, TIFFTAG_SUBFILETYPE, &kind);
+        snprintf(piece, sizeof(piece), "%s%u", k ? "/" : ":", (unsigned)kind);
+        append(subfile, sizeof(subfile), piece);
+        snprintf(raw_path, sizeof(raw_path), "%s/%s.p%d.l%u.raw", out_dir,
+            flat, page, (unsigned)k);
+        if (!dump_current(tif, raw_path)) {
+          snprintf(where, sizeof(where), "page%d-level%u", page, (unsigned)k);
+          ok = 0;
+        }
+      }
+      if (!ok) {
+        break;
+      }
+      // Back to the page, so that the next directory read is the one after
+      // it in the main chain rather than the one after its last level.
+      if (count > 0u && !TIFFSetDirectory(tif, (tdir_t)page)) {
+        snprintf(where, sizeof(where), "page%d-return", page);
+        ok = 0;
+        break;
+      }
+      if (!TIFFReadDirectory(tif)) {
+        break;
+      }
+      page++;
+    }
+    TIFFClose(tif);
+    if (ok) {
+      printf("%s\tstatus=ok\tpages=%d\tlevels=%s\tsubfile=%s\n", line,
+          page + 1, levels, subfile);
+    }
+    else {
+      printf("%s\tstatus=refused\tat=%s\n", line, where);
+    }
+  }
+  return 0;
+}
+
 int main(int argc, char ** argv) {
   const char * path = NULL;
   const char * out_path = NULL;
@@ -206,6 +366,11 @@ int main(int argc, char ** argv) {
     TIFFSetWarningHandler(quiet);
     TIFFSetErrorHandler(quiet);
     return batch(argv[2], argv[3]);
+  }
+  if (argc >= 4 && !strcmp(argv[1], "--tree")) {
+    TIFFSetWarningHandler(quiet);
+    TIFFSetErrorHandler(quiet);
+    return tree(argv[2], argv[3]);
   }
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--page") && i + 1 < argc) {
@@ -227,9 +392,9 @@ int main(int argc, char ** argv) {
   if (!path) {
     fprintf(stderr,
         "usage: %s [--page N] [--info] [--verbose] [-o out] <file.tif>\n"
-        "       %s --batch <base-dir> <out-dir>   (paths on stdin)\n",
-        argv[0],
-        argv[0]);
+        "       %s --batch <base-dir> <out-dir>   (paths on stdin)\n"
+        "       %s --tree <base-dir> <out-dir>    (paths on stdin)\n",
+        argv[0], argv[0], argv[0]);
     return 2;
   }
   if (!verbose) {

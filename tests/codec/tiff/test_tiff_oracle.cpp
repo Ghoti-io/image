@@ -1110,6 +1110,268 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
   }
 }
 
+namespace {
+
+/** libtiff's walk of one file: every page and every SubIFD, see --tree. */
+struct Tree {
+  bool ok = false;
+  std::string at;      ///< Where libtiff stopped, when it did.
+  std::string levels;  ///< Levels per page, comma-separated.
+  std::string subfile; ///< NewSubfileType of every directory.
+  int pages = 0;
+};
+
+std::map<std::string, Tree> ask_libtiff_tree(const std::string & dir,
+    const std::vector<std::string> & names) {
+  std::map<std::string, Tree> out;
+  const std::string root = oracle_gate::repo_root();
+  if (root.empty()) { return out; }
+  const std::string list = out_dir() + "/tree.list";
+  {
+    std::ofstream f(list);
+    for (const std::string & n : names) { f << n << "\n"; }
+  }
+  const std::string answers = out_dir() + "/tree.answers";
+  const std::string cmd = "\"" + root + "/tools/oracle/oracle-exec\"" +
+      " --scratch \"" + out_dir() + "\" libtiff -- \"" + root +
+      "/tests/tools/tiff-oracle/build/dump_tiff_pixels_libtiff\" --tree \"" +
+      dir + "\" \"" + out_dir() + "\" < \"" + list + "\" > \"" + answers +
+      "\" 2>/dev/null";
+  if (std::system(cmd.c_str()) != 0) { return out; }
+  std::ifstream f(answers);
+  std::string line;
+  while (std::getline(f, line)) {
+    std::vector<std::string> parts;
+    size_t at = 0;
+    while (at <= line.size()) {
+      const size_t tab = line.find('\t', at);
+      parts.push_back(line.substr(at,
+          tab == std::string::npos ? std::string::npos : tab - at));
+      if (tab == std::string::npos) { break; }
+      at = tab + 1u;
+    }
+    if (parts.size() < 2u) { continue; }
+    Tree t;
+    for (size_t i = 1; i < parts.size(); i++) {
+      const size_t eq = parts[i].find('=');
+      if (eq == std::string::npos) { continue; }
+      const std::string key = parts[i].substr(0, eq);
+      const std::string val = parts[i].substr(eq + 1u);
+      if (key == "status") { t.ok = (val == "ok"); }
+      else if (key == "at") { t.at = val; }
+      else if (key == "pages") { t.pages = std::stoi(val); }
+      else if (key == "levels") { t.levels = val; }
+      else if (key == "subfile") { t.subfile = val; }
+    }
+    out[parts[0]] = t;
+  }
+  return out;
+}
+
+/** An opaque RGBA8 or GRAY8 raster whose every pixel says where it is. */
+GIMG_Raster * pyramid_raster(uint32_t w, uint32_t h, size_t item, bool gray) {
+  GIMG_Raster * r = nullptr;
+  if (gimg_raster_create(w, h, gray ? &GIMG_PIXEL_GRAY8 : &GIMG_PIXEL_RGBA8,
+          GIMG_RASTER_OWNED, nullptr, 0, &r) != GIMG_OK) {
+    return nullptr;
+  }
+  uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(r));
+  const size_t stride = gimg_raster_stride_bytes(r);
+  for (uint32_t y = 0; y < h; y++) {
+    for (uint32_t x = 0; x < w; x++) {
+      if (gray) {
+        px[y * stride + x] = (uint8_t)(item * 50u + y * 7u + x * 3u);
+      }
+      else {
+        uint8_t * p = px + y * stride + x * 4u;
+        p[0] = (uint8_t)(item * 60u + x * 9u);
+        p[1] = (uint8_t)(y * 11u + item);
+        p[2] = (uint8_t)(x * y + item * 13u);
+        p[3] = 255u; // Opaque: libtiff's raster is premultiplied.
+      }
+    }
+  }
+  return r;
+}
+
+} // namespace
+
+/**
+ * A pyramid this codec writes, libtiff walks the same way: the same pages in
+ * the main chain, the same levels in each page's SubIFDs, NewSubfileType 1 on
+ * every level and 0 on every page, and the pixels of every directory.
+ *
+ * The round-trip test checks the writer against this library's reader; this
+ * checks it against the reference reader of the format, through
+ * TIFFSetSubDirectory, which is how a pyramid-aware libtiff caller reaches a
+ * level.
+ */
+TEST(TiffOracle, PyramidsWeWriteLibtiffWalksAsPagesAndSubIfds) {
+  if (!oracle_gate::reachable("libtiff")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
+  struct Mode {
+    const char * name;
+    uint8_t compression, predictor, big_endian, bigtiff;
+  };
+  const Mode modes[] = {
+      {"stored", 0u, 0u, 0u, 0u},
+      {"packbits", 1u, 0u, 0u, 0u},
+      {"lzw-predictor", 2u, 2u, 0u, 0u},
+      {"deflate-predictor", 3u, 2u, 0u, 0u},
+      {"big-endian-lzw", 2u, 0u, 1u, 0u},
+      {"bigtiff", 0u, 0u, 0u, GIMG_TIFF_BIG_FORCE},
+      {"bigtiff-big-endian-deflate", 3u, 0u, 1u, GIMG_TIFF_BIG_FORCE},
+  };
+  struct Item {
+    uint32_t w, h;
+    bool level;
+    size_t subject;
+  };
+  struct Shape {
+    const char * name;
+    bool gray;
+    std::vector<Item> items;
+    std::string levels;  ///< What libtiff must report.
+    std::string subfile;
+    /** Source item of each directory in libtiff's order (page, its levels). */
+    std::vector<size_t> order;
+  };
+  const Shape shapes[] = {
+      {"one-page", false, {{24, 16, false, 0}, {12, 8, true, 0}, {6, 4, true, 0}},
+          "2", "p0:0:1/1", {0, 1, 2}},
+      {"pages", true,
+          {{20, 20, false, 0}, {10, 10, true, 0}, {15, 9, false, 0},
+              {17, 5, false, 0}, {8, 3, true, 3}, {4, 2, true, 3}},
+          "1,0,2", "p0:0:1,p1:0,p2:0:1/1", {0, 1, 2, 3, 4, 5}},
+      {"level-after-another-page", false,
+          {{16, 16, false, 0}, {9, 9, false, 0}, {8, 8, true, 0}},
+          "1,0", "p0:0:1,p1:0", {0, 2, 1}},
+  };
+
+  const std::string written_dir = out_dir() + "/pyramids";
+  ASSERT_EQ(std::system(("rm -rf \"" + written_dir + "\" && mkdir -p \"" +
+                           written_dir + "\"")
+                            .c_str()),
+      0);
+  std::vector<std::string> names;
+  std::map<std::string, const Shape *> shape_of;
+  std::map<std::string, std::vector<Image>> expected;
+  for (const Shape & sh : shapes) {
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
+    ASSERT_EQ(gimg_doc_set_item_count(doc, sh.items.size()), GIMG_OK);
+    std::vector<Image> want;
+    for (size_t i = 0; i < sh.items.size(); i++) {
+      GIMG_Raster * r = pyramid_raster(sh.items[i].w, sh.items[i].h, i, sh.gray);
+      ASSERT_NE(r, nullptr);
+      Image img;
+      img.width = sh.items[i].w;
+      img.height = sh.items[i].h;
+      img.ok = true;
+      const uint8_t * px = static_cast<const uint8_t *>(gimg_raster_pixels(r));
+      const size_t stride = gimg_raster_stride_bytes(r);
+      for (uint32_t y = 0; y < img.height; y++) {
+        for (uint32_t x = 0; x < img.width; x++) {
+          if (sh.gray) {
+            const uint8_t g = px[y * stride + x];
+            img.rgba.insert(img.rgba.end(), {g, g, g, 255u});
+          }
+          else {
+            const uint8_t * p = px + y * stride + x * 4u;
+            img.rgba.insert(img.rgba.end(), {p[0], p[1], p[2], p[3]});
+          }
+        }
+      }
+      want.push_back(img);
+      gimg_item_set_raster(gimg_doc_item(doc, i), r);
+      if (sh.items[i].level) {
+        gimg_item_set_role(
+            gimg_doc_item(doc, i), GIMG_ITEM_LEVEL, sh.items[i].subject);
+      }
+    }
+    for (const Mode & m : modes) {
+      GIMG_Save_Options opts = {};
+      opts.tiff_compression = m.compression;
+      opts.tiff_predictor = m.predictor;
+      opts.tiff_big_endian = m.big_endian;
+      opts.tiff_bigtiff = m.bigtiff;
+      opts.tiff_rows_per_strip = 3;
+      GIMG_Stream * out = nullptr;
+      ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+      ASSERT_EQ(gimg_doc_save(doc, out, "tiff", &opts, nullptr), GIMG_OK);
+      const void * buf = nullptr;
+      size_t size = 0;
+      gimg_stream_output_buffer(out, &buf, &size);
+      const std::string name =
+          std::string(sh.name) + "." + m.name + ".tif";
+      std::ofstream f(written_dir + "/" + name, std::ios::binary);
+      f.write((const char *)buf, (long)size);
+      f.close();
+      gimg_stream_destroy(out);
+      names.push_back(name);
+      shape_of[name] = &sh;
+      expected[name] = want;
+    }
+    gimg_doc_destroy(doc);
+  }
+
+  const std::map<std::string, Tree> trees =
+      ask_libtiff_tree(written_dir, names);
+  long agreed = 0;
+  for (const std::string & name : names) {
+    SCOPED_TRACE(name);
+    const auto found = trees.find(name);
+    ASSERT_NE(found, trees.end()) << "libtiff said nothing about it";
+    const Tree & t = found->second;
+    ASSERT_TRUE(t.ok) << "libtiff stopped at " << t.at;
+    const Shape & sh = *shape_of[name];
+    EXPECT_EQ(t.levels, sh.levels);
+    EXPECT_EQ(t.subfile, sh.subfile);
+    // Directory k of libtiff's walk, as the file the dumper wrote for it.
+    std::vector<std::string> raws;
+    int page = -1;
+    size_t level = 0;
+    std::vector<int> counts;
+    {
+      size_t at = 0;
+      while (at <= sh.levels.size()) {
+        const size_t comma = sh.levels.find(',', at);
+        counts.push_back(std::stoi(sh.levels.substr(at,
+            comma == std::string::npos ? std::string::npos : comma - at)));
+        if (comma == std::string::npos) { break; }
+        at = comma + 1u;
+      }
+    }
+    for (int c : counts) {
+      page++;
+      raws.push_back(name + ".p" + std::to_string(page));
+      for (level = 0; level < (size_t)c; level++) {
+        raws.push_back(
+            name + ".p" + std::to_string(page) + ".l" + std::to_string(level));
+      }
+    }
+    ASSERT_EQ(raws.size(), sh.order.size());
+    bool all = true;
+    for (size_t k = 0; k < raws.size(); k++) {
+      const Image got = reference_pixels(raws[k]);
+      const Image & want = expected[name][sh.order[k]];
+      ASSERT_TRUE(got.ok) << raws[k];
+      EXPECT_EQ(got.width, want.width) << raws[k];
+      EXPECT_EQ(got.height, want.height) << raws[k];
+      EXPECT_TRUE(got.rgba == want.rgba) << raws[k] << ": pixels differ";
+      all = all && got.width == want.width && got.height == want.height &&
+          got.rgba == want.rgba;
+    }
+    if (all && t.levels == sh.levels && t.subfile == sh.subfile) {
+      agreed++;
+    }
+  }
+  std::printf("  wrote %zu pyramids: libtiff walked %ld the same way\n",
+      names.size(), agreed);
+  EXPECT_EQ(agreed, (long)names.size());
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
