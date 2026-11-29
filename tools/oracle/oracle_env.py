@@ -85,6 +85,7 @@ PROBE = {
     "icoutils": "icoutils ",
     "libwebp": "libwebp ",
     "piexif": "piexif ",
+    "exiftool": "ExifTool ",
     "libjpeg12": "libjpeg-turbo ",
     "ijg10": "jpeg-10 ",
     "goimage": "go-image ",

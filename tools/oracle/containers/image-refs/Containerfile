@@ -27,7 +27,7 @@
 # below comes from a stock image whose digest could stand in for it.
 #
 # Build it with `make oracle-build`, which is:
-#   podman build -t ghoti-image-oracle-refs:deb13-8 \
+#   podman build -t ghoti-image-oracle-refs:deb13-9 \
 #       -f tools/oracle/containers/image-refs/Containerfile tools/oracle
 # The build context is tools/oracle/ rather than this directory, so that
 # VERSIONS - the file that already pinned bmplib and bmpsuite, and is read by
@@ -88,8 +88,8 @@ ENV LANG=C.UTF-8 \
 #                          `anim_dump`, `webpmux`) and headers. `webpinfo` is
 #                          the Phase A structure gate; the rest land with later
 #                          WebP phases. Pillow/ImageMagick/GdkPixbuf also link
-#                          libwebp - three wrappers, one reading (see
-#                          notes/image/webp-plan.md §7).
+#                          libwebp - three wrappers, one reading, so none of
+#                          them is a second opinion on it.
 #   python3-piexif         What tests/data/jpeg/generate.py writes an EXIF
 #                          orientation with. Not a comparison oracle: a
 #                          *generator* dependency, and pinned for the reason
@@ -319,6 +319,49 @@ ENV BMPLIB_ROOT=/opt/bmplib \
     GIMG_DJPEG12=/opt/libjpeg-turbo/bin/djpeg-static \
     GIMG_LJT_ROOT=/opt/libjpeg-turbo
 
+# ExifTool, the one reader here that puts extended XMP back together.
+#
+# Adobe's XMP Specification Part 3 lets a JPEG carry XMP larger than one APP1
+# segment as a main packet plus "extended XMP" in segments of their own, and
+# every other reference in this image reads only the main packet: Pillow
+# returns it and refuses to write more, ImageMagick keeps it and hands back the
+# rest as an opaque `app1` profile. Before ExifTool the library's reassembly
+# was checked only by a script that walked the segments itself, which is the
+# same reading twice. ExifTool reads the extended part, checks its GUID and
+# merges it, and it writes extended XMP of its own, so it is a reference in
+# both directions.
+#
+# Debian's package at the snapshot above, and a digest besides. apt already
+# checks every package it installs against the signed index, so the digest is
+# not a second integrity check so much as the pin written where a reader of
+# tools/oracle/VERSIONS will find it: the bytes of this one package, measured
+# by us from the snapshot (the archive publishes the same SHA-256 in that
+# index). The package is fetched, checked, and then installed from that file
+# with dpkg, so the bytes installed are the bytes checked and a changed file
+# fails the build rather than becoming the reference. Its one dependency is
+# perl, which git above already installed at the snapshot's version (dpkg
+# would refuse the package otherwise); none of its recommended packages is
+# installed.
+COPY VERSIONS /build/VERSIONS
+RUN set -eu; \
+    want="$(awk '$1 == "exiftool" { print $2; exit }' /build/VERSIONS)"; \
+    want="${want#sha256:}"; \
+    test -n "$want" || { echo "VERSIONS has no exiftool line" >&2; exit 1; }; \
+    mkdir -p /tmp/exiftool && chown _apt /tmp/exiftool && cd /tmp/exiftool; \
+    apt-get update -qq; \
+    apt-get download libimage-exiftool-perl=13.25+dfsg-1; \
+    deb=/tmp/exiftool/libimage-exiftool-perl_13.25+dfsg-1_all.deb; \
+    got="$(sha256sum "$deb" | cut -d" " -f1)"; \
+    if [ "$got" != "$want" ]; then \
+        printf 'exiftool: VERSIONS says %s and the package is %s\n' \
+            "$want" "$got" >&2; \
+        exit 1; \
+    fi; \
+    dpkg -i "$deb"; \
+    test "$(exiftool -ver)" = "13.25" || { \
+        echo "exiftool does not answer 13.25" >&2; exit 1; }; \
+    cd /; rm -rf /tmp/exiftool /build/VERSIONS /var/lib/apt/lists/*
+
 # The version probe, copied in rather than written with printf inside a RUN. A
 # printf'd script puts a quoting layer between the check and the fact it
 # checks, and the first draft of `font`'s image had its \x27 escapes reach the
@@ -333,6 +376,6 @@ RUN set -eu; \
     gcc -O2 -Wall -Wextra -Werror -o /usr/local/bin/probe_tiff /build/probe_tiff.c -ltiff; \
     rm -rf /build; \
     for ref in pillow libjpeg giflib libtiff libtiffpic bmplib bmpsuite pixbuf netpbm \
-                   imagemagick icoutils libwebp piexif libjpeg12 ijg10; do \
+                   imagemagick icoutils libwebp piexif libjpeg12 ijg10 exiftool; do \
         /usr/local/bin/image-oracle-version "$ref"; \
     done

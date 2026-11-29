@@ -17,7 +17,8 @@ make oracle-verify    # print what answers, and at what version
 
 The references are Pillow, libjpeg-turbo 2.1.5, giflib, GdkPixbuf, netpbm,
 ImageMagick, piexif, bmplib and bmpsuite at pinned commits, libjpeg-turbo
-3.0.4 built from source for the 12- and 16-bit codecs, and IJG v10.
+3.0.4 built from source for the 12- and 16-bit codecs, IJG v10, and ExifTool
+for JPEG's extended XMP, which no other reference here reads.
 
 Counted by implementation rather than by name, those are one reference per
 format, and none for PNG decode. The second image
