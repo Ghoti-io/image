@@ -75,6 +75,15 @@ case "${1:-}" in
             # to stop, so host mode says so instead.
             printf '%s is built inside the oracle image and has no host equivalent; run without GHOTI_ORACLE_MODE=host\n' "$1" >&2
             exit 2 ;;
+  goimage|imagers)
+            # Not answerable here either, for the same reason: the two
+            # programs are compiled inside the second-reference image from
+            # containers/second-refs, by the toolchains and module and crate
+            # versions it pins, and the version they print carries the digest
+            # of the sources they were built from. A host build would be a
+            # different binary under the same answer.
+            printf '%s is built inside the second-reference image and has no host equivalent; run without GHOTI_ORACLE_MODE=host\n' "$1" >&2
+            exit 2 ;;
   bmplib)   git_ref bmplib ;;
   bmpsuite) git_ref bmpsuite ;;
   pixbuf)   exec python3 -c 'import gi; gi.require_version("GdkPixbuf", "2.0"); from gi.repository import GdkPixbuf; print("GdkPixbuf %d.%d.%d" % (GdkPixbuf.PIXBUF_MAJOR, GdkPixbuf.PIXBUF_MINOR, GdkPixbuf.PIXBUF_MICRO))' ;;

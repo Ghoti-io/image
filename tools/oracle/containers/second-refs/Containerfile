@@ -1,0 +1,92 @@
+# The second references: decoders whose code shares nothing with the first
+# references in containers/image-refs, in an image of their own.
+#
+# What the first image holds is, counted by implementation, one reference per
+# format: libjpeg-turbo (Pillow and the dumpers both reach it), libtiff
+# (ImageMagick reads TIFF through it), libwebp (Pillow, ImageMagick and
+# GdkPixbuf all wrap it), giflib. A misreading this library shares with that
+# one implementation is invisible to every comparison against it. The two
+# programs here are the second reading, and they are chosen for what they do
+# not link: none of them reaches libjpeg, libpng, zlib, libtiff, giflib or
+# libwebp.
+#
+#   ref-go-image   Go's standard image/jpeg and image/png, and
+#                  golang.org/x/image/tiff; Go's own compress/flate and
+#                  compress/lzw underneath
+#   ref-image-rs   the image-rs decoders: image's own BMP and ICO readers, the
+#                  gif crate (weezl for LZW) with frames composited by image,
+#                  the png crate with APNG composited by image, image-webp,
+#                  jpeg-decoder, and the tiff crate
+#
+# Both are used as black boxes: tests/codec/test_second_reference.cpp compares
+# what they decode a file to with what this library decodes it to, and nothing
+# of how they do it is read. Their sources are not part of this tree; what is
+# here is ours - a few hundred lines that open a file, call the decoder, and
+# write the samples out.
+#
+# A separate image rather than more of the first, because the first is built
+# from snapshot.debian.org at a fixed date and carries fifteen references that
+# every gate in the library depends on: rebuilding it to add two toolchains
+# would put all fifteen at risk for no gain, and nothing here comes from
+# Debian.
+#
+# Pins, all by digest or checksum and all from each project's own registry:
+#   - the three base images by manifest digest (Docker Official Images);
+#   - golang.org/x/image by version in go/go.mod, with its module hash in
+#     go/go.sum, which the go command checks against sum.golang.org when it
+#     downloads it;
+#   - every crate by exact version in rs/Cargo.toml and, with its checksum, in
+#     rs/Cargo.lock, which `--locked` holds the build to.
+# It is still an image built here, so the run-time version check is the real
+# guarantee: image-oracle-version prints the versions each program was built
+# with and the digest of the sources it was built from, and
+# tools/oracle/oracle_env.py refuses an image whose answer is not the one
+# containers/IMAGES names for this tree.
+#
+# Build it with `make oracle-build`, which runs
+#   podman build -t <the tag IMAGES names for goimage> \
+#       -f tools/oracle/containers/second-refs/Containerfile tools/oracle
+# with tools/oracle as the context, as for the first image.
+
+FROM docker.io/library/golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS go
+
+# GOTOOLCHAIN=local: the toolchain is the image's, never one the go command
+# downloads because a go.mod asked for it. GOFLAGS=-mod=readonly: go.mod and
+# go.sum are what was committed, or the build fails.
+ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
+COPY containers/second-refs/go/ /src/go/
+RUN set -eu; \
+    cd /src/go; \
+    mkdir -p /out; \
+    find . -type f | LC_ALL=C sort | while read -r f; do sha256sum "$f"; done \
+        | sha256sum | cut -c1-64 > /out/go.src; \
+    go build -trimpath -o /out/ref-go-image .; \
+    /out/ref-go-image --version
+
+FROM docker.io/library/rust:1.99.1-slim-trixie@sha256:e97df055c54a05160e7c67ba3b2963de6ddb95903911baf8922dbcd1b394f698 AS rs
+
+COPY containers/second-refs/rs/ /src/rs/
+RUN set -eu; \
+    cd /src/rs; \
+    find . -type f | LC_ALL=C sort | while read -r f; do sha256sum "$f"; done \
+        | sha256sum | cut -c1-64 > /tmp/rs.src; \
+    cargo build --release --locked; \
+    mkdir -p /out; \
+    cp target/release/ref-image-rs /out/; \
+    cp /tmp/rs.src /out/rs.src; \
+    /out/ref-image-rs --version
+
+# The base the first image uses, at the same digest.
+FROM docker.io/library/debian:13-slim@sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+COPY --from=go /out/ref-go-image /usr/local/bin/ref-go-image
+COPY --from=go /out/go.src /opt/second-refs/go.src
+COPY --from=rs /out/ref-image-rs /usr/local/bin/ref-image-rs
+COPY --from=rs /out/rs.src /opt/second-refs/rs.src
+COPY containers/second-refs/image-oracle-version /usr/local/bin/image-oracle-version
+RUN set -eu; \
+    chmod +x /usr/local/bin/image-oracle-version; \
+    for ref in goimage imagers; do /usr/local/bin/image-oracle-version "$ref"; done

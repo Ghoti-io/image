@@ -1,0 +1,16 @@
+#!/bin/sh
+# What oracle_env.py's probe runs in the second-reference image: one line per
+# reference, taken from the program that answers rather than from the tag.
+#
+# Each line ends with the digest of the sources the program was built from
+# (src:<sha256>, written at build time by the Containerfile), so that an image
+# built from an older ref-go-image or ref-image-rs than the tree holds cannot
+# answer under this tree's pin: oracle_env.py computes the same digest from
+# the tree and IMAGES' "src:@<dir>" asks for it.
+set -eu
+case "${1:-}" in
+  goimage) printf '%s src:%s\n' "$(/usr/local/bin/ref-go-image --version)" "$(cat /opt/second-refs/go.src)" ;;
+  imagers) printf '%s src:%s\n' "$(/usr/local/bin/ref-image-rs --version)" "$(cat /opt/second-refs/rs.src)" ;;
+  *)       printf 'image-oracle-version: no such reference: %s\n' "${1:-}" >&2
+           exit 2 ;;
+esac

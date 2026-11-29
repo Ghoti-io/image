@@ -4,7 +4,9 @@
 # answers>. Read by tools/oracle/oracle_env.py, which splits on tabs and takes
 # three fields. It is machine-read, not documentation.
 #
-# All twelve names share one image, which is the shape this library needs and
+# The two second references at the end of this file have an image of their
+# own; their block says why. Every other name shares one image, which is the
+# shape this library needs and
 # not the shape `unicode` and `font` have: a single `make test` reaches for
 # several of these references, sometimes in one test binary, so twelve images
 # would be twelve things to keep in step for no gain. (This paragraph said
@@ -210,6 +212,42 @@ piexif	localhost/ghoti-image-oracle-refs:deb13-8	piexif 1.1.3	The EXIF writer te
 # enough to absorb a real one.
 libjpeg12	localhost/ghoti-image-oracle-refs:deb13-8	@VERSIONS:libjpeg-turbo	The 12- and 16-bit JPEG codecs, through cjpeg-static and djpeg-static
 ijg10	localhost/ghoti-image-oracle-refs:deb13-8	@VERSIONS:jpeg-10	Pinned and reachable; answers nothing yet - see the note above for what it does and does not read
+
+# The second references: decoders whose code is independent of the first
+# reference each format is compared with, in an image of their own built from
+# containers/second-refs (its Containerfile says why it is separate).
+#
+# Counted by implementation, the names above give one reference per format:
+# libjpeg-turbo for JPEG (pillow, libjpeg and libjpeg12 are all it, and ijg10
+# answers nothing), libtiff for TIFF (imagemagick reads TIFF through it),
+# libwebp for WebP (Pillow, ImageMagick and GdkPixbuf wrap it), giflib for GIF
+# (imagemagick's own reader corroborates our output, not our decode), the
+# Pillow/GdkPixbuf/ImageMagick trio for ICO and Pillow for BMP fixtures - and
+# none at all for PNG decode. These two read every one of those formats
+# without linking any of those libraries:
+#
+#   goimage   Go's image/jpeg and image/png and golang.org/x/image/tiff,
+#             written in Go on Go's own compress/flate and compress/lzw;
+#             JPEG, PNG and TIFF
+#   imagers   image-rs: image's own BMP and ICO readers, gif (weezl for LZW)
+#             and png with frames composited by image, image-webp,
+#             jpeg-decoder (which reads lossless SOF3 as well) and tiff (weezl,
+#             fax, and zune-jpeg for JPEG-in-TIFF); BMP, ICO, GIF, PNG and
+#             APNG, WebP, JPEG and TIFF
+#
+# Independence is claimed from what each links and from what each answers,
+# not from reading its source, which this library does not do. On JPEG's DCT
+# processes "independent" is a measurement in test_second_reference.cpp: a
+# decoder whose inverse DCT were libjpeg's would agree with this library's
+# (which matches libjpeg-turbo's) to the sample on every grayscale file, and
+# the sweep prints how many samples each one differs in.
+#
+# The version field ends with `src:@<dir>`: oracle_env.py replaces it with the
+# digest of the sources under containers/<dir>, and the image's probe prints
+# the digest of the sources it was built from, so an image built from other
+# sources than this tree's is refused rather than asked.
+goimage	localhost/ghoti-image-oracle-second:deb13-1	go-image go1.27.4 golang.org/x/image v0.48.0 src:@second-refs/go	JPEG, PNG and TIFF decoded by Go, through ref-go-image
+imagers	localhost/ghoti-image-oracle-second:deb13-1	image-rs rustc 1.99.1, gif 0.14.2, image 0.25.10, image-webp 0.2.4, jpeg-decoder 0.3.2, png 0.18.1, tiff 0.11.3 src:@second-refs/rs	BMP, ICO, GIF, PNG/APNG, WebP, JPEG and TIFF decoded by image-rs, through ref-image-rs
 
 # Not here, and each is its own piece of work:
 #   libpng      a second reading of every PNG this library writes; Pillow is

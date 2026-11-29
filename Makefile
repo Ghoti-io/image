@@ -1004,11 +1004,22 @@ ORACLE_IMAGE := $(shell awk -F'\t' '$$1 == "pillow" { print $$2; exit }' \
 	tools/oracle/containers/IMAGES)
 ORACLE_EXEC := tools/oracle/oracle-exec
 ORACLE_ENGINE ?= docker
+# The second references (Go and image-rs decoders) have an image of their own;
+# tools/oracle/containers/second-refs/Containerfile says why.
+ORACLE_SECOND_IMAGE := $(shell awk -F'\t' '$$1 == "goimage" { print $$2; exit }' \
+	tools/oracle/containers/IMAGES)
+ORACLE_SECOND_SOURCES := $(shell find tools/oracle/containers/second-refs -type f)
 
-oracle-build: ## Build the pinned oracle image (every reference and corpus 'make oracle-verify' names)
+oracle-build: ## Build both pinned oracle images (every reference and corpus 'make oracle-verify' names)
 	@printf '### Building %s ###\n' "$(ORACLE_IMAGE)"
 	$(ORACLE_ENGINE) build -t $(ORACLE_IMAGE) \
 		-f tools/oracle/containers/image-refs/Containerfile tools/oracle
+	@$(MAKE) --no-print-directory oracle-build-second
+
+oracle-build-second: ## Build the second-reference image (goimage, imagers) alone
+	@printf '### Building %s ###\n' "$(ORACLE_SECOND_IMAGE)"
+	$(ORACLE_ENGINE) build -t $(ORACLE_SECOND_IMAGE) \
+		-f tools/oracle/containers/second-refs/Containerfile tools/oracle
 	@$(MAKE) --no-print-directory oracle-verify
 
 oracle-verify: ## Print which reference answers for each name, and at what version
@@ -1120,7 +1131,7 @@ oracle-tools: ## Build the JPEG, GIF, BMP and TIFF oracle tools inside the image
 	fi
 	@printf '\033[0;32mOracle tools built against the pinned references.\033[0m\n'
 
-.PHONY: oracle-build oracle-verify oracle-tools
+.PHONY: oracle-build oracle-build-second oracle-verify oracle-tools
 
 ####################################################################
 # What make test reads that git does not hold.
@@ -1143,7 +1154,7 @@ ORACLE_INPUTS_STAMP := tests/out/.oracle-inputs
 ORACLE_INPUT_DIRS := tests/data/tiff-corpus tests/data/tiff-fax \
 	tests/data/tiff-logluv tests/data/tiff-depth
 ORACLE_INPUT_SOURCES := tools/oracle/containers/IMAGES tools/oracle/VERSIONS \
-	$(wildcard tests/tools/*-oracle/*.c)
+	$(wildcard tests/tools/*-oracle/*.c) $(ORACLE_SECOND_SOURCES)
 
 test-inputs: ## Fetch and generate everything make test reads that git does not hold
 	@sh tools/webp/fetch.sh
@@ -1164,6 +1175,12 @@ $(ORACLE_INPUTS_STAMP): $(ORACLE_INPUT_SOURCES)
 		exit 1; }
 	@$(ORACLE_ENGINE) image inspect $(ORACLE_IMAGE) >/dev/null 2>&1 || \
 		$(MAKE) --no-print-directory oracle-build
+	@# The second image is asked for its pin rather than only looked for: its
+	@# tag stays put when containers/second-refs changes, and the pin carries
+	@# the digest of those sources, so an image built from older ones is
+	@# rebuilt here instead of being refused by every sweep that asks it.
+	@python3 tools/oracle/oracle_env.py goimage imagers >/dev/null 2>&1 || \
+		$(MAKE) --no-print-directory oracle-build-second
 	@$(MAKE) --no-print-directory oracle-tools
 	@mkdir -p $(@D) && touch $@
 

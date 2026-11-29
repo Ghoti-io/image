@@ -1,0 +1,24 @@
+# The image-rs decoders tests/codec/test_second_reference.cpp compares this
+# library with. Every requirement is `=`: a bare version is a caret range in
+# Cargo, and the image would read a different decoder on every rebuild.
+# Cargo.lock beside this file fixes the rest of the graph, with checksums, and
+# the build runs --locked so that it cannot move.
+[package]
+name = "ref-image-rs"
+version = "0.0.0"
+edition = "2021"
+license = "LGPL-3.0-only"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "ref-image-rs"
+path = "src/main.rs"
+
+[dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "ico", "png", "tiff"] }
+image-webp = "=0.2.4"
+jpeg-decoder = { version = "=0.3.2", default-features = false }
+
+[profile.release]
+debug = false

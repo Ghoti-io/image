@@ -42,6 +42,7 @@ Modes, from GHOTI_ORACLE_MODE:
   host                 run this machine's own copy, and print what it is
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -86,6 +87,8 @@ PROBE = {
     "piexif": "piexif ",
     "libjpeg12": "libjpeg-turbo ",
     "ijg10": "jpeg-10 ",
+    "goimage": "go-image ",
+    "imagers": "image-rs ",
 }
 
 CONTAINER_PROBE = "image-oracle-version"
@@ -118,6 +121,35 @@ def versions_file():
             if len(parts) >= 2 and parts[0] not in _versions:
                 _versions[parts[0]] = parts[1]
     return _versions
+
+
+def source_digest(rel):
+    """The digest of the sources under containers/<rel>, as the image has it.
+
+    The second-reference image compiles its two programs from
+    containers/second-refs/go and .../rs and records this digest beside each,
+    so a version field ending in `src:@<rel>` names the sources *this tree*
+    holds and check_pin() refuses an image built from any others. Spelled
+    exactly as the Containerfile spells it: `sha256sum` of every file, the
+    paths as `find .` prints them in C-locale order, and `sha256sum` of those
+    lines.
+    """
+    top = os.path.join(HERE, "containers", rel)
+    if not os.path.isdir(top):
+        raise OracleUnavailable(
+            "IMAGES names the sources in containers/%s, which is not a "
+            "directory" % rel)
+    names = []
+    for dirpath, _dirs, files in os.walk(top):
+        for f in files:
+            full = os.path.join(dirpath, f)
+            names.append("./" + os.path.relpath(full, top).replace(os.sep, "/"))
+    lines = []
+    for name in sorted(names, key=lambda n: n.encode("utf-8")):
+        with open(os.path.join(top, name[2:]), "rb") as handle:
+            lines.append("%s  %s\n" % (hashlib.sha256(handle.read()).hexdigest(),
+                                         name))
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
 
 
 def pins():
@@ -159,6 +191,11 @@ def pins():
                         "under %r, and VERSIONS has no such line"
                         % (name, key))
                 version = "%s %s" % (key, ref)
+            if " src:@" in version:
+                # The rest of the field is a directory under containers/ whose
+                # digest the answer must end with; see source_digest().
+                head, rel = version.split(" src:@", 1)
+                version = "%s src:%s" % (head, source_digest(rel.strip()))
             _pins[name] = (image, version, parts[3] if len(parts) > 3 else "")
     return _pins
 

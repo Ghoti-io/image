@@ -1,0 +1,115 @@
+# What tests/codec/test_second_reference.cpp may find, and why each is not a
+# defect of this library - or, where it is one, why it is still open.
+#
+# One line per kind of disagreement, eight tab-separated fields:
+#
+#   reference  the IMAGES name: goimage or imagers
+#   format     the sweep: jpeg, png, tiff, gif, bmp, ico, webp
+#   files      a pattern (fnmatch, without FNM_PATHNAME) over the path from
+#              the repository root
+#   outcome    differs        both decoded it, and some sample is past the
+#                             sweep's bound
+#              ref-refuses    the reference refused a file this library reads
+#                             (a gap of the reference's)
+#              ours-refuses   this library refused a file the reference reads
+#                             (an extra of the reference's)
+#              frames         both decoded it to different numbers or sizes of
+#                             frames
+#              not-comparable this library decoded it to samples the sweep
+#                             does not compare (float, or another model)
+#   count      how many files the line covers, exactly; a line that covers
+#              more or fewer fails the sweep, so a pattern cannot absorb a
+#              new case and a fixed one cannot linger
+#   detail     for differs, `max=N`: the largest difference allowed, in units
+#              of the depth compared at, so a listed difference cannot grow
+#              unnoticed; otherwise text the refusal or the frame count must
+#              contain (the reference's own error, or this library's result),
+#              so a line for one reason does not excuse another; `-` for any
+#   class      who the format's specification says is right:
+#              ours       this library is wrong (open: the reason says why)
+#              reference  the reference is wrong
+#              open       the specification leaves it to the decoder
+#              gap        the reference does not implement what the file uses
+#              extra      the reference reads what the specification, or this
+#                         library's documented policy, refuses
+#              policy     this library departs from the specification's letter
+#                         on purpose, and its format page says so
+#              A refusal the reference words as "unsupported" is a gap; one
+#              that calls a valid file invalid is classed as the reference's.
+#   reason     why, with the clause
+#
+# Agreement on a refusal (both refuse) is counted and printed, not listed.
+#
+# reference	format	files	outcome	count	detail	class	reason
+goimage	jpeg	tests/data/jpeg/hier*	ref-refuses	26	unsupported JPEG feature: unknown marker	gap	T.81 Annex J hierarchical frames (DHP, SOF5-7): Go's image/jpeg reads baseline and progressive Huffman frames only, and names the DHP or SOF marker unknown
+goimage	jpeg	tests/data/jpeg/lossless*	ref-refuses	18	unsupported JPEG feature: unknown marker	gap	T.81 Annex H lossless frames (SOF3, SOF11): not implemented by Go's image/jpeg
+goimage	jpeg	tests/data/jpeg/*arith*	ref-refuses	10	unsupported JPEG feature: unknown marker	gap	T.81 Annex D arithmetic coding (SOF9-11, DAC): not implemented by Go's image/jpeg
+goimage	jpeg	tests/data/jpeg/dnl_zero_height.jpg	ref-refuses	1	unsupported JPEG feature: unknown marker	gap	T.81 B.2.5 DNL: a frame whose height is given by a DNL segment after the first scan; not implemented by Go's image/jpeg
+goimage	jpeg	tests/data/jpeg/*	ref-refuses	7	unsupported JPEG feature: precision	gap	12-bit sample precision (T.81 B.2.2 P = 12): Go's image/jpeg reads P = 8 only
+goimage	jpeg	tests/data/jpeg/*	ref-refuses	3	unsupported JPEG feature: luma/chroma subsampling ratio	gap	sampling factors T.81 B.2.2 allows that Go's image/jpeg does not implement (3x1, and 4:2:2 on a four-component frame)
+goimage	jpeg	tests/data/jpeg/*	ref-refuses	3	missing 0xff00 sequence	reference	restart intervals in non-interleaved scans (T.81 A.2.2, E.1.4: a non-interleaved MCU is one data unit, so the interval counts the component's blocks). Each file holds exactly the RST markers that rule implies, counted per scan; libjpeg-turbo and this library decode all three, and Go stops at a marker it did not expect
+goimage	jpeg	tests/data/jpeg/marker_tem.jpg	ref-refuses	1	unknown marker	open	TEM (X'FF01') before the frame header: T.81 B.1.1.3 defines it as a marker with no length, but the Annex B syntax gives it no place in an interchange stream. libjpeg and this library skip it; Go and jpeg-decoder refuse
+imagers	jpeg	tests/data/jpeg/*	ref-refuses	26	unsupported JPEG feature: Hierarchical	gap	T.81 Annex J hierarchical frames: not implemented by jpeg-decoder
+imagers	jpeg	tests/data/jpeg/*	ref-refuses	17	unsupported JPEG feature: ArithmeticEntropyCoding	gap	T.81 Annex D arithmetic coding: not implemented by jpeg-decoder
+imagers	jpeg	tests/data/jpeg/*	ref-refuses	7	unsupported JPEG feature: SamplePrecision(12)	gap	12-bit DCT frames: not implemented by jpeg-decoder
+imagers	jpeg	tests/data/jpeg/*	ref-refuses	1	unsupported JPEG feature: DNL	gap	T.81 B.2.5 DNL: not implemented by jpeg-decoder
+imagers	jpeg	tests/data/jpeg/lossless_noninterleaved*	ref-refuses	3	not all components have data	gap	a lossless frame coded as one scan per component (T.81 A.2.3, H.1): jpeg-decoder requires every component in one scan
+imagers	jpeg	tests/data/jpeg/marker_tem.jpg	ref-refuses	1	TEM marker found where not allowed	open	TEM (X'FF01') before the frame header: T.81 B.1.1.3 defines it as a marker with no length, but the Annex B syntax gives it no place in an interchange stream. libjpeg and this library skip it; Go and jpeg-decoder refuse
+imagers	jpeg	tests/data/jpeg/lossless_rgb_psv4_restart.jpg	differs	1	max=253	reference	restart intervals in a lossless frame: the same picture as lossless_rgb_psv4.jpg with restarts, which jpeg-decoder decodes to the same samples as this library. With the restarts it diverges at (0,3), the first sample of the second interval, where T.81 H.1.2.1 restarts the prediction at 2^(P-1) and the row at one-dimensional prediction; this library decodes the restart file to the same samples as the file without (JpegLoad.DecodeLossless)
+imagers	jpeg	tests/data/jpeg/lossless_rgb_psv7_pt1.jpg	differs	1	max=248	reference	point transform Pt = 1 (T.81 H.1.2.1, A.4): prediction is on the reduced samples. At the first sample that differs jpeg-decoder's value is (2 Ra + difference) mod 2^(P - Pt), the prediction taken from the sample already shifted back up; this library's and libjpeg-turbo 3.0.4's are Ra + difference
+imagers	jpeg	tests/data/jpeg/lossless_huff_subsampled.jpg	differs	1	max=239	reference	a lossless frame with sampling factors above one (interleaved MCU spanning lines, T.81 A.2.3): this library returns the source's first component exactly and the encoder's 2x2 means for the other two (124 and 207 at the first pixel, the means of hier_src_rgb.ppm being 124.25 and 207.25); jpeg-decoder's 157 and 175 are neither
+imagers	jpeg	tests/data/jpeg/lossless_huff_midrow.jpg	differs	1	max=251	open	a lossless restart interval that begins mid-row: T.81 H.1.2.1 says both that a restart's first line is predicted one-dimensionally and that the prediction 2^(P-1) is used at each interval's start. libjpeg and the ISO reference codec that wrote the file reset per line, and so does this library, which decodes the file to the image it was made from (lossless_huff_midrow.pgm); jpeg-decoder reads it the other way. tests/data/jpeg/README.md has the argument
+goimage	png	tests/data/png/png_apng_frame_*	ours-refuses	2	load: format error	extra	an APNG whose second fcTL is outside the canvas or empty (APNG spec, fcTL constraints): this library refuses the file, as its PNG page states; Go's image/png does not read APNG chunks and decodes the default image
+imagers	png	tests/data/png/png_apng_*16*	ref-refuses	3	does not support the color type	gap	16-bit APNG frames: image-rs composites animation frames at 8 bits only
+imagers	png	tests/data/png/png_apng_*	differs	3	max=1	reference	APNG_BLEND_OP_OVER onto an opaque pixel (PNG 12.13's source-over): source alpha 192 over destination alpha 255 is 192 + 255 (1 - 192/255) = 255 exactly; image-rs answers 254
+imagers	png	tests/data/png/png_gray_forbidden_palette.png	ours-refuses	1	load: format error	extra	a PLTE in a grayscale image: PNG 11.2.3 forbids it for colour types 0 and 4; this library and Go refuse the file, image-rs ignores the chunk
+imagers	png	tests/data/png/png_zlib_bad_adler.png	ours-refuses	1	corrupt data	extra	a zlib stream whose Adler-32 does not match (RFC 1950 2.2, which PNG 10.1 adopts): this library and Go refuse it, image-rs does not check
+goimage	tiff	tests/data/tiff*	ref-refuses	30	BitsPerSample of	gap	sample depths other than 1, 8 and 16 (TIFF 6.0 allows any): not implemented by golang.org/x/image/tiff
+goimage	tiff	tests/data/tiff*	ref-refuses	17	unsupported feature: color model	gap	separated (CMYK), YCbCr, CIELab and ICCLab photometric interpretations, and JPEG-in-TIFF's YCbCr: not implemented by golang.org/x/image/tiff
+goimage	tiff	tests/data/tiff*	ref-refuses	6	unsupported feature: compression value	gap	CCITT modified Huffman (2), old- and new-style JPEG (6, 7): not implemented by golang.org/x/image/tiff
+goimage	tiff	tests/data/tiff*	ref-refuses	4	not enough pixel data	reference	PlanarConfiguration 2 (TIFF 6.0 section 8) at 8 and 16 bits: Go calls every such file in the corpus invalid, three of them pictures whose chunky twins (tiff_4x4_rgb.tif, flower-rgb-contig-08 and -16) it decodes; libtiff and this library read all four
+goimage	tiff	tests/data/tiff*	ref-refuses	3	malformed header	reference	BigTIFF (header magic 43): golang.org/x/image/tiff calls the header malformed; libtiff and this library read these files
+goimage	tiff	tests/data/tiff*	ref-refuses	2	inconsistent header	open	a tiled file that also carries RowsPerStrip: TIFF 6.0 section 15 says the tile fields replace the strip fields and that using both is not allowed. libtiff and this library read the tiles; Go refuses the file
+goimage	tiff	tests/data/tiff*	ref-refuses	1	tile size is too small	open	TileWidth and TileLength of 4: TIFF 6.0 section 15 requires multiples of 16 and says nothing of a reader given others. libtiff and this library read the tiles as laid out; Go refuses
+goimage	tiff	tests/data/tiff*	ref-refuses	1	bad ColorMap length	reference	a 16-bit palette image: TIFF 6.0 section 5 gives ColorMap 3 x 2^BitsPerSample entries, which this file has; Go rejects the length
+goimage	tiff	tests/data/tiff*	ref-refuses	6	ccitt:	reference	Group 3 with fill bits or two-dimensional coding (TIFF 6.0 section 11, T4Options): fax2d.tif and five files libtiff wrote, which libtiff reads; this library decodes the five to the same page as their uncompressed twin (TiffFax.EveryVariantDecodesToTheUncompressedOne). Go's CCITT reader calls them invalid
+goimage	tiff	tests/data/tiff*	ref-refuses	1	lzw: invalid code	gap	quad-lzw.tif is the pre-6.0 LSB-first LZW (its first code is 00 01, where TIFF 6.0 section 13's MSB-first clear code would be 80): libtiff and this library read the old form, Go does not
+goimage	tiff	tests/data/tiff/tiff_no_photometric.tif	ours-refuses	1	corrupt data	extra	no PhotometricInterpretation: TIFF 6.0 section 8 makes it required and gives no default; this library refuses the file, as tiff.md's deviations table states, and Go assumes one
+goimage	tiff	tests/data/tiff/tiff_4x4_palette_8bit_map.tif	differs	1	max=255	policy	a ColorMap holding 8-bit values in its 16-bit entries: read as 8-bit when every entry is under 256, as libtiff does and as tiff.md's deviations table records; Go reads the letter of section 5 and gets a nearly black picture
+imagers	tiff	tests/data/tiff*	ref-refuses	7	does not support the color type `Unknown(24)`	gap	YCbCr (photometric 6) and old-style JPEG's YCbCr: image's TIFF reader does not convert them
+imagers	tiff	tests/data/tiff*	ref-refuses	2	does not support the color type `Unknown(0)`	gap	ICCLab (photometric 9): not implemented by image's TIFF reader
+imagers	tiff	tests/data/tiff*	ref-refuses	22	does not support the color type	gap	sample depths other than 8, 16 and floating point, which image's TIFF reader has no colour type for (2, 4, 6, 10, 12, 14 and 32-bit integers)
+imagers	tiff	tests/data/tiff*	ref-refuses	8	Photometric interpretation RGBPalette	gap	palette images (photometric 3): not converted by image's TIFF reader
+imagers	tiff	tests/data/tiff*	ref-refuses	8	Photometric interpretation CIELab	gap	CIELab (photometric 8): not implemented by image's TIFF reader
+imagers	tiff	tests/data/tiff*	ref-refuses	3	Unhandled TIFF sample format 1 for 24 bits	gap	24-bit integer samples: not implemented by the tiff crate
+imagers	tiff	tests/data/tiff*	ref-refuses	2	float samples	gap	32-bit integer samples, which image hands back as floating point: this comparison does not convert them
+imagers	tiff	tests/data/tiff*	ref-refuses	9	compression method Fax3	gap	CCITT Group 3 (compression 3): not implemented by the tiff crate
+imagers	tiff	tests/data/tiff*	ref-refuses	3	compression method Huffman	gap	CCITT modified Huffman (compression 2): not implemented by the tiff crate
+imagers	tiff	tests/data/tiff*	ref-refuses	2	compression method JPEG	gap	old-style JPEG (compression 6): not implemented by the tiff crate
+imagers	tiff	tests/data/tiff*	ref-refuses	2	inconsistent sizes encountered	open	a tiled file that also carries RowsPerStrip: TIFF 6.0 section 15 says the tile fields replace the strip fields and that using both is not allowed. libtiff and this library read the tiles; the tiff crate refuses the file
+imagers	tiff	tests/data/tiff*	ref-refuses	1	invalid code in LZW stream	gap	quad-lzw.tif is the pre-6.0 LSB-first LZW (its first code is 00 01, where TIFF 6.0 section 13's MSB-first clear code would be 80): libtiff and this library read the old form, the tiff crate does not
+imagers	tiff	tests/data/tiff-fax/fax_g4_lsb.tif	ref-refuses	1	failed to fill whole buffer	reference	Group 4 with FillOrder 2 (TIFF 6.0 section 8): this library decodes it to the same page as its uncompressed twin and as fax_g4_msb.tif, which the tiff crate reads; with the other bit order it runs out of data
+imagers	tiff	tests/data/tiff/tiff_4x4_rgba_associated.tif	differs	1	max=204	reference	associated alpha (ExtraSamples 1, TIFF 6.0 section 18): image hands back the file's premultiplied samples in an Rgba8, whose colour image defines as straight; this library divides the alpha back out as tiff.md says (75 at alpha 17 is stored as 5, and 5 is what image returns)
+imagers	tiff	tests/data/tiff-corpus/strike.tif	differs	1	max=254	reference	associated alpha (ExtraSamples 1, TIFF 6.0 section 18): image hands back the file's premultiplied samples in an Rgba8, whose colour image defines as straight; this library divides the alpha back out as tiff.md says (75 at alpha 17 is stored as 5, and 5 is what image returns)
+imagers	tiff	tests/data/tiff/tiff_jpeg_gray.tif	differs	1	max=1	open	JPEG-in-TIFF (compression 7) decoded by zune-jpeg: T.81 A.3.3 defines the inverse DCT exactly and leaves its integer approximation to the decoder, and the two differ by one in 2220 of 1228800 samples
+imagers	tiff	tests/data/tiff*	not-comparable	3	CMYK of unstated polarity	ours	a separated page decodes to a CMYK raster that does not say which way round its samples are, so neither a conversion to RGB nor this comparison can read it; TIFF 6.0 section 16 gives DotRange's default as 0 for the 0% dot, so 0 is no ink (GCOL_CMYK_POLARITY_REFLECTION)
+imagers	bmp	*	ref-refuses	11	Unknown bitmap header type	gap	OS/2 2.x headers (16- and 64-byte), with their RLE24 and Huffman 1D compressions: not implemented by image's BMP reader
+imagers	bmp	*	ref-refuses	5	PNG compression	gap	BI_PNG (5), a PNG inside a BMP: not implemented by image's BMP reader
+imagers	bmp	*	ref-refuses	2	JPEG compression	gap	BI_JPEG (4), a JPEG inside a BMP: not implemented by image's BMP reader
+imagers	bmp	*	ref-refuses	2	Unknown image compression type 6	gap	BI_ALPHABITFIELDS (6): not implemented by image's BMP reader
+imagers	bmp	*	ref-refuses	2	Invalid channel bit count for RGB: 64	gap	64-bit BMPs (16 bits a channel): not implemented by image's BMP reader
+imagers	bmp	*	ref-refuses	2	BMP signature not found	gap	OS/2 bitmap arrays ('BA'): not implemented by image's BMP reader
+imagers	bmp	*	ref-refuses	3	exceeds maximum size for BMP	policy	a biClrUsed larger than the pixel depth can index: clamped rather than refused, as bmp.md states (the surplus entries are unreachable); image refuses the file
+imagers	bmp	*	ref-refuses	6	Corrupt RLE data	policy	RLE runs and deltas that leave the bitmap: clipped, as bmp.md states; image refuses the file. bmpsuite files these under b/, where a reader may do either
+imagers	bmp	*	ref-refuses	1	More than one plane	open	biPlanes other than 1: Microsoft's BITMAPINFOHEADER says the field must be 1 and says nothing of a reader given another; this library ignores it, image refuses
+imagers	bmp	*	ours-refuses	2	corrupt data	extra	a palette index past the entries the file carries: this library refuses the decode, as bmp.md states (reading it would be out of bounds); image paints it
+imagers	bmp	*rle*	differs	5	max=255	open	pixels an RLE delta, an end-of-line or an early end-of-bitmap skips: Microsoft's documentation leaves them undefined; this library leaves them transparent, as bmp.md states, and image paints them opaque black
+imagers	bmp	third_party/bmpsuite/q/rgb*	differs	6	max=1	open	widening a bitfield channel narrower than 8 bits to 8: Microsoft's documentation does not say how. This library rounds v * 255 / max to nearest, as bmp.md's channel masks do; image differs by one where the two roundings part
+imagers	ico	*	ref-refuses	1	The PNG is not in RGBA format	gap	a PNG entry that is not RGBA (wine_blank.ico's 256x256 entry): image's ICO reader takes RGBA PNG entries only, and refuses the file for the one it chooses
+imagers	ico	*	ref-refuses	1	dimensions do not match	open	a directory entry whose size disagrees with its bitmap: there is no normative ICO specification; this library reads the bitmap's own size (ico.md), image refuses
+imagers	ico	tests/data/ico/ico_zero_alpha_and.ico	differs	1	max=255	open	a 32-bpp entry whose alpha is zero everywhere: this library takes the AND mask as the transparency, as ico.md states and as Windows draws such icons; image takes the alpha as stated and returns a transparent picture
+imagers	webp	tests/data/webp/corrupt_riff_size.webp	ours-refuses	1	corrupt data	extra	a RIFF size past the end of the file (WebP container, RIFF header): this library and webpinfo refuse it, image-webp reads the chunks it finds
+imagers	webp	third_party/webp-refs/libwebp-test-data/bad_palette_index.webp	differs	1	max=255	reference	a colour-index past the colour table (RFC 9649 4.2.4: the ARGB value is then 0x00000000, transparent black): this library returns transparent black, image-webp opaque black
+imagers	webp	tests/data/webp/anim_dispose.webp	differs	1	max=128	reference	dispose to background before the next frame (WebP container, ANMF disposal method 1): the ANIM background in this file is 0,0,0,0, so either reading of it (the colour, or transparent as a viewer may choose) clears the frame's rectangle to transparent. This library does, as anim_dump does; image-webp keeps the disposed frame's pixels and blends the next frame over them (frame 1 at 0,0: ours 0 0 255 128, the frame's own pixel; image-webp 126 0 127 255)
+imagers	webp	third_party/webp-refs/*/anim.webp	differs	2	max=255	reference	dispose to background before the next frame (WebP container, ANMF disposal method 1): the ANIM background in this file is 0,0,0,0, so either reading of it (the colour, or transparent as a viewer may choose) clears the frame's rectangle to transparent. This library does, as anim_dump does; image-webp keeps the disposed frame's pixels and blends the next frame over them (frame 1 at 38,91: ours 0 0 0 0, image-webp 34 34 34 255). The rest of the difference is the blend's rounding at alpha 3, as below
+imagers	webp	third_party/webp-refs/*	differs	3	max=1	open	lossy animation frames: VP8's conversion to RGB is not specified (RFC 6386 defines YUV) and the container's blend is given in real arithmetic; this library matches anim_dump, image-webp differs by one (its stills agree with this library to the sample)

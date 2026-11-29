@@ -5,19 +5,31 @@ This document describes the image library layout, error-handling policy, testing
 ## Prerequisites
 
 **A container engine, and nothing else.** Every reference decoder this library
-is measured against is pinned into one image and reached through
+is measured against is pinned into one of two images and reached through
 `tools/oracle/oracle-exec`; `tools/oracle/containers/IMAGES` lists them with
 the version each answers at.
 
 ```bash
-make oracle-build     # build the image (podman or docker)
-make oracle-tools     # compile the three oracle tools inside it
+make oracle-build     # build both images (podman or docker)
+make oracle-tools     # compile the three oracle tools inside the first
 make oracle-verify    # print what answers, and at what version
 ```
 
 The references are Pillow, libjpeg-turbo 2.1.5, giflib, GdkPixbuf, netpbm,
 ImageMagick, piexif, bmplib and bmpsuite at pinned commits, libjpeg-turbo
 3.0.4 built from source for the 12- and 16-bit codecs, and IJG v10.
+
+Counted by implementation rather than by name, those are one reference per
+format, and none for PNG decode. The second image
+(`tools/oracle/containers/second-refs`) holds decoders that share no code with
+them: Go's image/jpeg, image/png and golang.org/x/image/tiff, and the image-rs
+decoders (image's BMP and ICO readers, gif, png, image-webp, jpeg-decoder,
+tiff), pinned by toolchain digest, go.sum and Cargo.lock.
+`tests/codec/test_second_reference.cpp` compares every format's corpus with
+them, and every disagreement it may find is listed, with the side the
+specification says is right, in `tests/data/second-reference-allow.tsv`; a
+disagreement that file does not list, or a listed one that stops happening,
+fails the sweep.
 
 This used to be a list of things to `apt install` and `pip install`, and the
 list was the problem rather than the inconvenience: a machine that had them
