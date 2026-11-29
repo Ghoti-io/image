@@ -1824,8 +1824,12 @@ TSAN_DIR := $(BUILD_DIR)/tsan
 TSAN_FLAGS := -fsanitize=thread -g -O1 -fPIC
 # Each test is its own binary, since each has its own main(). The second is the
 # one that uses what threads share on purpose: the registry, one loaded
-# document, the lazily built tables and the per-thread memory cap.
-TSAN_TESTS := tests/unit/test_threads.cpp tests/unit/test_threads_shared.cpp
+# document, the lazily built tables and the per-thread memory cap. The third
+# is the animation caches with recoveries in them: the logs of what the frames
+# under a cached canvas recovered from, replayed by every decode that starts
+# from it.
+TSAN_TESTS := tests/unit/test_threads.cpp tests/unit/test_threads_shared.cpp \
+	tests/codec/test_threads_recovery_logs.cpp
 
 test-tsan: ## Build the concurrency test under ThreadSanitizer and run it (Linux only)
 ifeq ($(OS_NAME), Linux)
