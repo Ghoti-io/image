@@ -17,12 +17,10 @@
 #include <ghoti.io/image/raster.h>
 
 #include "jpeg_test_utils.h"
+#include "../../pixel_hash.h"
 #include "../../oracle_gate.h"
 
 namespace jpeg_test {
-
-static constexpr uint64_t kFnv1aOffsetBasis = 0xcbf29ce484222325ULL;
-static constexpr uint64_t kFnv1aPrime = 0x100000001b3ULL;
 
 /** Resolved test data dir: absolute when possible so the test binary (e.g. in
  * build/.../apps/) finds tests/data/jpeg and tests/out/jpeg regardless of cwd.
@@ -128,32 +126,7 @@ void write_jpeg_expected_pixels(
 }
 
 uint64_t raster_pixel_hash(const GIMG_Raster * raster) {
-  if (!raster) {
-    return 0;
-  }
-  const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
-  size_t bpp = gimg_raster_bytes_per_pixel(fmt);
-  if (bpp == 0) {
-    return 0;
-  }
-  uint32_t w = gimg_raster_width(raster);
-  uint32_t h = gimg_raster_height(raster);
-  size_t row_bytes = w * bpp;
-  const unsigned char * pixels = static_cast<const unsigned char *>(
-      gimg_raster_pixels_const(const_cast<GIMG_Raster *>(raster)));
-  size_t stride = gimg_raster_stride_bytes(raster);
-  if (!pixels || stride < row_bytes) {
-    return 0;
-  }
-  uint64_t hval = kFnv1aOffsetBasis;
-  for (uint32_t y = 0; y < h; y++) {
-    const unsigned char * row = pixels + y * stride;
-    for (size_t i = 0; i < row_bytes; i++) {
-      hval ^= static_cast<uint64_t>(row[i]);
-      hval *= kFnv1aPrime;
-    }
-  }
-  return hval;
+  return gimg_test::pixel_hash(raster);
 }
 
 bool rasters_equal(const GIMG_Raster * a, const GIMG_Raster * b) {

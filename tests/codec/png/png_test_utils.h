@@ -25,12 +25,13 @@ namespace png_test {
 bool load_png_file(const char * filename, std::vector<uint8_t> & out);
 
 /**
- * FNV-1a 64-bit hash over a raster's samples (row-major, width*bpp per row).
- * Only pixel data is hashed, not stride padding. A sample wider than a byte is
- * hashed low byte first whatever the host's byte order: a raster holds such a
- * sample as a host-order integer, so hashing its bytes as they lie gave a
- * big-endian host other hashes for the same values, and the goldens were taken
- * on a little-endian one.
+ * FNV-1a 64-bit hash over a raster's samples (row-major, width*bpp per row),
+ * gimg_test::pixel_hash() in tests/pixel_hash.h. Only pixel data is hashed,
+ * not stride padding. A sample wider than a byte is hashed low byte first
+ * whatever the host's byte order: a raster holds such a sample as a host-order
+ * integer, so hashing its bytes as they lie gave a big-endian host other
+ * hashes for the same values, and the goldens were taken on a little-endian
+ * one.
  */
 uint64_t raster_pixel_hash(const GIMG_Raster * raster);
 

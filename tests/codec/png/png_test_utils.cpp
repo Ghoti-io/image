@@ -12,11 +12,9 @@
 #include <ghoti.io/image/raster.h>
 
 #include "png_test_utils.h"
+#include "../../pixel_hash.h"
 
 namespace png_test {
-
-static constexpr uint64_t kFnv1aOffsetBasis = 0xcbf29ce484222325ULL;
-static constexpr uint64_t kFnv1aPrime = 0x100000001b3ULL;
 
 bool load_png_file(const char * filename, std::vector<uint8_t> & out) {
   std::string path = std::string(GIMG_TEST_DATA_PNG) + "/" + filename;
@@ -60,59 +58,7 @@ void write_png_output(
 }
 
 uint64_t raster_pixel_hash(const GIMG_Raster * raster) {
-  if (!raster) {
-    return 0;
-  }
-  const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
-  size_t bpp = gimg_raster_bytes_per_pixel(fmt);
-  if (bpp == 0) {
-    return 0;
-  }
-  uint32_t w = gimg_raster_width(raster);
-  uint32_t h = gimg_raster_height(raster);
-  size_t row_bytes = w * bpp;
-  const unsigned char * pixels = static_cast<const unsigned char *>(
-      gimg_raster_pixels_const(const_cast<GIMG_Raster *>(raster)));
-  size_t stride = gimg_raster_stride_bytes(raster);
-  if (!pixels || stride < row_bytes) {
-    return 0;
-  }
-  // The width of one sample, when every channel has the same one; a format
-  // that mixes widths is hashed byte by byte, as before.
-  size_t sample = 1;
-  const unsigned bits = fmt->bits_per_channel[0];
-  if ((bits == 16u || bits == 32u) && bpp % (bits / 8u) == 0) {
-    sample = bits / 8u;
-    for (size_t c = 1; c < bpp / sample && c < 8; c++) {
-      if (fmt->bits_per_channel[c] != bits) {
-        sample = 1;
-        break;
-      }
-    }
-  }
-  uint64_t hval = kFnv1aOffsetBasis;
-  for (uint32_t y = 0; y < h; y++) {
-    const unsigned char * row = pixels + y * stride;
-    for (size_t i = 0; i < row_bytes; i += sample) {
-      uint32_t v = 0;
-      if (sample == 2) {
-        uint16_t v16 = 0;
-        std::memcpy(&v16, row + i, 2);
-        v = v16;
-      }
-      else if (sample == 4) {
-        std::memcpy(&v, row + i, 4);
-      }
-      else {
-        v = row[i];
-      }
-      for (size_t b = 0; b < sample; b++) {
-        hval ^= static_cast<uint64_t>((v >> (8u * b)) & 0xFFu);
-        hval *= kFnv1aPrime;
-      }
-    }
-  }
-  return hval;
+  return gimg_test::pixel_hash(raster);
 }
 
 bool rasters_equal(const GIMG_Raster * a, const GIMG_Raster * b) {

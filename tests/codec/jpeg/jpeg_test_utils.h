@@ -24,8 +24,10 @@ namespace jpeg_test {
 bool load_jpeg_file(const char * filename, std::vector<uint8_t> & out);
 
 /**
- * FNV-1a 64-bit hash over raster pixel bytes (row-major, width*bpp per row).
- * Only pixel data is hashed, not stride padding.
+ * FNV-1a 64-bit hash over a raster's samples (row-major, width*bpp per row),
+ * gimg_test::pixel_hash() in tests/pixel_hash.h: a sample wider than a byte is
+ * hashed by value, low byte first, so the same picture hashes the same on a
+ * big-endian host. Only pixel data is hashed, not stride padding.
  */
 uint64_t raster_pixel_hash(const GIMG_Raster * raster);
 
