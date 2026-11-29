@@ -3236,6 +3236,33 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     raster_owned = 1;
   }
 
+  // **Inks that are not CMYK have no JPEG form.** A GIMG_CHANNEL_UNKNOWN
+  // raster that states a polarity is a page of inks (a TIFF InkSet 2 page
+  // decodes to one; raster.h). T.81 gives components no meaning, and the only
+  // ink statement a JPEG can make is the Adobe APP14 marker, which says four
+  // components are cyan, magenta, yellow and black: written out, four such
+  // inks read back as Adobe CMYK, one as gray (and a negative, since the
+  // polarity is dropped) and any other count as components of no meaning.
+  // Every reading changes what the samples are, so the save is refused for
+  // every count and every process. A raster that states no polarity claims
+  // nothing about its channels and is still written as T.81 components.
+  {
+    const GIMG_Pixel_Format * f = gimg_raster_format(raster);
+    const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
+    if (f && f->channel_model == GIMG_CHANNEL_UNKNOWN && ci &&
+        ci->cmyk_polarity != GCOL_CMYK_POLARITY_UNKNOWN) {
+      if (raster_owned) {
+        gimg_raster_destroy(raster);
+      }
+      gimg_save_refuse(GIMG_ERR_UNSUPPORTED,
+          "JPEG has no form for inks other than cyan, magenta, yellow and "
+          "black: a four-component frame reads back as Adobe CMYK and any "
+          "other count without its inks' meaning; save the inks as a TIFF "
+          "(InkSet 2)");
+      return GIMG_ERR_UNSUPPORTED;
+    }
+  }
+
   // T.81 Table B.2: a DCT-based frame carries 8- or 12-bit samples.  Precision
   // up to 16 exists only in a lossless frame (SOF3), so a request for 16
   // without jpeg_lossless_predictor is refused rather than quietly downgraded.

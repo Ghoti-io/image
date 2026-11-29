@@ -315,6 +315,7 @@ refusals that say why:
 
 | Writer | Refused | Why |
 |--------|---------|-----|
+| JPEG | A `GIMG_CHANNEL_UNKNOWN` raster that states a `cmyk_polarity`: inks other than CMYK, of any count | JPEG's only ink statement is the Adobe marker's CMYK; four such inks would read back as Adobe CMYK, one as gray, any other count as components of no meaning. Save them as TIFF (InkSet 2). |
 | TIFF | A `GIMG_CHANNEL_UNKNOWN` raster that states no `cmyk_polarity` | A separated page says its samples are inks; such a raster claims nothing, and TIFF has no photometric interpretation for channels without a meaning. State the polarity (each channel an ink's coverage) to write it as an InkSet 2 page. |
 
 ## Decode options

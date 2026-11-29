@@ -91,6 +91,21 @@ other way round (a TIFF's separated samples are 0 for no ink, so it
 complements an `INK` raster and takes an unstated one to be TIFF's), so a
 raster that states its polarity is the same picture in either file.
 
+**Inks that are not CMYK are refused.** A `GIMG_CHANNEL_UNKNOWN` raster
+that states a `cmyk_polarity` is a page of inks - a TIFF InkSet 2 page
+decodes to one - and JPEG can say nothing about inks but the Adobe marker's
+"these four are C, M, Y and K". Written out, four such inks would read back
+as Adobe CMYK, one as gray (a negative, the polarity being lost), and any
+other count as components of no meaning; so the save returns
+`GIMG_ERR_UNSUPPORTED` for every count and every process, writes nothing, and
+puts one error saying so in `GIMG_Save_Report.diagnostics`. TIFF is the
+format for them. An UNKNOWN raster that states **no** polarity claims nothing
+about its channels and is written as T.81 components, as before: read back,
+two or five and more come back as UNKNOWN, while one, three and four are
+given the meaning their count carries by convention (gray; RGB, from the
+Adobe marker of transform 0 this writer adds; Adobe CMYK), because a JPEG
+has no way to say "no meaning" for those counts.
+
 To turn a CMYK raster into RGB - the only route into a PNG or a BMP, neither
 of which has CMYK - use `gimg_ops_convert_pixel_format`; see
 \ref api_options "API options". No writer does it on your behalf.
