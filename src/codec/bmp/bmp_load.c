@@ -647,8 +647,10 @@ GIMG_NODISCARD static GIMG_Result bmp_load_embedded(GIMG_Diagnostics * diagnosti
     return GIMG_ERR_UNSUPPORTED;
   }
 
+  // On the inner codec's allocator, as everything its load takes is.
   GIMG_Stream * stream = NULL;
-  GIMG_Result r = gimg_stream_create_memory(bytes, size, &stream);
+  GIMG_Result r = gimg_stream_create_memory_with_allocator(
+      inner->allocator, bytes, size, &stream);
   if (r != GIMG_OK) {
     return r;
   }
@@ -955,7 +957,8 @@ GIMG_NODISCARD static GIMG_Result bmp_load_array(GIMG_Codec * codec, GIMG_Stream
     }
 
     GIMG_Stream * sub = NULL;
-    r = gimg_stream_create_memory(file, end, &sub);
+    r = gimg_stream_create_memory_with_allocator(
+        codec->allocator, file, end, &sub);
     if (r != GIMG_OK) {
       break;
     }

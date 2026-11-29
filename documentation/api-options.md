@@ -477,6 +477,18 @@ save is given) and the caller's own allocations are not counted. Each call gets
 the whole cap; a cap of `GIMG_LIMIT_NONE` keeps no account at all. Until 2026-11
 the cap applied to each allocation separately.
 
+What Ghoti.io Compress takes to decompress or compress a block is among the
+library's allocations: the GIF, PNG and TIFF decoders and the GIF and PNG
+writers hand it a registry built on the codec's allocator, so its working
+memory goes to that allocator and is counted against the cap (since
+2026-11-29; before, it went to the compress library's default allocator and
+was counted nowhere). The TIFF writer's compressor still uses the default.
+A refusal in there is `GIMG_ERR_OOM`, or `GIMG_ERR_LIMIT` when the cap made
+it. A compress encoder that is refused a working buffer can settle for a
+weaker coding and still succeed; a save does not accept that, because a save
+that succeeds writes the bytes it writes when nothing fails, and returns
+`GIMG_ERR_OOM` instead.
+
 The canvases a GIF, APNG or animated WebP document keeps between decodes (the
 one a forward walk starts from, and checkpoints every ceil(sqrt(N)) frames for
 any other order) are taken inside the decode that keeps them and count against
@@ -643,7 +655,7 @@ test's table gives every path and the reason for each figure):
 | WebP | 6 to 11 | the raster, the YUV planes or the ARGB image, and for an animation the canvas |
 | GIF | 8 | the raster, the index plane and the canvas |
 | BMP | 16 | at one column (4 square): the raster, the rows read where they lie |
-| ICO | 39 | an entry is at most 256 &times; 256, so at most 2.5 MB |
+| ICO | 202 | an entry is at most 256 &times; 256; a PNG one costs 39 a pixel and the Deflate decoder's own 41 KiB, which over the 256 pixels of a one-row entry is 163 more, so at most 13 MB |
 | Any of these turned by its metadata | twice its raster, if more | the turned copy beside the raster |
 
 The figures carry a margin of 2^(1/3) where the peak grows in steps, and fixed

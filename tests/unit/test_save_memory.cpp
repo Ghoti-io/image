@@ -404,7 +404,13 @@ TEST(SaveMemory, WorkingSetGrowsWithThePictureAndStaysUnderTwelveRasters) {
             s.h, open.peak,
             static_cast<double>(open.peak) / static_cast<double>(raster_bytes));
       }
-      EXPECT_LE(open.peak, raster_bytes * 12u + 262144u) << s.label;
+      // The fixed part: 256 KiB, and a mebibyte for PNG, whose Deflate
+      // encoder (its window, hash chains and symbol buffers, about 830 KiB
+      // whatever the picture) has been counted since the compress library
+      // was given the library's allocator.
+      const size_t fixed =
+          std::strcmp(s.label, "png") == 0 ? (size_t)1 << 20 : 262144u;
+      EXPECT_LE(open.peak, raster_bytes * 12u + fixed) << s.label;
       EXPECT_GT(open.peak, previous) << s.label << ": peak did not grow";
       previous = open.peak;
       const SaveRun tight = save_in_memory(s, open.peak - 1);

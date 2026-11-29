@@ -118,22 +118,23 @@ size_t gimg_png_row_bytes_from_ihdr(
 // repeated create/set/destroy and ensures GCOMP_ERR_LIMIT is mapped
 // consistently to GIMG_ERR_LIMIT.
 //
-GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(gimg_gcomp_t * g,
     size_t max_output_bytes, gcomp_options_t ** out_opts) {
-  if (!out_opts) {
+  if (!g || !out_opts) {
     return GIMG_ERR_INTERNAL;
   }
   *out_opts = NULL;
   gcomp_options_t * opts = NULL;
-  gcomp_status_t gs = gcomp_options_create(&opts);
-  if (gs != GCOMP_OK || !opts) {
-    return (gs == GCOMP_ERR_MEMORY) ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
+  GIMG_Result r = gimg_gcomp_options(g, &opts);
+  if (r != GIMG_OK) {
+    return r;
   }
-  gs = gcomp_options_set_uint64(
+  // Setting a value copies it into the options, which can be refused.
+  gcomp_status_t gs = gcomp_options_set_uint64(
       opts, "limits.max_output_bytes", (uint64_t)max_output_bytes);
   if (gs != GCOMP_OK) {
     gcomp_options_destroy(opts);
-    return GIMG_ERR_INTERNAL;
+    return gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
 
   // Turn the expansion-ratio limit off, deliberately.
@@ -152,7 +153,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(
   gs = gcomp_options_set_uint64(opts, "limits.max_expansion_ratio", 0);
   if (gs != GCOMP_OK) {
     gcomp_options_destroy(opts);
-    return GIMG_ERR_INTERNAL;
+    return gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
 
   *out_opts = opts;
@@ -214,9 +215,9 @@ GIMG_NODISCARD static GIMG_Result png_zlib_header_ok(
   return GIMG_OK;
 }
 
-GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
-    size_t zlib_size, unsigned char * out, size_t out_capacity,
-    size_t * out_len) {
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const GIMG_Allocator * alloc,
+    const unsigned char * zlib_data, size_t zlib_size, unsigned char * out,
+    size_t out_capacity, size_t * out_len) {
   if (!zlib_data || !out_len) {
     return GIMG_ERR_INTERNAL;
   }
@@ -243,15 +244,24 @@ GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
     return r;
   }
 
-  gcomp_options_t * opts = NULL;
-  r = gimg_png_zlib_options_for_decode(out_capacity, &opts);
+  // The decoder's own blocks come from the decode's allocator, like the
+  // rows' (gcomp_alloc_internal.h).
+  gimg_gcomp_t g;
+  r = gimg_gcomp_open(&g, alloc, "zlib");
   if (r != GIMG_OK) {
     return r;
   }
+  gcomp_options_t * opts = NULL;
+  r = gimg_png_zlib_options_for_decode(&g, out_capacity, &opts);
+  if (r != GIMG_OK) {
+    gimg_gcomp_close(&g);
+    return r;
+  }
   size_t produced = 0;
-  gcomp_status_t gs = gcomp_decode_buffer(gcomp_registry_default(), "zlib",
-      opts, zlib_data, zlib_size, out, out_capacity, &produced);
+  gcomp_status_t gs = gcomp_decode_buffer(g.registry, "zlib", opts, zlib_data,
+      zlib_size, out, out_capacity, &produced);
   gcomp_options_destroy(opts);
+  gimg_gcomp_close(&g);
   if (gs != GCOMP_OK) {
     // Everything the zlib method rejects from here on is damage to a stream
     // that was well formed at the header: a truncated or malformed DEFLATE
@@ -280,14 +290,19 @@ GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode_grow(
   if (r != GIMG_OK) {
     return r;
   }
-  gcomp_options_t * opts = NULL;
-  r = gimg_png_zlib_options_for_decode(max_out, &opts);
+  gimg_gcomp_t g;
+  r = gimg_gcomp_open(&g, alloc, "zlib");
   if (r != GIMG_OK) {
     return r;
   }
-  r = gimg_inflate_grow(
-      "zlib", opts, zlib_data, zlib_size, max_out, alloc, out, out_len);
-  gcomp_options_destroy(opts);
+  gcomp_options_t * opts = NULL;
+  r = gimg_png_zlib_options_for_decode(&g, max_out, &opts);
+  if (r == GIMG_OK) {
+    r = gimg_inflate_grow(
+        &g, "zlib", opts, zlib_data, zlib_size, max_out, out, out_len);
+    gcomp_options_destroy(opts);
+  }
+  gimg_gcomp_close(&g);
   return r;
 }
 

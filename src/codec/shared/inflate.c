@@ -74,13 +74,14 @@ GIMG_NODISCARD static GIMG_Result grow(const GIMG_Allocator * alloc,
   return GIMG_OK;
 }
 
-GIMG_NODISCARD GIMG_Result gimg_inflate_grow(const char * method,
-    gcomp_options_t * opts, const unsigned char * in, size_t in_size,
-    size_t max_out, const GIMG_Allocator * alloc, unsigned char ** out,
-    size_t * out_len) {
-  if (!method || (!in && in_size > 0u) || !alloc || !out || !out_len) {
+GIMG_NODISCARD GIMG_Result gimg_inflate_grow(gimg_gcomp_t * g,
+    const char * method, gcomp_options_t * opts, const unsigned char * in,
+    size_t in_size, size_t max_out, unsigned char ** out, size_t * out_len) {
+  if (!g || !g->registry || !method || (!in && in_size > 0u) || !out ||
+      !out_len) {
     return GIMG_ERR_INTERNAL;
   }
+  const GIMG_Allocator * alloc = g->inner;
   *out = NULL;
   *out_len = 0;
   // One byte past the cap, so that a stream that expands to exactly the cap
@@ -94,7 +95,7 @@ GIMG_NODISCARD GIMG_Result gimg_inflate_grow(const char * method,
   }
   gcomp_decoder_t * dec = NULL;
   GIMG_Result r = from_gcomp(
-      gcomp_decoder_create(gcomp_registry_default(), method, opts, &dec));
+      gcomp_decoder_create(g->registry, method, opts, &dec));
   if (r == GIMG_OK && !dec) {
     r = GIMG_ERR_INTERNAL;
   }

@@ -1041,9 +1041,10 @@ std::vector<Path> paths() {
   Path ico_png{"ico png payload", "ico",
       saver("ico", &GIMG_PIXEL_RGBA8, Content::kNoiseAlpha,
           [](O & o) { o.ico_payload = GIMG_ICO_PAYLOAD_PNG; }),
-      kNone, 256, 256, 42,
-      "38.8 at 256 x 1 or 1 x 256, the largest entry: the PNG decode and the "
-      "icon's own copy, for 65536 pixels at most"};
+      kNone, 256, 256, 205,
+      "202 at 256 x 1 or 1 x 256: the PNG decode and the icon's own copy "
+      "(38.8), and the Deflate decoder's own 41 KiB, which over the 256 "
+      "pixels of the narrowest entry is 163 a pixel; 13 MB at most"};
   v.push_back(ico_png);
   Path ico_dib{"ico dib payload", "ico",
       saver("ico", &GIMG_PIXEL_RGBA8, Content::kNoiseAlpha,

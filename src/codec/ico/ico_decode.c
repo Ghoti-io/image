@@ -98,8 +98,12 @@ GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, si
   if (!png || !png->load_cb || !png->decode_cb) {
     return GIMG_ERR_UNSUPPORTED;
   }
+  // The stream and the nested load's list are the PNG codec's, as everything
+  // that load takes is; they were on the default allocator, past every sweep
+  // that refuses an allocation to see what the decoder does.
   GIMG_Stream * stream = NULL;
-  GIMG_Result r = gimg_stream_create_memory(bytes, size, &stream);
+  GIMG_Result r = gimg_stream_create_memory_with_allocator(
+      png->allocator, bytes, size, &stream);
   if (r != GIMG_OK) {
     return r;
   }
@@ -113,6 +117,7 @@ GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, si
   GIMG_Diagnostics * diag = ico_diag(options);
   GIMG_Diagnostics nested;
   gimg_diagnostics_default(&nested);
+  nested.allocator = png->allocator;
   GIMG_Doc * doc = NULL;
   r = png->load_cb(png, stream, &load_opts, &nested, &doc);
   gimg_stream_destroy(stream);
@@ -201,8 +206,10 @@ GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
     return GIMG_ERR_UNSUPPORTED;
   }
 
+  // On the BMP codec's allocator, as the nested load is (see ico_decode_png).
   GIMG_Stream * stream = NULL;
-  GIMG_Result r = gimg_stream_create_memory(bytes, size, &stream);
+  GIMG_Result r = gimg_stream_create_memory_with_allocator(
+      bmp_codec->allocator, bytes, size, &stream);
   if (r != GIMG_OK) {
     return r;
   }
@@ -216,6 +223,7 @@ GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
   GIMG_Doc * dib_doc = NULL;
   GIMG_Diagnostics nested;
   gimg_diagnostics_default(&nested);
+  nested.allocator = bmp_codec->allocator;
   r = gimg_bmp_load_dib(
       bmp_codec, stream, real_height, &load_opts, &nested, &dib_doc);
   size_t after_xor = gimg_stream_tell(stream);

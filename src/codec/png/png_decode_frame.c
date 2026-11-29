@@ -208,7 +208,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_sta
   }
   size_t out_len = 0;
   GIMG_Result gr =
-      gimg_png_zlib_decode(idat_ptr, idat_len, raw, raw_size, &out_len);
+      gimg_png_zlib_decode(alloc, idat_ptr, idat_len, raw, raw_size, &out_len);
   if (gr != GIMG_OK || out_len != raw_size) {
     gimg_free(alloc, raw);
     // The output buffer is exactly what the header calls for, so a stream

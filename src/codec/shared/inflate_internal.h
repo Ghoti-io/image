@@ -44,19 +44,23 @@
 #include <ghoti.io/image/core.h>
 #include <stddef.h>
 
+#include "gcomp_alloc_internal.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /**
  * Inflate the whole of @p in, a stream of the compress library's @p method,
- * into a buffer taken from @p alloc that grows as the output does.
+ * into a buffer that grows as the output does.  The buffer and the decoder's
+ * own blocks come from @p g's allocator (gimg_gcomp_open() for @p method).
  *
  * @param opts The method's options (the caller's limits on the decoder
  *   itself), or NULL. Used, not kept.
  * @param max_out The most bytes the output may be; GIMG_LIMIT_NONE for no
  *   bound but memory. The buffer is never more than one byte past it.
- * @param out Receives the output, owned by the caller (free with @p alloc);
+ * @param out Receives the output, owned by the caller (free with the
+ *   allocator @p g was opened on);
  *   NULL on every failure. A stream that expands to nothing still gives a
  *   buffer, with @p out_len 0.
  * @param out_len Receives the bytes inflated.
@@ -65,10 +69,9 @@ extern "C" {
  *   decoder cannot be had; GIMG_ERR_CORRUPT for data the method rejects or a
  *   stream that ends early; GIMG_ERR_INTERNAL for a bad argument.
  */
-GIMG_NODISCARD GIMG_Result gimg_inflate_grow(const char * method,
-    gcomp_options_t * opts, const unsigned char * in, size_t in_size,
-    size_t max_out, const GIMG_Allocator * alloc, unsigned char ** out,
-    size_t * out_len);
+GIMG_NODISCARD GIMG_Result gimg_inflate_grow(gimg_gcomp_t * g,
+    const char * method, gcomp_options_t * opts, const unsigned char * in,
+    size_t in_size, size_t max_out, unsigned char ** out, size_t * out_len);
 
 #ifdef __cplusplus
 }

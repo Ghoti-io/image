@@ -264,7 +264,13 @@ TEST(InflateGrows, TheCapIsExactAndTheBufferNeverPassesIt) {
   // A profile of exactly the cap is kept, one byte more is refused (a cap the
   // caller set) - and the buffer that finds out is never more than a byte
   // past the cap, however far the stream would expand.
-  const size_t cap = 20000;
+  //
+  // The cap is above 32 KiB because the Deflate decoder's window (RFC 1951's
+  // largest distance) comes from the same allocator, since the compress
+  // library was given it, and is the largest block below a cap of 20,000
+  // whatever the output buffer does. Above the window, the largest request
+  // is the output buffer's again, which is the one this is about.
+  const size_t cap = 40000;
   for (size_t extra : {0u, 1u, 1000000u}) {
     SCOPED_TRACE(extra);
     const Bytes profile(cap + extra, 0x11);

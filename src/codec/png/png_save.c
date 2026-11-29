@@ -88,6 +88,7 @@
 #include "../../meta/meta_loss.h"
 #include "../../raster/raster_internal.h"
 #include "../codec_internal.h"
+#include "../shared/gcomp_alloc_internal.h"
 #include "../../core/resolution_internal.h"
 #include "png_internal.h"
 
@@ -1741,18 +1742,28 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(GIMG_Stream * s
     memcpy(iccp_buf, "ICC Profile", 11);
     iccp_buf[11] = 0;
     iccp_buf[12] = 0;  // compression method: zlib, the only one PNG has
-    gcomp_options_t * gopts_icc = NULL;
-    gcomp_status_t gs = gcomp_options_create(&gopts_icc);
+    // The compressor's own blocks come from the save's allocator
+    // (gcomp_alloc_internal.h).
+    gimg_gcomp_t g;
+    gcomp_status_t gs = GCOMP_OK;
     size_t icc_len = 0;
-    if (gs == GCOMP_OK && gopts_icc) {
-      gs = gcomp_encode_buffer(gcomp_registry_default(), "zlib", gopts_icc,
-          (const unsigned char *)info->icc_bytes,
-          info->icc_size, iccp_buf + icc_prefix, icc_cap,
-          &icc_len);
-      gcomp_options_destroy(gopts_icc);
+    GIMG_Result gr = gimg_gcomp_open(&g, alloc, "zlib");
+    if (gr == GIMG_OK) {
+      gcomp_options_t * gopts_icc = NULL;
+      gr = gimg_gcomp_options(&g, &gopts_icc);
+      if (gr == GIMG_OK) {
+        gs = gcomp_encode_buffer(g.registry, "zlib", gopts_icc,
+            (const unsigned char *)info->icc_bytes, info->icc_size,
+            iccp_buf + icc_prefix, icc_cap, &icc_len);
+        gcomp_options_destroy(gopts_icc);
+        // A profile compressed less well for want of memory is not the
+        // chunk this save writes when nothing fails (gimg_gcomp_refused()).
+        gr = gimg_gcomp_refused(&g, gr);
+      }
+      gimg_gcomp_close(&g);
     }
-    else if (gs == GCOMP_OK) {
-      gs = GCOMP_ERR_MEMORY;
+    if (gr != GIMG_OK) {
+      gs = gr == GIMG_ERR_OOM ? GCOMP_ERR_MEMORY : GCOMP_ERR_INTERNAL;
     }
     if (gs != GCOMP_OK || icc_len == 0) {
       gimg_free(alloc, iccp_buf);
@@ -1923,12 +1934,21 @@ GIMG_NODISCARD static GIMG_Result gimg_png_raster_to_zlib(const GIMG_Raster * ra
     gimg_free(gimg_alloc_or_default(allocator), raw);
     return GIMG_ERR_OOM;
   }
+  // The compressor's own blocks come from the save's allocator
+  // (gcomp_alloc_internal.h).
+  gimg_gcomp_t g;
+  r = gimg_gcomp_open(&g, allocator, "zlib");
   gcomp_options_t * gopts = NULL;
-  gcomp_status_t gs = gcomp_options_create(&gopts);
-  if (gs != GCOMP_OK || !gopts) {
+  if (r == GIMG_OK) {
+    r = gimg_gcomp_options(&g, &gopts);
+    if (r != GIMG_OK) {
+      gimg_gcomp_close(&g);
+    }
+  }
+  if (r != GIMG_OK) {
     gimg_free(gimg_alloc_or_default(allocator), zlib_buf);
     gimg_free(gimg_alloc_or_default(allocator), raw);
-    return GIMG_ERR_OOM;
+    return r;
   }
   // Ask for deferred matching by name.
   //
@@ -1948,17 +1968,26 @@ GIMG_NODISCARD static GIMG_Result gimg_png_raster_to_zlib(const GIMG_Raster * ra
   // searching four times as deep as the default, which was measured to be
   // worth 0.1 points against deferral's 1.7; and the default started
   // deferring from level 4.  What is left is a name that says what it does.
-  gs = gcomp_options_set_string(gopts, "deflate.strategy", "lazy");
+  gcomp_status_t gs =
+      gcomp_options_set_string(gopts, "deflate.strategy", "lazy");
   if (gs != GCOMP_OK) {
     gcomp_options_destroy(gopts);
+    gimg_gcomp_close(&g);
     gimg_free(gimg_alloc_or_default(allocator), zlib_buf);
     gimg_free(gimg_alloc_or_default(allocator), raw);
-    return GIMG_ERR_INTERNAL;
+    // Setting a value copies it, which can be refused.
+    return gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
   size_t zlib_len = 0;
-  gs = gcomp_encode_buffer(gcomp_registry_default(), "zlib", gopts, raw,
-      raw_size, zlib_buf, zlib_cap, &zlib_len);
+  gs = gcomp_encode_buffer(g.registry, "zlib", gopts, raw, raw_size, zlib_buf,
+      zlib_cap, &zlib_len);
   gcomp_options_destroy(gopts);
+  // Rows compressed less well for want of memory are not the stream this
+  // save writes when nothing fails (gimg_gcomp_refused()).
+  if (gs == GCOMP_OK && gimg_gcomp_refused(&g, GIMG_OK) != GIMG_OK) {
+    gs = GCOMP_ERR_MEMORY;
+  }
+  gimg_gcomp_close(&g);
   gimg_free(gimg_alloc_or_default(allocator), raw);
   if (gs != GCOMP_OK) {
     gimg_free(gimg_alloc_or_default(allocator), zlib_buf);

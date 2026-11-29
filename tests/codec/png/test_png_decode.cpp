@@ -1239,8 +1239,10 @@ TEST(PngDecode, ZlibWrapperIsCheckedNotSkipped) {
 TEST(PngDecode, ZlibDecodeIsBoundedByOutputSizeNotByRatio) {
   const size_t kRawRowBytes = 1049088;  // whatever IHDR worked out to
 
+  gimg_gcomp_t g;
+  ASSERT_EQ(gimg_gcomp_open(&g, nullptr, "zlib"), GIMG_OK);
   gcomp_options_t * opts = nullptr;
-  ASSERT_EQ(gimg_png_zlib_options_for_decode(kRawRowBytes, &opts), GIMG_OK);
+  ASSERT_EQ(gimg_png_zlib_options_for_decode(&g, kRawRowBytes, &opts), GIMG_OK);
   ASSERT_NE(opts, nullptr);
 
   uint64_t max_output = 0;
@@ -1262,6 +1264,7 @@ TEST(PngDecode, ZlibDecodeIsBoundedByOutputSizeNotByRatio) {
          "saved at";
 
   gcomp_options_destroy(opts);
+  gimg_gcomp_close(&g);
 }
 
 // A flat image really does decode, end to end. This cannot pin down the ratio

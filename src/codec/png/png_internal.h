@@ -73,6 +73,7 @@
 #include <stddef.h>
 #include "../anim_cache_internal.h"
 #include "../codec_internal.h"
+#include "../shared/gcomp_alloc_internal.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -517,12 +518,17 @@ GIMG_NODISCARD GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * sta
  *   stream that does not inflate or whose Adler-32 disagrees, GIMG_ERR_LIMIT
  *   when the output would exceed @a out_capacity.
  */
-GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const unsigned char * zlib_data,
-    size_t zlib_size, unsigned char * out, size_t out_capacity,
-    size_t * out_len);
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const GIMG_Allocator * alloc,
+    const unsigned char * zlib_data, size_t zlib_size, unsigned char * out,
+    size_t out_capacity, size_t * out_len);
 
-GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(size_t max_output_bytes,
-    gcomp_options_t ** out_opts);
+/**
+ * @brief The zlib method's options for a PNG stream of at most
+ * @p max_output_bytes, made through @p g (gimg_gcomp_open() for "zlib").
+ * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INTERNAL.
+ */
+GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(gimg_gcomp_t * g,
+    size_t max_output_bytes, gcomp_options_t ** out_opts);
 
 /**
  * @brief gimg_png_zlib_decode() for a stream whose expanded size the file does
