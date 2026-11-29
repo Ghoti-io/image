@@ -38,6 +38,30 @@ the file is BigTIFF. An offset-size field other than 8 is
 other than zero is `GIMG_ERR_CORRUPT`. The whole file is still held in
 memory, and `max_decoded_pixels` still applies.
 
+**Counts, offsets and sizes past 32 bits.** An entry's count is read as the
+64 bits BigTIFF gives it, and every count, offset and byte size the loader
+derives from one is taken at 64 bits and compared with the file before it is
+narrowed to a `size_t`. A value larger than the file cannot lie inside it and
+is skipped as outside the file (refused, for a tag that decides how the
+samples are read); it is never cut down to a count that fits. A value inside
+the file goes through the same limits as any other: metadata past the
+four-mebibyte guard is dropped with a warning and past `max_metadata_size`
+refuses the load, and a block table, colour map or blob the directories may
+not keep (256 MiB across the document) refuses the load with
+`GIMG_ERR_LIMIT` before the copy is allocated. A BigTIFF directory may hold
+65,536 entries, one per tag number; one that claims more must repeat a tag
+and is refused as damaged (`GIMG_ERR_CORRUPT`, so a later page that does it
+is dropped and the pages before it kept). On a host whose `size_t` is 32
+bits a stream, and so a file, cannot pass 4 GiB, so every value or offset past
+that is outside the file; a block whose rows (its row bytes times its rows
+inside the picture) do not fit in a `size_t` is refused at load with
+`GIMG_ERR_LIMIT`, "a strip or tile is larger than this host can address", and
+a diagnostic that would carry an offset past `SIZE_MAX` (a directory a file
+names past its own end) carries `SIZE_MAX` instead. Nothing a file can say
+reaches that refusal on a 64-bit host. Before this, a row of 2^32 bits or more
+wrapped on such a host, and the row converter read a whole row's samples out
+of the few bytes the wrapped size had asked the strip for.
+
 **Pyramids.** A reduced-resolution copy is a `GIMG_ITEM_LEVEL` of the page it
 belongs to rather than a second picture, in both of the format's spellings:
 `NewSubfileType` bit 0 on a directory in the main chain, and a `SubIFDs` entry
@@ -361,6 +385,7 @@ back is not available, because an output stream here is append-only.
 | Photometric | 0, 1, 2, 3, 5 (separated, read as CMYK), 6 (YCbCr, any subsampling up to 4x4), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth with no CMYK raster, and Lab at a depth other than 8 or 16, are each refused by name |
 | SamplesPerPixel | 1 for grayscale and palette, 3 or 4 for RGB and for Lab, 4 for separated | Anything else &rarr; `GIMG_ERR_UNSUPPORTED` |
+| Counts and offsets | 64-bit BigTIFF counts and offsets, compared with the file at 64 bits before narrowing; up to 65,536 entries in a BigTIFF directory | More entries than tag numbers &rarr; `GIMG_ERR_CORRUPT`; a block a 32-bit host cannot address &rarr; `GIMG_ERR_LIMIT`, named |
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
 | SampleFormat | 1 (unsigned integer); not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |
 | Colour tags | ICCProfile (34675) carried opaquely; WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut | TransferFunction (301) is a sampled LUT with no home in `GCOL_Transfer` and is not read; a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
@@ -416,6 +441,16 @@ off it, and what is left is in **Not implemented** below.
   checked against a gradient recomputed in the test from the formula the
   generator used, so a transposed or mirrored decode fails rather than merely
   agreeing with its sibling.
+- **Counts and sizes past 32 bits**, in `tests/codec/test_tiff_wide_counts.cpp`:
+  a BigTIFF directory of all 65,536 tag numbers, directories claiming 65,537,
+  2^32 + 1 and 2^64 - 1 entries, a value count of 2^32 + 4 whose low 32 bits
+  would fit in the entry, a DOUBLE count whose byte size passes 2^64, an XMP of 2^32 + 16
+  bytes inside a 4 GiB file read through a stream that holds none of it
+  (dropped as implausible, and refused under `max_metadata_size`), a block
+  table the retained budget refuses before it is allocated, a row of more
+  than 2^32 bits, and a block a 32-bit host cannot address. The ones that
+  need a stream past 4 GiB skip where a `size_t` is 32 bits; the cases run in
+  its place there are named in the skip.
 - **BigTIFF**, in the same file and in `test_tiff_encode.cpp`. The gray ramp
   written as version 43 in both byte orders matches the classic file. A small
   save at the default is version 42; forcing BigTIFF reloads to the same

@@ -60,6 +60,34 @@
 #include "../codec_internal.h"
 #include "tiff_internal.h"
 
+/**
+ * A file offset as a diagnostic carries one.
+ *
+ * GIMG_Diagnostic.offset is a size_t, and a file may name an offset (a
+ * directory, a SubIFD) past its own end and past what a 32-bit size_t holds.
+ * Such an offset is reported as SIZE_MAX, which no file of that host can
+ * reach, rather than with its high bits cut off, which would name a real and
+ * unrelated position in the file. Every offset that fits is reported exactly.
+ */
+static size_t tiff_diag_at(uint64_t at) {
+#if SIZE_MAX < UINT64_MAX
+  if (at > (uint64_t)SIZE_MAX) {
+    return SIZE_MAX;
+  }
+#endif
+  return (size_t)at;
+}
+
+/** Whether @p v fits in a size_t on this host. */
+static bool tiff_fits_size(uint64_t v) {
+#if SIZE_MAX < UINT64_MAX
+  return v <= (uint64_t)SIZE_MAX;
+#else
+  (void)v;
+  return true;
+#endif
+}
+
 /** Append a load diagnostic tagged with the codec name and a file offset. */
 static void tiff_diag(
     GIMG_Diagnostics * d, size_t offset, const char * action) {
@@ -206,11 +234,18 @@ static size_t tiff_type_size(uint16_t type) {
   }
 }
 
-/** One directory entry, resolved to where its values actually are. */
+/**
+ * One directory entry, resolved to where its values actually are.
+ *
+ * The count is 64 bits because BigTIFF's is (classic TIFF's is 32). When
+ * tiff_entry_at() succeeds, @a count times the type's size is @a value_bytes,
+ * which lies inside the file, so @a count then fits in a size_t on any host and
+ * a loop over the values may index them with one.
+ */
 typedef struct {
   uint16_t tag;
   uint16_t type;
-  uint32_t count;
+  uint64_t count;
   const unsigned char * values; ///< NULL when the entry is out of bounds.
   size_t value_bytes;
 } tiff_entry_t;
@@ -232,13 +267,11 @@ static bool tiff_entry_at(const gimg_tiff_doc_state_t * st,
   out->value_bytes = 0;
 
   const unsigned char * value_at;
-  size_t inline_max;
+  uint64_t inline_max;
   if (st->bigtiff) {
-    const uint64_t count = tiff_u64(entry + 4, st->big_endian);
-    if (count > 0xFFFFFFFFu) {
-      return false;
-    }
-    out->count = (uint32_t)count;
+    // A 64-bit count, read as one: BigTIFF lets a value pass 4 GiB, and a
+    // count held in 32 bits could not name it.
+    out->count = tiff_u64(entry + 4, st->big_endian);
     value_at = entry + 12;
     inline_max = 8u;
   }
@@ -248,29 +281,33 @@ static bool tiff_entry_at(const gimg_tiff_doc_state_t * st,
     inline_max = 4u;
   }
 
-  const size_t unit = tiff_type_size(out->type);
+  const uint64_t unit = tiff_type_size(out->type);
   if (unit == 0u) {
     return false; // A type this codec cannot size; the caller skips the tag.
   }
-  size_t total = 0;
-  if (!gcu_safe_mul_size(unit, (size_t)out->count, &total)) {
+  // Every size and position below is taken at 64 bits and compared with the
+  // file before anything is narrowed to a size_t. A value larger than the
+  // file cannot lie inside it, which on a host with a 32-bit size_t is every
+  // value past 4 GiB: such an entry is refused as outside the file, never cut
+  // down to a count that fits.
+  if (out->count > UINT64_MAX / unit) {
     return false;
   }
+  const uint64_t total = unit * out->count;
   if (total <= inline_max) {
     out->values = value_at;
-    out->value_bytes = total;
+    out->value_bytes = (size_t)total;
     return true;
   }
   const uint64_t at =
       st->bigtiff ? tiff_u64(value_at, st->big_endian)
                   : (uint64_t)tiff_u32(value_at, st->big_endian);
-  size_t end = 0;
-  if (at > st->file_size ||
-      !gcu_safe_add_size((size_t)at, total, &end) || end > st->file_size) {
+  const uint64_t file_size = st->file_size;
+  if (at > file_size || total > file_size - at) {
     return false;
   }
   out->values = st->file + (size_t)at;
-  out->value_bytes = total;
+  out->value_bytes = (size_t)total;
   return true;
 }
 
@@ -301,27 +338,65 @@ static uint64_t tiff_value(
   }
 }
 
+static const char tiff_msg_retained[] =
+    "the directories hold more metadata than this codec keeps";
+
+/**
+ * Whether the document may keep @p bytes more of what its directories carry.
+ *
+ * Asked before a copy is made, so that a value the budget refuses is never
+ * allocated: a BYTE-typed StripOffsets of N entries is N bytes of file and
+ * 8N bytes of array, and BigTIFF lets N pass 2^32.  At 64 bits, so that the
+ * answer is the same with a 32-bit size_t.  tiff_append_ifd() still adds up
+ * what a whole directory kept, which this does not see.
+ */
+static bool tiff_retain_fits(
+    const gimg_tiff_doc_state_t * st, uint64_t bytes) {
+  return st->retained <= GIMG_TIFF_MAX_RETAINED &&
+      bytes <= (uint64_t)(GIMG_TIFF_MAX_RETAINED - st->retained);
+}
+
+/** The refusal of a value the retained budget does not allow, at entry
+ * @p entry_at of page @p page. */
+static GIMG_Result tiff_retain_refused(
+    GIMG_Diagnostics * d, size_t page, size_t entry_at) {
+  tiff_diag_page(d, page, entry_at, tiff_msg_retained);
+  return GIMG_ERR_LIMIT;
+}
+
+/** The refusal of a metadata value larger than the caller's
+ * max_metadata_size. */
+static GIMG_Result tiff_metadata_refused(
+    GIMG_Diagnostics * d, size_t page, size_t entry_at) {
+  tiff_diag_page(d, page, entry_at, "increase max_metadata_size");
+  return GIMG_ERR_LIMIT;
+}
+
 /** Copy an entry's values into a freshly allocated uint64_t array. */
 static GIMG_Result tiff_value_array(const gimg_tiff_doc_state_t * st,
-    const tiff_entry_t * e, uint64_t ** out_values, size_t * out_count) {
+    const tiff_entry_t * e, GIMG_Diagnostics * diag, size_t page,
+    size_t entry_at, uint64_t ** out_values, size_t * out_count) {
   *out_values = NULL;
   *out_count = 0;
   if (e->count == 0u) {
     return GIMG_OK;
   }
-  size_t bytes = 0;
-  if (!gcu_safe_mul_size((size_t)e->count, sizeof(uint64_t), &bytes)) {
-    return GIMG_ERR_LIMIT;
+  // The count fits in a size_t (tiff_entry_t says why); the array is eight
+  // times it, which is asked of the budget at 64 bits before it is made.
+  if (e->count > UINT64_MAX / sizeof(uint64_t) ||
+      !tiff_retain_fits(st, e->count * sizeof(uint64_t))) {
+    return tiff_retain_refused(diag, page, entry_at);
   }
-  uint64_t * v = (uint64_t *)gimg_malloc(st->allocator, bytes);
+  const size_t n = (size_t)e->count;
+  uint64_t * v = (uint64_t *)gimg_malloc(st->allocator, n * sizeof(uint64_t));
   if (!v) {
     return GIMG_ERR_OOM;
   }
-  for (size_t i = 0; i < e->count; i++) {
+  for (size_t i = 0; i < n; i++) {
     v[i] = tiff_value(st, e, i);
   }
   *out_values = v;
-  *out_count = e->count;
+  *out_count = n;
   return GIMG_OK;
 }
 
@@ -360,16 +435,19 @@ static bool tiff_ascii_blank(const unsigned char * p, size_t n) {
  * NUL is a missing photographer notice rather than an absent tag.
  */
 static GIMG_Result tiff_take_ascii(gimg_tiff_doc_state_t * st,
-    const GIMG_Limits * limits, const tiff_entry_t * e, char ** slot,
-    size_t * slot_size) {
+    const GIMG_Limits * limits, const tiff_entry_t * e, GIMG_Diagnostics * diag,
+    size_t page, size_t entry_at, char ** slot, size_t * slot_size) {
   const gimg_metadata_verdict_t v =
       gimg_metadata_verdict(limits, e->value_bytes);
   if (v == GIMG_METADATA_REFUSED) {
-    return GIMG_ERR_LIMIT;
+    return tiff_metadata_refused(diag, page, entry_at);
   }
   if (v == GIMG_METADATA_IMPLAUSIBLE || e->value_bytes == 0u || !e->values ||
       tiff_ascii_blank(e->values, e->value_bytes)) {
     return GIMG_OK;
+  }
+  if (!tiff_retain_fits(st, (uint64_t)e->value_bytes + 1u)) {
+    return tiff_retain_refused(diag, page, entry_at);
   }
   const bool terminated = e->values[e->value_bytes - 1u] == 0u;
   const size_t n = e->value_bytes + (terminated ? 0u : 1u);
@@ -524,7 +602,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
   const size_t entry_bytes = st->bigtiff ? 20u : 12u;
   const size_t next_bytes = st->bigtiff ? 8u : 4u;
   if (at > st->file_size) {
-    tiff_diag_page(diag, page, (size_t)at,
+    tiff_diag_page(diag, page, tiff_diag_at(at),
         "the directory begins past the end of the file");
     return GIMG_ERR_CORRUPT;
   }
@@ -539,8 +617,12 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
   uint64_t count64 = st->bigtiff ? tiff_u64(st->file + pos, st->big_endian)
                                  : (uint64_t)tiff_u16(st->file + pos, st->big_endian);
   if (count64 > GIMG_TIFF_MAX_ENTRIES) {
-    tiff_diag_page(diag, page, pos, "more entries than this codec reads");
-    return GIMG_ERR_LIMIT;
+    // Only BigTIFF can say this; its count is 64 bits. Compared at 64 bits,
+    // so a count of 2^32 + 1 is not read as 1 on any host.
+    tiff_diag_page(diag, page, pos,
+        "a directory holds more entries than there are tag numbers, so a tag "
+        "repeats");
+    return GIMG_ERR_CORRUPT;
   }
   const uint32_t count = (uint32_t)count64;
   size_t entries_bytes = 0;
@@ -618,8 +700,8 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
             GIMG_METADATA_IMPLAUSIBLE) {
           tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
         }
-        r = tiff_take_ascii(st, limits, &e, &ifd->info[slot],
-            &ifd->info_size[slot]);
+        r = tiff_take_ascii(st, limits, &e, diag, page, entry_at,
+            &ifd->info[slot], &ifd->info_size[slot]);
         continue;
       }
     }
@@ -634,10 +716,10 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
       if (max != 0u) {
         size_t n = 1u;
         if (e.tag == GIMG_TIFF_TAG_BITS_PER_SAMPLE) {
-          n = e.count;
+          n = (size_t)e.count;
         }
         else if (e.tag == GIMG_TIFF_TAG_YCBCR_SUBSAMPLING) {
-          n = e.count < 2u ? e.count : 2u;
+          n = e.count < 2u ? (size_t)e.count : 2u;
         }
         bool fits = true;
         for (size_t k = 0; k < n && fits; k++) {
@@ -670,7 +752,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
       // legal and is refused below by name, rather than by reading the first
       // value and quietly getting the rest wrong.
       ifd->bits_per_sample = (uint16_t)tiff_value(st, &e, 0);
-      for (size_t k = 1; k < e.count; k++) {
+      for (size_t k = 1; k < (size_t)e.count; k++) {
         if ((uint16_t)tiff_value(st, &e, k) != ifd->bits_per_sample) {
           ifd->bits_per_sample = 0u; // Refused by the support check.
           break;
@@ -726,12 +808,14 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
     case GIMG_TIFF_TAG_STRIP_OFFSETS:
     case GIMG_TIFF_TAG_TILE_OFFSETS:
       gimg_free(st->allocator, strip_offsets);
-      r = tiff_value_array(st, &e, &strip_offsets, &strip_offset_count);
+      r = tiff_value_array(st, &e, diag, page, entry_at, &strip_offsets,
+          &strip_offset_count);
       break;
     case GIMG_TIFF_TAG_STRIP_BYTE_COUNTS:
     case GIMG_TIFF_TAG_TILE_BYTE_COUNTS:
       gimg_free(st->allocator, strip_counts);
-      r = tiff_value_array(st, &e, &strip_counts, &strip_count_count);
+      r = tiff_value_array(st, &e, diag, page, entry_at, &strip_counts,
+          &strip_count_count);
       break;
     case GIMG_TIFF_TAG_X_RESOLUTION:
       if (e.value_bytes >= 8u) {
@@ -825,7 +909,8 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
       // in the main chain (TIFF Technical Note 1). Both spellings exist and
       // both are read; this is the one that says "these belong to me".
       gimg_free(st->allocator, ifd->sub_ifds);
-      r = tiff_value_array(st, &e, &ifd->sub_ifds, &ifd->sub_ifd_count);
+      r = tiff_value_array(st, &e, diag, page, entry_at, &ifd->sub_ifds,
+          &ifd->sub_ifd_count);
       break;
     case GIMG_TIFF_TAG_YCBCR_SUBSAMPLING:
       if (e.count >= 2u) {
@@ -923,11 +1008,15 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
         const gimg_metadata_verdict_t v =
             gimg_metadata_verdict(limits, e.value_bytes);
         if (v == GIMG_METADATA_REFUSED) {
-          r = GIMG_ERR_LIMIT;
+          r = tiff_metadata_refused(diag, page, entry_at);
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
           tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          break;
+        }
+        if (!tiff_retain_fits(st, (uint64_t)e.value_bytes + 1u)) {
+          r = tiff_retain_refused(diag, page, entry_at);
           break;
         }
       }
@@ -951,11 +1040,15 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
         const gimg_metadata_verdict_t v =
             gimg_metadata_verdict(limits, e.value_bytes);
         if (v == GIMG_METADATA_REFUSED) {
-          r = GIMG_ERR_LIMIT;
+          r = tiff_metadata_refused(diag, page, entry_at);
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
           tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          break;
+        }
+        if (!tiff_retain_fits(st, (uint64_t)e.value_bytes + 1u)) {
+          r = tiff_retain_refused(diag, page, entry_at);
           break;
         }
       }
@@ -975,11 +1068,15 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
         const gimg_metadata_verdict_t v =
             gimg_metadata_verdict(limits, e.value_bytes);
         if (v == GIMG_METADATA_REFUSED) {
-          r = GIMG_ERR_LIMIT;
+          r = tiff_metadata_refused(diag, page, entry_at);
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
           tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          break;
+        }
+        if (!tiff_retain_fits(st, (uint64_t)e.value_bytes + 1u)) {
+          r = tiff_retain_refused(diag, page, entry_at);
           break;
         }
       }
@@ -1018,7 +1115,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           : (e.tag == GIMG_TIFF_TAG_JPEG_DC_TABLES ? &ifd->jpeg_dc_count
                                                    : &ifd->jpeg_ac_count);
       const size_t n = e.count < GIMG_TIFF_JPEG_MAX_TABLES
-          ? e.count
+          ? (size_t)e.count
           : GIMG_TIFF_JPEG_MAX_TABLES;
       if (n < e.count) {
         tiff_warn(diag, page, entry_at, e.tag, tiff_msg_too_many);
@@ -1034,11 +1131,15 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
         const gimg_metadata_verdict_t v =
             gimg_metadata_verdict(limits, e.value_bytes);
         if (v == GIMG_METADATA_REFUSED) {
-          r = GIMG_ERR_LIMIT;
+          r = tiff_metadata_refused(diag, page, entry_at);
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
           tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          break;
+        }
+        if (!tiff_retain_fits(st, (uint64_t)e.value_bytes + 1u)) {
+          r = tiff_retain_refused(diag, page, entry_at);
           break;
         }
       }
@@ -1055,21 +1156,25 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
     case GIMG_TIFF_TAG_COLOR_MAP: {
       // Three runs of 2^BitsPerSample entries: all reds, then greens, then
       // blues, each a 16-bit value (section 8).
-      size_t bytes = 0;
-      if (!gcu_safe_mul_size((size_t)e.count, sizeof(uint16_t), &bytes)) {
-        r = GIMG_ERR_LIMIT;
+      // The count fits in a size_t (see tiff_entry_t); the copy is asked of
+      // the retained budget at 64 bits before it is made.
+      if (e.count > UINT64_MAX / sizeof(uint16_t) ||
+          !tiff_retain_fits(st, e.count * sizeof(uint16_t))) {
+        r = tiff_retain_refused(diag, page, entry_at);
         break;
       }
+      const size_t entries = (size_t)e.count;
       gimg_free(st->allocator, ifd->color_map);
-      ifd->color_map = (uint16_t *)gimg_malloc(st->allocator, bytes);
+      ifd->color_map =
+          (uint16_t *)gimg_malloc(st->allocator, entries * sizeof(uint16_t));
       if (!ifd->color_map) {
         r = GIMG_ERR_OOM;
         break;
       }
-      for (size_t k = 0; k < e.count; k++) {
+      for (size_t k = 0; k < entries; k++) {
         ifd->color_map[k] = (uint16_t)tiff_value(st, &e, k);
       }
-      ifd->color_map_count = e.count;
+      ifd->color_map_count = entries;
       // TIFF 6.0 section 8 says a ColorMap entry is sixteen bits, and a great
       // many writers store an eight-bit value in the field anyway. Read
       // strictly, such a map makes every colour 1/257th of what was meant and
@@ -1108,7 +1213,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
     // of pixels at an offset, with a length.  They are kept in one pair of
     // arrays so that assembling the image is one loop rather than two.
     if (strip_offset_count == 0u || strip_count_count != strip_offset_count) {
-      tiff_diag_page(diag, page, at,
+      tiff_diag_page(diag, page, tiff_diag_at(at),
           "the offsets and the byte counts do not describe the same blocks");
       r = GIMG_ERR_CORRUPT;
     }
@@ -1247,6 +1352,32 @@ static GIMG_Result tiff_check_blocks(const gimg_tiff_doc_state_t * st,
         tile_pixels > allowed) {
       tiff_diag_page(diag, which, (size_t)ifd->at,
         "a tile is larger than the pixel limit allows");
+      return GIMG_ERR_LIMIT;
+    }
+  }
+  // One block's bytes once expanded: one stored row (a tile's is the whole
+  // tile's width, padding included) times the rows of it inside the picture,
+  // which is what decode expands a block to. Decode sizes every buffer it
+  // makes for a block from these and indexes the rows with a size_t, so they
+  // are taken here at 64 bits and a block the host cannot address is refused
+  // before anything is allocated. On a 64-bit host nothing a file can say
+  // reaches this; with a 32-bit size_t a row of 2^32 bits used to wrap, and
+  // the converter then read a whole row's samples out of the few bytes the
+  // wrapped size had asked the strip for. A LogLuv page's BitsPerSample does
+  // not describe what is stored, and its decode sizes its buffer from the
+  // pixels instead (tiff_logluv.c).
+  if (!gimg_tiff_is_logluv(ifd)) {
+    const uint64_t across = ifd->tiled ? ifd->tile_width : ifd->width;
+    // RowsPerStrip was clamped to the height above; a tile may overhang.
+    const uint64_t rows = !ifd->tiled ? ifd->rows_per_strip
+        : (ifd->tile_height < ifd->height ? ifd->tile_height : ifd->height);
+    const uint64_t samples =
+        ifd->planar_config == 2u ? 1u : ifd->samples_per_pixel;
+    const uint64_t row =
+        gimg_tiff_row_bytes64(across, samples, ifd->bits_per_sample);
+    if ((rows != 0u && row > UINT64_MAX / rows) || !tiff_fits_size(row * rows)) {
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+          "a strip or tile is larger than this host can address");
       return GIMG_ERR_LIMIT;
     }
   }
@@ -1545,13 +1676,13 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   *out_index = 0;
   *out_next = 0u;
   if (st->ifd_count >= GIMG_TIFF_MAX_IFDS) {
-    tiff_diag_page(diagnostics, st->ifd_count, (size_t)at,
+    tiff_diag_page(diagnostics, st->ifd_count, tiff_diag_at(at),
         "more directories than this codec chains");
     return GIMG_ERR_LIMIT;
   }
   if (limits && limits->max_frame_count &&
       st->ifd_count >= limits->max_frame_count) {
-    tiff_diag_page(diagnostics, st->ifd_count, (size_t)at,
+    tiff_diag_page(diagnostics, st->ifd_count, tiff_diag_at(at),
         "increase max_frame_count");
     return GIMG_ERR_LIMIT;
   }
@@ -1560,7 +1691,7 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   // advance does not cover SubIFDs, which are lists held by a tag.
   for (size_t i = 0; i < st->ifd_count; i++) {
     if (st->ifds[i].at == at) {
-      tiff_diag_page(diagnostics, st->ifd_count, (size_t)at,
+      tiff_diag_page(diagnostics, st->ifd_count, tiff_diag_at(at),
           "a directory is named more than once");
       return GIMG_ERR_CORRUPT;
     }
@@ -1587,22 +1718,26 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   st->ifds[st->ifd_count].at = at;
   size_t held = 0;
   {
+    // Summed at 64 bits: each part was allowed by the budget on its own, and
+    // with a 32-bit size_t a handful of them could still wrap.
     const gimg_tiff_ifd_t * got = &st->ifds[st->ifd_count];
-    held = got->icc_size + got->xmp_size + got->jpeg_tables_size +
-        got->block_count * 2u * sizeof(uint64_t) +
-        got->color_map_count * sizeof(uint16_t) +
-        got->sub_ifd_count * sizeof(uint64_t);
+    uint64_t sum = (uint64_t)got->icc_size + got->xmp_size +
+        got->jpeg_tables_size +
+        (uint64_t)got->block_count * 2u * sizeof(uint64_t) +
+        (uint64_t)got->color_map_count * sizeof(uint16_t) +
+        (uint64_t)got->sub_ifd_count * sizeof(uint64_t);
     for (size_t i = 0; i < GIMG_TIFF_INFO_COUNT; i++) {
-      held += got->info_size[i];
+      sum += got->info_size[i];
     }
-    held += got->description ? strlen(got->description) + 1u : 0u;
-    st->retained += held;
-    if (st->retained > GIMG_TIFF_MAX_RETAINED) {
+    sum += got->description ? strlen(got->description) + 1u : 0u;
+    if (!tiff_retain_fits(st, sum)) {
       tiff_free_ifd(st->allocator, &st->ifds[st->ifd_count]);
-      tiff_diag_page(diagnostics, st->ifd_count, (size_t)at,
-          "the directories hold more metadata than this codec keeps");
+      tiff_diag_page(diagnostics, st->ifd_count, tiff_diag_at(at),
+          tiff_msg_retained);
       return GIMG_ERR_LIMIT;
     }
+    held = (size_t)sum;
+    st->retained += held;
   }
   // Checked before the slot is counted, so a directory the caller may drop
   // leaves nothing behind: its memory is freed and its metadata is given back
@@ -1725,7 +1860,7 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     r = tiff_append_ifd(codec, st, at, limits, diagnostics, &index, &next);
     if (r != GIMG_OK) {
       if (st->ifd_count > 0u && tiff_damage_tolerable(r)) {
-        tiff_diag_damaged(diagnostics, mark, st->ifd_count, (size_t)at,
+        tiff_diag_damaged(diagnostics, mark, st->ifd_count, tiff_diag_at(at),
             "a directory could not be read; it and the pages after it "
             "were dropped");
         break;
@@ -1761,7 +1896,7 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
         st->ifds[level_index].role_subject = index;
       }
       else if (tiff_damage_tolerable(r)) {
-        tiff_diag_damaged(diagnostics, level_mark, index, (size_t)where,
+        tiff_diag_damaged(diagnostics, level_mark, index, tiff_diag_at(where),
             "a reduced-resolution directory could not be read and was "
             "dropped");
         r = GIMG_OK;

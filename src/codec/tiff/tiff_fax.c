@@ -355,7 +355,9 @@ GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
   if (width == 0u) {
     return GIMG_ERR_FORMAT;
   }
-  const size_t row_bytes = ((size_t)width + 7u) / 8u;
+  // At 64 bits, as the load counted it: (size_t)width + 7 wraps a 32-bit
+  // size_t for the widest rows and made this a division by zero.
+  const size_t row_bytes = (size_t)gimg_tiff_row_bytes64(width, 1u, 1u);
   const size_t rows = out_size / row_bytes;
   if (rows == 0u) {
     return GIMG_ERR_FORMAT;
@@ -370,11 +372,13 @@ GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
   // One changing element per pixel is the worst case - an alternating row -
   // plus the sentinels a reference line is padded with.
   size_t capacity = 0;
-  if (!gcu_safe_add_size(width, GIMG_TIFF_FAX_SENTINELS, &capacity)) {
+  size_t both = 0;
+  if (!gcu_safe_add_size(width, GIMG_TIFF_FAX_SENTINELS, &capacity) ||
+      !gcu_safe_mul_size(capacity, 2u, &both)) {
     return GIMG_ERR_LIMIT;
   }
   uint32_t * store =
-      (uint32_t *)gimg_calloc(allocator, capacity * 2u, sizeof(uint32_t));
+      (uint32_t *)gimg_calloc(allocator, both, sizeof(uint32_t));
   if (!store) {
     return GIMG_ERR_OOM;
   }

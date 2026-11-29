@@ -70,12 +70,19 @@ typedef struct {
  * byte boundary - which is why a 73-pixel-wide 4-bit image has 37-byte rows
  * and not 36.5. Getting this wrong shears the picture one pixel further left
  * on every row, which looks like a decoder that cannot count rather than one
- * that cannot round. */
+ * that cannot round.
+ *
+ * Counted at 64 bits (gimg_tiff_row_bytes64): the bits of a row pass 2^32 at
+ * widths a file can state, and with a 32-bit size_t the product used to wrap
+ * to a few bytes, which the row loop then took for a whole row and converted
+ * a whole row's samples out of. The load refuses a block whose rows do not
+ * fit in a size_t, so the narrowing here is exact for every page that
+ * loaded. */
 static size_t tiff_row_bytes(
     const gimg_tiff_ifd_t * ifd, size_t pixels, bool planar) {
-  const size_t per_pixel = planar ? 1u : ifd->samples_per_pixel;
-  const size_t bits = pixels * per_pixel * ifd->bits_per_sample;
-  return (bits + 7u) / 8u;
+  const uint64_t per_pixel = planar ? 1u : ifd->samples_per_pixel;
+  return (size_t)gimg_tiff_row_bytes64(
+      pixels, per_pixel, ifd->bits_per_sample);
 }
 
 /**

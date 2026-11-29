@@ -92,7 +92,8 @@ GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
   if (width == 0u) {
     return GIMG_ERR_FORMAT;
   }
-  const size_t row_bytes = ((size_t)width + 1u) / 2u;
+  // At 64 bits, as the load counted it, so that no width wraps it to zero.
+  const size_t row_bytes = (size_t)gimg_tiff_row_bytes64(width, 1u, 4u);
   const size_t rows = out_size / row_bytes;
   if (rows == 0u) {
     return GIMG_ERR_FORMAT;

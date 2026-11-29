@@ -219,9 +219,16 @@ extern const uint16_t gimg_tiff_info_tags[GIMG_TIFF_INFO_COUNT];
  */
 #define GIMG_TIFF_MAX_RETAINED ((size_t)256u << 20)
 
-/** How many entries one IFD may hold.  The count is a 16-bit field, so this
- * is its own ceiling rather than a policy. */
-#define GIMG_TIFF_MAX_ENTRIES 65535u
+/**
+ * How many entries one IFD may hold: one per tag number.
+ *
+ * Classic TIFF stores the count in 16 bits, so it cannot pass 65,535 there.
+ * BigTIFF stores it in 64, and a directory may hold every one of the 65,536
+ * tag numbers once; a directory with more entries than that repeats a tag,
+ * and is refused rather than read entry by entry, because each repeat would
+ * add a diagnostic and the file could name billions of them.
+ */
+#define GIMG_TIFF_MAX_ENTRIES 65536u
 
 /** One image file directory, normalized: every default resolved, every array
  * copied out of the file. */
@@ -350,6 +357,22 @@ typedef struct {
    * same offset is recognised. */
   uint64_t at;
 } gimg_tiff_ifd_t;
+
+/**
+ * Bytes one stored row of @p pixels pixels takes, @p samples samples of
+ * @p bits bits each, rounded up to a whole byte (TIFF 6.0 section 3 pads
+ * every row to a byte boundary).
+ *
+ * At 64 bits whatever the host, which is what makes it exact: the factors are
+ * at most 2^32 - 1 pixels, 65,535 samples and 65,535 bits, whose product with
+ * the rounding term added is below 2^64.  The loader refuses a directory whose
+ * block does not fit in a size_t (tiff_load.c), so after a load succeeds a row
+ * of it computed here may be narrowed.
+ */
+static inline uint64_t gimg_tiff_row_bytes64(
+    uint64_t pixels, uint64_t samples, uint64_t bits) {
+  return ((pixels * samples * bits) + 7u) / 8u;
+}
 
 /** Document-private state: the file, and one entry per IFD. */
 typedef struct {

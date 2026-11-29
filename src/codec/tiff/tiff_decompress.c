@@ -233,8 +233,11 @@ GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
       gimg_free(st->allocator, room);
       return tr;
     }
-    const size_t width = ifd->tiled ? ifd->tile_width : ifd->width;
-    if (rows < want / ((width + 1u) / 2u)) {
+    // A row of four-bit samples, counted as the load counted it so that a
+    // width of 2^32 - 1 does not wrap a 32-bit size_t to a zero divisor.
+    const size_t row_bytes = (size_t)gimg_tiff_row_bytes64(
+        ifd->tiled ? ifd->tile_width : ifd->width, 1u, 4u);
+    if (rows < want / row_bytes) {
       *out_state = GIMG_TIFF_BLOCK_SHORT;
     }
     *out_bytes = room;
@@ -260,8 +263,10 @@ GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
       gimg_free(st->allocator, fax);
       return fr;
     }
-    const size_t width = ifd->tiled ? ifd->tile_width : ifd->width;
-    if (rows < want / ((width + 7u) / 8u)) {
+    // As above, for rows of one-bit samples.
+    const size_t row_bytes = (size_t)gimg_tiff_row_bytes64(
+        ifd->tiled ? ifd->tile_width : ifd->width, 1u, 1u);
+    if (rows < want / row_bytes) {
       *out_state = GIMG_TIFF_BLOCK_SHORT;
     }
     *out_bytes = fax;
