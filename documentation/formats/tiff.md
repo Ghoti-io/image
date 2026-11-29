@@ -106,7 +106,11 @@ StoNits, WhitePoint, PrimaryChromaticities or YCbCrSubSampling is read
 defaults used), JPEG table tags listing more tables than a frame has
 components, and a value too large for the field it sets in a tag that does not
 decide how the samples are read (ResolutionUnit, ExtraSamples, Orientation,
-NewSubfileType, JPEGProc, JPEGRestartInterval; skipped). A value too large
+NewSubfileType, JPEGProc, JPEGRestartInterval, InkSet, NumberOfInks;
+skipped). On a separated page, so are the contradictions the next section
+lists: an InkSet the specification does not define, CMYK on a page without
+four inks, a NumberOfInks or an InkNames that disagrees with the samples, and
+a malformed DotRange. A value too large
 for its field in a tag that does decide (ImageWidth, ImageLength,
 BitsPerSample, Compression, Photometric, SamplesPerPixel, RowsPerStrip,
 TileWidth, TileLength, PlanarConfiguration, Predictor, FillOrder,
@@ -117,8 +121,10 @@ it used to be cut down to fit, so a LONG Compression of 65537 read as 1.
 Compression, PhotometricInterpretation, StripOffsets, SamplesPerPixel,
 RowsPerStrip, StripByteCounts, XResolution, YResolution, PlanarConfiguration,
 ResolutionUnit, ColorMap, TileWidth, TileLength, TileOffsets, TileByteCounts,
-ExtraSamples, SampleFormat. Every default the specification states is applied,
-so a tag's absence means what section 8 says it means rather than zero.
+ExtraSamples, SampleFormat, and section 16's InkSet, InkNames, NumberOfInks
+and DotRange on a separated page. Every default the specification states is
+applied, so a tag's absence means what section 8 says it means rather than
+zero.
 
 **Storage layout.** Strips and tiles, both assembled into one raster. A tile's
 stored data is the full tile size even where the tile overhangs the right or
@@ -180,14 +186,75 @@ WhiteIsZero is complemented on the way out. RGB and a palette come back as
 RGBA8 or RGBA16, which is what the BMP and GIF decoders also hand back at
 eight bits. A ColorMap is expanded with the rounding PNG 13.12 states, which
 is what this library uses for every other depth conversion. A separated image
-is CMYK at 8 or 16 bits, and its raster says `GCOL_CMYK_POLARITY_REFLECTION`:
-section 16 gives DotRange's default as 0 for the 0% dot and full scale for the
-100% dot, so 0 is no ink - the reverse of a JPEG's Adobe samples, which say
-`GCOL_CMYK_POLARITY_INK`. A conversion to RGB and a colour transform read the
-polarity, and refuse a CMYK raster that does not state one. DotRange itself
-and InkSet are not read. YCbCr and Lab are ways of storing colour rather than
-rasters this library carries; both are described below and both come back as
-RGBA8.
+is described in its own paragraph below. YCbCr and Lab are ways of storing
+colour rather than rasters this library carries; both are described below and
+both come back as RGBA8.
+
+**Separated images (section 16).** PhotometricInterpretation 5, at 8 or 16
+bits, one sample per ink.
+
+- **Which raster.** InkSet (332) 1 says the inks are cyan, magenta, yellow and
+  black, in that order, and is what an absent InkSet means: such a page of
+  four inks comes back as CMYK8 or CMYK16. InkSet 2 says the inks are
+  something else, which nothing but InkNames describes, so the page comes back
+  as a `GIMG_CHANNEL_UNKNOWN` raster - the model for channels whose meaning
+  the raster does not carry - of one channel per ink, in the file's sample
+  order, at the file's depth, built by `gimg_pixel_format_multichannel()`: 1
+  to 255 inks (four inks with InkSet 2 are an UNKNOWN raster too, whatever
+  they are called). A CMYK raster would tell every conversion that the inks
+  are CMYK, which is the one thing InkSet 2 says they are not.
+- **What a sample means.** Both rasters say `GCOL_CMYK_POLARITY_REFLECTION`:
+  every channel is the ink's coverage, 0 for none and full scale for a solid
+  - the reverse of a JPEG's Adobe samples, which say `GCOL_CMYK_POLARITY_INK`.
+  On an UNKNOWN raster that field is how this codec says the channels are ink
+  amounts at all. A conversion to RGB and a colour transform read the
+  polarity, and refuse a CMYK raster that does not state one; they do not
+  convert an UNKNOWN raster.
+- **What the inks are.** InkNames (333), NUL-terminated names in sample
+  order, reaches the document's raw metadata as format `"tiff"`, tag 333, as
+  the file stored it (a missing last terminator added), when the first page
+  is separated and the list names every ink. It comes from the first page, as
+  every other kept tag does; a later page's names are not kept. InkSet 1 needs
+  no names and section 16 says a file should not carry them; one that does is
+  not wrong and its names are kept. No writer reads tag 333, so a save with
+  `GIMG_Save_Report.diagnostics` set reports it among the format-specific
+  metadata it did not carry.
+- **How many inks.** SamplesPerPixel, which the samples are read by.
+  NumberOfInks (334) only describes it.
+- **DotRange (336)** says which sample value is the 0% dot and which the 100%
+  dot, as one pair for every ink or one pair per ink, by default 0 and
+  2^BitsPerSample - 1. It is read, and every ink is mapped through it, so the
+  raster's polarity holds whatever the file said: the coverage of a sample is
+  the straight line through its pair's two ends, rounded to nearest, at the
+  raster's full scale. That is exact for the default and for its reverse
+  (2^BitsPerSample - 1, 0: more ink at smaller values, which section 16
+  discourages and allows), which come back as v and full scale - v. A
+  narrower range loses nothing the file distinguishes: it holds no more codes
+  than the raster has, so no two samples inside it become one. A sample
+  outside it - the headroom and footroom some prepress systems keep, which
+  section 16 says it leaves to the application - comes back as no ink past
+  the 0% end and as a solid past the 100% end, the only coverage a raster
+  from none to solid has for it. That clamp is the one thing a non-default
+  range does that a reader cannot undo, and it is why the map, rather than a
+  refusal, is the reading: the values it merges have no coverage in the
+  format, and a refusal would make every file that keeps that headroom
+  unreadable for the sake of codes the specification does not define.
+- **Recovered from**, each with a load warning naming the tag at its entry's
+  offset (or at the directory's, for a tag the file omitted), and refused by a
+  strict load: an InkSet other than 1 or 2 (the inks are read as not CMYK),
+  InkSet 1 - said or implied - on a page without four inks (the same), a
+  NumberOfInks that is not SamplesPerPixel (ignored), an InkNames that does
+  not name every ink (dropped), and a DotRange whose count is not 2 or 2 x
+  SamplesPerPixel, a value past the bit depth, a pair with one value for both
+  dots, or a type other than an integer one (ignored; the default range).
+- **Refused, by name:** ExtraSamples beside the inks (no raster here carries
+  inks and an alpha together; the page used to be read as CMYK with the alpha
+  as black ink), more than 255 inks, a depth other than 8 or 16, and a
+  JPEG-compressed page of other than four inks.
+
+The tags mean nothing on a page that is not separated and are ignored there.
+The writer writes CMYK as four inks with neither InkSet nor DotRange, and
+refuses an UNKNOWN raster.
 
 **Alpha.** ExtraSamples 1 (associated) is divided back out, because this
 library's RGBA8 is unassociated; ExtraSamples 2 (unassociated) passes through.
@@ -382,9 +449,10 @@ back is not available, because an output stream here is append-only.
 | T4Options / T6Options | Two-dimensional coding, end-of-line codes present or absent, fill bits | Uncompressed mode (bit 1 of either) &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Compression (write) | none, PackBits, LZW, Deflate, with or without Predictor 2 | - |
 | Predictor | 1 and 2, at 8 and 16 bits | 3 (floating point) and any other value &rarr; `GIMG_ERR_UNSUPPORTED` |
-| Photometric | 0, 1, 2, 3, 5 (separated, read as CMYK), 6 (YCbCr, any subsampling up to 4x4), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
-| BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth with no CMYK raster, and Lab at a depth other than 8 or 16, are each refused by name |
-| SamplesPerPixel | 1 for grayscale and palette, 3 or 4 for RGB and for Lab, 4 for separated | Anything else &rarr; `GIMG_ERR_UNSUPPORTED` |
+| Photometric | 0, 1, 2, 3, 5 (separated: CMYK8/16 for InkSet 1, a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink for InkSet 2), 6 (YCbCr, any subsampling up to 4x4), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
+| BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth other than 8 or 16, and Lab at a depth other than 8 or 16, are each refused by name |
+| SamplesPerPixel | 1 for grayscale and palette, 3 or 4 for RGB and for Lab, 1 to 255 for separated (four for CMYK) | Anything else &rarr; `GIMG_ERR_UNSUPPORTED`; ExtraSamples beside a separated page's inks &rarr; `GIMG_ERR_UNSUPPORTED`, named |
+| Separated (section 16) | InkSet 1 and 2, InkNames into raw metadata (tag 333), NumberOfInks, DotRange (one pair or one per ink, either order) mapped into the raster's 0-is-no-ink coverage | An undefined InkSet, CMYK without four inks, a disagreeing NumberOfInks or InkNames, a malformed DotRange: recovered with a warning, refused under strict |
 | Counts and offsets | 64-bit BigTIFF counts and offsets, compared with the file at 64 bits before narrowing; up to 65,536 entries in a BigTIFF directory | More entries than tag numbers &rarr; `GIMG_ERR_CORRUPT`; a block a 32-bit host cannot address &rarr; `GIMG_ERR_LIMIT`, named |
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
 | SampleFormat | 1 (unsigned integer); not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |
@@ -441,6 +509,13 @@ off it, and what is left is in **Not implemented** below.
   checked against a gradient recomputed in the test from the formula the
   generator used, so a transposed or mirrored decode fails rather than merely
   agreeing with its sibling.
+- **Separated pages**, in `tests/codec/test_tiff_inks.cpp`, on files built
+  byte by byte: InkSet absent, 1 and 2, one to 255 inks at both depths,
+  chunky and planar, InkNames kept, dropped and given its missing
+  terminator, every DotRange shape (one pair, one per ink, BYTE and SHORT,
+  reversed, narrow, the default stated) against coverage worked by hand,
+  each contradiction warned about at its entry and refused under strict, the
+  refusals by name, and a save reporting the InkNames it drops.
 - **Counts and sizes past 32 bits**, in `tests/codec/test_tiff_wide_counts.cpp`:
   a BigTIFF directory of all 65,536 tag numbers, directories claiming 65,537,
   2^32 + 1 and 2^64 - 1 entries, a value count of 2^32 + 4 whose low 32 bits

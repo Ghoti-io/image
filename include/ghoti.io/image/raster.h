@@ -64,6 +64,14 @@ typedef enum {
    * other count has any.  libjpeg calls the same thing JCS_UNKNOWN and hands
    * the components back untouched, which is what a raster in this model
    * holds.
+   *
+   * A TIFF separated page whose inks are not cyan, magenta, yellow and black
+   * (InkSet 2, TIFF 6.0 section 16) is the other: one channel per ink, in the
+   * file's order, of any count from 1 to 255.  There the raster's
+   * GCOL_Color_Info states GCOL_CMYK_POLARITY_REFLECTION, which says each
+   * channel is an ink's coverage with 0 for none, and the document's raw
+   * metadata holds the file's InkNames (format "tiff", tag 333) when the page
+   * is the first.
    */
   GIMG_CHANNEL_UNKNOWN,
   GIMG_CHANNEL_COUNT

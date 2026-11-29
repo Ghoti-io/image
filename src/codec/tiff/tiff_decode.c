@@ -279,6 +279,9 @@ static uint8_t tiff_map8(const gimg_tiff_ifd_t * ifd, uint16_t v) {
 /** What the decoded raster looks like, decided once from the directory. */
 typedef struct {
   const GIMG_Pixel_Format * format;
+  /** The format @a format points at when no constant describes the raster:
+   * a separated page whose inks are not CMYK. */
+  GIMG_Pixel_Format own;
   size_t channels;   ///< Channels in the output raster.
   size_t bytes;      ///< Bytes per output pixel.
   bool wide;         ///< 16-bit samples rather than 8.
@@ -348,6 +351,23 @@ static bool tiff_plan_output(
   else if (gray) {
     out->format = out->wide ? &GIMG_PIXEL_GRAY16 : &GIMG_PIXEL_GRAY8;
     out->channels = 1u;
+    out->has_alpha = false;
+  }
+  else if (cmyk && ifd->inks_not_cmyk) {
+    // Inks that are not cyan, magenta, yellow and black - InkSet 2, or a page
+    // the load recovered as not CMYK - in a raster whose model says nothing
+    // about them: one channel per ink, in the file's order, at the file's
+    // depth. What the inks are is InkNames, which the load puts in the
+    // document's raw metadata; that each channel is ink coverage with 0 as
+    // none is the polarity stated below. The load allowed 1 to 255 inks at 8
+    // or 16 bits, which is what the constructor takes.
+    if (gimg_pixel_format_multichannel((uint8_t)ifd->samples_per_pixel,
+            (uint8_t)ifd->bits_per_sample, &out->own) != GIMG_OK) {
+      return false;
+    }
+    out->own.channel_model = GIMG_CHANNEL_UNKNOWN;
+    out->format = &out->own;
+    out->channels = ifd->samples_per_pixel;
     out->has_alpha = false;
   }
   else if (cmyk) {
@@ -875,6 +895,85 @@ static void tiff_lab_from_planes(const gimg_tiff_ifd_t * ifd,
   }
 }
 
+/**
+ * One ink sample read through a DotRange pair: @p d0 is the sample value of
+ * the 0% dot and @p d1 of the 100% dot, and the result is the coverage that
+ * gives, as 0 to @p max.
+ *
+ * TIFF 6.0 section 16 defines the two ends and nothing between them, and the
+ * map is the straight line through them, rounded to nearest. Either order
+ * is read: the specification discourages a DotRange that puts more ink at
+ * smaller values and does not forbid one. A sample beyond either end - the
+ * headroom and footroom prepress systems keep, whose meaning section 16
+ * leaves to the application - is read as that end, no ink or full ink,
+ * which is the only coverage a raster running from no ink to full ink has
+ * for it.
+ *
+ * The default (0, max) and its reverse (max, 0) are exact, v and max - v.
+ * A narrower range is spread over the raster's codes and loses nothing
+ * inside it: the range holds at most max + 1 codes, so consecutive samples
+ * land at least one code apart, and no two become one.
+ */
+static uint32_t tiff_dot_map(uint32_t v, uint32_t d0, uint32_t d1,
+    uint32_t max) {
+  if (d1 > d0) {
+    if (v <= d0) {
+      return 0u;
+    }
+    if (v >= d1) {
+      return max;
+    }
+    const uint64_t span = d1 - d0;
+    return (uint32_t)((((uint64_t)(v - d0) * max) + (span / 2u)) / span);
+  }
+  if (v >= d0) {
+    return 0u;
+  }
+  if (v <= d1) {
+    return max;
+  }
+  const uint64_t span = d0 - d1;
+  return (uint32_t)((((uint64_t)(d0 - v) * max) + (span / 2u)) / span);
+}
+
+/**
+ * Every ink of a separated page through its DotRange, one pair per channel,
+ * after every block has been converted (a planar page's inks arrive in
+ * separate blocks, and a JPEG strip is copied in whole). The load left
+ * ifd->dot_range NULL for the default range, which needs nothing doing.
+ */
+static void tiff_apply_dot_range(const gimg_tiff_ifd_t * ifd,
+    const tiff_output_t * out, unsigned char * pixels, size_t stride) {
+  const uint32_t max = out->wide ? 65535u : 255u;
+  for (size_t k = 0; k < out->channels; k++) {
+    const uint32_t d0 = ifd->dot_range[2u * k];
+    const uint32_t d1 = ifd->dot_range[(2u * k) + 1u];
+    if (out->wide) {
+      for (uint32_t y = 0; y < ifd->height; y++) {
+        uint16_t * row = (uint16_t *)(void *)(pixels + ((size_t)y * stride));
+        for (uint32_t x = 0; x < ifd->width; x++) {
+          uint16_t * v = row + ((size_t)x * out->channels) + k;
+          *v = (uint16_t)tiff_dot_map(*v, d0, d1, max);
+        }
+      }
+      continue;
+    }
+    // Eight bits: a table of the 256 answers, so a page is one lookup a
+    // sample rather than one division.
+    uint8_t map[256];
+    for (uint32_t v = 0; v < 256u; v++) {
+      map[v] = (uint8_t)tiff_dot_map(v, d0, d1, max);
+    }
+    for (uint32_t y = 0; y < ifd->height; y++) {
+      unsigned char * row = pixels + ((size_t)y * stride);
+      for (uint32_t x = 0; x < ifd->width; x++) {
+        unsigned char * v = row + ((size_t)x * out->channels) + k;
+        *v = map[*v];
+      }
+    }
+  }
+}
+
 /** @name What a page decode reports when it recovers (codec "tiff").
  * @{ */
 static const char tiff_msg_short[] =
@@ -1275,14 +1374,22 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
     (void)gimg_raster_set_color_info(raster, &info);
   }
 
-  // A separated page holds ink amounts with 0 for no ink: TIFF 6.0 section 16
-  // gives DotRange's default as 0 for the 0% dot and 2^BitsPerSample - 1 for
-  // the 100% dot. The raster says so, because the two readings of CMYK
+  // A separated page holds ink amounts. DotRange (section 16) says which
+  // sample is the 0% dot and which the 100% dot, by default 0 and
+  // 2^BitsPerSample - 1; the samples are read through it, so that whatever the
+  // file said, the raster's 0 is no ink and its full scale full ink.
+  if (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK && ifd->dot_range &&
+      ifd->dot_range_count == 2u * out.channels) {
+    tiff_apply_dot_range(ifd, &out, dst_pixels, stride);
+  }
+  // The raster says that 0 is no ink, because the two readings of CMYK
   // samples are negatives of each other and nothing else on the raster tells
   // them apart: with the polarity unstated, gimg_ops_convert_pixel_format and
   // gimg_ops_transform_color refuse the raster rather than guess. (The JPEG
   // decoder states the Adobe convention, the other way round, on every
-  // four-component frame.)
+  // four-component frame.) A page whose inks are not CMYK carries the same
+  // statement about its GIMG_CHANNEL_UNKNOWN raster: every channel is an ink
+  // coverage, 0 for none.
   if (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK) {
     GCOL_Color_Info info;
     gcol_color_info_default(&info);

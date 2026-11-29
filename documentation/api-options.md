@@ -721,7 +721,7 @@ Turning one into an integer raster is a tone-mapping decision, and this library 
 | `white_luminance` | cd/m² of a full-scale sample, or 0 when unstated. Meaningful when `sample_scale` is absolute. |
 | `intent` | **GCOL_Rendering_Intent** — written into an ICC profile's header and into a BMP V5 header. A value outside the four ICC names is written as perceptual. |
 | `icc_bytes` / `icc_size` | Optional ICC profile; library does not take ownership on the struct. Codecs copy it onto the raster. Carriage leaves it opaque; `gimg_ops_transform_color` parses it when converting samples. |
-| `cmyk_polarity` | **GCOL_CMYK_Polarity** — interpretation of CMYK channel values. Only relevant when the raster format is a CMYK one (**GIMG_PIXEL_CMYK8**, **CMYK12**, **CMYK16**). |
+| `cmyk_polarity` | **GCOL_CMYK_Polarity** — interpretation of CMYK channel values. Relevant when the raster format is a CMYK one (**GIMG_PIXEL_CMYK8**, **CMYK12**, **CMYK16**). A TIFF separated page whose inks are not CMYK (InkSet 2) decodes to a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink and states `GCOL_CMYK_POLARITY_REFLECTION` there too: every channel is an ink's coverage, 0 for none. A TIFF's DotRange is already applied to such samples, as WhiteIsZero is complemented, so the polarity holds whatever range the file used; see \ref format_tiff "TIFF". |
 
 ### Naming a gamut
 

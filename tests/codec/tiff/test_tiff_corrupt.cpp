@@ -429,13 +429,18 @@ TEST(TiffCorrupt, TheYCbCrAndSeparatedTagsNameTheirOwnRules) {
         "does not hold whole YCbCr subsampling units", GIMG_ERR_CORRUPT,
         make_tiff(t, Bytes(24u, 0u))});
   }
-  cases.push_back({"separated with five inks",
-      "separated image with other than four inks", GIMG_ERR_UNSUPPORTED,
-      make_tiff(with(with(good_tags(20u), {262u, T_SHORT, {5u}}),
-                    {277u, T_SHORT, {5u}}),
+  // Five inks alone are read (test_tiff_inks.cpp); four inks and an alpha
+  // have no raster to go to.
+  cases.push_back({"separated with four inks and an extra sample",
+      "separated image with extra samples beside its inks",
+      GIMG_ERR_UNSUPPORTED,
+      make_tiff(with(with(with(good_tags(20u), {262u, T_SHORT, {5u}}),
+                         {277u, T_SHORT, {5u}}),
+                    {338u, T_SHORT, {2u}}),
           Bytes(20u, 0u))});
   cases.push_back({"separated at four bits",
-      "separated image at a depth with no CMYK raster", GIMG_ERR_UNSUPPORTED,
+      "separated image at a depth other than 8 or 16 bits",
+      GIMG_ERR_UNSUPPORTED,
       make_tiff(with(with(with(good_tags(8u), {262u, T_SHORT, {5u}}),
                         {277u, T_SHORT, {4u}}),
                     {258u, T_SHORT, {4u, 4u, 4u, 4u}}),

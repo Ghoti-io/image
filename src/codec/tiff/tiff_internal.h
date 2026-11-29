@@ -143,6 +143,19 @@ extern const uint16_t gimg_tiff_info_tags[GIMG_TIFF_INFO_COUNT];
 #define GIMG_TIFF_TAG_TILE_OFFSETS 324
 #define GIMG_TIFF_TAG_TILE_BYTE_COUNTS 325
 #define GIMG_TIFF_TAG_EXTRA_SAMPLES 338
+/** @name Separated images (TIFF 6.0 section 16) @{ */
+#define GIMG_TIFF_TAG_INK_SET 332
+#define GIMG_TIFF_TAG_INK_NAMES 333
+#define GIMG_TIFF_TAG_NUMBER_OF_INKS 334
+#define GIMG_TIFF_TAG_DOT_RANGE 336
+/** InkSet 1: the inks are cyan, magenta, yellow and black, in that order. */
+#define GIMG_TIFF_INK_SET_CMYK 1
+/** InkSet 2: the inks are something else, which InkNames describes. */
+#define GIMG_TIFF_INK_SET_NOT_CMYK 2
+/** The most inks a separated page may have here: a raster's channel count is
+ * eight bits, so a page of more inks has no raster to decode into. */
+#define GIMG_TIFF_MAX_INKS 255u
+/** @} */
 #define GIMG_TIFF_TAG_SAMPLE_FORMAT 339
 /** StoNits: cd/m^2 per unit of LogLuv Y (Larson, SGI LogLuv TIFF). */
 #define GIMG_TIFF_TAG_STONITS 37439
@@ -245,6 +258,10 @@ typedef struct {
   uint16_t resolution_unit;
   uint16_t extra_samples; ///< First ExtraSamples value; meaningful only when
                           ///< has_extra_samples.
+  /** How many values ExtraSamples has, which is how many of the samples are
+   * not colour (or ink) samples. Saturated at 65,535, the most samples a
+   * pixel can have. */
+  uint16_t extra_sample_count;
   uint16_t predictor;     ///< 1 = none, 2 = horizontal differencing (TIFF
                           ///< Technical Note 2 / section 14).
   /** FillOrder (266): 1 = most significant bit of a byte first, 2 = least.
@@ -353,6 +370,39 @@ typedef struct {
    * positive finite DOUBLE; otherwise the file has not said. */
   double stonits;
   bool has_stonits;
+  /**
+   * Separated images (TIFF 6.0 section 16), as the file stated them and then
+   * as the support check resolved them.  Read on every directory and used only
+   * on a separated one (PhotometricInterpretation 5); see tiff_load.c.
+   *
+   * InkSet and NumberOfInks keep what the file said, with the flags saying
+   * whether it said anything.  @a inks_not_cmyk is the decision the support
+   * check made from them: the page decodes to a GIMG_CHANNEL_UNKNOWN raster of
+   * SamplesPerPixel channels rather than to CMYK.
+   */
+  uint16_t ink_set;
+  uint16_t number_of_inks;
+  bool has_ink_set;
+  bool has_number_of_inks;
+  bool inks_not_cmyk;
+  /** InkNames (333), owned, NUL-terminated strings one after another, or
+   * NULL.  The support check drops it when it does not name every ink. */
+  char * ink_names;
+  size_t ink_names_size;
+  /**
+   * DotRange (336). As read, the 2 or 2 x SamplesPerPixel values the file
+   * stored; after the support check of a separated page, either NULL (the
+   * default, 0 and full scale, or a malformed tag that was ignored) or one
+   * pair per ink, the sample value of the 0% dot and then of the 100% dot.
+   */
+  uint32_t * dot_range;
+  size_t dot_range_count;
+  /** Where each of the four entries is in the file, for the warnings the
+   * support check gives about them; 0 when the entry is absent. */
+  size_t ink_set_at;
+  size_t ink_names_at;
+  size_t number_of_inks_at;
+  size_t dot_range_at;
   /** Where this directory was read from, so that a second reference to the
    * same offset is recognised. */
   uint64_t at;

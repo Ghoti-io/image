@@ -479,6 +479,12 @@ static void tiff_free_ifd(const GIMG_Allocator * a, gimg_tiff_ifd_t * ifd) {
     ifd->info[i] = NULL;
   }
   gimg_free(a, ifd->xmp);
+  gimg_free(a, ifd->ink_names);
+  ifd->ink_names = NULL;
+  ifd->ink_names_size = 0;
+  gimg_free(a, ifd->dot_range);
+  ifd->dot_range = NULL;
+  ifd->dot_range_count = 0;
   gimg_free(a, ifd->sub_ifds);
   ifd->sub_ifds = NULL;
   ifd->sub_ifd_count = 0;
@@ -583,6 +589,8 @@ static uint64_t tiff_field_max(uint16_t tag, bool * decisive) {
   case GIMG_TIFF_TAG_RESOLUTION_UNIT:
   case GIMG_TIFF_TAG_EXTRA_SAMPLES:
   case GIMG_TIFF_TAG_ORIENTATION:
+  case GIMG_TIFF_TAG_INK_SET:
+  case GIMG_TIFF_TAG_NUMBER_OF_INKS:
     *decisive = false;
     return UINT16_MAX;
   default:
@@ -795,8 +803,73 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
       break;
     case GIMG_TIFF_TAG_EXTRA_SAMPLES:
       ifd->extra_samples = (uint16_t)tiff_value(st, &e, 0);
+      ifd->extra_sample_count =
+          e.count > UINT16_MAX ? (uint16_t)UINT16_MAX : (uint16_t)e.count;
       ifd->has_extra_samples = true;
       break;
+    case GIMG_TIFF_TAG_INK_SET:
+      // Section 16. What the values mean is decided by the support check,
+      // which knows the photometric and the sample count; here it is only
+      // kept, with where it was for a warning about it.
+      ifd->ink_set = (uint16_t)tiff_value(st, &e, 0);
+      ifd->has_ink_set = true;
+      ifd->ink_set_at = entry_at;
+      break;
+    case GIMG_TIFF_TAG_NUMBER_OF_INKS:
+      ifd->number_of_inks = (uint16_t)tiff_value(st, &e, 0);
+      ifd->has_number_of_inks = true;
+      ifd->number_of_inks_at = entry_at;
+      break;
+    case GIMG_TIFF_TAG_INK_NAMES:
+      // NUL-terminated ASCII strings, one per ink. Copied as the file
+      // stored them, a terminator added when the last is missing one, as
+      // every other ASCII tag here is.
+      if (e.type != GIMG_TIFF_TYPE_ASCII && e.type != GIMG_TIFF_TYPE_BYTE &&
+          e.type != GIMG_TIFF_TYPE_UNDEFINED) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
+        break;
+      }
+      if (gimg_metadata_verdict(limits, e.value_bytes) ==
+          GIMG_METADATA_IMPLAUSIBLE) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+      }
+      r = tiff_take_ascii(st, limits, &e, diag, page, entry_at,
+          &ifd->ink_names, &ifd->ink_names_size);
+      ifd->ink_names_at = entry_at;
+      break;
+    case GIMG_TIFF_TAG_DOT_RANGE: {
+      // BYTE or SHORT, 2 or 2 x SamplesPerPixel values. Whether the count
+      // and the values are right needs the depth and the sample count, so
+      // that is the support check's; a non-integer type is unreadable here.
+      // Larger than any page's pairs (GIMG_TIFF_MAX_INKS of them) is
+      // malformed whatever SamplesPerPixel says, and is kept short so the
+      // check can still say so.
+      if (e.type != GIMG_TIFF_TYPE_BYTE && e.type != GIMG_TIFF_TYPE_SHORT &&
+          e.type != GIMG_TIFF_TYPE_LONG) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
+        break;
+      }
+      const size_t n = e.count > 2u * (GIMG_TIFF_MAX_INKS + 1u)
+          ? 2u * (GIMG_TIFF_MAX_INKS + 1u)
+          : (size_t)e.count;
+      gimg_free(st->allocator, ifd->dot_range);
+      ifd->dot_range =
+          (uint32_t *)gimg_malloc(st->allocator, n * sizeof(uint32_t));
+      ifd->dot_range_count = 0;
+      if (!ifd->dot_range) {
+        r = GIMG_ERR_OOM;
+        break;
+      }
+      for (size_t k = 0; k < n; k++) {
+        const uint64_t v = tiff_value(st, &e, k);
+        ifd->dot_range[k] = v > UINT32_MAX ? UINT32_MAX : (uint32_t)v;
+      }
+      // A count past the ceiling is remembered as one past any page's
+      // 2 x SamplesPerPixel, which the check refuses as malformed.
+      ifd->dot_range_count = n;
+      ifd->dot_range_at = entry_at;
+      break;
+    }
     case GIMG_TIFF_TAG_TILE_WIDTH:
       ifd->tile_width = (uint32_t)tiff_value(st, &e, 0);
       have_tile_width = true;
@@ -1384,6 +1457,163 @@ static GIMG_Result tiff_check_blocks(const gimg_tiff_doc_state_t * st,
   return GIMG_OK;
 }
 
+/** @name What the support check reports about a separated page @{ */
+static const char tiff_msg_ink_set_unknown[] =
+    "InkSet has a value TIFF 6.0 does not define (1 is CMYK, 2 is not); the "
+    "inks were read as not CMYK";
+static const char tiff_msg_ink_set_not_four[] =
+    "InkSet says CMYK (or is absent, which says CMYK) and the page does not "
+    "have four inks; the inks were read as not CMYK";
+static const char tiff_msg_number_of_inks[] =
+    "NumberOfInks disagrees with the samples the page has; the samples were "
+    "counted instead";
+static const char tiff_msg_ink_names[] =
+    "InkNames does not name as many inks as the page has; the names were "
+    "dropped";
+static const char tiff_msg_dot_range[] =
+    "DotRange is malformed (a count other than 2 or 2 x SamplesPerPixel, a "
+    "value past the bit depth, or one value for both dots); the default "
+    "range was used";
+/** @} */
+
+/**
+ * The separated-image checks (TIFF 6.0 section 16), and what they resolve.
+ *
+ * - **Which raster.** A page whose inks are CMYK - InkSet 1, which is also
+ *   what an absent InkSet means - decodes to CMYK8 or CMYK16. Any other page
+ *   decodes to a GIMG_CHANNEL_UNKNOWN raster of one channel per ink in the
+ *   file's order, because nothing about its inks is known beyond what
+ *   InkNames says, and a CMYK raster would tell every conversion that they
+ *   are cyan, magenta, yellow and black. That is InkSet 2, and also the two
+ *   self-contradicting cases recovered from: an InkSet value the
+ *   specification does not define, and InkSet 1 on a page without four inks.
+ *   Each is a recovery, so a strict load refuses the file instead.
+ * - **How many inks.** SamplesPerPixel, which is what the samples are read
+ *   by. NumberOfInks only describes it; one that disagrees is ignored, with
+ *   a recovery.
+ * - **InkNames** must name every ink; if it does not, it is dropped, with a
+ *   recovery. Kept, it reaches the document's raw metadata (tiff_load).
+ * - **DotRange** is normalised to one pair per ink, or dropped when it is the
+ *   default. A malformed one is ignored and the default used, with a
+ *   recovery. Decode maps the samples through it; tiff_decode.c says how and
+ *   why that loses nothing the file defines.
+ *
+ * Refused, by name: an ExtraSamples beside the inks (no raster here carries
+ * inks and an alpha together), more inks than a raster has channels, a depth
+ * other than 8 or 16, and JPEG compression of other than four inks (the JPEG
+ * decoder would read three components as YCbCr).
+ */
+static GIMG_Result tiff_check_separated(const GIMG_Allocator * alloc,
+    gimg_tiff_ifd_t * ifd, GIMG_Diagnostics * diag, size_t which) {
+  const size_t at = (size_t)ifd->at;
+  if (ifd->has_extra_samples) {
+    tiff_diag_page(diag, which, at,
+        "a separated image with extra samples beside its inks; no raster "
+        "here carries inks and an alpha together, not read yet");
+    return GIMG_ERR_UNSUPPORTED;
+  }
+  const size_t inks = ifd->samples_per_pixel;
+  if (inks > GIMG_TIFF_MAX_INKS) {
+    tiff_diag_page(diag, which, at,
+        "a separated image with more inks than a raster has channels");
+    return GIMG_ERR_UNSUPPORTED;
+  }
+  if (ifd->bits_per_sample != 8u && ifd->bits_per_sample != 16u) {
+    // Eight and sixteen bits are the only depths a separated raster has
+    // here, and unlike grey and RGB there is no widening that would be exact
+    // - an ink at twelve bits is not a sixteen-bit sample with the low bits
+    // zero.
+    tiff_diag_page(diag, which, at,
+        "a separated image at a depth other than 8 or 16 bits; not read yet");
+    return GIMG_ERR_UNSUPPORTED;
+  }
+  if ((ifd->compression == GIMG_TIFF_COMPRESSION_JPEG ||
+          ifd->compression == GIMG_TIFF_COMPRESSION_JPEG_OLD) &&
+      inks != 4u) {
+    tiff_diag_page(diag, which, at,
+        "a JPEG-compressed separated image of other than four inks; not read "
+        "yet");
+    return GIMG_ERR_UNSUPPORTED;
+  }
+
+  ifd->inks_not_cmyk = false;
+  if (ifd->has_ink_set && ifd->ink_set == GIMG_TIFF_INK_SET_NOT_CMYK) {
+    ifd->inks_not_cmyk = true;
+  }
+  else if (ifd->has_ink_set && ifd->ink_set != GIMG_TIFF_INK_SET_CMYK) {
+    tiff_warn(diag, which, ifd->ink_set_at, GIMG_TIFF_TAG_INK_SET,
+        tiff_msg_ink_set_unknown);
+    ifd->inks_not_cmyk = true;
+  }
+  else if (inks != 4u) {
+    tiff_warn(diag, which, ifd->has_ink_set ? ifd->ink_set_at : at,
+        GIMG_TIFF_TAG_INK_SET, tiff_msg_ink_set_not_four);
+    ifd->inks_not_cmyk = true;
+  }
+
+  if (ifd->has_number_of_inks && ifd->number_of_inks != inks) {
+    tiff_warn(diag, which, ifd->number_of_inks_at,
+        GIMG_TIFF_TAG_NUMBER_OF_INKS, tiff_msg_number_of_inks);
+  }
+
+  if (ifd->ink_names) {
+    // One name per NUL; tiff_take_ascii() made sure the last one has one.
+    size_t names = 0;
+    for (size_t i = 0; i < ifd->ink_names_size; i++) {
+      names += ifd->ink_names[i] == '\0' ? 1u : 0u;
+    }
+    if (names != inks) {
+      tiff_warn(diag, which, ifd->ink_names_at, GIMG_TIFF_TAG_INK_NAMES,
+          tiff_msg_ink_names);
+      gimg_free(alloc, ifd->ink_names);
+      ifd->ink_names = NULL;
+      ifd->ink_names_size = 0;
+    }
+  }
+
+  if (ifd->dot_range) {
+    const uint32_t max = (1u << ifd->bits_per_sample) - 1u;
+    const size_t n = ifd->dot_range_count;
+    bool ok = n == 2u || n == 2u * inks;
+    for (size_t k = 0; ok && k < n; k += 2u) {
+      ok = ifd->dot_range[k] <= max && ifd->dot_range[k + 1u] <= max &&
+          ifd->dot_range[k] != ifd->dot_range[k + 1u];
+    }
+    bool is_default = true;
+    for (size_t k = 0; ok && k < n; k += 2u) {
+      is_default = is_default && ifd->dot_range[k] == 0u &&
+          ifd->dot_range[k + 1u] == max;
+    }
+    if (!ok) {
+      tiff_warn(diag, which, ifd->dot_range_at, GIMG_TIFF_TAG_DOT_RANGE,
+          tiff_msg_dot_range);
+    }
+    if (!ok || is_default) {
+      gimg_free(alloc, ifd->dot_range);
+      ifd->dot_range = NULL;
+      ifd->dot_range_count = 0;
+    }
+    else if (n == 2u && inks > 1u) {
+      // One pair for every ink, spread from the one the file gave, so that
+      // decode reads a pair per channel whichever form the file used. Not
+      // asked of the retained budget: it is 255 pairs at most.
+      uint32_t * wide =
+          (uint32_t *)gimg_malloc(alloc, 2u * inks * sizeof(uint32_t));
+      if (!wide) {
+        return GIMG_ERR_OOM;
+      }
+      for (size_t k = 0; k < inks; k++) {
+        wide[2u * k] = ifd->dot_range[0];
+        wide[(2u * k) + 1u] = ifd->dot_range[1];
+      }
+      gimg_free(alloc, ifd->dot_range);
+      ifd->dot_range = wide;
+      ifd->dot_range_count = 2u * inks;
+    }
+  }
+  return GIMG_OK;
+}
+
 static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     gimg_tiff_ifd_t * ifd, const GIMG_Limits * limits,
     GIMG_Diagnostics * diag, size_t which) {
@@ -1629,26 +1859,14 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     tiff_diag_page(diag, which, (size_t)ifd->at,
         "ITU Lab (PhotometricInterpretation 10); not read yet");
     return GIMG_ERR_UNSUPPORTED;
-  case GIMG_TIFF_PHOTOMETRIC_CMYK:
-    // "Separated" in the specification's words (section 16), and CMYK in
-    // every file that uses it. More than four samples means inks this
-    // library's CMYK formats have no channel for - a fifth spot colour, or
-    // an alpha - and dropping one silently would be a worse answer than
-    // saying so.
-    if (ifd->samples_per_pixel != 4u) {
-      tiff_diag_page(diag, which, (size_t)ifd->at,
-          "a separated image with other than four inks; not read yet");
-      return GIMG_ERR_UNSUPPORTED;
-    }
-    if (ifd->bits_per_sample != 8u && ifd->bits_per_sample != 16u) {
-      // CMYK8 and CMYK16 are the only separated rasters this library has, and
-      // unlike grey and RGB there is no widening here that would be exact -
-      // an ink at twelve bits is not a CMYK16 sample with the low bits zero.
-      tiff_diag_page(diag, which, (size_t)ifd->at,
-          "a separated image at a depth with no CMYK raster; not read yet");
-      return GIMG_ERR_UNSUPPORTED;
+  case GIMG_TIFF_PHOTOMETRIC_CMYK: {
+    const GIMG_Result sr =
+        tiff_check_separated(st->allocator, ifd, diag, which);
+    if (sr != GIMG_OK) {
+      return sr;
     }
     break;
+  }
   default:
     tiff_diag_page(diag, which, (size_t)ifd->at,
         "a PhotometricInterpretation this codec does not read yet");
@@ -1722,7 +1940,8 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
     // with a 32-bit size_t a handful of them could still wrap.
     const gimg_tiff_ifd_t * got = &st->ifds[st->ifd_count];
     uint64_t sum = (uint64_t)got->icc_size + got->xmp_size +
-        got->jpeg_tables_size +
+        got->jpeg_tables_size + got->ink_names_size +
+        (uint64_t)got->dot_range_count * sizeof(uint32_t) +
         (uint64_t)got->block_count * 2u * sizeof(uint64_t) +
         (uint64_t)got->color_map_count * sizeof(uint16_t) +
         (uint64_t)got->sub_ifd_count * sizeof(uint64_t);
@@ -1978,6 +2197,20 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
       (void)gimg_meta_raw_attach(raw, "tiff", gimg_tiff_info_tags[i], text,
           first->info_size[i]);
+    }
+  }
+  // InkNames, from a separated first page, as the file stored them: one
+  // NUL-terminated name per channel of the page's raster, in channel order.
+  // The support check dropped a list that does not name every ink, so what
+  // arrives here can be split on its NULs into exactly that many names. For
+  // a page whose inks are not CMYK (InkSet 2) it is the only statement of
+  // what the channels are.
+  if (first->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK && first->ink_names &&
+      first->ink_names_size > 0u) {
+    GIMG_Meta_Raw * raw = NULL;
+    if (gimg_doc_ensure_meta_raw(doc, &raw) == GIMG_OK && raw) {
+      (void)gimg_meta_raw_attach(raw, "tiff", GIMG_TIFF_TAG_INK_NAMES,
+          first->ink_names, first->ink_names_size);
     }
   }
 
