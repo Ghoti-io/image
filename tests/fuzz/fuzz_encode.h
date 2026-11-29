@@ -352,8 +352,31 @@ static inline bool same_format(
       std::memcmp(a->bits_per_channel, b->bits_per_channel, 8) == 0;
 }
 
+/** Whether two CMYK rasters state opposite polarities, so that the same
+ * picture is held as samples complemented one against the other. A writer may
+ * change the polarity on purpose: the JPEG writer turns a raster whose 0 is no
+ * ink into the file's own convention, where 0 is full ink, and says so on the
+ * raster it reads back. */
+static inline bool opposite_cmyk_polarity(const GIMG_Raster * a, const GIMG_Raster * b) {
+  const GIMG_Pixel_Format * f = gimg_raster_format(a);
+  if (f->channel_model != GIMG_CHANNEL_CMYK) {
+    return false;
+  }
+  const GCOL_Color_Info * ia = gimg_raster_color_info_const(a);
+  const GCOL_Color_Info * ib = gimg_raster_color_info_const(b);
+  if (ia == nullptr || ib == nullptr) {
+    return false;
+  }
+  return (ia->cmyk_polarity == GCOL_CMYK_POLARITY_INK &&
+             ib->cmyk_polarity == GCOL_CMYK_POLARITY_REFLECTION) ||
+      (ia->cmyk_polarity == GCOL_CMYK_POLARITY_REFLECTION &&
+          ib->cmyk_polarity == GCOL_CMYK_POLARITY_INK);
+}
+
 /** Rows of two decoded pictures, equal where they are comparable at all.
- * Returns 1 equal, 0 different, -1 not comparable (shape or format). */
+ * Returns 1 equal, 0 different, -1 not comparable (shape or format). Two
+ * CMYK pictures of opposite stated polarity are compared as pictures: each
+ * sample of one against the complement of the other's. */
 static inline int compare_rasters(const GIMG_Raster * a, const GIMG_Raster * b,
     bool alpha0_free, char * where = nullptr, size_t where_size = 0) {
   if (a == nullptr || b == nullptr ||
@@ -367,6 +390,41 @@ static inline int compare_rasters(const GIMG_Raster * a, const GIMG_Raster * b,
   const size_t row = bpp * gimg_raster_width(a);
   const uint8_t * pa = (const uint8_t *)gimg_raster_pixels_const(a);
   const uint8_t * pb = (const uint8_t *)gimg_raster_pixels_const(b);
+  if (opposite_cmyk_polarity(a, b)) {
+    const unsigned bits = f->bits_per_channel[0];
+    const size_t samples = (size_t)gimg_raster_width(a) * f->channel_count;
+    for (uint32_t y = 0; y < gimg_raster_height(a); y++) {
+      const uint8_t * ra = pa + (size_t)y * gimg_raster_stride_bytes(a);
+      const uint8_t * rb = pb + (size_t)y * gimg_raster_stride_bytes(b);
+      for (size_t i = 0; i < samples; i++) {
+        uint32_t va;
+        uint32_t vb;
+        uint32_t full;
+        if (bits > 8u) {
+          uint16_t wa;
+          uint16_t wb;
+          std::memcpy(&wa, ra + 2u * i, 2u);
+          std::memcpy(&wb, rb + 2u * i, 2u);
+          va = wa;
+          vb = wb;
+          full = (1u << bits) - 1u;
+        } else {
+          va = ra[i];
+          vb = rb[i];
+          full = 255u;
+        }
+        if (va != full - vb) {
+          if (where != nullptr) {
+            snprintf(where, where_size,
+                "%ux%u bpp %zu row %u sample %zu: %u vs the complement of %u",
+                gimg_raster_width(a), gimg_raster_height(a), bpp, y, i, va, vb);
+          }
+          return 0;
+        }
+      }
+    }
+    return 1;
+  }
   const bool has_alpha = f->channel_model == GIMG_CHANNEL_RGBA;
   const size_t ca = has_alpha && f->channel_count != 0 ? bpp / f->channel_count : 0;
   for (uint32_t y = 0; y < gimg_raster_height(a); y++) {

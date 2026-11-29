@@ -23,6 +23,7 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -92,6 +93,21 @@ void replay(const std::vector<uint8_t> & data) {
   }
 }
 
+/** The names in @p dir, sorted, so every file system lists them alike. */
+std::vector<std::string> sorted_names(const std::string & dir) {
+  std::vector<std::string> names;
+  DIR * d = opendir(dir.c_str());
+  if (d == nullptr) {
+    return names;
+  }
+  while (struct dirent * e = readdir(d)) {
+    names.emplace_back(e->d_name);
+  }
+  closedir(d);
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
 TEST(FuzzCorpus, EveryCommittedLoadSeedReplaysWithoutAFault) {
   const char * formats[] = {"bmp", "gif", "ico", "jpeg", "png", "tiff",
       "webp"};
@@ -100,20 +116,20 @@ TEST(FuzzCorpus, EveryCommittedLoadSeedReplaysWithoutAFault) {
         "/../fuzz/corpus/" + fmt + "_load";
     DIR * d = opendir(dir.c_str());
     ASSERT_NE(d, nullptr) << dir;
+    closedir(d);
     size_t files = 0;
-    while (struct dirent * e = readdir(d)) {
-      if (e->d_name[0] == '.') {
+    for (const std::string & name : sorted_names(dir)) {
+      if (name[0] == '.') {
         continue;
       }
       std::vector<uint8_t> data;
-      if (!read_all(dir + "/" + e->d_name, data)) {
+      if (!read_all(dir + "/" + name, data)) {
         continue;
       }
-      SCOPED_TRACE(dir + "/" + e->d_name);
+      SCOPED_TRACE(dir + "/" + name);
       replay(data);
       files++;
     }
-    closedir(d);
     EXPECT_GE(files, 4u) << fmt << ": the committed seeds were not found";
   }
 }
@@ -156,12 +172,14 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> all_seeds() {
   for (const char * d : dirs) {
     const std::string dir =
         std::string(GIMG_TEST_DATA_ROOT) + "/../fuzz/corpus/" + d;
-    DIR * dh = opendir(dir.c_str());
-    if (dh == nullptr) {
-      continue;
-    }
-    while (struct dirent * e = readdir(dh)) {
-      const std::string name = e->d_name;
+    // Sorted by name. A seed's place in this list is part of its selector
+    // (and of its decode-limit arm), so in readdir order a seed was saved
+    // under one set of options on one file system and another set on the
+    // next: the win64 run's order reached a JPEG option set this host's
+    // never did, and which writers ran under which options was a property
+    // of the directory, not of the test.
+    std::vector<std::string> names = sorted_names(dir);
+    for (const std::string & name : names) {
       if (name.size() < 6 || name.compare(name.size() - 5, 5, ".seed") != 0) {
         continue;
       }
@@ -171,7 +189,6 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> all_seeds() {
         seeds.emplace_back(dir + "/" + name, std::move(data));
       }
     }
-    closedir(dh);
   }
   return seeds;
 }
@@ -272,6 +289,62 @@ TEST(FuzzCorpus, TheRoundTripCheckSeesADifference) {
   gimg_raster_destroy(a);
   gimg_raster_destroy(b);
   gimg_raster_destroy(c);
+}
+
+/* The JPEG writer turns a CMYK raster whose 0 is no ink into the file's own
+ * convention and says so on what it reads back, so a lossless JPEG save of a
+ * TIFF's CMYK page returns the same picture as complemented samples. The check
+ * compares pictures: complemented samples under opposite stated polarities are
+ * equal, the same samples under opposite polarities are not, and an unstated
+ * polarity is compared byte for byte. Found when a run whose seeds were listed
+ * in another order saved a CMYK seed as lossless JPEG. */
+TEST(FuzzCorpus, TheRoundTripCheckReadsCmykPolarity) {
+  for (const GIMG_Pixel_Format * fmt : {&GIMG_PIXEL_CMYK8, &GIMG_PIXEL_CMYK16}) {
+    const bool wide = fmt == &GIMG_PIXEL_CMYK16;
+    const uint32_t full = wide ? 65535u : 255u;
+    GIMG_Raster * src = nullptr;
+    GIMG_Raster * back = nullptr;
+    ASSERT_EQ(gimg_raster_create(2, 1, fmt, GIMG_RASTER_OWNED, nullptr, 0, &src), GIMG_OK);
+    ASSERT_EQ(gimg_raster_create(2, 1, fmt, GIMG_RASTER_OWNED, nullptr, 0, &back), GIMG_OK);
+    auto put = [wide](GIMG_Raster * r, size_t i, uint32_t v) {
+      uint8_t * p = (uint8_t *)gimg_raster_pixels(r);
+      if (wide) {
+        const uint16_t w = (uint16_t)v;
+        std::memcpy(p + 2u * i, &w, 2u);
+      } else {
+        p[i] = (uint8_t)v;
+      }
+    };
+    const uint32_t vals[8] = {0, 1, 2, 3, full, full - 1u, 100, 7};
+    for (size_t i = 0; i < 8; i++) {
+      put(src, i, vals[i]);
+      put(back, i, full - vals[i]);
+    }
+    auto polarity = [](GIMG_Raster * r, GCOL_CMYK_Polarity p) {
+      GCOL_Color_Info ci;
+      gcol_color_info_default(&ci);
+      ci.cmyk_polarity = p;
+      ASSERT_EQ(gimg_raster_set_color_info(r, &ci), GIMG_OK);
+    };
+    polarity(src, GCOL_CMYK_POLARITY_REFLECTION);
+    polarity(back, GCOL_CMYK_POLARITY_INK);
+    EXPECT_EQ(fuzz_detail::compare_rasters(src, back, false), 1) << (unsigned)fmt->bits_per_channel[0];
+    put(back, 5, full - vals[5] - 1u);
+    char where[120] = "";
+    EXPECT_EQ(fuzz_detail::compare_rasters(src, back, false, where, sizeof where), 0);
+    EXPECT_NE(std::string(where).find("sample 5"), std::string::npos) << where;
+    for (size_t i = 0; i < 8; i++) {
+      put(back, i, vals[i]);
+    }
+    EXPECT_EQ(fuzz_detail::compare_rasters(src, back, false), 0)
+        << "the same samples under opposite polarities are another picture";
+    polarity(back, GCOL_CMYK_POLARITY_UNKNOWN);
+    EXPECT_EQ(fuzz_detail::compare_rasters(src, back, false), 1);
+    put(back, 0, full);
+    EXPECT_EQ(fuzz_detail::compare_rasters(src, back, false), 0);
+    gimg_raster_destroy(src);
+    gimg_raster_destroy(back);
+  }
 }
 
 } // namespace
