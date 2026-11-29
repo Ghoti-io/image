@@ -85,7 +85,10 @@
  *   choice, floor(v * 65535 / (2^n - 1)), and both are checked.
  * - **Horizontal differencing (section 14) at every depth from 1 to 32**,
  *   gray and RGB, chunky and planar, both byte orders, under Compression 8
- *   in stored blocks.
+ *   in stored blocks; and under YCbCr, where at 1x1 a data unit is a pixel
+ *   and section 14 applies as written, and subsampled, where a data unit is
+ *   not a pixel, neither section says what a sample is differenced against,
+ *   and the file is refused by name.
  * - **SampleFormat 4**, "undefined", read as unsigned as section 19 advises.
  * - **What is refused at 17 to 32 bits**, each by name: a palette, YCbCr,
  *   separated, CIELab and ICCLab; and depths past 32, and SampleFormat 2
@@ -600,8 +603,15 @@ struct YccCount {
 
 /** One YCbCr page of these dimensions, coefficients and reference levels,
  * random samples, every pixel against ycbcr_reference(). */
+/** Section 14's differencing of 8-bit samples, @p stride apart, along rows
+ * of @p row bytes. Declared here, defined with the predictor's tests. */
+Bytes difference8(const Bytes & b, size_t row, size_t stride);
+
+/** With @p predictor 2 the strip is differenced along rows of 3 * w bytes at
+ * a stride of three and stored as Compression 8, which is section 14 as
+ * written only when a data unit is one pixel (1x1). */
 void ycbcr_case(const Luma & l, const RefBlackWhite & rbw, uint32_t hs, uint32_t vs,
-    uint32_t w, uint32_t h, uint32_t seed, YccCount & count) {
+    uint32_t w, uint32_t h, uint32_t seed, YccCount & count, uint32_t predictor = 1) {
   // Data units (section 21): hs * vs luma samples in row order, then one Cb
   // and one Cr. A size that is not a multiple of the subsampling, which
   // section 21 does not allow, is padded to whole units.
@@ -632,6 +642,11 @@ void ycbcr_case(const Luma & l, const RefBlackWhite & rbw, uint32_t hs, uint32_t
   e.push_back(shorts(530, {hs, vs}));
   e.push_back(rationals(529, {l.r, l.g, l.b}));
   e.push_back(rationals(532, rbw.raw));
+  if (predictor == 2u) {
+    e[3] = shorts(259, {8});
+    e.push_back(shorts(317, {2}));
+    strip = zlib_stored(difference8(strip, (size_t)w * 3u, 3u));
+  }
   const Decoded d = decode(build(e, {strip}));
   ASSERT_TRUE(d.ok) << d.why;
   ASSERT_EQ(d.w, w);
@@ -985,6 +1000,100 @@ TEST(TiffPhotometricSpec, HorizontalDifferencingAtEveryDepth) {
         expect_samples(decode(build(e, strips, be)), want, w, h, spp == 3u ? 4u : 1u, depth);
       }
     }
+  }
+}
+
+namespace {
+
+Bytes difference8(const Bytes & b, size_t row, size_t stride) {
+  Bytes d = b;
+  for (size_t r = 0; r < b.size(); r += row) {
+    for (size_t i = r + stride; i < std::min(r + row, b.size()); i++) {
+      d[i] = (uint8_t)(b[i] - b[i - stride]);
+    }
+  }
+  return d;
+}
+
+} // namespace
+
+TEST(TiffPhotometricSpec, HorizontalDifferencingUnderYCbCr) {
+  // Section 14 differences each sample against the one SamplesPerPixel
+  // before it in a row of pixels. YCbCr at 1x1 is stored as pixels (a data
+  // unit is one Y, one Cb and one Cr, section 21), so the section applies as
+  // written, and every pixel must be section 21's formula of the samples
+  // before they were differenced.
+  const RefBlackWhite full =
+      ref_black_white({{0, 1}, {255, 1}, {128, 1}, {255, 1}, {128, 1}, {255, 1}});
+  YccCount count;
+  for (const Luma * l : {&kDefault, &kBt709}) {
+    for (const auto & size : {std::pair<uint32_t, uint32_t>{8, 8},
+             std::pair<uint32_t, uint32_t>{13, 7}, std::pair<uint32_t, uint32_t>{1, 1}}) {
+      SCOPED_TRACE("1x1, " + std::to_string(size.first) + "x" + std::to_string(size.second) +
+          (l == &kDefault ? ", default coefficients" : ", BT.709 coefficients"));
+      ycbcr_case(*l, full, 1, 1, size.first, size.second,
+          size.first * 31u + size.second + (l == &kDefault ? 0u : 3u), count, 2);
+      if (HasFatalFailure()) { return; }
+    }
+  }
+  EXPECT_LE(count.off_by_one * 100u, count.samples);
+  // Subsampled, a data unit is h*v luma samples and a Cb and a Cr, a unit row
+  // spans v image rows, and neither section says what a sample is
+  // differenced against: there is no row of pixels and no SamplesPerPixel
+  // stride through a unit. Refused, by name, under every compression the
+  // predictor is undone for. The strip is the data units differenced along
+  // rows of 3 * w bytes, which is what the decoder did before it refused
+  // and which decodes without complaint to the wrong picture.
+  const std::pair<uint32_t, uint32_t> subs[] = {{2, 1}, {2, 2}, {4, 1}, {4, 2}, {4, 4}};
+  for (const auto & sub : subs) {
+    for (uint32_t compression : {5u, 8u, 32773u, 32946u}) {
+      SCOPED_TRACE("YCbCrSubSampling " + std::to_string(sub.first) + "," +
+          std::to_string(sub.second) + ", Compression " + std::to_string(compression));
+      const uint32_t w = 16, h = 8;
+      const size_t unit = (size_t)sub.first * sub.second + 2u;
+      Bytes strip((size_t)(w / sub.first) * (h / sub.second) * unit);
+      uint32_t seed = sub.first * 10u + sub.second;
+      for (auto & x : strip) { x = (uint8_t)lcg(seed); }
+      strip = difference8(strip, (size_t)w * 3u, 3u);
+      if (compression == 8u || compression == 32946u) {
+        strip = zlib_stored(strip);
+      } else if (compression == 32773u) {
+        // PackBits literal runs of at most 128 bytes.
+        Bytes p;
+        for (size_t at = 0; at < strip.size(); at += 128u) {
+          const size_t n = std::min<size_t>(128u, strip.size() - at);
+          p.push_back((uint8_t)(n - 1u));
+          p.insert(p.end(), strip.begin() + (std::ptrdiff_t)at,
+              strip.begin() + (std::ptrdiff_t)(at + n));
+        }
+        strip = p;
+      }
+      // LZW's strip is left as it is: the refusal comes before a block is
+      // read.
+      std::vector<Ent> e = page(w, h, {8, 8, 8}, 6);
+      e[3] = shorts(259, {compression});
+      e.push_back(shorts(317, {2}));
+      e.push_back(shorts(530, {sub.first, sub.second}));
+      const Decoded d = decode(build(e, {strip}));
+      EXPECT_FALSE(d.ok);
+      EXPECT_EQ(d.result, GIMG_ERR_UNSUPPORTED) << d.why;
+      EXPECT_EQ(d.first_error,
+          "horizontal differencing on subsampled YCbCr, whose data units TIFF 6.0 "
+          "does not say how to difference (sections 14 and 21)");
+    }
+  }
+  // The same subsampled units with Predictor 1 still decode: what is refused
+  // is the predictor, not the subsampling or the compression.
+  for (const auto & sub : subs) {
+    SCOPED_TRACE("Predictor 1, YCbCrSubSampling " + std::to_string(sub.first) + "," +
+        std::to_string(sub.second));
+    const uint32_t w = 16, h = 8;
+    Bytes strip((size_t)(w / sub.first) * (h / sub.second) * (sub.first * sub.second + 2u), 128u);
+    std::vector<Ent> e = page(w, h, {8, 8, 8}, 6);
+    e[3] = shorts(259, {8});
+    e.push_back(shorts(530, {sub.first, sub.second}));
+    const Decoded d = decode(build(e, {zlib_stored(strip)}));
+    EXPECT_TRUE(d.ok) << d.why;
   }
 }
 

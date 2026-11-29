@@ -1814,6 +1814,27 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
         "a YCbCr subsampling the format does not define");
       return GIMG_ERR_CORRUPT;
     }
+    // Horizontal differencing is defined over rows of pixels, each sample
+    // less the one SamplesPerPixel before it (section 14). Subsampled YCbCr
+    // has no such rows: it is stored as data units of h*v luma samples and
+    // one Cb and one Cr, a unit row spanning v image rows (section 21), and
+    // neither section says what a sample is differenced against there. At
+    // 1x1 a unit is one pixel and section 14 applies as written. libtiff,
+    // measured, differences runs of (unit row / v) bytes at a stride of
+    // three, which cuts through data units, and skips the predictor without
+    // saying so when that run is not a multiple of three: a by-product of
+    // its scanline arithmetic, not a layout. Refused rather than guessed.
+    // The decoder undoes no predictor on uncompressed blocks and the JPEG
+    // paths never see one, so only the compressions it is undone for refuse.
+    if (ifd->predictor == 2u && (ifd->ycbcr_h != 1u || ifd->ycbcr_v != 1u) &&
+        ifd->compression != GIMG_TIFF_COMPRESSION_NONE &&
+        ifd->compression != GIMG_TIFF_COMPRESSION_JPEG &&
+        ifd->compression != GIMG_TIFF_COMPRESSION_JPEG_OLD) {
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+          "horizontal differencing on subsampled YCbCr, whose data units "
+          "TIFF 6.0 does not say how to difference (sections 14 and 21)");
+      return GIMG_ERR_UNSUPPORTED;
+    }
     // A strip has to hold whole subsampling units, or the last row of one
     // would be split across two strips with nothing to say so (section 21).
     if (!ifd->tiled && (ifd->rows_per_strip % ifd->ycbcr_v) != 0u &&
