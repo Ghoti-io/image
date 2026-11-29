@@ -1300,6 +1300,15 @@ TEST_LD_PATH := $(APP_DIR):$(LIB_INSTALL_PATH)/$(SUITE)
 # meets a dllimport declaration and the sweep fails to compile at all; on
 # Linux GIMG_BUILD changes nothing.
 ALIAS_FLAGS := -std=c17 -O2 -fstrict-aliasing -fsyntax-only -Wstrict-aliasing=1
+#
+# -Wstrict-aliasing is GCC's. clang accepts the flag and warns about nothing, so
+# under `make CC=clang` the planted control below found the gate blind and
+# test-build failed there for a reason that had nothing to do with the code.
+# A violation is a property of the source, not of the compiler that builds it,
+# so a clang build runs this sweep with GCC (ALIAS_CC: gcc when CC is clang,
+# CC otherwise). A machine with clang and no GCC fails the control, loudly, as
+# it should: it has no instrument for this.
+ALIAS_CC ?= $(if $(findstring clang,$(CC_IDENTITY)),gcc,$(CC))
 
 check-aliasing: ## Fail on a strict-aliasing violation; no sanitizer sees these
 	@printf "\n### Checking strict aliasing ###\n"
@@ -1312,14 +1321,14 @@ check-aliasing: ## Fail on a strict-aliasing violation; no sanitizer sees these
 	tmp=$$(mktemp -d) || exit 1; \
 	trap 'rm -rf "$$tmp"' EXIT INT TERM; \
 	printf '#include <stdint.h>\nint32_t probe(float *f){int32_t *p=(int32_t *)f; *f=1.0f; return *p;}\n' > $$tmp/plant.c; \
-	if ! $(CC) $(ALIAS_FLAGS) $$tmp/plant.c 2>&1 | grep -q 'strict-aliasing'; then \
+	if ! $(ALIAS_CC) $(ALIAS_FLAGS) $$tmp/plant.c 2>&1 | grep -q 'strict-aliasing'; then \
 		printf "\033[0;31m### check-aliasing is blind ###\033[0m\n" >&2; \
 		printf "A planted type-punning violation produced no warning, so a clean\n" >&2; \
 		printf "sweep below would mean nothing. ALIAS_FLAGS must keep\n" >&2; \
 		printf "%s\n" "-fstrict-aliasing; the -O level is not what this depends on." >&2; \
 		exit 1; \
 	fi; \
-	if ! $(CC) $(ALIAS_FLAGS) -DGIMG_BUILD $(INCLUDE) $$files > $$tmp/out 2>&1; then \
+	if ! $(ALIAS_CC) $(ALIAS_FLAGS) -DGIMG_BUILD $(INCLUDE) $$files > $$tmp/out 2>&1; then \
 		printf "\033[0;31m### check-aliasing could not look ###\033[0m\n" >&2; \
 		printf "The sweep failed to compile, so it found nothing for the wrong\n" >&2; \
 		printf "reason. This is not the same as finding nothing:\n\n" >&2; \
@@ -1334,7 +1343,7 @@ check-aliasing: ## Fail on a strict-aliasing violation; no sanitizer sees these
 		printf "rather than casting an array of T * to an array of void *.\n" >&2; \
 		exit 1; \
 	fi; \
-	printf "  %s sources, no strict-aliasing violations\n" "$$(printf '%s\n' $$files | wc -l)"
+	printf "  %s sources, no strict-aliasing violations (%s)\n" "$$(printf '%s\n' $$files | wc -l)" '$(ALIAS_CC)'
 
 check-symbols: ## Fail if any exported symbol lacks the version namespace
 check-symbols: $(APP_DIR)/$(TARGET)
