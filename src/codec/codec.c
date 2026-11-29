@@ -666,6 +666,37 @@ GIMG_NODISCARD GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * opt
       codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
 }
 
+GIMG_NODISCARD GIMG_Result gimg_left_out(GIMG_Diagnostics * diagnostics,
+    int strict, GIMG_Result cause, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, const char * what) {
+  if (cause != GIMG_ERR_OOM && cause != GIMG_ERR_LIMIT) {
+    return GIMG_ERR_INTERNAL;
+  }
+  if (diagnostics) {
+    GIMG_Result a = gimg_diag_append_located(diagnostics, codec_name,
+        item_index, part_index, offset, chunk_or_tag_id,
+        strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING, what);
+    if (a != GIMG_OK) {
+      return GIMG_ERR_OOM;
+    }
+  }
+  return strict ? cause : GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_decode_left_out(
+    const GIMG_Decode_Options * options, GIMG_Result cause,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what) {
+  if (!options) {
+    return cause == GIMG_ERR_OOM || cause == GIMG_ERR_LIMIT
+        ? GIMG_OK
+        : GIMG_ERR_INTERNAL;
+  }
+  return gimg_left_out(options->diagnostics, options->strict != 0, cause,
+      codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
+}
+
 GIMG_NODISCARD GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark) {
   if (!d) {
     return GIMG_OK;

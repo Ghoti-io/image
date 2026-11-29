@@ -317,7 +317,24 @@ marker's second byte.
 | Bytes that are neither a marker nor fill come between two segments; they are skipped | load | the marker after them | where they start |
 | A restart marker or a second SOI outside any scan; it is ignored | load | `0xD0`-`0xD7`, `0xD8` | the marker |
 | A JPEG thumbnail (Exif IFD1, JFXX) cannot be read; it is dropped, what its load refused is kept as warnings, and one more says it was dropped | load | 0 | where the thumbnail starts |
-| The memory for a thumbnail the file holds is refused - the copy of an uncompressed Exif one's strips or of a TechNote 2 one's reassembled stream, its raster, or the document's second item - for any of the forms (Exif compressed, uncompressed or TechNote 2; JFIF; JFXX JPEG, 1 or 3 bytes a pixel); it is dropped, with the same warning. Until 2026-11 every form but the compressed ones dropped it silently | load | 0 | the Exif APP1 or the JFIF or JFXX APP0 that holds it |
+| A thumbnail the file holds is not one this reader can take, and is dropped with the same warning: an Exif IFD1 that holds one (it has a Compression, JPEGInterchangeFormat or StripOffsets entry) whose entries the parser calls corrupt (a JPEG or strip past the block, a zero length), an uncompressed one whose strips are shorter than its pixels or overlap, or whose depth (other than 8 or 16, or 16-bit RGB), photometric interpretation (other than 0, 1 or 2), BitsPerSample or size (past 65,536 pixels) is not read here, or a compression none of the three readers takes; a JFIF or JFXX thumbnail whose segment holds fewer bytes than its pixels, of zero size, past the size bound, of an extension code JFIF 1.02 does not define, or a JFXX 1- or 3-byte one without the JFIF APP0 it follows. Until 2026-11-29 each of these was dropped silently | load | 0 | the Exif APP1 or the JFIF or JFXX APP0 that holds it |
+| The Exif directories up to IFD1's entry table cannot be read (IFD0 or IFD1 past the block, or cut short), so whether a thumbnail is there cannot be told: "the Exif directories could not be read, so a thumbnail they hold was not looked for" | load | 0 | the Exif APP1 |
+
+Not recoveries, though reported in the same place: a thumbnail dropped because
+**the memory for it was refused** - the copy of an uncompressed Exif one's
+strips or of a TechNote 2 one's reassembled stream, the memory stream, load or
+decode of a compressed one, its raster, the document's second item, or the
+copy of the record of what its decode recovered from, for any of the forms
+(Exif compressed, uncompressed or TechNote 2; JFIF; JFXX JPEG, 1 or 3 bytes a
+pixel) - says "an embedded thumbnail was dropped: the memory to hold it was
+refused", and one whose own load or decode was refused by the load's limits
+says "an embedded thumbnail was dropped: it is past the load's limits". A
+lenient load goes on without it, with that warning. A strict load fails with
+`GIMG_ERR_OOM` or `GIMG_ERR_LIMIT`, that sentence its `GIMG_DIAG_ERROR`, as it
+does for any other allocation or limit it runs into: nothing is wrong with the
+file, and `GIMG_ERR_CORRUPT`, which strict returned until 2026-11-29, said
+there was. (Until 2026-11 every form but the compressed ones dropped such a
+thumbnail silently.)
 
 What the thumbnail's own decode recovers from is reported at load, as of item
 1 and at its place in the file, and again by every decode of item 1, which

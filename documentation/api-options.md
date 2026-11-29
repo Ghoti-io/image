@@ -669,7 +669,16 @@ a writer is handed a raster that already exists, so they are ignored.
 
 `GIMG_Load_Options.strict` and `GIMG_Decode_Options.strict` decide whether the
 recoveries a load or a decode makes are failures; see
-@ref api_options_decode_diagnostics. They replaced `GIMG_Strictness`, an
+@ref api_options_decode_diagnostics.
+
+A part of the file left out because **the memory for it was refused**, or
+because it is past the call's limits, is not a recovery: nothing is wrong with
+the file. A lenient call that can return what was asked without the part (a
+JPEG's thumbnail) goes on and says what it left out in a warning; a strict call fails with `GIMG_ERR_OOM` (or `GIMG_ERR_LIMIT`, and
+`GIMG_ERR_LIMIT` too for an allocation `max_memory` refused), that sentence its
+`GIMG_DIAG_ERROR`, exactly as it does for an allocation anywhere else. Until
+2026-11-29 a strict call refused both as `GIMG_ERR_CORRUPT`, telling the caller
+a good file was damaged and that more memory would not help. They replaced `GIMG_Strictness`, an
 enumeration of three levels that no codec read, whose zero value asked for the
 strictest and whose third level ("more heuristics") had no defined meaning.
 

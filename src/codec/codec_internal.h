@@ -211,6 +211,32 @@ GIMG_NODISCARD GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int st
     size_t offset, uint32_t chunk_or_tag_id, const char * what);
 
 /**
+ * Something the file holds was left out because the memory for it was
+ * refused (@p cause GIMG_ERR_OOM) or because it is past the call's limits
+ * (GIMG_ERR_LIMIT): an optional part, such as a thumbnail or a colour profile,
+ * without which the call can still return what was asked for.
+ *
+ * That is not damage in the file, and is not a recovery in the sense of
+ * gimg_recovered(): a lenient call appends a GIMG_DIAG_WARNING saying @p what
+ * and goes on (GIMG_OK); a strict one appends it as a GIMG_DIAG_ERROR and
+ * fails with @p cause, as it does for any other allocation it cannot make,
+ * rather than GIMG_ERR_CORRUPT, which would tell the caller a good file is
+ * bad and that more memory or wider limits would not help.  GIMG_ERR_OOM
+ * when the list cannot grow.  Any other @p cause is GIMG_ERR_INTERNAL: what
+ * cannot be read is a recovery, and goes through gimg_recovered().
+ */
+GIMG_NODISCARD GIMG_Result gimg_left_out(GIMG_Diagnostics * diagnostics,
+    int strict, GIMG_Result cause, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, const char * what);
+
+/** gimg_left_out() with a decode's options (NULL reports nothing). */
+GIMG_NODISCARD GIMG_Result gimg_decode_left_out(
+    const GIMG_Decode_Options * options, GIMG_Result cause,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what);
+
+/**
  * A strict load, after the fact.  The codecs' loaders report each load-time
  * recovery as a warning and carry on; gimg_doc_load() then passes what they
  * appended (@p d from @p mark on) through this.  The first warning becomes

@@ -593,6 +593,51 @@ GIMG_NODISCARD GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
+GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_holds_thumbnail(
+    const void * tiff, size_t size, bool * out_holds) {
+  if (!tiff || !out_holds) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out_holds = false;
+  if (size < GIMG_EXIF_MIN_SIZE) {
+    return GIMG_OK;
+  }
+  const unsigned char * buf = (const unsigned char *)tiff;
+  int le = 0;
+  if (!exif_read_header(buf, &le)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint32_t ifd0 = read_u32(buf + 4, le);
+  if (!exif_region_fits(ifd0, 2u, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint16_t num0 = read_u16(buf + ifd0, le);
+  if (!exif_region_fits(ifd0, 2u + (uint64_t)num0 * 12u + 4u, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint32_t ifd1 = read_u32(buf + ifd0 + 2 + (size_t)num0 * 12, le);
+  if (ifd1 == 0) {
+    return GIMG_OK;
+  }
+  if (!exif_region_fits(ifd1, 2u, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint16_t num1 = read_u16(buf + ifd1, le);
+  if (!exif_region_fits(ifd1, 2u + (uint64_t)num1 * 12u, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  for (uint16_t i = 0; i < num1; i++) {
+    const uint16_t tag = read_u16(buf + ifd1 + 2 + (size_t)i * 12, le);
+    if (tag == GIMG_EXIF_TAG_COMPRESSION ||
+        tag == GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT ||
+        tag == GIMG_EXIF_TAG_STRIP_OFFSETS) {
+      *out_holds = true;
+      break;
+    }
+  }
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_jpeg(
     const void * tiff, size_t size, const void ** out_data, size_t * out_size) {
   if (!tiff || !out_data || !out_size) {

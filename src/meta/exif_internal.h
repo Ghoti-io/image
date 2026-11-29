@@ -32,6 +32,7 @@
 #include <ghoti.io/image/allocator.h>
 #include <ghoti.io/image/core.h>
 #include <ghoti.io/image/meta.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -156,6 +157,25 @@ GIMG_NODISCARD GIMG_Result gimg_exif_for_save(const GIMG_Allocator * allocator,
  */
 GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_jpeg(
     const void * tiff, size_t size, const void ** out_data, size_t * out_size);
+
+/**
+ * Whether the Exif block names an IFD1 that holds a thumbnail: IFD0 links to
+ * an IFD1 and that directory has a Compression, JPEGInterchangeFormat or
+ * StripOffsets entry - the three things a thumbnail of any of its forms is
+ * found by.  It says nothing about whether the thumbnail can be read; it is
+ * what tells a thumbnail the file holds and the document will not have
+ * (which a loader reports) from a file that has none.
+ *
+ * @param tiff TIFF blob (Exif APP1 payload after "Exif\0\0").
+ * @param size Size of tiff.
+ * @param out_holds Set to whether IFD1 holds a thumbnail.
+ * @return GIMG_OK; GIMG_ERR_CORRUPT when the directories up to and including
+ *   IFD1's entry table cannot be read (whether a thumbnail is there cannot
+ *   then be told); GIMG_ERR_INTERNAL for a null argument.  A blob too short
+ *   to hold a header holds no thumbnail.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_holds_thumbnail(
+    const void * tiff, size_t size, bool * out_holds);
 
 /**
  * Get embedded uncompressed thumbnail from Exif (IFD1 Compression=1) if

@@ -592,34 +592,90 @@ GIMG_NODISCARD static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_st
 }
 
 /**
- * Say that a thumbnail the file holds was dropped: it could not be read, or
- * the memory to hold it was refused. A thumbnail is a convenience the main
- * image does not depend on, so the load goes on without it; what it must not
- * do is go on silently, since the document then has one item fewer than the
- * file. @p at is the file offset of the segment or the bytes that hold the
- * thumbnail, 0 when unknown. Under GIMG_Load_Options.strict this is the
- * recovery the load is refused at.
+ * Say that a thumbnail the file holds was dropped, and why. A thumbnail is a
+ * convenience the main image does not depend on, so a lenient load goes on
+ * without it; what it must not do is go on silently, since the document then
+ * has one item fewer than the file. Every path on which a thumbnail the file
+ * holds does not become item 1 ends here, once.
+ *
+ * @p cause says why, and the two kinds are not the same event:
+ *
+ *  - **It could not be read** (any cause but the two below: the bytes are
+ *    damaged, truncated, of a form this reader does not take, or say
+ *    something impossible). A warning; under GIMG_Load_Options.strict it is
+ *    the recovery the load is refused at, as GIMG_ERR_CORRUPT.
+ *  - **The memory to hold it was refused (GIMG_ERR_OOM), or it is past the
+ *    load's limits (GIMG_ERR_LIMIT).** Nothing is wrong with the file. A
+ *    lenient load says so in a warning and goes on. A strict one fails with
+ *    that code, as a load does for any other allocation it cannot make: a
+ *    strict load returns either everything the file holds or an error that
+ *    says why not, and calling a refused allocation corruption would tell the
+ *    caller the file is bad when it is not (and that retrying with more
+ *    memory, or wider limits, is pointless when it is not).
+ *
+ * @p at is the file offset of the segment or the bytes that hold the
+ * thumbnail, 0 when unknown. Sets *@p reported.
+ * @return GIMG_OK, or under strict GIMG_ERR_OOM or GIMG_ERR_LIMIT, which the
+ *   caller returns from the load.
  */
-static void jpeg_thumbnail_dropped(GIMG_Diagnostics * diagnostics, size_t at) {
-  gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
-      at, 0u, GIMG_DIAG_WARNING,
-      "an embedded thumbnail could not be read and was dropped");
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_dropped(
+    const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
+    size_t at, GIMG_Result cause, int * reported) {
+  *reported = 1;
+  if (cause != GIMG_ERR_OOM && cause != GIMG_ERR_LIMIT) {
+    gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
+        at, 0u, GIMG_DIAG_WARNING,
+        "an embedded thumbnail could not be read and was dropped");
+    return GIMG_OK;
+  }
+  return gimg_left_out(diagnostics, options && options->strict != 0u, cause,
+      "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, at, 0u,
+      cause == GIMG_ERR_OOM
+          ? "an embedded thumbnail was dropped: the memory to hold it was "
+            "refused"
+          : "an embedded thumbnail was dropped: it is past the load's limits");
 }
 
 /**
  * Attach @p thumb_raster to @p doc as item 1, or say it was dropped when the
  * item cannot be added (the item array is allocated), freeing it then.
- * @return 1 when it was attached.
+ * Sets *@p added when it was attached.
+ * @return what jpeg_thumbnail_dropped() returns, or GIMG_OK.
  */
-static int jpeg_thumbnail_attach(GIMG_Doc * doc, GIMG_Raster * thumb_raster,
-    GIMG_Diagnostics * diagnostics, size_t at) {
-  if (gimg_doc_set_item_count(doc, 2) != GIMG_OK) {
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_attach(GIMG_Doc * doc,
+    GIMG_Raster * thumb_raster, const GIMG_Load_Options * options,
+    GIMG_Diagnostics * diagnostics, size_t at, int * added, int * reported) {
+  *added = 0;
+  const GIMG_Result r = gimg_doc_set_item_count(doc, 2);
+  if (r != GIMG_OK) {
     gimg_raster_destroy(thumb_raster);
-    jpeg_thumbnail_dropped(diagnostics, at);
-    return 0;
+    return jpeg_thumbnail_dropped(options, diagnostics, at, r, reported);
   }
   gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
-  return 1;
+  *added = 1;
+  return GIMG_OK;
+}
+
+/**
+ * A thumbnail raster of @p w x @p h in @p fmt, or the drop said when it
+ * cannot be made (its pixels are bounded above, so that is memory refused).
+ * @return GIMG_OK with *@p out set or NULL (dropped and said), or what
+ *   jpeg_thumbnail_dropped() returns.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_raster(
+    const GIMG_Allocator * alloc, uint32_t w, uint32_t h,
+    const GIMG_Pixel_Format * fmt, const GIMG_Load_Options * options,
+    GIMG_Diagnostics * diagnostics, size_t at, GIMG_Raster ** out,
+    int * reported) {
+  *out = NULL;
+  GIMG_Result r = gimg_raster_create_with_allocator(
+      alloc, w, h, fmt, GIMG_RASTER_OWNED, NULL, 0, out);
+  if (r == GIMG_OK && *out) {
+    return GIMG_OK;
+  }
+  *out = NULL;
+  return jpeg_thumbnail_dropped(options, diagnostics, at,
+      r == GIMG_OK ? GIMG_ERR_OOM : r, reported);
 }
 
 /**
@@ -638,15 +694,19 @@ static int jpeg_thumbnail_attach(GIMG_Doc * doc, GIMG_Raster * thumb_raster,
  * holds it with @p exact clear, and every offset becomes that.  @p at of 0
  * means unknown.
  *
- * @return GIMG_OK whether or not a thumbnail was added; another code only
- *   when the document could not be left in a consistent state (a thumbnail
- *   whose recovery log could not be kept, and which could not be taken off
- *   the document again), which fails the load.
+ * Every path that does not add it says so, through
+ * jpeg_thumbnail_dropped(), and sets *@p reported.
+ *
+ * @return GIMG_OK whether or not a thumbnail was added; under strict, the
+ *   GIMG_ERR_OOM or GIMG_ERR_LIMIT a thumbnail was dropped for; and another
+ *   code when the document could not be left in a consistent state (a
+ *   thumbnail whose recovery log could not be kept, and which could not be
+ *   taken off the document again), which fails the load.
  */
 GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
     GIMG_Doc * doc, const GIMG_Load_Options * options,
     GIMG_Diagnostics * diagnostics, const unsigned char * data, size_t len,
-    size_t at, int exact, int * added) {
+    size_t at, int exact, int * added, int * reported) {
   const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
   *added = 0;
   const size_t mark = diagnostics ? diagnostics->count : 0u;
@@ -654,9 +714,10 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
   GIMG_Result r =
       gimg_stream_create_memory_with_allocator(alloc, data, len, &stream);
   if (r != GIMG_OK || !stream) {
-    // Dropped like any thumbnail that cannot be read, and said so.
-    jpeg_thumbnail_dropped(diagnostics, at);
-    return GIMG_OK;
+    // A memory stream over bytes already held fails only for its own
+    // allocation.
+    return jpeg_thumbnail_dropped(options, diagnostics, at,
+        r == GIMG_OK ? GIMG_ERR_OOM : r, reported);
   }
   GIMG_Doc * thumb_doc = NULL;
   r = gimg_jpeg_load_nested(stream, options, diagnostics, &thumb_doc);
@@ -664,17 +725,26 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
   GIMG_Diagnostics recovered;
   gimg_diagnostics_default(&recovered);
   recovered.allocator = alloc;
-  if (r == GIMG_OK && thumb_doc && gimg_doc_item_count(thumb_doc) >= 1) {
+  if (r == GIMG_OK && (!thumb_doc || gimg_doc_item_count(thumb_doc) < 1)) {
+    r = GIMG_ERR_CORRUPT; // Loaded, and nothing in it to show.
+  }
+  if (r == GIMG_OK) {
     GIMG_Decode_Options dopts;
     gimg_decode_options_default(&dopts);
     dopts.diagnostics = &recovered;
     GIMG_Raster * thumb_raster = NULL;
     r = gimg_item_decode(gimg_doc_item(thumb_doc, 0), &dopts, &thumb_raster);
-    if (r == GIMG_OK && thumb_raster) {
+    if (r == GIMG_OK && !thumb_raster) {
+      r = GIMG_ERR_CORRUPT;
+    }
+    if (r == GIMG_OK) {
       GIMG_Raster * copy_raster = NULL;
       r = gimg_raster_copy_with_allocator(alloc, thumb_raster, &copy_raster);
       gimg_raster_destroy(thumb_raster);
-      if (r == GIMG_OK && copy_raster) {
+      if (r == GIMG_OK && !copy_raster) {
+        r = GIMG_ERR_OOM;
+      }
+      if (r == GIMG_OK) {
         r = gimg_doc_set_item_count(doc, 2);
         if (r == GIMG_OK) {
           gimg_item_set_raster(gimg_doc_item(doc, 1), copy_raster);
@@ -715,6 +785,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
         return shrink;
       }
       *added = 0;
+      r = GIMG_ERR_OOM; // This was silent until 2026-11-29.
     }
   }
   if (diagnostics) {
@@ -722,12 +793,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
     if (*added && gimg_diag_forward(diagnostics, &recovered) != GIMG_OK) {
       gimg_budget_note_diag_lost();
     }
-    else if (r != GIMG_OK) {
+    else if (!*added) {
+      // What the thumbnail's own load refused is not the outer load's error.
       gimg_diag_demote(diagnostics, mark);
-      jpeg_thumbnail_dropped(diagnostics, at);
     }
   }
   gimg_diagnostics_destroy(&recovered);
+  if (!*added) {
+    return jpeg_thumbnail_dropped(options, diagnostics, at,
+        r == GIMG_OK ? GIMG_ERR_CORRUPT : r, reported);
+  }
   return GIMG_OK;
 }
 
@@ -2504,6 +2579,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     const void * exif_tiff = state->app1_exif + 6;
     size_t exif_tiff_len = state->app1_exif_len - 6;
     int thumb_added = 0;
+    // Whether a drop has been said; every path below that drops a thumbnail
+    // says so itself, and what none of them claimed is said once at the end.
+    int thumb_reported = 0;
+    bool ifd1_holds = false;
+    const GIMG_Result ifd1_read =
+        gimg_exif_ifd1_holds_thumbnail(exif_tiff, exif_tiff_len, &ifd1_holds);
 
     // 1) Compression=6: JPEG thumbnail
     const void * thumb_data = NULL;
@@ -2517,7 +2598,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
               (size_t)((const unsigned char *)thumb_data - state->app1_exif)
           : 0u;
       r = jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
-          (const unsigned char *)thumb_data, thumb_len, at, 1, &thumb_added);
+          (const unsigned char *)thumb_data, thumb_len, at, 1, &thumb_added,
+          &thumb_reported);
       if (r != GIMG_OK) {
         gimg_doc_destroy(doc);
         return r;
@@ -2539,7 +2621,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       // so a refused copy is a thumbnail the file holds and the document
       // will not, and is said.
       if (tr == GIMG_ERR_OOM) {
-        jpeg_thumbnail_dropped(diagnostics, state->app1_exif_offset);
+        r = jpeg_thumbnail_dropped(options, diagnostics,
+            state->app1_exif_offset, tr, &thumb_reported);
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
+        }
       }
       if (tr == GIMG_OK && strip_size > 0 && tw > 0 && th > 0) {
         const GIMG_Pixel_Format * fmt = NULL;
@@ -2570,16 +2657,18 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             fmt = NULL;
           }
         }
+        // A thumbnail that fails those checks is dropped below, with the
+        // ones IFD1 describes in a form not read here.
         if (fmt) {
           GIMG_Raster * thumb_raster = NULL;
-          if (gimg_raster_create_with_allocator(alloc, tw, th, fmt,
-                  GIMG_RASTER_OWNED, NULL, 0, &thumb_raster) != GIMG_OK ||
-              !thumb_raster) {
-            // Its pixels are bounded above, so the one way to get here is
-            // that the memory for them was refused.
-            jpeg_thumbnail_dropped(diagnostics, state->app1_exif_offset);
+          r = jpeg_thumbnail_raster(alloc, tw, th, fmt, options, diagnostics,
+              state->app1_exif_offset, &thumb_raster, &thumb_reported);
+          if (r != GIMG_OK) {
+            gimg_free(alloc, strip_data);
+            gimg_doc_destroy(doc);
+            return r;
           }
-          else {
+          if (thumb_raster) {
             void * pixels = gimg_raster_pixels(thumb_raster);
             size_t stride = gimg_raster_stride_bytes(thumb_raster);
             const unsigned char * src = (const unsigned char *)strip_data;
@@ -2604,8 +2693,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             }
             gimg_free(alloc, strip_data);
             strip_data = NULL;
-            thumb_added = jpeg_thumbnail_attach(
-                doc, thumb_raster, diagnostics, state->app1_exif_offset);
+            r = jpeg_thumbnail_attach(doc, thumb_raster, options, diagnostics,
+                state->app1_exif_offset, &thumb_added, &thumb_reported);
+            if (r != GIMG_OK) {
+              gimg_doc_destroy(doc);
+              return r;
+            }
           }
         }
         if (strip_data) {
@@ -2623,7 +2716,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       // The stream is assembled only once IFD1 has named its strip, so a
       // refused buffer is a thumbnail the file holds, and is said.
       if (tr == GIMG_ERR_OOM) {
-        jpeg_thumbnail_dropped(diagnostics, state->app1_exif_offset);
+        r = jpeg_thumbnail_dropped(options, diagnostics,
+            state->app1_exif_offset, tr, &thumb_reported);
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
+        }
       }
       if (tr == GIMG_OK && tiff_jpeg_len > 0) {
         // Assembled from the strips IFD1 names, so a position inside it is
@@ -2631,9 +2729,33 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         // the APP1 segment that holds it.
         r = jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
             (const unsigned char *)tiff_jpeg_buf, tiff_jpeg_len,
-            state->app1_exif_offset, 0, &thumb_added);
+            state->app1_exif_offset, 0, &thumb_added, &thumb_reported);
         gimg_free(alloc, tiff_jpeg_buf);
         tiff_jpeg_buf = NULL;
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
+        }
+      }
+    }
+
+    // What IFD1 holds and none of the three readers above took: a directory
+    // one of them calls corrupt (a strip or JPEG offset past the block, a
+    // tag of the wrong type), an uncompressed thumbnail whose strips are
+    // shorter than its pixels or overlap, or whose depth, photometric
+    // interpretation or size is not one read here, a compression none of them
+    // reads. Each was dropped without a word until 2026-11-29.
+    if (!thumb_added && !thumb_reported) {
+      if (ifd1_read != GIMG_OK) {
+        gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX,
+            GIMG_DIAG_NO_INDEX, state->app1_exif_offset, 0u,
+            GIMG_DIAG_WARNING,
+            "the Exif directories could not be read, so a thumbnail they "
+            "hold was not looked for");
+      }
+      else if (ifd1_holds) {
+        r = jpeg_thumbnail_dropped(options, diagnostics,
+            state->app1_exif_offset, GIMG_ERR_CORRUPT, &thumb_reported);
         if (r != GIMG_OK) {
           gimg_doc_destroy(doc);
           return r;
@@ -2658,6 +2780,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     uint16_t tx = (uint16_t)(unsigned char)state->app0_jfif[12];
     uint16_t ty = (uint16_t)(unsigned char)state->app0_jfif[13];
     if (tx > 0 && ty > 0) {
+      int jfif_added = 0;
+      int jfif_reported = 0;
       size_t thumb_pixels = 0;
       if (gimg_safe_pixel_count((uint32_t)tx, (uint32_t)ty, &thumb_pixels) ==
               GIMG_OK &&
@@ -2683,13 +2807,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
           const GIMG_Pixel_Format * fmt =
               use_rgb ? &GIMG_PIXEL_RGBA8 : &GIMG_PIXEL_GRAY8;
           GIMG_Raster * thumb_raster = NULL;
-          if (gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
-                  (uint32_t)ty, fmt, GIMG_RASTER_OWNED, NULL, 0,
-                  &thumb_raster) != GIMG_OK ||
-              !thumb_raster) {
-            jpeg_thumbnail_dropped(diagnostics, state->app0_jfif_offset);
+          r = jpeg_thumbnail_raster(alloc, (uint32_t)tx, (uint32_t)ty, fmt,
+              options, diagnostics, state->app0_jfif_offset, &thumb_raster,
+              &jfif_reported);
+          if (r != GIMG_OK) {
+            gimg_doc_destroy(doc);
+            return r;
           }
-          else {
+          if (thumb_raster) {
             void * pixels = gimg_raster_pixels(thumb_raster);
             size_t stride = gimg_raster_stride_bytes(thumb_raster);
             const unsigned char * src =
@@ -2713,9 +2838,24 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                     src + (size_t)y * row_bytes, row_bytes);
               }
             }
-            (void)jpeg_thumbnail_attach(
-                doc, thumb_raster, diagnostics, state->app0_jfif_offset);
+            r = jpeg_thumbnail_attach(doc, thumb_raster, options,
+                diagnostics, state->app0_jfif_offset, &jfif_added,
+                &jfif_reported);
+            if (r != GIMG_OK) {
+              gimg_doc_destroy(doc);
+              return r;
+            }
           }
+        }
+      }
+      // A thumbnail the header declares and the segment cannot hold (fewer
+      // bytes than its pixels, or more pixels than a thumbnail is allowed).
+      if (!jfif_added && !jfif_reported) {
+        r = jpeg_thumbnail_dropped(options, diagnostics,
+            state->app0_jfif_offset, GIMG_ERR_CORRUPT, &jfif_reported);
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
         }
       }
     }
@@ -2729,14 +2869,21 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     uint8_t ext_code = state->app0_jfxx[5];
     const unsigned char * jfxx_data = state->app0_jfxx + 6;
     size_t jfxx_data_len = state->app0_jfxx_len - 6;
+    // A JFXX segment exists to carry a thumbnail, so one that does not
+    // become item 1 is a drop and is said: below, by the path that made it,
+    // or at the end for the rest (no thumbnail bytes, a size of zero or past
+    // the bound, fewer bytes than the pixels need, an extension code JFIF
+    // 1.02 does not define, a 1- or 3-byte one without the JFIF APP0 it is
+    // meant to follow).
+    int jfxx_added = 0;
+    int jfxx_reported = 0;
 
     if (ext_code == 0x10 && jfxx_data_len > 0) {
       // JPEG thumbnail: decode as full JPEG stream.
-      int jfxx_added = 0;
       r = jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
           jfxx_data, jfxx_data_len,
           state->app0_jfxx_offset ? state->app0_jfxx_offset + 6u : 0u, 1,
-          &jfxx_added);
+          &jfxx_added, &jfxx_reported);
       if (r != GIMG_OK) {
         gimg_doc_destroy(doc);
         return r;
@@ -2768,13 +2915,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             if (gcu_safe_add_size(palette_size, thumb_pixels, &indices_size) &&
                 ext_payload_len >= indices_size) {
               GIMG_Raster * thumb_raster = NULL;
-              if (gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
-                      (uint32_t)ty, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL,
-                      0, &thumb_raster) != GIMG_OK ||
-                  !thumb_raster) {
-                jpeg_thumbnail_dropped(diagnostics, state->app0_jfxx_offset);
+              r = jpeg_thumbnail_raster(alloc, (uint32_t)tx, (uint32_t)ty,
+                  &GIMG_PIXEL_RGBA8, options, diagnostics,
+                  state->app0_jfxx_offset, &thumb_raster, &jfxx_reported);
+              if (r != GIMG_OK) {
+                gimg_doc_destroy(doc);
+                return r;
               }
-              else {
+              if (thumb_raster) {
                 void * pixels = gimg_raster_pixels(thumb_raster);
                 size_t stride = gimg_raster_stride_bytes(thumb_raster);
                 const unsigned char * pal = ext_payload;
@@ -2791,8 +2939,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                     ((unsigned char *)pixels)[dst_off + 3] = 255;
                   }
                 }
-                (void)jpeg_thumbnail_attach(
-                    doc, thumb_raster, diagnostics, state->app0_jfxx_offset);
+                r = jpeg_thumbnail_attach(doc, thumb_raster, options,
+                    diagnostics, state->app0_jfxx_offset, &jfxx_added,
+                    &jfxx_reported);
+                if (r != GIMG_OK) {
+                  gimg_doc_destroy(doc);
+                  return r;
+                }
               }
             }
           }
@@ -2802,13 +2955,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             if (gcu_safe_mul_size(thumb_pixels, 3u, &need) &&
                 ext_payload_len >= need) {
               GIMG_Raster * thumb_raster = NULL;
-              if (gimg_raster_create_with_allocator(alloc, (uint32_t)tx,
-                      (uint32_t)ty, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL,
-                      0, &thumb_raster) != GIMG_OK ||
-                  !thumb_raster) {
-                jpeg_thumbnail_dropped(diagnostics, state->app0_jfxx_offset);
+              r = jpeg_thumbnail_raster(alloc, (uint32_t)tx, (uint32_t)ty,
+                  &GIMG_PIXEL_RGBA8, options, diagnostics,
+                  state->app0_jfxx_offset, &thumb_raster, &jfxx_reported);
+              if (r != GIMG_OK) {
+                gimg_doc_destroy(doc);
+                return r;
               }
-              else {
+              if (thumb_raster) {
                 void * pixels = gimg_raster_pixels(thumb_raster);
                 size_t stride = gimg_raster_stride_bytes(thumb_raster);
                 const unsigned char * src = ext_payload;
@@ -2822,12 +2976,25 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                     ((unsigned char *)pixels)[dst_off + 3] = 255;
                   }
                 }
-                (void)jpeg_thumbnail_attach(
-                    doc, thumb_raster, diagnostics, state->app0_jfxx_offset);
+                r = jpeg_thumbnail_attach(doc, thumb_raster, options,
+                    diagnostics, state->app0_jfxx_offset, &jfxx_added,
+                    &jfxx_reported);
+                if (r != GIMG_OK) {
+                  gimg_doc_destroy(doc);
+                  return r;
+                }
               }
             }
           }
         }
+      }
+    }
+    if (!jfxx_added && !jfxx_reported) {
+      r = jpeg_thumbnail_dropped(options, diagnostics, state->app0_jfxx_offset,
+          GIMG_ERR_CORRUPT, &jfxx_reported);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
       }
     }
   }
