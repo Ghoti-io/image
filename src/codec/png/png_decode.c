@@ -146,10 +146,28 @@ static bool gimg_png_gamut_from_chrm(
  * ::gcol_cicp_to_color_info in libs/color.
  * @{
  */
+/** Report a colour chunk this decode could not use: the raster's colour
+ * description then comes from the next chunk in priority, or is left unsaid.
+ * Sets *@p fail and returns false when the recovery is refused. */
+static bool png_color_recovered(const GIMG_Decode_Options * options,
+    uint32_t item_index, const gimg_png_ancillary_t * chunk, const char * what,
+    GIMG_Result * fail) {
+  GIMG_Result r = gimg_decode_recovered(options, "png", item_index,
+      GIMG_DIAG_NO_INDEX, chunk->offset, (uint32_t)chunk->type, what);
+  if (r != GIMG_OK) {
+    *fail = r;
+    return false;
+  }
+  return true;
+}
+
 static bool gimg_png_fill_color_info_from_ancillary(
     const gimg_png_doc_state_t * state, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, GCOL_Color_Info * out_info,
-    void ** out_icc_owned, size_t * out_icc_size, bool * out_refused) {
+    void ** out_icc_owned, size_t * out_icc_size, bool * out_refused,
+    const GIMG_Decode_Options * options, uint32_t item_index,
+    GIMG_Result * fail) {
+  *fail = GIMG_OK;
   if (out_refused) {
     *out_refused = false;
   }
@@ -198,6 +216,12 @@ static bool gimg_png_fill_color_info_from_ancillary(
       // PNG 3rd ed. requires matrix 0 (identity) and full range of an RGB
       // image; anything else describes a file this decoder is not reading.
       if (matrix != 0u || full_range != 1u) {
+        (void)png_color_recovered(options, item_index,
+            &state->ancillary[first_cicp],
+            "cICP names a matrix other than identity or a narrow range, "
+            "which PNG does not allow; the image is left without a colour "
+            "description",
+            fail);
         return false;
       }
       return gcol_cicp_to_color_info(primaries, transfer, out_info);
@@ -211,6 +235,12 @@ static bool gimg_png_fill_color_info_from_ancillary(
     if (len >= 1) {
       unsigned int intent = (unsigned int)p[0];
       if (intent > 3) {
+        if (!png_color_recovered(options, item_index,
+                &state->ancillary[first_srgb],
+                "sRGB names a rendering intent past 3; perceptual (0) was used",
+                fail)) {
+          return false;
+        }
         intent = 0;
       }
       (void)gcol_color_info_set_gamut(out_info, GCOL_PRIMARIES_SRGB);
@@ -254,7 +284,13 @@ static bool gimg_png_fill_color_info_from_ancillary(
           gimg_free(alloc, decoded);
           if (caller_capped && out_refused) {
             *out_refused = true;
+            return false;
           }
+          (void)png_color_recovered(options, item_index,
+              &state->ancillary[first_iccp],
+              "the iCCP profile could not be inflated; the image is left "
+              "without a colour description",
+              fail);
           return false;
         }
         out_info->primaries_stated = false;
@@ -266,6 +302,16 @@ static bool gimg_png_fill_color_info_from_ancillary(
         *out_icc_size = out_len;
         return true;
       }
+    }
+    // No keyword terminator, a compression method other than 0, or no room
+    // for a zlib stream: there is no profile to read.  The chunks below it
+    // in priority speak instead.
+    if (!png_color_recovered(options, item_index,
+            &state->ancillary[first_iccp],
+            "the iCCP chunk is malformed; it was ignored for the image's "
+            "colour description",
+            fail)) {
+      return false;
     }
   }
   // gAMA and cHRM are a pair rather than alternatives: one states the
@@ -292,6 +338,12 @@ static bool gimg_png_fill_color_info_from_ancillary(
             (double)gama_val / (double)GIMG_PNG_GAMA_SCALE;
         said_something = true;
       }
+      else if (!png_color_recovered(options, item_index,
+                   &state->ancillary[first_gama],
+                   "gAMA is zero, which PNG does not allow; it was ignored",
+                   fail)) {
+        return false;
+      }
     }
   }
   if (have_gamut) {
@@ -304,6 +356,11 @@ static bool gimg_png_fill_color_info_from_ancillary(
   return said_something;
 }
 /** @} */
+
+/** The palette-index recovery (PNG 11.2.3), shared by the two decode paths. */
+static const char * const kPngBadIndex =
+    "a palette index is past the PLTE entries; those pixels were decoded as "
+    "opaque black";
 
 /** APNG frame compositing: blend frame rectangle onto canvas at (fx,fy).
  * SOURCE (blend_op 0): replace canvas region with frame pixels.
@@ -476,7 +533,7 @@ static void gimg_png_apng_blend_frame(unsigned char * canvas,
  */
 static void gimg_png_apng_cache_store(gimg_png_doc_state_t * state, size_t index,
     const unsigned char * canvas, const unsigned char * prev_rect,
-    size_t canvas_bytes) {
+    size_t canvas_bytes, const GIMG_Diagnostics * recovered) {
   const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
   // Asked first because the answer is usually no and the work below is a
   // canvas-sized copy; asked again under the same lock as the write.
@@ -506,21 +563,35 @@ static void gimg_png_apng_cache_store(gimg_png_doc_state_t * state, size_t index
   if (!snapshot) {
     return;
   }
+  // The canvas is only as good as the account of how it was made: without
+  // its recoveries a later decode from it would report less than one from
+  // nothing, so a log that cannot be kept means no snapshot either.
+  gimg_recovery_log_t log = {NULL, 0};
+  if (gimg_recovery_log_set(&log, alloc, recovered, 0u) != GIMG_OK) {
+    gimg_free(alloc, snapshot);
+    gimg_free(alloc, saved);
+    return;
+  }
   GCU_MUTEX_LOCK(state->cache_lock);
   if (!state->cache_canvas || state->cache_bytes != canvas_bytes ||
       state->cache_next <= index || index == 0u) {
     gimg_free(alloc, state->cache_canvas);
     gimg_free(alloc, state->cache_prev);
+    gimg_recovery_log_free(&state->cache_log, alloc);
     state->cache_canvas = snapshot;
     state->cache_prev = saved;
+    state->cache_log = log;
     state->cache_bytes = canvas_bytes;
     state->cache_next = index + 1u;
     snapshot = NULL;
     saved = NULL;
+    log.items = NULL;
+    log.count = 0;
   }
   GCU_MUTEX_UNLOCK(state->cache_lock);
   gimg_free(alloc, snapshot);
   gimg_free(alloc, saved);
+  gimg_recovery_log_free(&log, alloc);
 }
 
 GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
@@ -630,6 +701,21 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
         return GIMG_ERR_OOM;
       }
       memset(prev_rect, 0, canvas_bytes);
+      // Recoveries are gathered here whatever the caller asked for: the
+      // ones made drawing earlier frames go into the cache with the canvas,
+      // and the caller's list receives the lot at the end.
+      GIMG_Diagnostics local;
+      memset(&local, 0, sizeof(local));
+      gimg_diagnostics_init(&local, a);
+      GIMG_Decode_Options lopt;
+      if (options) {
+        lopt = *options;
+      }
+      else {
+        memset(&lopt, 0, sizeof(lopt));
+      }
+      lopt.diagnostics = &local;
+      GIMG_Result ar = GIMG_OK;
       // Start from the canvas an earlier decode left, when there is one at or
       // before this frame: every frame between it and this one is then drawn
       // from what it already holds instead of from nothing.  The cache is only
@@ -646,8 +732,15 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
             memcpy(prev_rect, state->cache_prev, canvas_bytes);
           }
           start = state->cache_next;
+          ar = gimg_recovery_log_replay(
+              &lopt, &state->cache_log, GIMG_DIAG_NO_INDEX);
         }
         GCU_MUTEX_UNLOCK(state->cache_lock);
+        if (ar != GIMG_OK) {
+          gimg_free(a, prev_rect);
+          gimg_free(a, canvas);
+          goto apng_done;
+        }
       }
       // APNG canvas loop: for each frame up to the requested index, apply
       // previous frame's dispose (BACKGROUND or PREVIOUS), then save rect for
@@ -722,12 +815,22 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
         void * frame_pixels = NULL;
         size_t frame_stride = 0;
         uint32_t dec_fw = 0, dec_fh = 0;
+        bool bad_index = false;
         GIMG_Result dr = gimg_png_decode_one_apng_frame(state, ihdr, i, fmt, a,
-            lim, &frame_pixels, &frame_stride, &dec_fw, &dec_fh);
+            lim, &frame_pixels, &frame_stride, &dec_fw, &dec_fh, &bad_index);
+        if (dr == GIMG_OK && bad_index) {
+          dr = gimg_decode_recovered(&lopt, "png", (uint32_t)i,
+              GIMG_DIAG_NO_INDEX, state->frames[i].data_offset,
+              (uint32_t)state->frames[i].data_type, kPngBadIndex);
+          if (dr != GIMG_OK) {
+            gimg_free(a, frame_pixels);
+          }
+        }
         if (dr != GIMG_OK) {
           gimg_free(a, prev_rect);
           gimg_free(a, canvas);
-          return dr;
+          ar = dr;
+          goto apng_done;
         }
         gimg_png_apng_blend_frame(canvas, canvas_stride, canvas_w, canvas_h,
             (const unsigned char *)frame_pixels, frame_stride, fx, fy, dec_fw,
@@ -736,37 +839,49 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
       }
       if (use_cache) {
         gimg_png_apng_cache_store(
-            state, item->index, canvas, prev_rect, canvas_bytes);
+            state, item->index, canvas, prev_rect, canvas_bytes, &local);
       }
       gimg_free(a, prev_rect);
-      GIMG_Result rr = gimg_raster_create_with_allocator(a, canvas_w, canvas_h,
+      ar = gimg_raster_create_with_allocator(a, canvas_w, canvas_h,
           fmt, GIMG_RASTER_OWNED, canvas, canvas_stride, out_raster);
-      if (rr != GIMG_OK) {
+      if (ar != GIMG_OK) {
         gimg_free(a, canvas);
-        return rr;
+        goto apng_done;
       }
       {
         GCOL_Color_Info color_info;
         void * icc_owned = NULL;
         size_t icc_size = 0;
         bool icc_refused = false;
+        GIMG_Result cr = GIMG_OK;
         if (gimg_png_fill_color_info_from_ancillary(state, a,
                 options ? options->limits : NULL, &color_info, &icc_owned,
-                &icc_size, &icc_refused)) {
+                &icc_size, &icc_refused, &lopt, (uint32_t)item->index, &cr)) {
           gimg_raster_set_color_info(*out_raster, &color_info);
           if (icc_owned) {
             gimg_free(a, icc_owned);
           }
         }
-        else if (icc_refused) {
+        else if (icc_refused || cr != GIMG_OK) {
           // The raster owns the canvas by now; freeing the canvas here as
           // well was a double free once the caller destroyed the raster.
           gimg_raster_destroy(*out_raster);
           *out_raster = NULL;
-          return GIMG_ERR_LIMIT;
+          ar = icc_refused ? GIMG_ERR_LIMIT : cr;
         }
       }
-      return GIMG_OK;
+    apng_done:
+      // The caller's list gets what this decode gathered, refusal included;
+      // a list that cannot take it fails the decode, as anywhere else.
+      if (options && options->diagnostics &&
+          gimg_diag_forward(options->diagnostics, &local) != GIMG_OK &&
+          ar == GIMG_OK) {
+        gimg_raster_destroy(*out_raster);
+        *out_raster = NULL;
+        ar = GIMG_ERR_OOM;
+      }
+      gimg_diagnostics_destroy(&local);
+      return ar;
     }
   }
   else if (item->index >= 1) {
@@ -817,11 +932,20 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
 
   void * pixels = NULL;
   size_t stride = 0;
+  bool bad_index = false;
   GIMG_Result r = gimg_png_decode_idat_to_pixels(state, ihdr, idat_ptr,
       idat_len, frame_width, frame_height, format, alloc, limits, &pixels,
-      &stride);
+      &stride, &bad_index);
   if (r != GIMG_OK) {
     return r;
+  }
+  if (bad_index) {
+    r = gimg_decode_recovered(options, "png", 0u, GIMG_DIAG_NO_INDEX,
+        state->idat_offset, (uint32_t)GIMG_PNG_IDAT, kPngBadIndex);
+    if (r != GIMG_OK) {
+      gimg_free(alloc, pixels);
+      return r;
+    }
   }
   r = gimg_raster_create_with_allocator(alloc, frame_width,
       frame_height, format, GIMG_RASTER_OWNED, pixels, stride, out_raster);
@@ -836,8 +960,10 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
     void * icc_owned = NULL;
     size_t icc_size = 0;
     bool icc_refused = false;
+    GIMG_Result cr = GIMG_OK;
     if (gimg_png_fill_color_info_from_ancillary(state, alloc, limits,
-            &color_info, &icc_owned, &icc_size, &icc_refused)) {
+            &color_info, &icc_owned, &icc_size, &icc_refused, options, 0u,
+            &cr)) {
       r = gimg_raster_set_color_info(*out_raster, &color_info);
       if (icc_owned) {
         gimg_free(alloc, icc_owned);
@@ -848,10 +974,10 @@ GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item * item,
         return r;
       }
     }
-    else if (icc_refused) {
+    else if (icc_refused || cr != GIMG_OK) {
       gimg_raster_destroy(*out_raster);
       *out_raster = NULL;
-      return GIMG_ERR_LIMIT;
+      return icc_refused ? GIMG_ERR_LIMIT : cr;
     }
   }
 

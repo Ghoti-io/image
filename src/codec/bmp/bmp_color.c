@@ -56,6 +56,7 @@
 #include <string.h>
 
 #include "../../core/alloc_internal.h"
+#include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "bmp_internal.h"
 
@@ -215,9 +216,20 @@ void gimg_bmp_color_from_header(
   }
 }
 
+/** A profile or path the header names, dropped: the image stays untagged and
+ * the load goes on, which is a recovery. */
+static void bmp_color_dropped(
+    GIMG_Diagnostics * diagnostics, size_t at, const char * what) {
+  if (diagnostics) {
+    (void)gimg_diag_append_located(diagnostics, "bmp", 0u,
+        GIMG_DIAG_NO_INDEX, at, 0u, GIMG_DIAG_WARNING, what);
+  }
+}
+
 GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
     const gimg_bmp_header_t * header, const GIMG_Limits * limits,
-    const GIMG_Allocator * alloc, void ** out_profile, size_t * out_size) {
+    const GIMG_Allocator * alloc, GIMG_Diagnostics * diagnostics,
+    void ** out_profile, size_t * out_size) {
   *out_profile = NULL;
   *out_size = 0;
 
@@ -236,6 +248,9 @@ GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
       (at > stream_size || size > stream_size - at)) {
     // A profile that runs off the end of the file is not one.  This is not
     // fatal to the image, which decodes perfectly well untagged.
+    bmp_color_dropped(diagnostics, at,
+        "the embedded ICC profile runs past the end of the file; the image "
+        "is untagged");
     return GIMG_OK;
   }
   {
@@ -250,6 +265,9 @@ GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
       return GIMG_ERR_LIMIT;
     }
     if (v == GIMG_METADATA_IMPLAUSIBLE) {
+      bmp_color_dropped(diagnostics, at,
+          "the embedded ICC profile is implausibly large; the image is "
+          "untagged");
       return GIMG_OK;
     }
   }
@@ -261,7 +279,10 @@ GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
   size_t resume = gimg_stream_tell(stream);
   GIMG_Result r = gimg_stream_seek(stream, at);
   if (r != GIMG_OK) {
-    return GIMG_OK; // Unreadable, so untagged; not a reason to refuse a file.
+    // Unreadable, so untagged; not a reason to refuse a file.
+    bmp_color_dropped(diagnostics, at,
+        "the embedded ICC profile could not be read; the image is untagged");
+    return GIMG_OK;
   }
 
   void * profile = gimg_malloc(alloc, size);
@@ -273,6 +294,8 @@ GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
   (void)gimg_stream_seek(stream, resume);
   if (r != GIMG_OK) {
     gimg_free(alloc, profile);
+    bmp_color_dropped(diagnostics, at,
+        "the embedded ICC profile could not be read; the image is untagged");
     return GIMG_OK;
   }
 
@@ -394,7 +417,7 @@ uint32_t gimg_bmp_color_to_header(
 
 GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
     const gimg_bmp_header_t * header, const GIMG_Allocator * alloc,
-    char ** out_path) {
+    GIMG_Diagnostics * diagnostics, char ** out_path) {
   *out_path = NULL;
 
   if (header->header_size < GIMG_BMP_V5HEADER_SIZE ||
@@ -410,16 +433,23 @@ GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
   // A path is a path.  Anything longer than this is not one, and is not worth
   // allocating on the say-so of a header field.
   if (size > GIMG_BMP_LINKED_PATH_MAX) {
+    bmp_color_dropped(diagnostics, at,
+        "the linked ICC profile's path is implausibly long and was dropped");
     return GIMG_OK;
   }
   size_t stream_size = gimg_stream_size(stream);
   if (stream_size != GIMG_STREAM_SIZE_UNKNOWN &&
       (at > stream_size || size > stream_size - at)) {
+    bmp_color_dropped(diagnostics, at,
+        "the linked ICC profile's path runs past the end of the file and was "
+        "dropped");
     return GIMG_OK;
   }
 
   size_t resume = gimg_stream_tell(stream);
   if (gimg_stream_seek(stream, at) != GIMG_OK) {
+    bmp_color_dropped(diagnostics, at,
+        "the linked ICC profile's path could not be read and was dropped");
     return GIMG_OK;
   }
   char * path = (char *)gimg_malloc(alloc, size + 1u);
@@ -431,6 +461,8 @@ GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
   (void)gimg_stream_seek(stream, resume);
   if (r != GIMG_OK) {
     gimg_free(alloc, path);
+    bmp_color_dropped(diagnostics, at,
+        "the linked ICC profile's path could not be read and was dropped");
     return GIMG_OK;
   }
   // The stored bytes may or may not include their own terminator; terminating
@@ -439,6 +471,8 @@ GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
   path[size] = '\0';
   if (path[0] == '\0') {
     gimg_free(alloc, path);
+    bmp_color_dropped(diagnostics, at,
+        "the linked ICC profile's path is empty and was dropped");
     return GIMG_OK;
   }
   *out_path = path;

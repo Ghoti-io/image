@@ -481,6 +481,43 @@ no table of their own.
 | A file that ends without a trailer | Keeps the frames already read | Common enough in the wild that the frames are worth more than the refusal. A file truncated **inside** a frame is still refused |
 | What "restore to background" leaves behind (disposal 2, 89a 23) | Transparent by default; the declared colour under the same option | Browsers and ImageMagick agree with the default; Pillow paints the declared background colour, which is what 89a 23 literally says. See "The background colour" below. Pinned by `gif_12x8_background_index.gif` and by `tests/out/gif/animation_6x3.gif` |
 
+## What a decode or a load recovers from
+
+Each of these is reported, when the caller supplies diagnostics, as one
+`GIMG_DIAG_WARNING` with codec `"gif"`, and each fails a decode with
+`GIMG_ERR_CORRUPT` under `GIMG_Decode_Options.strict` (see
+@ref api_options_decode_diagnostics). `chunk_or_tag_id` names the block:
+`0x2C` an image, `0x21F9` a Graphic Control Extension, `0x21FE` a Comment
+Extension, `0x3B` the trailer, `0` the logical screen. `offset` is where that
+block's introducer is in the file, and `part_index` is always
+`GIMG_DIAG_NO_INDEX`. The pixels are the same whether the warning is asked for
+or not.
+
+| When | What was wrong | What the decoder does | Item | Block and offset |
+|---|---|---|---|---|
+| Decode | A pixel names an index past the image's colour table | The pixel is not drawn; what is under it shows | The frame | Its image |
+| Decode | The image has no colour table, local or global | None of it is drawn | The frame | Its image |
+| Decode | The LZW data goes wrong after the last pixel: an invalid code, or no end code before the data runs out | The rest of it is ignored | The frame | Its image |
+| Decode | `gif_background` = `GIMG_GIF_BACKGROUND_PAINT` and the background index is past the global table | No background is painted | `GIMG_DIAG_NO_INDEX` | The screen, offset 11 |
+| Load | The stream ends at a block boundary with no trailer | The frames read so far are kept | `GIMG_DIAG_NO_INDEX` | The trailer, where the stream ends |
+| Load | An image extends past the logical screen | The canvas is enlarged to hold it | The frame | Its image |
+| Load | A Graphic Control Extension names disposal 4 to 7 (reserved) | No disposal is applied | The frame | That extension |
+| Load | Two control extensions before one image | The later one is used | `GIMG_DIAG_NO_INDEX` | The earlier one |
+| Load | The background index is past the global table | No background colour is reported | `GIMG_DIAG_NO_INDEX` | The screen, offset 11 |
+| Load | A comment past the built-in size guard (no `max_metadata_size` set) | It is dropped | `GIMG_DIAG_NO_INDEX` | That extension |
+
+A decode of frame N composes frames 0 to N, so the recoveries of the earlier
+frames are reported, each under its own item index, and refused under strict,
+whether the decode replays them or starts from the cached canvas (see "The
+canvas cache"): the cache keeps the recoveries with the canvas.
+
+Not recoveries, and not reported: LZW data that runs out before the frame is
+full, and an image with no data at all, are refused (`GIMG_ERR_CORRUPT`), as is
+a file that stops inside a block; LZW data that carries more codes than the
+image has pixels is padding; bytes after the trailer are not read; an
+extension this codec does not know is walked past, as 89a 26 intends; and a
+background index with no global table is ignored because 89a 18 says to.
+
 ## The background colour
 
 89a 18 gives the Logical Screen Descriptor a Background Color Index, and says

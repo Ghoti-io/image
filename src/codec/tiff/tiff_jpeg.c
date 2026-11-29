@@ -60,16 +60,26 @@
 #include <string.h>
 
 #include "../../core/alloc_internal.h"
+#include "../codec_internal.h"
 #include "../jpeg/jpeg_internal.h"
 #include "tiff_internal.h"
 
 GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
-    const gimg_tiff_ifd_t * ifd, size_t block, const GIMG_Limits * limits,
+    const gimg_tiff_ifd_t * ifd, size_t block,
+    const GIMG_Decode_Options * options, uint32_t page,
     GIMG_Raster ** out_raster) {
   *out_raster = NULL;
   if (block >= ifd->block_count) {
     return GIMG_ERR_INTERNAL;
   }
+  const GIMG_Limits * limits = options ? options->limits : NULL;
+  // Where the JPEG datastream read below sits in the TIFF, so that what its
+  // load and decode report can be restated in the file's terms.  A strip
+  // datastream (compression 7) and an interchange copy are the file's bytes
+  // one for one; one assembled from compression 6 tags is not, and every
+  // diagnostic of it carries the strip's offset.
+  size_t base = (size_t)ifd->block_offsets[block];
+  bool exact = true;
 
   unsigned char * assembled = NULL;
   size_t assembled_size = 0;
@@ -77,10 +87,8 @@ GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
   size_t byte_count = (size_t)ifd->block_byte_counts[block];
 
   if (ifd->compression == GIMG_TIFF_COMPRESSION_JPEG_OLD) {
-    if (ifd->jpeg_interchange_size >= 4u &&
-        ifd->jpeg_interchange_offset <= st->file_size &&
-        ifd->jpeg_interchange_size <=
-            st->file_size - ifd->jpeg_interchange_offset) {
+    if (gimg_tiff_ojpeg_interchange_usable(st, ifd)) {
+      base = (size_t)ifd->jpeg_interchange_offset;
       // The one shape of compression 6 that carries a real JPEG: tags 513
       // and 514 point at a complete datastream for the whole image, so the
       // strips are ignored and this runs once. It still needs its scan
@@ -123,6 +131,7 @@ GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
       if (rows == 0u) {
         return GIMG_ERR_CORRUPT; // A strip that begins past the last row.
       }
+      exact = false;
       const GIMG_Result ar = gimg_tiff_ojpeg_assemble(
           st, ifd, block, rows, &assembled, &assembled_size);
       if (ar != GIMG_OK) {
@@ -170,12 +179,53 @@ GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
   // The strip is a JPEG or it is refused.  The format-sniffing loader took
   // whatever the bytes claimed to be, so a strip that was the TIFF itself
   // decoded itself until the stack was gone.
-  r = gimg_jpeg_load_nested(stream, &opts, NULL, &doc);
+  //
+  // What the load recovers from (bytes skipped before a marker, a stray
+  // marker) is a recovery in decoding this page, so its warnings are
+  // reported - and refused under strict - here.  What it refused needs no
+  // restating: the page fails with the load's code.
+  GIMG_Diagnostics loaded;
+  memset(&loaded, 0, sizeof(loaded));
+  gimg_diagnostics_init(&loaded, st->allocator);
+  r = gimg_jpeg_load_nested(stream, &opts, &loaded, &doc);
   if (r == GIMG_OK && doc) {
+    for (size_t i = 0; i < loaded.count && r == GIMG_OK; i++) {
+      const GIMG_Diagnostic * e = &loaded.items[i];
+      if (e->severity != GIMG_DIAG_WARNING) {
+        continue;
+      }
+      r = gimg_decode_recovered(options, e->codec_name, page, e->part_index,
+          base + (exact ? e->offset : 0u), e->chunk_or_tag_id,
+          e->recommended_action);
+    }
+  }
+  gimg_diagnostics_destroy(&loaded);
+  if (r == GIMG_OK && doc) {
+    // The caller's decode options, as far as they mean anything to a strip.
+    // Precision is not passed: the page is eight-bit by construction, and
+    // the converter refuses anything else.
     GIMG_Decode_Options dopts;
     memset(&dopts, 0, sizeof(dopts));
     dopts.limits = limits;
+    GIMG_Diagnostics * diag = NULL;
+    if (options) {
+      dopts.jpeg_chroma_upsampling = options->jpeg_chroma_upsampling;
+      dopts.strict = options->strict;
+      dopts.jpeg_zero_fill_truncated_scans =
+          options->jpeg_zero_fill_truncated_scans;
+      diag = options->diagnostics;
+      dopts.diagnostics = diag;
+    }
+    const size_t mark = diag ? diag->count : 0u;
     r = gimg_item_decode(gimg_doc_item(doc, 0), &dopts, out_raster);
+    if (diag) {
+      if (!exact) {
+        for (size_t i = mark; i < diag->count; i++) {
+          diag->items[i].offset = 0u;
+        }
+      }
+      gimg_diag_rebase(diag, mark, base, page);
+    }
   }
   else if (r == GIMG_OK) {
     r = GIMG_ERR_CORRUPT;

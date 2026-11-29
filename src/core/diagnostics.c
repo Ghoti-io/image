@@ -27,8 +27,10 @@
 #include <ghoti.io/image/macros.h>
 #include <ghoti.io/image/core.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "alloc_internal.h"
+#include "diagnostics_internal.h"
 
 #define DIAG_GROW 4
 
@@ -44,9 +46,10 @@ GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d,
   d->allocator = allocator;
 }
 
-GIMG_API GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * diagnostics,
-    const char * codec_name, size_t offset, uint32_t chunk_or_tag_id,
-    GIMG_Diag_Severity severity, const char * recommended_action) {
+GIMG_Result gimg_diag_append_located(GIMG_Diagnostics * diagnostics,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,
+    const char * recommended_action) {
   if (!diagnostics) {
     return GIMG_ERR_INTERNAL;
   }
@@ -63,13 +66,24 @@ GIMG_API GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * diagnostics,
     diagnostics->capacity = new_cap;
   }
   GIMG_Diagnostic * d = &diagnostics->items[diagnostics->count];
+  memset(d, 0, sizeof(*d));
   d->codec_name = codec_name;
   d->offset = offset;
   d->chunk_or_tag_id = chunk_or_tag_id;
   d->severity = severity;
   d->recommended_action = recommended_action;
+  d->item_index = item_index;
+  d->part_index = part_index;
   diagnostics->count++;
   return GIMG_OK;
+}
+
+GIMG_API GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * diagnostics,
+    const char * codec_name, size_t offset, uint32_t chunk_or_tag_id,
+    GIMG_Diag_Severity severity, const char * recommended_action) {
+  return gimg_diag_append_located(diagnostics, codec_name, GIMG_DIAG_NO_INDEX,
+      GIMG_DIAG_NO_INDEX, offset, chunk_or_tag_id, severity,
+      recommended_action);
 }
 
 GIMG_API void gimg_diagnostics_clear(GIMG_Diagnostics * d) {

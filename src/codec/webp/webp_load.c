@@ -34,6 +34,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../codec_internal.h"
@@ -45,6 +46,21 @@ static void webp_load_diag(GIMG_Diagnostics * d, size_t offset,
     return;
   }
   (void)gimg_diagnostics_append(d, "webp", offset, 0u, severity, action);
+}
+
+/** A load-time recovery, located: what the load adjusted or set aside and
+ * went on without.  @p fourcc is the chunk's type as the file spells it. */
+static void webp_load_warn(GIMG_Diagnostics * d, uint32_t item, size_t offset,
+    uint32_t fourcc, const char * what) {
+  if (!d) {
+    return;
+  }
+  // The chunk id as PNG states its chunk types: the four letters read as a
+  // big-endian number, so 'ANMF' is 0x414E4D46.
+  const uint32_t id = ((fourcc & 0xFFu) << 24) | ((fourcc & 0xFF00u) << 8) |
+      ((fourcc >> 8) & 0xFF00u) | (fourcc >> 24);
+  (void)gimg_diag_append_located(d, "webp", item, GIMG_DIAG_NO_INDEX, offset,
+      id, GIMG_DIAG_WARNING, what);
 }
 
 static uint32_t webp_u32(const unsigned char * p) {
@@ -167,6 +183,15 @@ static GIMG_Result webp_walk_anmf_payload(gimg_webp_doc_state_t * st,
     }
     off += step;
   }
+  if (frame && frame->alph_payload_size > 0u && frame->vp8l_payload_size > 0u) {
+    // ALPH is the alpha of a VP8 bitstream; a VP8L one carries its own.  The
+    // still-image path has always set such an ALPH aside, and a frame now
+    // does the same.
+    webp_load_warn(diagnostics, (uint32_t)st->frame_count,
+        frame->alph_payload_off - 8u, GIMG_WEBP_ALPH,
+        "an ALPH chunk beside a VP8L bitstream was ignored; VP8L carries its "
+        "own alpha");
+  }
   return GIMG_OK;
 }
 
@@ -201,6 +226,7 @@ void gimg_webp_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   gimg_free(alloc, state->file_bytes);
   gimg_free(alloc, state->cache_canvas);
   gimg_vp8_seq_destroy(alloc, state->cache_seq);
+  gimg_recovery_log_free(&state->cache_log, alloc);
   if (state->cache_lock_ready) {
     GCU_MUTEX_DESTROY(state->cache_lock);
   }
@@ -284,6 +310,11 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
   }
 
   size_t off = 12u;
+  // Top-level bitstream chunks seen so far, for the ones a still image
+  // ignores: every one after the first of its kind, and an ALPH beside VP8L.
+  size_t top_vp8 = 0u, top_vp8l = 0u, top_alph = 0u;
+  size_t first_alph_off = 0u;
+  int pad_missing = 0;
   while (off + 8u <= riff_end) {
     const unsigned char * p = bytes + off;
     uint32_t fourcc = webp_u32(p);
@@ -321,6 +352,10 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
     }
     else if (fourcc == GIMG_WEBP_VP8) {
       state->is_lossy = 1;
+      if (top_vp8++ > 0u) {
+        webp_load_warn(diagnostics, 0u, off, fourcc,
+            "a second VP8 chunk was ignored; only the first is decoded");
+      }
       if (!state->has_vp8x) {
         uint32_t w = 0, h = 0;
         if (gimg_webp_peek_vp8_dims(bytes + payload, size, &w, &h)) {
@@ -331,6 +366,10 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
     }
     else if (fourcc == GIMG_WEBP_VP8L) {
       state->is_lossless = 1;
+      if (top_vp8l++ > 0u) {
+        webp_load_warn(diagnostics, 0u, off, fourcc,
+            "a second VP8L chunk was ignored; only the first is decoded");
+      }
       int alpha = 0;
       uint32_t w = 0, h = 0;
       if (gimg_webp_peek_vp8l_dims(bytes + payload, size, &w, &h, &alpha)) {
@@ -345,6 +384,13 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
     }
     else if (fourcc == GIMG_WEBP_ALPH) {
       state->has_alpha = 1;
+      if (top_alph++ > 0u) {
+        webp_load_warn(diagnostics, 0u, off, fourcc,
+            "a second ALPH chunk was ignored; only the first is used");
+      }
+      else {
+        first_alph_off = off;
+      }
     }
     else if (fourcc == GIMG_WEBP_ANIM) {
       state->is_animation = 1;
@@ -369,6 +415,7 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
       memset(&frame, 0, sizeof(frame));
       r = webp_walk_anmf_payload(
           state, payload, size, &frame, limits, diagnostics);
+      frame.anmf_offset = off;
       if (r != GIMG_OK) {
         gimg_webp_free_doc_state(codec, state);
         return r;
@@ -432,10 +479,25 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
 
     size_t step = 8u + (size_t)size + ((size & 1u) ? 1u : 0u);
     if (step > riff_end - off) {
-      // Padding or trailing bytes that do not form another chunk: stop.
+      // Only the pad byte after an odd-sized last chunk is missing: the
+      // chunk itself is whole, so nothing is lost.
+      pad_missing = 1;
       break;
     }
     off += step;
+  }
+  if (!pad_missing && off < riff_end) {
+    // One to seven bytes inside the RIFF payload that cannot hold even a
+    // chunk header.
+    webp_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, off, 0u,
+        "bytes at the end of the RIFF payload do not form a chunk and were "
+        "ignored");
+  }
+  if (state->frame_count == 0u && top_alph > 0u && top_vp8l > 0u &&
+      top_vp8 == 0u) {
+    webp_load_warn(diagnostics, 0u, first_alph_off, GIMG_WEBP_ALPH,
+        "an ALPH chunk beside a VP8L bitstream was ignored; VP8L carries its "
+        "own alpha");
   }
 
   if (state->canvas_width == 0u || state->canvas_height == 0u) {
@@ -490,6 +552,11 @@ GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stream,
       const uint16_t num = (fr->duration_ms > 65535u)
           ? (uint16_t)65535u
           : (uint16_t)fr->duration_ms;
+      if (fr->duration_ms > 65535u) {
+        webp_load_warn(diagnostics, (uint32_t)i, fr->anmf_offset,
+            GIMG_WEBP_ANMF,
+            "a frame duration over 65535 ms was clamped to 65535 ms");
+      }
       gimg_item_set_frame_delay(item, num, 1000u);
     }
     gimg_item_set_dispose_op(item,
@@ -563,7 +630,8 @@ GIMG_Result gimg_webp_check_bitstream_size(const unsigned char * vp8,
 }
 
 static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
-    const GIMG_Item * item, GIMG_Raster ** out_raster);
+    const GIMG_Item * item, const GIMG_Decode_Options * options,
+    GIMG_Raster ** out_raster);
 
 /**
  * Put the file's ICCP profile on a raster this file produced, the way the PNG,
@@ -591,8 +659,8 @@ static void webp_attach_profile(
 
 GIMG_Result gimg_webp_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
-  (void)options;
-  const GIMG_Result r = webp_decode_picture_or_frame(codec, item, out_raster);
+  const GIMG_Result r =
+      webp_decode_picture_or_frame(codec, item, options, out_raster);
   if (r == GIMG_OK && out_raster && item && item->doc &&
       item->doc->codec_private) {
     webp_attach_profile(
@@ -602,7 +670,8 @@ GIMG_Result gimg_webp_decode(GIMG_Codec * codec, const GIMG_Item * item,
 }
 
 static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
-    const GIMG_Item * item, GIMG_Raster ** out_raster) {
+    const GIMG_Item * item, const GIMG_Decode_Options * options,
+    GIMG_Raster ** out_raster) {
   if (out_raster) {
     *out_raster = NULL;
   }
@@ -618,7 +687,8 @@ static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
       (const gimg_webp_doc_state_t *)doc->codec_private;
 
   if (st->frame_count > 0u) {
-    return gimg_webp_decode_animation_frame(st, item->index, out_raster);
+    return gimg_webp_decode_animation_frame(
+        st, item->index, options, out_raster);
   }
 
   const gimg_webp_chunk_t * vp8 = NULL;
@@ -677,13 +747,21 @@ static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * codec,
     }
   }
   if (vp8lp && !vp8p) {
-    return gimg_webp_decode_picture(
-        NULL, 0u, vp8lp, vp8l_size, NULL, 0u, st->allocator, NULL, out_raster);
+    return gimg_webp_decode_picture(NULL, 0u, vp8lp, vp8l_size, NULL, 0u,
+        st->allocator, NULL, NULL, out_raster);
   }
   if (vp8p && !vp8lp) {
-    return gimg_webp_decode_picture(
-        vp8p, vp8_size, NULL, 0u, alphp, alph_size, st->allocator, NULL,
-        out_raster);
+    gimg_webp_vp8_dry_t dry;
+    GIMG_Result r = gimg_webp_decode_picture(vp8p, vp8_size, NULL, 0u, alphp,
+        alph_size, st->allocator, NULL, &dry, out_raster);
+    if (r == GIMG_OK) {
+      r = gimg_webp_report_dry(options, 0u, vp8->offset + 8u, &dry);
+      if (r != GIMG_OK) {
+        gimg_raster_destroy(*out_raster);
+        *out_raster = NULL;
+      }
+    }
+    return r;
   }
 
   return GIMG_ERR_UNSUPPORTED;

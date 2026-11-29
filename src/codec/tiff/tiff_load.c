@@ -53,6 +53,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../core/resolution_internal.h"
 #include "../../core/safe_math_internal.h"
@@ -68,6 +69,49 @@ static void tiff_diag(
   (void)gimg_diagnostics_append(
       d, "tiff", offset, 0u, GIMG_DIAG_ERROR, action);
 }
+
+/** A load diagnostic about page @p page (GIMG_DIAG_ERROR), at @p offset. */
+static void tiff_diag_page(GIMG_Diagnostics * d, size_t page, size_t offset,
+    const char * action) {
+  if (!d) {
+    return;
+  }
+  (void)gimg_diag_append_located(d, "tiff", (uint32_t)page,
+      GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_ERROR, action);
+}
+
+/** A load-time recovery in page @p page: tag @p tag at @p offset was
+ * skipped, dropped or replaced by its default, and the load went on. */
+static void tiff_warn(GIMG_Diagnostics * d, size_t page, size_t offset,
+    uint16_t tag, const char * what) {
+  if (!d) {
+    return;
+  }
+  (void)gimg_diag_append_located(d, "tiff", (uint32_t)page,
+      GIMG_DIAG_NO_INDEX, offset, (uint32_t)tag, GIMG_DIAG_WARNING, what);
+}
+
+/** @name What the loader reports when it goes on without a tag @{ */
+static const char tiff_msg_unreadable[] =
+    "a tag has a type this codec cannot size or values outside the file; "
+    "it was skipped";
+static const char tiff_msg_empty[] =
+    "a tag has no values; it was skipped";
+static const char tiff_msg_repeat[] =
+    "a tag appears twice in one directory; the first was used";
+static const char tiff_msg_oversized[] =
+    "a metadata tag is larger than any real one; it was dropped";
+static const char tiff_msg_bad_value[] =
+    "a tag's value cannot be read (a zero denominator, the wrong type or "
+    "too few values); it was ignored";
+static const char tiff_msg_default[] =
+    "a tag's values are out of range; the default was used instead";
+static const char tiff_msg_too_many[] =
+    "a JPEG table tag lists more tables than a frame has components; the "
+    "extra ones were ignored";
+static const char tiff_msg_narrow[] =
+    "a tag's value is larger than the field it sets; the tag was skipped";
+/** @} */
 
 /**
  * Whether a refusal of one directory is damage to that directory (the pages
@@ -85,16 +129,20 @@ static bool tiff_damage_tolerable(GIMG_Result r) {
  * the load succeeded, so they are demoted to warnings from @p mark on, and
  * one more says what was lost.
  */
-static void tiff_diag_damaged(GIMG_Diagnostics * d, size_t mark, size_t offset,
-    const char * what) {
+static void tiff_diag_damaged(GIMG_Diagnostics * d, size_t mark, size_t page,
+    size_t offset, const char * what) {
   if (!d) {
     return;
   }
+  // Every diagnostic of the dropped directory is about the page that names
+  // it: the first page dropped from the chain, or the page a dropped level
+  // belongs to.
   for (size_t i = mark; i < d->count; i++) {
     d->items[i].severity = GIMG_DIAG_WARNING;
+    d->items[i].item_index = (uint32_t)page;
   }
-  (void)gimg_diagnostics_append(
-      d, "tiff", offset, 0u, GIMG_DIAG_WARNING, what);
+  (void)gimg_diag_append_located(d, "tiff", (uint32_t)page,
+      GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_WARNING, what);
 }
 
 // ---------------------------------------------------------------------------
@@ -419,9 +467,51 @@ static void tiff_ifd_defaults(gimg_tiff_ifd_t * ifd) {
  *
  * @param out_next Offset of the following IFD, or 0 at the end of the chain.
  */
+/**
+ * The largest value the field a tag is read into can hold, or 0 for a tag
+ * not read into a narrowed integer field.  @p decisive is set for a tag that
+ * decides how the samples are read.
+ */
+static uint64_t tiff_field_max(uint16_t tag, bool * decisive) {
+  *decisive = true;
+  switch (tag) {
+  case GIMG_TIFF_TAG_IMAGE_WIDTH:
+  case GIMG_TIFF_TAG_IMAGE_LENGTH:
+  case GIMG_TIFF_TAG_ROWS_PER_STRIP:
+  case GIMG_TIFF_TAG_TILE_WIDTH:
+  case GIMG_TIFF_TAG_TILE_LENGTH:
+  case GIMG_TIFF_TAG_T4_OPTIONS:
+  case GIMG_TIFF_TAG_T6_OPTIONS:
+    return UINT32_MAX;
+  case GIMG_TIFF_TAG_BITS_PER_SAMPLE:
+  case GIMG_TIFF_TAG_COMPRESSION:
+  case GIMG_TIFF_TAG_PHOTOMETRIC:
+  case GIMG_TIFF_TAG_SAMPLES_PER_PIXEL:
+  case GIMG_TIFF_TAG_PREDICTOR:
+  case GIMG_TIFF_TAG_PLANAR_CONFIG:
+  case GIMG_TIFF_TAG_FILL_ORDER:
+  case GIMG_TIFF_TAG_SAMPLE_FORMAT:
+  case GIMG_TIFF_TAG_YCBCR_SUBSAMPLING:
+    return UINT16_MAX;
+  case GIMG_TIFF_TAG_NEW_SUBFILE_TYPE:
+  case GIMG_TIFF_TAG_JPEG_PROC:
+  case GIMG_TIFF_TAG_JPEG_RESTART_INTERVAL:
+    *decisive = false;
+    return UINT32_MAX;
+  case GIMG_TIFF_TAG_RESOLUTION_UNIT:
+  case GIMG_TIFF_TAG_EXTRA_SAMPLES:
+  case GIMG_TIFF_TAG_ORIENTATION:
+    *decisive = false;
+    return UINT16_MAX;
+  default:
+    *decisive = false;
+    return 0u;
+  }
+}
+
 static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
-    const GIMG_Limits * limits, GIMG_Diagnostics * diag, gimg_tiff_ifd_t * ifd,
-    uint64_t * out_next) {
+    const GIMG_Limits * limits, GIMG_Diagnostics * diag, size_t page,
+    gimg_tiff_ifd_t * ifd, uint64_t * out_next) {
   tiff_ifd_defaults(ifd);
   ifd->file_big_endian = st->big_endian;
   *out_next = 0u;
@@ -430,20 +520,22 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
   const size_t entry_bytes = st->bigtiff ? 20u : 12u;
   const size_t next_bytes = st->bigtiff ? 8u : 4u;
   if (at > st->file_size) {
-    tiff_diag(diag, (size_t)at, "the directory begins past the end of the file");
+    tiff_diag_page(diag, page, (size_t)at,
+        "the directory begins past the end of the file");
     return GIMG_ERR_CORRUPT;
   }
   const size_t pos = (size_t)at;
   size_t count_end = 0;
   if (!gcu_safe_add_size(pos, count_bytes, &count_end) ||
       count_end > st->file_size) {
-    tiff_diag(diag, pos, "the directory begins past the end of the file");
+    tiff_diag_page(diag, page, pos,
+        "the directory begins past the end of the file");
     return GIMG_ERR_CORRUPT;
   }
   uint64_t count64 = st->bigtiff ? tiff_u64(st->file + pos, st->big_endian)
                                  : (uint64_t)tiff_u16(st->file + pos, st->big_endian);
   if (count64 > GIMG_TIFF_MAX_ENTRIES) {
-    tiff_diag(diag, pos, "more entries than this codec reads");
+    tiff_diag_page(diag, page, pos, "more entries than this codec reads");
     return GIMG_ERR_LIMIT;
   }
   const uint32_t count = (uint32_t)count64;
@@ -452,7 +544,8 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
   if (!gcu_safe_mul_size((size_t)count, entry_bytes, &entries_bytes) ||
       !gcu_safe_add_size(entries_bytes, count_end, &after) ||
       !gcu_safe_add_size(after, next_bytes, &after) || after > st->file_size) {
-    tiff_diag(diag, pos, "the directory runs past the end of the file");
+    tiff_diag_page(diag, page, pos,
+        "the directory runs past the end of the file");
     return GIMG_ERR_CORRUPT;
   }
   *out_next = st->bigtiff ? tiff_u64(st->file + (after - next_bytes), st->big_endian)
@@ -469,8 +562,9 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
 
   for (uint32_t i = 0; i < count && r == GIMG_OK; i++) {
     tiff_entry_t e;
-    if (!tiff_entry_at(st,
-            st->file + pos + count_bytes + ((size_t)i * entry_bytes), &e)) {
+    // Where this entry is, which is what a warning about it names.
+    const size_t entry_at = pos + count_bytes + ((size_t)i * entry_bytes);
+    if (!tiff_entry_at(st, st->file + entry_at, &e)) {
       // A type this codec cannot size, or values outside the file.  Skipping
       // is right for a tag nobody reads and wrong for one that decides how to
       // decode; the check after the loop is what separates them, because a
@@ -489,31 +583,74 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
       case GIMG_TIFF_TAG_PLANAR_CONFIG:
       case GIMG_TIFF_TAG_PREDICTOR:
       case GIMG_TIFF_TAG_SAMPLE_FORMAT:
-        tiff_diag(diag, pos, "a tag that decides how the samples are read "
-                             "is damaged or lies outside the file");
+        tiff_diag_page(diag, page, pos,
+            "a tag that decides how the samples are read "
+            "is damaged or lies outside the file");
         r = GIMG_ERR_CORRUPT;
         break;
       default:
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_unreadable);
         break;
       }
       continue;
     }
     if (e.count == 0u) {
+      // TIFF 6.0 section 2 gives every entry at least one value.
+      tiff_warn(diag, page, entry_at, e.tag, tiff_msg_empty);
       continue;
     }
     // The first occurrence of a tag wins.  TIFF 6.0 section 2 has each tag
     // once, and a repeat would redo the work of the first (and, for a blob,
     // allocate and copy it again) for nothing.
     if ((seen[e.tag >> 6] >> (e.tag & 63u)) & 1u) {
+      tiff_warn(diag, page, entry_at, e.tag, tiff_msg_repeat);
       continue;
     }
     seen[e.tag >> 6] |= (uint64_t)1u << (e.tag & 63u);
     {
       const int slot = tiff_info_slot(e.tag);
       if (slot >= 0) {
+        if (gimg_metadata_verdict(limits, e.value_bytes) ==
+            GIMG_METADATA_IMPLAUSIBLE) {
+          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+        }
         r = tiff_take_ascii(st, limits, &e, &ifd->info[slot],
             &ifd->info_size[slot]);
         continue;
+      }
+    }
+    {
+      // Each of these is read into a field narrower than 64 bits.  A value
+      // that does not fit used to be cut down to one that does - a LONG
+      // Compression of 65537 read as 1, uncompressed - so it is refused for
+      // a tag that decides how the samples are read, and skipped (with a
+      // warning) for the others.
+      bool decisive = false;
+      const uint64_t max = tiff_field_max(e.tag, &decisive);
+      if (max != 0u) {
+        size_t n = 1u;
+        if (e.tag == GIMG_TIFF_TAG_BITS_PER_SAMPLE) {
+          n = e.count;
+        }
+        else if (e.tag == GIMG_TIFF_TAG_YCBCR_SUBSAMPLING) {
+          n = e.count < 2u ? e.count : 2u;
+        }
+        bool fits = true;
+        for (size_t k = 0; k < n && fits; k++) {
+          fits = tiff_value(st, &e, k) <= max;
+        }
+        if (!fits) {
+          if (decisive) {
+            tiff_diag_page(diag, page, entry_at,
+                "a tag that decides how the samples are read holds a value "
+                "larger than its field");
+            r = GIMG_ERR_CORRUPT;
+          }
+          else {
+            tiff_warn(diag, page, entry_at, e.tag, tiff_msg_narrow);
+          }
+          continue;
+        }
       }
     }
     switch (e.tag) {
@@ -598,12 +735,18 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
         ifd->x_res_den = tiff_u32(e.values + 4, st->big_endian);
         ifd->has_x_res = ifd->x_res_den != 0u;
       }
+      if (!ifd->has_x_res) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
+      }
       break;
     case GIMG_TIFF_TAG_Y_RESOLUTION:
       if (e.value_bytes >= 8u) {
         ifd->y_res_num = tiff_u32(e.values, st->big_endian);
         ifd->y_res_den = tiff_u32(e.values + 4, st->big_endian);
         ifd->has_y_res = ifd->y_res_den != 0u;
+      }
+      if (!ifd->has_y_res) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
       }
       break;
     case GIMG_TIFF_TAG_STONITS:
@@ -619,6 +762,9 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           ifd->has_stonits = true;
         }
       }
+      if (!ifd->has_stonits) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
+      }
       break;
     case GIMG_TIFF_TAG_WHITE_POINT:
       // Two RATIONALs: x then y.  A zero denominator is a division this will
@@ -633,6 +779,9 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           ifd->white_point.y = (double)yn / (double)yd;
           ifd->has_white_point = true;
         }
+      }
+      if (!ifd->has_white_point) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
       }
       break;
     case GIMG_TIFF_TAG_PRIMARY_CHROMATICITIES:
@@ -660,6 +809,9 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           ifd->has_primaries = true;
         }
       }
+      if (!ifd->has_primaries) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
+      }
       break;
     case GIMG_TIFF_TAG_NEW_SUBFILE_TYPE:
       ifd->subfile_type = (uint32_t)tiff_value(st, &e, 0);
@@ -676,17 +828,24 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
         ifd->ycbcr_h = (uint16_t)tiff_value(st, &e, 0);
         ifd->ycbcr_v = (uint16_t)tiff_value(st, &e, 1);
       }
+      else {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
+      }
       break;
     case GIMG_TIFF_TAG_YCBCR_COEFFICIENTS:
       if (e.count >= 3u && e.value_bytes >= 24u) {
         double * into[3] = {
             &ifd->luma_red, &ifd->luma_green, &ifd->luma_blue};
+        bool fell_back = false;
         for (size_t k = 0; k < 3u; k++) {
           const uint32_t num = tiff_u32(e.values + (k * 8u), st->big_endian);
           const uint32_t den =
               tiff_u32(e.values + (k * 8u) + 4u, st->big_endian);
           if (den != 0u) {
             *into[k] = (double)num / (double)den;
+          }
+          else {
+            fell_back = true; // That coefficient keeps its default.
           }
         }
         // Each coefficient is a share of the luma, so one outside (0, 1) is
@@ -697,17 +856,28 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           ifd->luma_red = 0.299;
           ifd->luma_green = 0.587;
           ifd->luma_blue = 0.114;
+          fell_back = true;
         }
+        if (fell_back) {
+          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_default);
+        }
+      }
+      else {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
       }
       break;
     case GIMG_TIFF_TAG_REFERENCE_BLACK_WHITE:
       if (e.count >= 6u && e.value_bytes >= 48u) {
+        bool fell_back = false;
         for (size_t k = 0; k < 6u; k++) {
           const uint32_t num = tiff_u32(e.values + (k * 8u), st->big_endian);
           const uint32_t den =
               tiff_u32(e.values + (k * 8u) + 4u, st->big_endian);
           if (den != 0u) {
             ifd->reference_black_white[k] = (double)num / (double)den;
+          }
+          else {
+            fell_back = true;
           }
         }
         // A reference span that is not a small positive range scales the
@@ -722,9 +892,16 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
             ifd->reference_black_white[3] = 255.0;
             ifd->reference_black_white[4] = 128.0;
             ifd->reference_black_white[5] = 255.0;
+            fell_back = true;
             break;
           }
         }
+        if (fell_back) {
+          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_default);
+        }
+      }
+      else {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
       }
       break;
     case GIMG_TIFF_TAG_ORIENTATION:
@@ -746,6 +923,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
+          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
           break;
         }
       }
@@ -773,6 +951,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
+          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
           break;
         }
       }
@@ -796,6 +975,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
+          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
           break;
         }
       }
@@ -836,6 +1016,9 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
       const size_t n = e.count < GIMG_TIFF_JPEG_MAX_TABLES
           ? e.count
           : GIMG_TIFF_JPEG_MAX_TABLES;
+      if (n < e.count) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_too_many);
+      }
       for (size_t k = 0; k < n; k++) {
         slot[k] = tiff_value(st, &e, k);
       }
@@ -851,6 +1034,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
+          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
           break;
         }
       }
@@ -920,7 +1104,7 @@ static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint64_t at,
     // of pixels at an offset, with a length.  They are kept in one pair of
     // arrays so that assembling the image is one loop rather than two.
     if (strip_offset_count == 0u || strip_count_count != strip_offset_count) {
-      tiff_diag(diag, at,
+      tiff_diag_page(diag, page, at,
           "the offsets and the byte counts do not describe the same blocks");
       r = GIMG_ERR_CORRUPT;
     }
@@ -1002,11 +1186,12 @@ static GIMG_Result tiff_check_blocks(const gimg_tiff_doc_state_t * st,
     GIMG_Diagnostics * diag, size_t which) {
   size_t want_blocks = 0;
   if (!tiff_expected_block_count(ifd, &want_blocks)) {
-    tiff_diag(diag, which, "the strip or tile geometry does not add up");
+    tiff_diag_page(diag, which, (size_t)ifd->at,
+        "the strip or tile geometry does not add up");
     return GIMG_ERR_CORRUPT;
   }
   if (ifd->block_count != want_blocks) {
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "the image names a different number of blocks than its geometry has");
     return GIMG_ERR_CORRUPT;
   }
@@ -1019,19 +1204,22 @@ static GIMG_Result tiff_check_blocks(const gimg_tiff_doc_state_t * st,
     if (!gcu_safe_add_size((size_t)ifd->block_offsets[i],
             (size_t)ifd->block_byte_counts[i], &end) ||
         end > st->file_size) {
-      tiff_diag(diag, which, "a strip or tile lies outside the file");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "a strip or tile lies outside the file");
       return GIMG_ERR_CORRUPT;
     }
   }
 
   size_t pixels = 0;
   if (gimg_safe_pixel_count(ifd->width, ifd->height, &pixels) != GIMG_OK) {
-    tiff_diag(diag, which, "the pixel count overflows");
+    tiff_diag_page(diag, which, (size_t)ifd->at,
+        "the pixel count overflows");
     return GIMG_ERR_LIMIT;
   }
   if (limits && limits->max_decoded_pixels &&
       pixels > limits->max_decoded_pixels) {
-    tiff_diag(diag, which, "increase max_decoded_pixels");
+    tiff_diag_page(diag, which, (size_t)ifd->at,
+        "increase max_decoded_pixels");
     return GIMG_ERR_LIMIT;
   }
   // A tile may overhang the image (TIFF 6.0 section 15), but every buffer
@@ -1049,7 +1237,8 @@ static GIMG_Result tiff_check_blocks(const gimg_tiff_doc_state_t * st,
     if (gimg_safe_pixel_count(
             ifd->tile_width, ifd->tile_height, &tile_pixels) != GIMG_OK ||
         tile_pixels > allowed) {
-      tiff_diag(diag, which, "a tile is larger than the pixel limit allows");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "a tile is larger than the pixel limit allows");
       return GIMG_ERR_LIMIT;
     }
   }
@@ -1060,11 +1249,12 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     gimg_tiff_ifd_t * ifd, const GIMG_Limits * limits,
     GIMG_Diagnostics * diag, size_t which) {
   if (ifd->width == 0u || ifd->height == 0u) {
-    tiff_diag(diag, which, "an image of zero width or height");
+    tiff_diag_page(diag, which, (size_t)ifd->at,
+        "an image of zero width or height");
     return GIMG_ERR_CORRUPT;
   }
   if (ifd->photometric == 0xFFFFu) {
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "no PhotometricInterpretation, which has no default (TIFF 6.0 8)");
     return GIMG_ERR_CORRUPT;
   }
@@ -1074,13 +1264,13 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     GIMG_Result code = GIMG_OK;
     const char * why = gimg_tiff_logluv_refusal(ifd, &code);
     if (why) {
-      tiff_diag(diag, which, why);
+      tiff_diag_page(diag, which, (size_t)ifd->at, why);
       return code;
     }
     return tiff_check_blocks(st, ifd, limits, diag, which);
   }
   if (!gimg_tiff_compression_known(ifd->compression)) {
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "a compression method this codec does not undo yet");
     return GIMG_ERR_UNSUPPORTED;
   }
@@ -1091,7 +1281,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
       // JPEGProc 14 is lossless, which the 1992 tags describe differently
       // again - a different scan header, no quantization, a predictor
       // selector. Nothing in the sample set uses it and this does not guess.
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "old-style JPEG with a JPEGProc other than baseline");
       return GIMG_ERR_UNSUPPORTED;
     }
@@ -1100,7 +1290,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // the TIFF tags have to do is agree about the shape of the result, since
     // that is what the raster was sized from.
     if (ifd->bits_per_sample != 8u) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "JPEG-in-TIFF at a depth other than eight bits; the technical note "
           "that defines compression 7 gives it eight");
       return GIMG_ERR_UNSUPPORTED;
@@ -1108,7 +1298,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     if (ifd->planar_config != 1u) {
       // PlanarConfiguration 2 with JPEG means one frame per plane, which the
       // technical note allows and nothing writes.
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "JPEG-in-TIFF with PlanarConfiguration 2, which this codec does "
           "not undo");
       return GIMG_ERR_UNSUPPORTED;
@@ -1118,7 +1308,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
       (ifd->bits_per_sample != 4u || ifd->samples_per_pixel != 1u)) {
     // ThunderScan is four-bit greyscale and nothing else; the coding has no
     // way to say anything wider.
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "ThunderScan on something other than four bits of one sample");
     return GIMG_ERR_CORRUPT;
   }
@@ -1131,7 +1321,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // something that cannot exist. Saying so by name beats handing the fax
     // decoder a geometry it would fill with the wrong number of rows.
     if (ifd->bits_per_sample != 1u || ifd->samples_per_pixel != 1u) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "CCITT compression on something other than one bit of one sample, "
           "which the coding cannot describe (TIFF 6.0 10)");
       return GIMG_ERR_CORRUPT;
@@ -1145,13 +1335,14 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
         ? (ifd->t6_options & 2u)
         : (ifd->t4_options & 2u);
     if (uncompressed) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "CCITT uncompressed mode, which this codec does not undo");
       return GIMG_ERR_UNSUPPORTED;
     }
   }
   if (ifd->predictor != 1u && ifd->predictor != 2u) {
-    tiff_diag(diag, which, "a Predictor other than 1 or 2; not read yet");
+    tiff_diag_page(diag, which, (size_t)ifd->at,
+        "a Predictor other than 1 or 2; not read yet");
     return GIMG_ERR_UNSUPPORTED;
   }
   if (ifd->predictor == 2u && ifd->bits_per_sample != 8u &&
@@ -1159,17 +1350,17 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // Horizontal differencing is defined for whole-byte samples. Leaving it
     // undone at another depth would decode as a gradient of noise, which
     // reads as a corrupt file rather than as a missing feature.
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "horizontal differencing at a depth it is not defined for");
     return GIMG_ERR_UNSUPPORTED;
   }
   if (ifd->planar_config != 1u && ifd->planar_config != 2u) {
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "PlanarConfiguration is neither 1 nor 2 (TIFF 6.0 8)");
     return GIMG_ERR_CORRUPT;
   }
   if (ifd->sample_format != 1u) {
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "SampleFormat names something other than an unsigned integer");
     return GIMG_ERR_UNSUPPORTED;
   }
@@ -1183,7 +1374,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // Zero is what the parser leaves when the samples disagree with each
     // other, which is a different statement from "a depth this codec does not
     // read", and the caller is told which.
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         ifd->bits_per_sample == 0u
             ? "BitsPerSample differs between samples; not read yet"
             : "a bit depth above thirty-two; not read yet");
@@ -1193,20 +1384,22 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
   case GIMG_TIFF_PHOTOMETRIC_WHITE_IS_ZERO:
   case GIMG_TIFF_PHOTOMETRIC_BLACK_IS_ZERO:
     if (ifd->samples_per_pixel != 1u) {
-      tiff_diag(diag, which, "a grayscale image with more than one sample");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "a grayscale image with more than one sample");
       return GIMG_ERR_UNSUPPORTED;
     }
     break;
   case GIMG_TIFF_PHOTOMETRIC_PALETTE: {
     if (ifd->samples_per_pixel != 1u) {
-      tiff_diag(diag, which, "a palette image with more than one sample");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "a palette image with more than one sample");
       return GIMG_ERR_UNSUPPORTED;
     }
     if (ifd->bits_per_sample > 16u) {
       // 3 * 2**BitsPerSample entries, which above sixteen bits is a colour
       // map larger than any file holds - and the index would be wider than
       // the map this codec can build.
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "a palette deeper than sixteen bits; not read yet");
       return GIMG_ERR_UNSUPPORTED;
     }
@@ -1214,7 +1407,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // of them, which is legal and is what depth/flower-palette-16.tif has.
     const size_t want = (size_t)3u << ifd->bits_per_sample;
     if (ifd->color_map_count < want) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "the ColorMap is shorter than the bit depth needs");
       return GIMG_ERR_CORRUPT;
     }
@@ -1222,33 +1415,38 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
   }
   case GIMG_TIFF_PHOTOMETRIC_RGB:
     if (ifd->samples_per_pixel != 3u && ifd->samples_per_pixel != 4u) {
-      tiff_diag(diag, which, "an RGB image with neither three nor four samples");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "an RGB image with neither three nor four samples");
       return GIMG_ERR_UNSUPPORTED;
     }
     break;
   case GIMG_TIFF_PHOTOMETRIC_YCBCR:
     if (ifd->samples_per_pixel != 3u) {
-      tiff_diag(diag, which, "a YCbCr image without three samples");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "a YCbCr image without three samples");
       return GIMG_ERR_UNSUPPORTED;
     }
     if (ifd->bits_per_sample != 8u) {
-      tiff_diag(diag, which, "YCbCr at a depth other than eight bits");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "YCbCr at a depth other than eight bits");
       return GIMG_ERR_UNSUPPORTED;
     }
     if (ifd->planar_config != 1u) {
-      tiff_diag(diag, which, "YCbCr with its channels stored apart");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "YCbCr with its channels stored apart");
       return GIMG_ERR_UNSUPPORTED;
     }
     if (ifd->ycbcr_h == 0u || ifd->ycbcr_v == 0u || ifd->ycbcr_h > 4u ||
         ifd->ycbcr_v > 4u) {
-      tiff_diag(diag, which, "a YCbCr subsampling the format does not define");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "a YCbCr subsampling the format does not define");
       return GIMG_ERR_CORRUPT;
     }
     // A strip has to hold whole subsampling units, or the last row of one
     // would be split across two strips with nothing to say so (section 21).
     if (!ifd->tiled && (ifd->rows_per_strip % ifd->ycbcr_v) != 0u &&
         ifd->rows_per_strip < ifd->height) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "RowsPerStrip does not hold whole YCbCr subsampling units");
       return GIMG_ERR_CORRUPT;
     }
@@ -1261,18 +1459,18 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // path from converting the samples a second time.
     if (ifd->compression == GIMG_TIFF_COMPRESSION_JPEG ||
         ifd->compression == GIMG_TIFF_COMPRESSION_JPEG_OLD) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "JPEG-compressed Lab, whose samples the JPEG decoder has already "
           "converted");
       return GIMG_ERR_UNSUPPORTED;
     }
     if (ifd->samples_per_pixel != 3u && ifd->samples_per_pixel != 4u) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "a Lab image with other than three or four samples");
       return GIMG_ERR_UNSUPPORTED;
     }
     if (ifd->bits_per_sample != 8u && ifd->bits_per_sample != 16u) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "Lab at a depth other than eight or sixteen bits");
       return GIMG_ERR_UNSUPPORTED;
     }
@@ -1280,7 +1478,8 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // dividing by it. The same file fails here, at load, where a diagnostic
     // can name the tag.
     if (ifd->has_white_point && (float)ifd->white_point.y == 0.0f) {
-      tiff_diag(diag, which, "a Lab WhitePoint whose y is zero");
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+        "a Lab WhitePoint whose y is zero");
       return GIMG_ERR_CORRUPT;
     }
     break;
@@ -1288,7 +1487,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // PhotometricInterpretation 10 is ITU Lab, a different encoding from 8
     // and 9. Named so a file that carries it is not folded into the generic
     // refusal, which would read as "we have not looked at Lab yet".
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "ITU Lab (PhotometricInterpretation 10); not read yet");
     return GIMG_ERR_UNSUPPORTED;
   case GIMG_TIFF_PHOTOMETRIC_CMYK:
@@ -1298,7 +1497,7 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     // an alpha - and dropping one silently would be a worse answer than
     // saying so.
     if (ifd->samples_per_pixel != 4u) {
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "a separated image with other than four inks; not read yet");
       return GIMG_ERR_UNSUPPORTED;
     }
@@ -1306,13 +1505,13 @@ static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
       // CMYK8 and CMYK16 are the only separated rasters this library has, and
       // unlike grey and RGB there is no widening here that would be exact -
       // an ink at twelve bits is not a CMYK16 sample with the low bits zero.
-      tiff_diag(diag, which,
+      tiff_diag_page(diag, which, (size_t)ifd->at,
           "a separated image at a depth with no CMYK raster; not read yet");
       return GIMG_ERR_UNSUPPORTED;
     }
     break;
   default:
-    tiff_diag(diag, which,
+    tiff_diag_page(diag, which, (size_t)ifd->at,
         "a PhotometricInterpretation this codec does not read yet");
     return GIMG_ERR_UNSUPPORTED;
   }
@@ -1338,12 +1537,14 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   *out_index = 0;
   *out_next = 0u;
   if (st->ifd_count >= GIMG_TIFF_MAX_IFDS) {
-    tiff_diag(diagnostics, at, "more directories than this codec chains");
+    tiff_diag_page(diagnostics, st->ifd_count, (size_t)at,
+        "more directories than this codec chains");
     return GIMG_ERR_LIMIT;
   }
   if (limits && limits->max_frame_count &&
       st->ifd_count >= limits->max_frame_count) {
-    tiff_diag(diagnostics, at, "increase max_frame_count");
+    tiff_diag_page(diagnostics, st->ifd_count, (size_t)at,
+        "increase max_frame_count");
     return GIMG_ERR_LIMIT;
   }
   // A directory named twice - a SubIFD pointing at its own page, or two
@@ -1351,7 +1552,8 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   // advance does not cover SubIFDs, which are lists held by a tag.
   for (size_t i = 0; i < st->ifd_count; i++) {
     if (st->ifds[i].at == at) {
-      tiff_diag(diagnostics, (size_t)at, "a directory is named more than once");
+      tiff_diag_page(diagnostics, st->ifd_count, (size_t)at,
+          "a directory is named more than once");
       return GIMG_ERR_CORRUPT;
     }
   }
@@ -1367,8 +1569,8 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   }
   st->ifds = grown;
 
-  GIMG_Result r = tiff_read_ifd(
-      st, at, limits, diagnostics, &st->ifds[st->ifd_count], out_next);
+  GIMG_Result r = tiff_read_ifd(st, at, limits, diagnostics, st->ifd_count,
+      &st->ifds[st->ifd_count], out_next);
   if (r != GIMG_OK) {
     // The slot owns nothing: tiff_read_ifd frees what it took before
     // returning a failure, and ifd_count still excludes it.
@@ -1389,7 +1591,7 @@ static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
     st->retained += held;
     if (st->retained > GIMG_TIFF_MAX_RETAINED) {
       tiff_free_ifd(st->allocator, &st->ifds[st->ifd_count]);
-      tiff_diag(diagnostics, (size_t)at,
+      tiff_diag_page(diagnostics, st->ifd_count, (size_t)at,
           "the directories hold more metadata than this codec keeps");
       return GIMG_ERR_LIMIT;
     }
@@ -1515,7 +1717,7 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     r = tiff_append_ifd(codec, st, at, limits, diagnostics, &index, &next);
     if (r != GIMG_OK) {
       if (st->ifd_count > 0u && tiff_damage_tolerable(r)) {
-        tiff_diag_damaged(diagnostics, mark, (size_t)at,
+        tiff_diag_damaged(diagnostics, mark, st->ifd_count, (size_t)at,
             "a directory could not be read; it and the pages after it "
             "were dropped");
         break;
@@ -1551,7 +1753,7 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
         st->ifds[level_index].role_subject = index;
       }
       else if (tiff_damage_tolerable(r)) {
-        tiff_diag_damaged(diagnostics, level_mark, (size_t)where,
+        tiff_diag_damaged(diagnostics, level_mark, index, (size_t)where,
             "a reduced-resolution directory could not be read and was "
             "dropped");
         r = GIMG_OK;

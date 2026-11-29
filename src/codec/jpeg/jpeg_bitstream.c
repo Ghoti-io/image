@@ -43,10 +43,38 @@ void jpeg_bitstream_init(
   bs->size = size;
   bs->byte_off = 0;
   bs->bit_off = 0;
-  bs->recover_stuff_zero = 0;
-  bs->stuffed_any = 0;
+  bs->zero_fill = 0;
   bs->expect_rst = 0;
   bs->rst_just_skipped = 0;
+  bs->zero_filled = 0;
+  bs->zero_filled_at = 0;
+  bs->ran_short = 0;
+  bs->ran_short_at = 0;
+  bs->rst_missing = 0;
+  bs->rst_missing_at = 0;
+  bs->rst_next = 0;
+  bs->rst_wrong = 0;
+  bs->rst_wrong_at = 0;
+}
+
+/** A restart marker RSTm at byte offset @p at is being consumed.  B.2.1
+ * numbers them 0 to 7 in turn from the start of the scan; one out of turn is
+ * taken anyway, as the next interval's, which is a recovery. */
+static void jpeg_bitstream_note_rst(
+    gimg_jpeg_bitstream_t * bs, unsigned char m, size_t at) {
+  if ((unsigned)(m & 7u) != bs->rst_next && !bs->rst_wrong) {
+    bs->rst_wrong = 1;
+    bs->rst_wrong_at = at;
+  }
+  bs->rst_next = ((unsigned)(m & 7u) + 1u) & 7u;
+}
+
+/** zero_fill has just supplied data the scan does not hold. */
+static void jpeg_bitstream_note_zero_fill(gimg_jpeg_bitstream_t * bs) {
+  if (!bs->zero_filled) {
+    bs->zero_filled = 1;
+    bs->zero_filled_at = bs->byte_off;
+  }
 }
 
 /**
@@ -97,6 +125,7 @@ static int jpeg_bitstream_skip_marker_at_ff(gimg_jpeg_bitstream_t * bs) {
   if (m < 0xD0 || m > 0xD7 || !bs->expect_rst) {
     return 0;
   }
+  jpeg_bitstream_note_rst(bs, m, bs->byte_off);
   bs->expect_rst = 0;
 #if GIMG_JPEG_DEBUG_RST_DEC
   (void)fprintf(stderr,
@@ -155,14 +184,11 @@ int jpeg_bitstream_read_bit(gimg_jpeg_bitstream_t * bs) {
     break;
   }
   if (bs->byte_off >= bs->size) {
-    if (bs->recover_stuff_zero) {
-      if (!bs->stuffed_any) {
-        (void)fprintf(stderr,
-            "Corrupt JPEG data: premature end of data segment (stuffing zero "
-            "bits)\n");
-        (void)fflush(stderr);
-        bs->stuffed_any = 1;
-      }
+    if (bs->zero_fill) {
+      // libjpeg's "premature end of data segment": the bits are missing, and
+      // the caller asked for zeros in their place.  Reported by the scan's
+      // caller from zero_filled, never written anywhere from here.
+      jpeg_bitstream_note_zero_fill(bs);
       return 0;
     }
     return -1;
@@ -379,7 +405,8 @@ int jpeg_huff_decode(
       }
     }
   }
-  if (bs->recover_stuff_zero) {
+  if (bs->zero_fill) {
+    jpeg_bitstream_note_zero_fill(bs);
     return 0;
   }
   return -1;
@@ -444,6 +471,7 @@ void jpeg_bitstream_align_skip_rst(gimg_jpeg_bitstream_t * bs) {
       bs->data[pos + 1] > 0xD7) {
     return;
   }
+  jpeg_bitstream_note_rst(bs, bs->data[pos + 1], pos);
   bs->expect_rst = 0;
   bs->byte_off = pos + 2;
   bs->bit_off = 0;
@@ -452,4 +480,17 @@ void jpeg_bitstream_align_skip_rst(gimg_jpeg_bitstream_t * bs) {
   (void)fprintf(stderr, "RST_DEC align_skip_rst at byte_off=%zu\n", pos);
   (void)fflush(stderr);
 #endif
+}
+
+void jpeg_bitstream_restart(gimg_jpeg_bitstream_t * bs) {
+  bs->expect_rst = 1; // T.81 3.1.110: next 0xFF 0xD0..0xD7 is RST
+  jpeg_bitstream_align_skip_rst(bs);
+  // Still expected: the marker that ends the interval is not at the byte
+  // boundary where B.2.1 puts it.  Decoding goes on (a later restart marker
+  // is still consumed wherever it turns up while one is expected), which is a
+  // recovery, and the caller reports it from here.
+  if (bs->expect_rst && !bs->rst_missing) {
+    bs->rst_missing = 1;
+    bs->rst_missing_at = bs->byte_off;
+  }
 }

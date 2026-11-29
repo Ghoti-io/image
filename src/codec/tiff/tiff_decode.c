@@ -868,6 +868,31 @@ static void tiff_lab_from_planes(const gimg_tiff_ifd_t * ifd,
   }
 }
 
+/** @name What a page decode reports when it recovers (codec "tiff").
+ * @{ */
+static const char tiff_msg_short[] =
+    "a strip or tile holds fewer rows than its geometry says; the rows that "
+    "arrived were kept and the rest are zero";
+static const char tiff_msg_sparse[] =
+    "a strip or tile has no data (a sparse block); it was decoded as zero";
+static const char tiff_msg_jpeg_small[] =
+    "a JPEG strip or tile decodes to a smaller picture than its block; the "
+    "rest of the block is zero";
+static const char tiff_msg_interchange[] =
+    "JPEGInterchangeFormat does not name a datastream inside the file; the "
+    "strips were read instead";
+/** @} */
+
+/** Report a recovery in block @p b of page @p page; see
+ * gimg_decode_recovered(). */
+static GIMG_Result tiff_block_recovered(const GIMG_Decode_Options * options,
+    const gimg_tiff_ifd_t * ifd, uint32_t page, size_t b, const char * what) {
+  return gimg_decode_recovered(options, "tiff", page, (uint32_t)b,
+      (size_t)ifd->block_offsets[b],
+      ifd->tiled ? GIMG_TIFF_TAG_TILE_OFFSETS : GIMG_TIFF_TAG_STRIP_OFFSETS,
+      what);
+}
+
 static GIMG_Result tiff_decode_fail(const GIMG_Allocator * alloc,
     GIMG_Raster * raster, void * lab, void * raw, GIMG_Result r) {
   gimg_free(alloc, lab);
@@ -959,6 +984,24 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
     }
   }
 
+  const uint32_t page = (uint32_t)item->index;
+  if (ifd->compression == GIMG_TIFF_COMPRESSION_JPEG_OLD &&
+      (ifd->jpeg_interchange_offset != 0u ||
+          ifd->jpeg_interchange_size != 0u) &&
+      !gimg_tiff_ojpeg_interchange_usable(st, ifd)) {
+    // Tags 513 and 514 name a whole-image datastream that is not there, and
+    // tiff_jpeg.c falls back to assembling one from the strips - which is a
+    // recovery, made once for the page.
+    r = gimg_decode_recovered(options, "tiff", page, GIMG_DIAG_NO_INDEX,
+        ifd->jpeg_interchange_offset <= st->file_size
+            ? (size_t)ifd->jpeg_interchange_offset
+            : 0u,
+        GIMG_TIFF_TAG_JPEG_INTERCHANGE_FORMAT, tiff_msg_interchange);
+    if (r != GIMG_OK) {
+      return tiff_decode_fail(alloc, raster, lab_state, lab_raw, r);
+    }
+  }
+
   for (size_t b = 0; b < ifd->block_count; b++) {
     tiff_block_t rect;
     tiff_block_rect(ifd, b, &rect);
@@ -1011,7 +1054,7 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
       // decoder produces GRAY8, RGBA8 or CMYK8, and tiff_plan_output chose
       // from the same three.
       GIMG_Raster * part = NULL;
-      r = gimg_tiff_jpeg_block(st, ifd, b, limits, &part);
+      r = gimg_tiff_jpeg_block(st, ifd, b, options, page, &part);
       if (r != GIMG_OK) {
         return tiff_decode_fail(alloc, raster, lab_state, lab_raw, r);
       }
@@ -1033,6 +1076,13 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
       const size_t part_h = gimg_raster_height(part);
       const size_t copy_w = across < part_w ? across : part_w;
       const size_t copy_h = down < part_h ? down : part_h;
+      if (copy_w < across || copy_h < down) {
+        r = tiff_block_recovered(options, ifd, page, b, tiff_msg_jpeg_small);
+        if (r != GIMG_OK) {
+          gimg_raster_destroy(part);
+          return tiff_decode_fail(alloc, raster, lab_state, lab_raw, r);
+        }
+      }
       for (size_t row = 0; row < copy_h; row++) {
         memcpy(dst_pixels + ((rect.y + row) * stride) + (rect.x * out.bytes),
             part_px + (row * part_stride), copy_w * out.bytes);
@@ -1057,6 +1107,15 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
       const size_t got = gimg_tiff_logluv_rows(ifd,
           st->file + ifd->block_offsets[b],
           (size_t)ifd->block_byte_counts[b], rect.width, down, codes);
+      if (got < down) {
+        r = tiff_block_recovered(options, ifd, page, b,
+            ifd->block_byte_counts[b] == 0u ? tiff_msg_sparse
+                                            : tiff_msg_short);
+        if (r != GIMG_OK) {
+          gimg_free(alloc, codes);
+          return tiff_decode_fail(alloc, raster, lab_state, lab_raw, r);
+        }
+      }
       for (size_t row = 0; row < got; row++) {
         float * dst = (float *)(void *)(dst_pixels +
             ((size_t)(rect.y + row) * stride) + ((size_t)rect.x * out.bytes));
@@ -1069,9 +1128,22 @@ GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const unsigned char * src = NULL;
     size_t have = 0;
     bool owned = false;
-    r = gimg_tiff_block_bytes(st, ifd, b, want, &src, &have, &owned);
+    gimg_tiff_block_state_t whole = GIMG_TIFF_BLOCK_WHOLE;
+    r = gimg_tiff_block_bytes(st, ifd, b, want, &src, &have, &owned, &whole);
     if (r != GIMG_OK) {
       return tiff_decode_fail(alloc, raster, lab_state, lab_raw, r);
+    }
+    if (whole != GIMG_TIFF_BLOCK_WHOLE) {
+      // Reported once for the block, whichever path below converts it: the
+      // row loop and the YCbCr converter both keep what arrived.
+      r = tiff_block_recovered(options, ifd, page, b,
+          whole == GIMG_TIFF_BLOCK_SPARSE ? tiff_msg_sparse : tiff_msg_short);
+      if (r != GIMG_OK) {
+        if (owned) {
+          gimg_free(alloc, (void *)(uintptr_t)src);
+        }
+        return tiff_decode_fail(alloc, raster, lab_state, lab_raw, r);
+      }
     }
     if (owned) {
       // The predictor is undone over the expanded block, before any row of

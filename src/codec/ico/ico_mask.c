@@ -30,7 +30,11 @@
 #include "ico_internal.h"
 
 GIMG_Result gimg_ico_apply_and_mask(GIMG_Raster * raster,
-    const unsigned char * mask, size_t mask_size, int force, int top_down) {
+    const unsigned char * mask, size_t mask_size, int force, int top_down,
+    int * out_made_opaque) {
+  if (out_made_opaque) {
+    *out_made_opaque = 0;
+  }
   if (!raster || (!mask && force)) {
     return GIMG_ERR_INTERNAL;
   }
@@ -72,6 +76,9 @@ GIMG_Result gimg_ico_apply_and_mask(GIMG_Raster * raster,
     if (!mask_usable) {
       // An identically-zero alpha channel with no complete mask behind it
       // states nothing: the writer left both unset, so the image is opaque.
+      if (out_made_opaque) {
+        *out_made_opaque = 1;
+      }
       for (uint32_t y = 0; y < height; y++) {
         uint8_t * row = pixels + (size_t)y * stride;
         for (uint32_t x = 0; x < width; x++) {

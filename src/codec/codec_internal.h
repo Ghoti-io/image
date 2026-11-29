@@ -161,6 +161,80 @@ void gimg_codec_set_free_doc_private(GIMG_Codec * codec,
  */
 void gimg_codec_set_probe_cb(GIMG_Codec * codec, gimg_codec_probe_fn fn);
 
+/**
+ * A decoder met damage it has a defined recovery for.  Call it at the point
+ * of recovery, before making it, and act on the result:
+ *
+ * - GIMG_OK: recover.  A GIMG_DIAG_WARNING saying @p what was appended to
+ *   options->diagnostics when there is one.
+ * - GIMG_ERR_CORRUPT: options->strict is set; do not recover, fail the decode
+ *   with this code.  A GIMG_DIAG_ERROR was appended when there are
+ *   diagnostics.
+ * - GIMG_ERR_OOM: the diagnostics list could not grow; fail with this code.
+ *
+ * @p options may be NULL (an internal decode with no options), which
+ * recovers and reports nothing.  @p what is stored by reference and must be
+ * a string literal; it says what was wrong and what the decoder did about
+ * it.  @p item_index, @p part_index, @p offset and @p chunk_or_tag_id are as
+ * GIMG_Diagnostic describes them; GIMG_DIAG_NO_INDEX where they do not
+ * apply, and an offset of 0 where none is known.
+ */
+GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what);
+
+/** True when @p options asks for recoveries to be refused. */
+static inline int gimg_decode_is_strict(const GIMG_Decode_Options * options) {
+  return options && options->strict;
+}
+
+/**
+ * Restate the diagnostics a nested decode or load appended - entries from
+ * @p mark to the end of @p d - in the terms of the file around it: add
+ * @p base_offset (where the nested stream starts in the outer file) to each
+ * offset, and, when @p item_index is not GIMG_DIAG_NO_INDEX, set each entry's
+ * item to it.  The codec name and part stay the nested codec's.  NULL @p d
+ * is a no-op.
+ */
+void gimg_diag_rebase(GIMG_Diagnostics * d, size_t mark, size_t base_offset,
+    uint32_t item_index);
+
+/** Turn every diagnostic from @p mark on into a GIMG_DIAG_WARNING: what a
+ * nested load or decode refused, when the outer one goes on without it.  NULL
+ * @p d is a no-op. */
+void gimg_diag_demote(GIMG_Diagnostics * d, size_t mark);
+
+/**
+ * Recoveries kept beside a result that outlives the decode that made them -
+ * an animation canvas held for the next frame, a thumbnail decoded at load -
+ * so that a later decode built on that result reports them, and refuses under
+ * strict, exactly as the decode that made them did.
+ */
+typedef struct {
+  GIMG_Diagnostic * items;
+  size_t count;
+} gimg_recovery_log_t;
+
+/** Replace @p log's contents with the diagnostics of @p d from @p mark on.
+ * @return GIMG_OK or GIMG_ERR_OOM (the log is then empty). */
+GIMG_Result gimg_recovery_log_set(gimg_recovery_log_t * log,
+    const GIMG_Allocator * alloc, const GIMG_Diagnostics * d, size_t mark);
+
+/** Free @p log's contents and empty it. */
+void gimg_recovery_log_free(
+    gimg_recovery_log_t * log, const GIMG_Allocator * alloc);
+
+/** Report each recovery in @p log through gimg_decode_recovered(), in order,
+ * as of @p item_index when that is not GIMG_DIAG_NO_INDEX.  @return the first
+ * code other than GIMG_OK, or GIMG_OK. */
+GIMG_Result gimg_recovery_log_replay(const GIMG_Decode_Options * options,
+    const gimg_recovery_log_t * log, uint32_t item_index);
+
+/** Append every diagnostic of @p from to @p to (NULL: nothing to do).
+ * @return GIMG_OK or GIMG_ERR_OOM. */
+GIMG_Result gimg_diag_forward(
+    GIMG_Diagnostics * to, const GIMG_Diagnostics * from);
+
 #ifdef __cplusplus
 }
 #endif

@@ -349,7 +349,8 @@ static bool fax_row_2d(gimg_ccitt_bits_t * bits, unsigned char * row,
 
 GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
     const gimg_tiff_ifd_t * ifd, const unsigned char * src, size_t src_size,
-    unsigned char * out, size_t out_size) {
+    unsigned char * out, size_t out_size, size_t * out_rows) {
+  *out_rows = 0;
   const uint32_t width = ifd->tiled ? ifd->tile_width : ifd->width;
   if (width == 0u) {
     return GIMG_ERR_FORMAT;
@@ -437,6 +438,8 @@ GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
   gimg_free(allocator, store);
   // A fax that ends early keeps the rows that arrived, which is how every
   // other short block in this codec is treated; one that produced nothing at
-  // all is data this decoder could not read.
+  // all is data this decoder could not read.  The count goes back so that
+  // the caller can report the shortfall.
+  *out_rows = done;
   return done == 0u ? GIMG_ERR_CORRUPT : GIMG_OK;
 }

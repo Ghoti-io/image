@@ -107,6 +107,15 @@ GIMG_Result gimg_jpeg_decode(GIMG_Codec * codec, const GIMG_Item * item,
   // Non-primary items (e.g. EXIF thumbnail at index 1) have their raster
   // attached at load; return a copy so decode yields the thumbnail.
   if (item->index != 0 && item->raster) {
+    // Decoded at load; what that decode recovered from is reported again
+    // here, so that this decode says - and under strict refuses - the same
+    // as one that did the work now.
+    const gimg_jpeg_doc_state_t * state =
+        (const gimg_jpeg_doc_state_t *)doc->codec_private;
+    r = gimg_recovery_log_replay(options, &state->thumb_log, item->index);
+    if (r != GIMG_OK) {
+      return r;
+    }
     r = gimg_raster_copy_with_allocator(
         doc->allocator, item->raster, out_raster);
   }

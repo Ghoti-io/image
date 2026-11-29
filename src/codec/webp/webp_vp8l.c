@@ -842,6 +842,13 @@ static int decode_image_data(vp8l_dec_t * dec, uint32_t * data, int width,
         return 0;
       }
       dist_code = get_copy_distance(dist_symbol, &dec->br);
+      // The length's and the distance's extra bits: read as zeros once the
+      // stream is used up, which a stream cut inside the last backward
+      // reference used to turn into a wrong copy and GIMG_OK.
+      if (dec->br.eos) {
+        set_err(dec, GIMG_ERR_CORRUPT);
+        return 0;
+      }
       dist = plane_code_to_distance(width, dist_code);
       if ((src - data) < dist || (src_end - src) < length) {
         set_err(dec, GIMG_ERR_CORRUPT);

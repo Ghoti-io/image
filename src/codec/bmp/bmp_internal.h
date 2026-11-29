@@ -227,6 +227,10 @@ typedef struct {
   uint32_t palette_count;
   unsigned char * pixels; ///< Raw pixel bytes as stored in the file.
   size_t pixels_size;
+  /** Where @a pixels began in the stream the document was loaded from: the
+   * file for a BMP, the payload for an icon's DIB.  For the offsets of the
+   * diagnostics a decode reports. */
+  size_t pixels_offset;
   /** The color the header described, if it described one this model can
    * hold.  Built at load and attached to the raster at decode, so that a
    * caller who only wants the dimensions never pays for it. */
@@ -317,6 +321,9 @@ uint32_t gimg_bmp_color_to_header(
  * @param header Parsed header.
  * @param limits Caller's limits, or NULL.
  * @param alloc Allocator for the profile bytes.
+ * @param diagnostics Receives a GIMG_DIAG_WARNING when a profile the header
+ *   names is dropped (out of the file, implausibly large, unreadable); NULL
+ *   for none.
  * @param out_profile Receives the profile, owned by the caller; NULL if none.
  * @param out_size Receives its length; 0 if none.
  * @return GIMG_OK, GIMG_ERR_LIMIT if the profile exceeds max_memory, or
@@ -324,7 +331,8 @@ uint32_t gimg_bmp_color_to_header(
  */
 GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
     const gimg_bmp_header_t * header, const GIMG_Limits * limits,
-    const GIMG_Allocator * alloc, void ** out_profile, size_t * out_size);
+    const GIMG_Allocator * alloc, GIMG_Diagnostics * diagnostics,
+    void ** out_profile, size_t * out_size);
 
 /**
  * @brief Read the file path a PROFILE_LINKED V5 header names.
@@ -336,6 +344,9 @@ GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
  * @param stream Stream positioned anywhere; restored before returning.
  * @param header Parsed header.
  * @param alloc Allocator for the path bytes.
+ * @param diagnostics Receives a GIMG_DIAG_WARNING when a path the header
+ *   names is dropped (too long, out of the file, unreadable, empty); NULL for
+ *   none.
  * @param out_path Receives the path, owned by the caller; NULL if none.
  * @return GIMG_OK - a path that cannot be read yields none rather than
  *   refusing the image, the same trade an unreadable embedded profile gets -
@@ -343,7 +354,7 @@ GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
  */
 GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
     const gimg_bmp_header_t * header, const GIMG_Allocator * alloc,
-    char ** out_path);
+    GIMG_Diagnostics * diagnostics, char ** out_path);
 
 /**
  * @brief Read and verify the "BM" signature, leaving the stream after it.
@@ -363,11 +374,15 @@ GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,
  * @param height Image height in rows.
  * @param stride Padded row size of the destination, from gimg_bmp_row_stride.
  * @param out Receives `stride * height` bytes; zeroed first.
+ * @param out_clipped_at Set to SIZE_MAX, or to the byte offset into @p data
+ *   of the first run that overhung its line and was clipped (a recovery the
+ *   caller reports).
  * @return GIMG_OK, or GIMG_ERR_CORRUPT if the stream ends early or holds bits
  *   no code matches.
  */
 GIMG_Result gimg_bmp_huffman_expand(const unsigned char * data, size_t size,
-    uint32_t width, uint32_t height, size_t stride, unsigned char * out);
+    uint32_t width, uint32_t height, size_t stride, unsigned char * out,
+    size_t * out_clipped_at);
 
 /**
  * @brief Encode packed 1-bit rows as a CCITT Group 3 one-dimensional stream.

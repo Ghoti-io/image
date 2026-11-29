@@ -77,7 +77,7 @@ GIMG_Result jpeg_decode_block(gimg_jpeg_bitstream_t * bs,
     // longest-match).
     sym = jpeg_huff_decode(bs, ac_tbl);
     if (sym < 0) {
-      if (is_last_block) {
+      if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
         // Segment ended before byte boundary (e.g. 0-bit padding); treat as
         // EOB.
         sym = 0;
@@ -105,7 +105,7 @@ GIMG_Result jpeg_decode_block(gimg_jpeg_bitstream_t * bs,
     if (size > 0) {
       ac = jpeg_bitstream_read_bits(bs, size);
       if (ac < 0) {
-        if (is_last_block) {
+        if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
           // T.81 B.2.2: decoders must not interpret padding as data; treat
           // underflow as EOB.
           for (; k < 64; k++) {
@@ -135,7 +135,7 @@ GIMG_Result jpeg_decode_block_progressive_dc(gimg_jpeg_bitstream_t * bs,
     int16_t * dc_predictor, int al, int is_last_block) {
   int sym = jpeg_huff_decode(bs, dc_tbl);
   if (sym < 0) {
-    if (is_last_block) {
+    if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
       sym = 0; // Segment ended before byte boundary; treat as DC size 0 (no
                // extra bits).
     }
@@ -154,7 +154,7 @@ GIMG_Result jpeg_decode_block_progressive_dc(gimg_jpeg_bitstream_t * bs,
   if (nbits > 0) {
     diff = jpeg_bitstream_read_bits(bs, nbits);
     if (diff < 0) {
-      if (is_last_block) {
+      if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
         diff = 0; // Padding / end of segment; treat as 0.
       }
       else {
@@ -181,7 +181,7 @@ GIMG_Result jpeg_decode_block_progressive_dc_refine(gimg_jpeg_bitstream_t * bs,
     int is_last_block) {
   int b = jpeg_bitstream_read_bit(bs);
   if (b < 0) {
-    if (is_last_block) {
+    if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
       b = 0; // Segment ended; treat as 0 (do not assume padding value).
     }
     else {
@@ -226,7 +226,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
     // longest-match reads the full codeword (T.81 Annex G).
     int sym = jpeg_huff_decode(bs, ac_tbl);
     if (sym < 0) {
-      if (is_last_block) {
+      if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
         sym =
             0; // Segment ended; treat as EOB (T.81 B.2.2 padding unspecified).
       }
@@ -252,7 +252,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
           if (run > 0) {
             int rbits = jpeg_bitstream_read_bits(bs, run);
             if (rbits < 0) {
-              if (is_last_block) {
+              if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
                 rbits = 0; // T.81 B.2.2: segment end; treat as 0.
               }
               else {
@@ -299,7 +299,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
         block[i] = 0;
       }
       if (size > 0 && jpeg_bitstream_read_bits(bs, size) < 0) {
-        if (!is_last_block) {
+        if (!jpeg_bitstream_last_block_short(bs, is_last_block)) {
           return GIMG_ERR_CORRUPT;
         }
       }
@@ -309,7 +309,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
     if (size > 0) {
       ac = jpeg_bitstream_read_bits(bs, size);
       if (ac < 0) {
-        if (is_last_block) {
+        if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
           ac = 0; // T.81 B.2.2: segment end; treat as 0.
         }
         else {
@@ -346,25 +346,12 @@ GIMG_Result jpeg_decode_block_progressive_ac_initial(gimg_jpeg_bitstream_t * bs,
 GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
     const gimg_jpeg_huff_table_t * ac_tbl, int16_t * block, int ss, int se,
     int al, unsigned int * out_eobrun, int is_last_block) {
-  // A note on the `|| bs->recover_stuff_zero` in the guards below, which
-  // appears seven times in this function and its neighbours and can never be
-  // the reason one of them is taken.
-  //
-  // The flag is already honoured one level down: with it set,
-  // jpeg_bitstream_read_bit() returns 0 rather than -1 at the end of the
-  // data, and jpeg_decode_huffman() does the same for a code it cannot
-  // match.  So when the flag is on, `rbit < 0` and `sym < 0` are false and
-  // these guards are not reached at all; when it is off, the disjunct is
-  // false.  Every one of these arms is entered for is_last_block and nothing
-  // else - measured with a counter on each, over a sweep that cuts every
-  // scan of three progressive fixtures short at 823 points with the flag both
-  // ways.
-  //
-  // They stay because the two ends are a pair: the day the bitstream reader
-  // stops answering for the flag, these are what keeps the recovery mode
-  // working, and a reader who finds one of them should not have to discover
-  // the other by experiment.  See
-  // JpegLoad.TheStuffZeroRecoveryModeIsOptInAndSalvagesAShortScan.
+  // Each guard below that answers jpeg_bitstream_last_block_short() is the
+  // last-block tolerance: the scan's data ran out inside its final block, the
+  // rest of the block is taken as zero, and the guard records it for the
+  // scan's caller to report.  The zero-fill option needs no guard here: with
+  // it on, jpeg_bitstream_read_bit() and jpeg_huff_decode() never return a
+  // negative value, so none of these is reached.
   //
   // T.81: AC band is [Ss, Se] with 1 <= Ss <= Se <= 63. Clamp to prevent
   // overrun.
@@ -402,7 +389,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
       }
       int rbit = jpeg_bitstream_read_bit(bs);
       if (rbit < 0) {
-        if (is_last_block || bs->recover_stuff_zero) {
+        if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
           rbit = 0; // T.81 B.2.2: padding bit value is unspecified.
         }
         else {
@@ -424,11 +411,8 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
     // first matching codeword only (no longest-match, no EOB peeking).
     int sym = jpeg_huff_decode(bs, ac_tbl);
     if (sym < 0) {
-      if (is_last_block) {
+      if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
         break; // Segment ended; treat as EOB (T.81 B.2.2 padding unspecified).
-      }
-      if (bs->recover_stuff_zero) {
-        break; // Opt-in recovery only (e.g. truncated stream).
       }
       // T.81 B.2.4: entropy-coded segment ends at the next marker.
       return GIMG_ERR_CORRUPT;
@@ -441,7 +425,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
         if (block[k] != 0) {
           int rbit = jpeg_bitstream_read_bit(bs);
           if (rbit < 0) {
-            if (is_last_block || bs->recover_stuff_zero) {
+            if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
               rbit = 0; // T.81 B.2.2 / recovery: treat as 0.
             }
             else {
@@ -467,7 +451,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
     if (size != 0) {
       int b = jpeg_bitstream_read_bit(bs);
       if (b < 0) {
-        if (is_last_block || bs->recover_stuff_zero) {
+        if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
           b = 0; // T.81 B.2.2 / recovery: treat as 0.
         }
         else {
@@ -485,7 +469,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
         else {
           int rbit = jpeg_bitstream_read_bit(bs);
           if (rbit < 0) {
-            if (is_last_block || bs->recover_stuff_zero) {
+            if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
               rbit = 0; // T.81 B.2.2 / recovery: treat as 0.
             }
             else {
@@ -544,12 +528,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
           for (int bi = 0; bi < eobrun_bits; bi++) {
             int b = jpeg_bitstream_read_bit(bs);
             if (b < 0) {
-              if (bs->recover_stuff_zero) {
-                b = 0;
-              }
-              else {
-                return GIMG_ERR_CORRUPT;
-              }
+              return GIMG_ERR_CORRUPT;
             }
             eobrun_extra = (eobrun_extra << 1) | (unsigned int)(b & 1);
           }
@@ -563,7 +542,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
           if (block[k] != 0) {
             int rbit = jpeg_bitstream_read_bit(bs);
             if (rbit < 0) {
-              if (is_last_block || bs->recover_stuff_zero) {
+              if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
                 rbit = 0; // T.81 B.2.2 / recovery: treat as 0.
               }
               else {
@@ -596,7 +575,7 @@ GIMG_Result jpeg_decode_block_progressive_ac_refine(gimg_jpeg_bitstream_t * bs,
         else {
           int rbit = jpeg_bitstream_read_bit(bs);
           if (rbit < 0) {
-            if (is_last_block || bs->recover_stuff_zero) {
+            if (jpeg_bitstream_last_block_short(bs, is_last_block)) {
               rbit = 0; // T.81 B.2.2: padding bit value is unspecified.
             }
             else {

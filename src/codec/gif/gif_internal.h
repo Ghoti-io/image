@@ -43,6 +43,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../codec_internal.h"
+
 /**
  * Length of the Header block (87a 17): "GIF" followed by a three-byte version.
  * The probe matches only the first three, because the version is not a magic -
@@ -170,6 +172,12 @@ typedef struct {
   uint8_t lzw_min_code_size; ///< Initial LZW code width (89a 22).
   unsigned char * lzw;       ///< Sub-blocks concatenated into one code stream.
   size_t lzw_size;           ///< Length of `lzw`.
+
+  /** File offset of the Image Separator (0x2C) that opens this image, and of
+   * the Graphic Control Extension's introducer when it had one, for
+   * diagnostics. */
+  size_t offset;
+  size_t control_offset;
 } gimg_gif_frame_t;
 
 /**
@@ -232,6 +240,9 @@ typedef struct {
    * alternates gets no head start, and a caller who does not - which is all of
    * them - is unaffected. */
   uint8_t cache_background;
+  /** The recoveries made drawing frames [0, cache_next), reported again (and
+   * refused under strict) by a decode that starts from the cached canvas. */
+  gimg_recovery_log_t cache_log;
   bool cache_lock_ready;   ///< `cache_lock` was created and must be destroyed.
   GCU_MUTEX_T cache_lock;  ///< Guards every field in this group.
   /** @} */
@@ -287,10 +298,14 @@ void gimg_gif_cache_reset(gimg_gif_doc_state_t * state);
  * @param frame The frame whose `lzw` bytes are expanded.
  * @param out Receives frame->width * frame->height index bytes.
  * @param out_size Length of `out`, which must be exactly that product.
+ * @param out_damaged_tail May be NULL; set when the frame was filled but the
+ *        code stream then went wrong (an invalid code, or no end code before
+ *        the data ran out), which is ignored and the caller reports.
  * @return GIMG_OK, GIMG_ERR_CORRUPT if the code stream does not yield that
  *         many pixels, or GIMG_ERR_OOM.
  */
 GIMG_Result gimg_gif_expand_lzw(const gimg_gif_frame_t * frame,
-    const GIMG_Allocator * alloc, unsigned char * out, size_t out_size);
+    const GIMG_Allocator * alloc, unsigned char * out, size_t out_size,
+    bool * out_damaged_tail);
 
 #endif // GHOTI_IO_GIMG_SRC_CODEC_GIF_GIF_INTERNAL_H

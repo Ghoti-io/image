@@ -81,7 +81,7 @@ GIMG_API GIMG_Result gimg_jpeg_tables_load(
   size_t len = 0, cap = 0;
   for (;;) {
     uint8_t marker = 0;
-    r = gimg_jpeg_read_marker(stream, &marker);
+    r = gimg_jpeg_read_marker(stream, &marker, NULL);
     if (r != GIMG_OK) {
       // Running out of stream before EOI is a truncated file, not an empty
       // table set: B.4 ends a table-specification stream with EOI.

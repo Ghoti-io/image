@@ -179,7 +179,17 @@ typedef struct {
    * very end of a sound stream; a partition that is short of what the
    * picture needs overruns by more than that. */
   int over;
+  /** Zero bytes the warm-up of Section 7.3 supplied because the partition
+   * was shorter than two bytes, and whether anything was then read: an empty
+   * partition that no row uses is not short of anything. */
+  int warm;
+  int used;
 } vp8_bool;
+
+/** Bytes past the end of the partition the decoder was given. */
+static uint32_t vp8_bool_dry(const vp8_bool * d) {
+  return (uint32_t)d->over + (d->used ? (uint32_t)d->warm : 0u);
+}
 
 /** The most bytes a sound partition's final reads may take from beyond it. */
 #define VP8_BOOL_OVERRUN_ALLOWED 2
@@ -203,9 +213,11 @@ static int vp8_bool_init(vp8_bool * d, const uint8_t * data, size_t size) {
   else if (size == 1u) {
     d->value = (uint32_t)data[0] << 8;
     d->p = data + 1;
+    d->warm = 1;
   }
   else {
     d->p = data;
+    d->warm = 2;
   }
   return 1;
 }
@@ -214,6 +226,7 @@ static int vp8_bool_init(vp8_bool * d, const uint8_t * data, size_t size) {
 static int vp8_bool_read(vp8_bool * d, int prob, int * bit) {
   uint32_t split;
   uint32_t split_shifted;
+  d->used = 1;
   split = 1u + (((d->range - 1u) * (uint32_t)prob) >> 8);
   split_shifted = split << 8;
   if (d->value >= split_shifted) {
@@ -1354,6 +1367,8 @@ typedef struct vp8_pic {
 
 struct gimg_vp8_seq {
   int ready;
+  /** The partitions the last frame decoded with ran dry in. */
+  gimg_webp_vp8_dry_t dry;
   /* Whether this frame's picture is kept as a reference for the next.  The
    * caller sets it from what it knows follows: a still frame has no later
    * frame, and in an animation only a frame whose successor is a lossy inter
@@ -2249,6 +2264,7 @@ GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
   if ((size_t)hdr_bytes + (size_t)part0_size > size || part0_size < 2u) {
     return GIMG_ERR_CORRUPT;
   }
+  seq->dry.count = 0u;
   part0 = data + hdr_bytes;
   tok = part0 + part0_size;
   tok_size = size - ((size_t)hdr_bytes + (size_t)part0_size);
@@ -2953,6 +2969,25 @@ GIMG_Result gimg_webp_vp8_decode_frame(const unsigned char * data, size_t size,
       goto Done;
     }
   }
+  /* Within the allowance, a partition that ran dry still decoded zeros for
+   * bytes it does not have.  The frame stands; the caller reports it. */
+  {
+    const vp8_bool * all[GIMG_WEBP_VP8_MAX_PARTS];
+    unsigned n = 0u;
+    all[n++] = &hdr;
+    for (p = 0; p < npart && n < GIMG_WEBP_VP8_MAX_PARTS; ++p) {
+      all[n++] = &part_dec[p];
+    }
+    for (unsigned k = 0u; k < n; ++k) {
+      const uint32_t bytes = vp8_bool_dry(all[k]);
+      if (bytes > 0u) {
+        const unsigned c = seq->dry.count++;
+        seq->dry.parts[c].part = k;
+        seq->dry.parts[c].end = (size_t)(all[k]->end - data);
+        seq->dry.parts[c].bytes = bytes;
+      }
+    }
+  }
 
   /* A frame-header level of 0 skips the filter, including when the
    * adjustment deltas would raise it, unless segmentation supplies a
@@ -3097,6 +3132,10 @@ Done:
     *out_raster = NULL;
   }
   return r;
+}
+
+const gimg_webp_vp8_dry_t * gimg_vp8_seq_dry(const gimg_vp8_seq * seq) {
+  return &seq->dry;
 }
 
 GIMG_Result gimg_webp_vp8_check_modes(const unsigned char * data, size_t size,

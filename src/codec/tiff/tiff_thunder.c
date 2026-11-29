@@ -86,7 +86,8 @@ static void thunder_emit(thunder_row_t * r, int value) {
 
 GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
     const unsigned char * src, size_t src_size, unsigned char * out,
-    size_t out_size) {
+    size_t out_size, size_t * out_rows) {
+  *out_rows = 0;
   const uint32_t width = ifd->tiled ? ifd->tile_width : ifd->width;
   if (width == 0u) {
     return GIMG_ERR_FORMAT;
@@ -100,6 +101,7 @@ GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
 
   size_t at = 0;
   size_t done = 0;
+  size_t whole = 0; // Rows that reached their last pixel.
   for (; done < rows; done++) {
     thunder_row_t r = {out + (done * row_bytes), width, 0u, 0u};
     while (r.at < width) {
@@ -139,7 +141,11 @@ GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
     if (r.at == 0u && at >= src_size) {
       break; // Out of data with nothing written: the block ends here.
     }
+    if (r.at >= width) {
+      whole++;
+    }
   }
+  *out_rows = whole;
   // A block that ran out early keeps the rows that arrived, as every other
   // short block in this codec does; one that produced nothing is data this
   // decoder could not read.

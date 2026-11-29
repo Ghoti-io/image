@@ -377,16 +377,30 @@ GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
 
+/** Whether a block held everything its geometry says it does. */
+typedef enum {
+  GIMG_TIFF_BLOCK_WHOLE = 0, ///< Every byte the geometry asks for.
+  /** It ran out (or its method failed) before the end: what arrived is
+   * kept and the rest of the block stays zero. */
+  GIMG_TIFF_BLOCK_SHORT,
+  /** No stored bytes at all - the GIS "sparse" convention, offset 0 and
+   * count 0 for a block left empty: the whole block stays zero. */
+  GIMG_TIFF_BLOCK_SPARSE
+} gimg_tiff_block_state_t;
+
 /**
  * Hand back one block's bytes, decompressed if they were compressed.
  *
  * @param want How many bytes the block's geometry says it holds.
  * @param out_owned Set when the caller must free what came back; a stored
  *   block points straight into the file and owns nothing.
+ * @param out_state Whether the block was whole, short or sparse; the caller
+ *   reports the last two as recoveries.
  */
 GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
     const gimg_tiff_ifd_t * ifd, size_t block, size_t want,
-    const unsigned char ** out_bytes, size_t * out_size, bool * out_owned);
+    const unsigned char ** out_bytes, size_t * out_size, bool * out_owned,
+    gimg_tiff_block_state_t * out_state);
 
 /** Undo horizontal differencing over one decompressed block, in place. */
 void gimg_tiff_undo_block_predictor(const gimg_tiff_ifd_t * ifd,
@@ -397,20 +411,38 @@ void gimg_tiff_undo_block_predictor(const gimg_tiff_ifd_t * ifd,
  *
  * @param out_size The block's uncompressed size, which also says how many
  *   rows it holds. A short or damaged block fills what it can.
+ * @param out_rows How many rows decoded completely.
  * @return GIMG_OK when at least one row decoded, GIMG_ERR_CORRUPT when none
  *   did.
  */
 GIMG_Result gimg_tiff_fax_decode(const GIMG_Allocator * allocator,
     const gimg_tiff_ifd_t * ifd, const unsigned char * src, size_t src_size,
-    unsigned char * out, size_t out_size);
+    unsigned char * out, size_t out_size, size_t * out_rows);
 
 /**
- * Decode one strip or tile of a compression-7 file, through this library's
- * own JPEG codec. In tiff_jpeg.c.
+ * Decode one strip or tile of a compression-7 (or 6) file, through this
+ * library's own JPEG codec. In tiff_jpeg.c.
+ *
+ * @p options are the page decode's: their limits, strictness, diagnostics,
+ * chroma upsampling and zero-fill reach the JPEG decode.  What the strip's
+ * JPEG load and decode recover from is reported as of page @p page, with
+ * offsets in the TIFF file (a strip assembled from compression 6 tags has no
+ * single place in the file, and its diagnostics carry the strip's offset).
  */
 GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st,
-    const gimg_tiff_ifd_t * ifd, size_t block, const GIMG_Limits * limits,
+    const gimg_tiff_ifd_t * ifd, size_t block,
+    const GIMG_Decode_Options * options, uint32_t page,
     GIMG_Raster ** out_raster);
+
+/** Whether a compression-6 page's JPEGInterchangeFormat names a datastream
+ * inside the file, which is then read instead of the strips. */
+static inline bool gimg_tiff_ojpeg_interchange_usable(
+    const gimg_tiff_doc_state_t * st, const gimg_tiff_ifd_t * ifd) {
+  return ifd->jpeg_interchange_size >= 4u &&
+      ifd->jpeg_interchange_offset <= st->file_size &&
+      ifd->jpeg_interchange_size <=
+      st->file_size - ifd->jpeg_interchange_offset;
+}
 
 /**
  * Build a complete JPEG datastream for one block of a compression-6 file.
@@ -438,7 +470,7 @@ GIMG_Result gimg_tiff_ojpeg_assemble(const gimg_tiff_doc_state_t * st,
  */
 GIMG_Result gimg_tiff_thunder_decode(const gimg_tiff_ifd_t * ifd,
     const unsigned char * src, size_t src_size, unsigned char * out,
-    size_t out_size);
+    size_t out_size, size_t * out_rows);
 
 /** Whether this codec can undo @p compression. */
 bool gimg_tiff_compression_known(uint16_t compression);

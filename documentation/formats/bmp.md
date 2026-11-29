@@ -87,7 +87,7 @@ document state, and the encoder's row and encoding buffers.
   `BITMAPCOREHEADER`, which has no `biClrUsed` field at all. `biClrUsed` of
   zero means the full 2^bpp; a count larger than the indices can address is
   clamped rather than rejected, since such files are common and the extra
-  entries are simply unreachable. Every index is checked against the entries
+  entries are simply unreachable, and the load reports it as a warning. Every index is checked against the entries
   the file actually carried, on the RLE paths as well.
 - **Row stride:** `(width x bpp + 31) / 32 x 4`, computed in `size_t` with
   checked multiplication, so a wide image cannot wrap the arithmetic into a
@@ -103,11 +103,15 @@ document state, and the encoder's row and encoding buffers.
   RLE24 carries a BGR triple per pixel and uses no palette at all. An RLE4
   encoded run alternates the two nibbles of its value byte, so `0x12` is
   1, 2, 1, 2 and not four copies of one index. A run that overhangs its row is
-  clipped rather than treated as corruption - encoders legitimately emit them
-  - and the decoder refuses to advance past the last row, so no hostile stream
-  can write outside the raster. Pixels a delta skipped are never written and
-  keep the raster's zeroed value, which is transparent rather than opaque
-  black.
+  clipped rather than treated as corruption, and is not reported: encoders
+  emit them (an RLE4 run counts pixels in pairs, so an odd-width row's last
+  run carries one more); the
+  decoder refuses to advance past the last row, so no hostile stream can write
+  outside the raster. Pixels a delta skipped are never written and keep the
+  raster's zeroed value, which is transparent rather than opaque black. A
+  stream that runs out before an end-of-bitmap (or an end-of-line or delta
+  that leaves the last row) leaves the pixels it did not reach the same way,
+  and that is reported as a recovery too.
 - **`BI_JPEG` and `BI_PNG`:** the pixel data of such a file is a whole JPEG or
   PNG stream. It is handed to that format's codec and the decode delegated to
   the resulting document. The payload goes to the codec `biCompression` named
@@ -167,6 +171,29 @@ document state, and the encoder's row and encoding buffers.
   any large allocation, and again at decode; `max_memory` caps the pixel
   buffer and an embedded ICC profile. A rejected file appends a diagnostic
   tagged `bmp` with the stream offset and what was wrong.
+
+### Recoveries
+
+What the codec goes round rather than refuses is reported. At decode, each
+recovery appends one `GIMG_DIAG_WARNING` to `GIMG_Decode_Options.diagnostics`
+when it is set, and `GIMG_Decode_Options.strict` turns it into
+`GIMG_ERR_CORRUPT` with no raster (and a `GIMG_DIAG_ERROR`); the pixels are
+the same either way. At load, each is a `GIMG_DIAG_WARNING` in the
+diagnostics passed to `gimg_doc_load()`. All carry codec `bmp`, `item_index`
+0 (the entry's index in a bitmap array) and no part.
+
+| When | What | Offset | What the codec does |
+|---|---|---|---|
+| Decode | RLE data that ends without an end-of-bitmap, before the last row | End of the pixel data | The pixels not reached are transparent |
+| Load | `biClrUsed` above 2^bpp | The DIB header | The surplus entries are ignored |
+| Load | A Huffman 1D run past the end of its line | The pixel data, plus the byte the run ends in | Clipped |
+| Load | An embedded profile outside the file, implausibly large or unreadable; a linked profile's path too long, outside the file, unreadable or empty | Where the header says it is | The image is untagged |
+| Load | A profile from `icc_resolver` above the codec's ceiling or `max_metadata_size` | 0 | The image is untagged |
+
+Short uncompressed pixel data is not a recovery: it is refused at load with
+`GIMG_ERR_CORRUPT`. A `BI_JPEG` or `BI_PNG` payload's own load and decode
+report under that codec's name, at the payload's place in the file; a bitmap
+array entry's under the entry's item.
 
 ### The two ambiguities, and what this codec does
 
@@ -325,7 +352,7 @@ adding or restricting features.
 | **Channel masks** | Read from a V2+ header, or from the words following a 40-byte header; alpha from a V3+ header or from `BI_ALPHABITFIELDS` | A red, green or blue mask of zero &rarr; `GIMG_ERR_CORRUPT`; a mask whose set bits are not one contiguous run &rarr; `GIMG_ERR_CORRUPT`, because there is no unambiguous shift to read it by. An alpha mask of zero is legal and means no alpha |
 | **Palette** | 4-byte entries after an info header, 3-byte after a core header; `biClrUsed` of 0 means 2^bpp | A `biClrUsed` above 2^bpp is clamped to 2^bpp, not rejected: the surplus entries are unreachable, not wrong. In a `BM` file `bfOffBits` steps over every entry the header states, at any depth (a table above 8 bpp is read as absent but skipped). A bare DIB, as an icon holds, has no `bfOffBits`, so the pixels start after `biClrUsed` entries instead: the surplus and any table above 8 bpp are skipped by length, and a table that runs past the data &rarr; `GIMG_ERR_CORRUPT` An index past the entries the file carried &rarr; `GIMG_ERR_CORRUPT` on decode, since reading it would be an out-of-bounds read |
 | **Pixel data** | `stride x height` bytes read from `bfOffBits`; stride is `(width x bpp + 31) / 32 x 4` in checked `size_t` arithmetic | A file shorter than that &rarr; the stream's error. A stride or buffer size that overflows &rarr; `GIMG_ERR_LIMIT`. `biSizeImage` is ignored except as an upper bound on an embedded stream |
-| **Huffman 1D** | CCITT Group 3 one-dimensional, ITU-T T.4 Tables 1 and 2 plus the shared extended makeup codes. Expanded at load into the packed 1-bit rows an uncompressed image would have held, so nothing downstream knows the file was compressed | T.4 names its runs "white" and "black" and no BMP document says which palette index each is. Settled by measurement: `q/pal1huffmsb.bmp` and `g/pal1.bmp` are one picture stored twice, and only black = index 1 decodes them alike. Runs overhanging a line are clipped, as RLE's are |
+| **Huffman 1D** | CCITT Group 3 one-dimensional, ITU-T T.4 Tables 1 and 2 plus the shared extended makeup codes. Expanded at load into the packed 1-bit rows an uncompressed image would have held, so nothing downstream knows the file was compressed | T.4 names its runs "white" and "black" and no BMP document says which palette index each is. Settled by measurement: `q/pal1huffmsb.bmp` and `g/pal1.bmp` are one picture stored twice, and only black = index 1 decodes them alike. Runs overhanging a line are clipped, which T.4 has no reason to produce, so the load reports each |
 | **RLE** | RLE8, RLE4 and RLE24: encoded runs, absolute runs padded to 16 bits, end-of-line, end-of-bitmap, delta. Overhanging runs are clipped | An absolute run or a delta that runs off the end of the data &rarr; `GIMG_ERR_CORRUPT`. RLE data needs a sized stream, since its length is not predictable from the header and it is taken from `bfOffBits` to the end of the file; an unsized stream &rarr; `GIMG_ERR_UNSUPPORTED` |
 | **Embedded streams** | `BI_JPEG` and `BI_PNG` are loaded through that format's own codec and decoded by it, with the caller's load options unchanged | The payload goes to the codec the header named, never to the prober, so a wrapper cannot nest. A payload that is not of that format &rarr; that codec's error |
 | **64 bits per pixel** | `BI_RGB` only, BGRA of s2.13 fixed point in linear light; each sample goes through the sRGB transfer function to reach the 8-bit raster | Microsoft publishes no specification for it; what is implemented is what bmplib and GIMP agree on, pinned by `q/rgba64.bmp` and `bmp_4x1_rgba64.bmp`. Any compression other than `BI_RGB` at 64bpp &rarr; `GIMG_ERR_CORRUPT`: no channel mask can describe a sample that is not an integer. Samples outside 0.0 to 1.0, which s2.13 can hold, clamp |

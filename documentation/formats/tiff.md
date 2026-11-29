@@ -52,6 +52,10 @@ entry table, a chain that points at a directory already read, or a compression
 this codec does not undo) ends the chain there. The pages before it
 are kept, the load succeeds, and the load diagnostics carry a warning at the
 offset of the one dropped; the reasons it gave are reported as warnings too.
+Every one of those diagnostics has `item_index` set to the page the dropped
+directory would have been (for a dropped level, the page it belongs to). A
+refusal of a directory names it the same way: `item_index` is its page and
+`offset` is the directory's byte offset.
 A next-directory offset may be smaller than the directory it is read from:
 a writer is free to lay its directories out in any order, so the chain is
 followed to any offset inside the file that names a directory not yet read,
@@ -59,6 +63,27 @@ and every page loads. Only naming a directory a second time ends the chain.
 A `SubIFDs` entry that cannot be read, including one naming a directory already
 read, drops only that level. Limits (`max_frame_count`, the directory and
 retained-metadata caps) and allocation failures still refuse the whole file.
+
+**What a load goes on without.** Each of these appends a `GIMG_DIAG_WARNING`
+to the load's diagnostics, with `item_index` the page, `offset` the
+directory entry's and `chunk_or_tag_id` the tag, and the load carries on: an
+entry of a type this codec cannot size or whose values lie outside the file
+(when the tag does not decide how the samples are read - one that does is
+refused), an entry with no values, a tag repeated in one directory (the first
+is used), metadata larger than any real one (ImageDescription, the ASCII
+information tags, ICCProfile, JPEGTables, XMP; dropped), a RATIONAL with a
+zero denominator or a value of the wrong type or count where a resolution,
+StoNits, WhitePoint, PrimaryChromaticities or YCbCrSubSampling is read
+(ignored), YCbCrCoefficients or ReferenceBlackWhite out of range (their
+defaults used), JPEG table tags listing more tables than a frame has
+components, and a value too large for the field it sets in a tag that does not
+decide how the samples are read (ResolutionUnit, ExtraSamples, Orientation,
+NewSubfileType, JPEGProc, JPEGRestartInterval; skipped). A value too large
+for its field in a tag that does decide (ImageWidth, ImageLength,
+BitsPerSample, Compression, Photometric, SamplesPerPixel, RowsPerStrip,
+TileWidth, TileLength, PlanarConfiguration, Predictor, FillOrder,
+SampleFormat, T4Options, T6Options, YCbCrSubSampling) refuses the directory:
+it used to be cut down to fit, so a LONG Compression of 65537 read as 1.
 
 **Tags read (sections 8 and 15).** ImageWidth, ImageLength, BitsPerSample,
 Compression, PhotometricInterpretation, StripOffsets, SamplesPerPixel,
@@ -144,11 +169,44 @@ stored colour is kept.
 strips' contents, so a page whose compressed strips are corrupt loads and
 fails later, on its own: `gimg_item_decode` for that item returns
 `GIMG_ERR_CORRUPT` (a strip that yields no bytes at all) and every other
-item decodes as before, in any order and after the failure. A strip that
+item decodes as before, in any order and after the failure.
+
+**What a page decode recovers from, and how it says so.** A strip that
 yields some bytes and then stops is not a failure: the rows that arrived are
-kept and the rest are zero. `gimg_item_decode` has no diagnostics parameter,
-so the result code is all a caller gets; which strip failed is not reported.
-A caller that must know a page decoded completely has no way to ask.
+kept and the rest are zero. A CCITT or ThunderScan block expands to its full
+size before it is converted, so its missing rows are zero samples (white on a
+WhiteIsZero page); any other block's missing rows stay as the raster was
+created (0 for gray whatever PhotometricInterpretation says, opaque black for
+RGB and YCbCr, transparent for a palette). Each such recovery appends one
+`GIMG_DIAG_WARNING` to `GIMG_Decode_Options.diagnostics`, with codec `tiff`,
+`item_index` the page, `part_index` the strip or tile (numbered as
+StripOffsets or TileOffsets lists them), `offset` where that block starts in
+the file and `chunk_or_tag_id` 273 (StripOffsets) or 324 (TileOffsets); under
+`GIMG_Decode_Options.strict` it is instead a `GIMG_DIAG_ERROR` and the page
+is refused with `GIMG_ERR_CORRUPT`. The recoveries are:
+
+- a stored, LZW, Deflate or PackBits block, a CCITT block, a ThunderScan block
+  or an SGILog block that holds fewer rows than its geometry gives it;
+- a YCbCr block that holds fewer unit rows;
+- a block with no stored bytes (offset 0, count 0: the GIS "sparse"
+  convention, which is not in TIFF 6.0), decoded as zero;
+- a JPEG strip or tile whose frame is smaller than its block;
+- a compression-6 page whose JPEGInterchangeFormat (513) does not name a
+  datastream inside the file, so the strips are read instead (one warning for
+  the page, `part_index` GIMG_DIAG_NO_INDEX, at that tag's offset).
+
+A method that complains only after writing every byte the block needs (an LZW
+strip with no EOI code, bytes after the last row) has lost nothing the
+picture uses and is not reported. The JPEG inside a compression 6 or 7 strip
+is decoded with the caller's strictness, diagnostics, chroma upsampling and
+`jpeg_zero_fill_truncated_scans`, and what that JPEG's load and decode
+recover from is reported as theirs (codec `jpeg`, the JPEG's own
+`part_index`) but about this page, with the offset restated in the TIFF: the
+strip's offset plus the offset inside it, or, for a compression-6 strip whose
+datastream is assembled from tags, the strip's offset alone. What
+compression 6 always needs - an EOI appended, a scan header's 0/0 spectral
+selection read as 0/63, a short table array repeating its last table - is how
+that compression is read, not damage, and is not reported.
 
 **CIE L\*a\*b\*.** PhotometricInterpretation 8 (TIFF 6.0 section 23) and 9
 (ICCLab, from Adobe's TIFF technical note) both come back as RGBA8.

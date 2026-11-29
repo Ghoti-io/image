@@ -886,8 +886,9 @@ typedef struct {
    * writer's own words. A save that fails appends nothing.
    *
    * A load fills a GIMG_Diagnostics passed to gimg_doc_load() with the rules
-   * it found broken; gimg_item_decode() has no diagnostics parameter, so a
-   * decode reports through its result code alone.
+   * it found broken and the recoveries it made, and a decode fills
+   * GIMG_Decode_Options.diagnostics with its recoveries.  When a save decodes
+   * an item that holds no raster, that decode reports nothing here.
    */
   GIMG_Diagnostics * diagnostics;
   uint8_t _reserved[8]; ///< Zero; room to grow.
@@ -1033,17 +1034,82 @@ typedef struct {
    * the reverse; neither does both, so neither setting reproduces either of
    * them exactly.  \ref format_gif "GIF" has the table. */
   uint8_t gif_background;
-  uint8_t _reserved[5]; ///< Zero; room to grow.
+  /** Refuse a damaged file rather than recover from it.
+   *
+   * 0 (default): where a decoder meets damage it has a defined way round -
+   * entropy-coded data that stops inside the last block of a JPEG scan, a
+   * TIFF strip that holds fewer rows than it should, a palette index past the
+   * palette, and the rest of the list in \ref api_options_decode_diagnostics -
+   * it recovers as described there and the decode succeeds.  When
+   * @ref diagnostics is set, every such recovery appends one
+   * GIMG_DIAG_WARNING to it.
+   *
+   * 1: every one of those recoveries is a failure instead.  The decode
+   * returns GIMG_ERR_CORRUPT and no raster, and, when @ref diagnostics is
+   * set, appends one GIMG_DIAG_ERROR saying which recovery it would have
+   * made.  This also overrides jpeg_zero_fill_truncated_scans.  Any other
+   * value is refused with GIMG_ERR_INVALID.
+   *
+   * What a decoder refuses whatever this says is refused either way; this
+   * only decides the cases it would otherwise have recovered.  It has no
+   * effect on gimg_doc_load(), whose own recoveries are reported to the
+   * diagnostics passed there. */
+  uint8_t strict;
+  /** JPEG: decode a scan whose entropy-coded data runs out as though it went
+   * on with zero bits.
+   *
+   * 0 (default) refuses such a scan with GIMG_ERR_CORRUPT unless it runs out
+   * inside the last block of the scan, which is recovered and reported
+   * whatever this says.  1 makes the Huffman bit reader of a progressive
+   * frame, or of a sequential frame coded as several scans (in a
+   * hierarchical sequence too), return zero bits once a scan's data is used
+   * up, and decode a bit pattern that matches no code as the symbol 0, for
+   * the rest of that scan - libjpeg's "premature end of data segment"
+   * behaviour.  The picture is the full size and whatever the missing bits
+   * leave of it; a scan with no data at all is still refused.  Single-scan
+   * sequential frames, lossless frames and arithmetic-coded scans are not
+   * affected.  Each scan it fills is reported as a GIMG_DIAG_WARNING.  It was
+   * the environment variable GIMG_JPEG_RECOVER_STUFF_ZERO, which the library
+   * no longer reads.
+   *
+   * GIMG_Decode_Options.strict overrides it: under strict the first scan
+   * that would be filled fails the decode.  Any value other than 0 or 1 is
+   * refused with GIMG_ERR_INVALID.  Ignored for non-JPEG. */
+  uint8_t jpeg_zero_fill_truncated_scans;
+  uint8_t _reserved[3]; ///< Zero; room to grow.
+  /** Where the decode reports what it recovered from, or NULL for nothing.
+   *
+   * When set it must point to a GIMG_Diagnostics the caller has initialized,
+   * and the decode appends to it: a GIMG_DIAG_WARNING for each recovery it
+   * made (see @ref strict), or the GIMG_DIAG_ERROR of the one that strict
+   * refused.  Each names the codec, the item (`item_index`), the part of it
+   * (`part_index`: strip, tile, scan, partition), the byte offset in the file
+   * where that part starts or where the data ran out, and the chunk, tag or
+   * marker concerned; \ref api_options_decode_diagnostics has the list.
+   * Diagnostics already in the list are kept.  The pixels are the same
+   * whether this is set or not.  When the list cannot grow, the decode fails
+   * with GIMG_ERR_OOM and returns no raster.
+   *
+   * A decode of an animation frame that composes earlier frames reports the
+   * recoveries in those frames too, each under its own item_index, because
+   * the frame asked for is drawn over what they left. */
+  GIMG_Diagnostics * diagnostics;
 } GIMG_Decode_Options;
 
 /**
  * @brief Decode an item to a raster.
  *
- * Reports through its result code alone: there is no GIMG_Diagnostics
- * parameter here, so nothing a decode refuses can say which rule it broke.
- * A load can and does - see GIMG_Save_Report.diagnostics for the three-way
- * summary - so where a file is going to be rejected for its structure, it is
- * rejected at load time with a reason attached.
+ * Where the file is damaged in a way the decoder has a defined recovery for,
+ * the decode recovers and succeeds; GIMG_Decode_Options.diagnostics receives
+ * a warning for each recovery, and GIMG_Decode_Options.strict turns them into
+ * failures.  A refusal is reported through the result code, and through
+ * those diagnostics when the refusal was a recovery that strict ruled out.
+ *
+ * @return GIMG_OK; GIMG_ERR_CORRUPT for damage the decoder does not recover
+ *   from, or any recovery under strict; GIMG_ERR_INVALID for an option value
+ *   out of range; GIMG_ERR_LIMIT, GIMG_ERR_OOM, GIMG_ERR_UNSUPPORTED as the
+ *   decode found; GIMG_ERR_INTERNAL for a null argument.  No raster unless
+ *   GIMG_OK.
  */
 GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);

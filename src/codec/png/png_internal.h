@@ -71,6 +71,7 @@
 #include <ghoti.io/cutil/mutex.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "../codec_internal.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -228,6 +229,10 @@ typedef struct {
   unsigned char * data; ///< Zlib-wrapped DEFLATE (same as IDAT); owned.
   size_t data_size;
   size_t data_cap; ///< Bytes @a data has room for; grown geometrically.
+  /** File offset of the first IDAT or fdAT chunk holding @a data (its length
+   * field), for diagnostics; @a data_type is that chunk's type. */
+  size_t data_offset;
+  gimg_png_chunk_type_t data_type;
 } gimg_png_frame_t;
 
 /** Single ancillary chunk (payload owned). */
@@ -235,6 +240,7 @@ typedef struct {
   gimg_png_chunk_type_t type;
   unsigned char * payload;
   size_t payload_size;
+  size_t offset; ///< File offset of the chunk (its length field).
 } gimg_png_ancillary_t;
 
 /** IHDR payload length (width, height, bit depth, color type, etc.). §11.2.1
@@ -267,6 +273,7 @@ struct gimg_png_doc_state {
                         ///< only (if not first frame).
   size_t idat_size;
   size_t idat_cap; ///< Bytes @a idat has room for; grown geometrically.
+  size_t idat_offset; ///< File offset of the first IDAT chunk.
   gimg_png_ancillary_t * ancillary; ///< Ordered list of ancillary chunks (read
                                     ///< order) for round-trip.
   size_t ancillary_count;
@@ -297,6 +304,10 @@ struct gimg_png_doc_state {
   size_t cache_bytes;           ///< Length of each cached buffer.
   size_t cache_next;            ///< The frame the cached canvas is input to.
   bool cache_lock_ready;        ///< `cache_lock` was created.
+  /** The recoveries made drawing frames [0, cache_next), which a decode
+   * starting from the cached canvas reports (and refuses under strict) as
+   * one starting from nothing would. */
+  gimg_recovery_log_t cache_log;
   GCU_MUTEX_T cache_lock;       ///< Guards every field in this group.
   /** @} */
 };
@@ -540,10 +551,12 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
  * @brief Convert unfiltered raw PNG samples to output-format pixels.
  * Used by both single-frame and APNG decode paths.
  */
-void gimg_png_raw_full_to_pixels(const gimg_png_doc_state_t * state,
+bool gimg_png_raw_full_to_pixels(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, const GIMG_Pixel_Format * format,
     const unsigned char * raw_full, uint32_t w, uint32_t h, size_t row_bytes,
     void * pixels, size_t stride);
+/* Returns true when a palette image held an index past the PLTE entries
+ * (decoded as opaque black, a recovery the caller reports). */
 
 /**
  * @brief Decode one frame's IDAT/fdAT (zlib) to pixels. DEFLATE + unfilter +
@@ -553,7 +566,9 @@ GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, const unsigned char * idat_ptr,
     size_t idat_len, uint32_t w, uint32_t h, const GIMG_Pixel_Format * format,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
-    void ** out_pixels, size_t * out_stride);
+    void ** out_pixels, size_t * out_stride, bool * out_bad_index);
+/* out_bad_index (may be NULL): set when a palette index past PLTE was
+ * decoded as opaque black. */
 
 /**
  * @brief Decode one APNG frame (fcTL + fdAT) to pixels. Thin wrapper around
@@ -564,7 +579,7 @@ GIMG_Result gimg_png_decode_one_apng_frame(
     size_t frame_index, const GIMG_Pixel_Format * format,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
     void ** out_pixels, size_t * out_stride, uint32_t * out_fw,
-    uint32_t * out_fh);
+    uint32_t * out_fh, bool * out_bad_index);
 
 /**
  * @brief PNG codec decode callback: decode item to raster (DEFLATE + filters).

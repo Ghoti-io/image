@@ -59,6 +59,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../core/resolution_internal.h"
 #include "../../core/safe_math_internal.h"
@@ -73,6 +74,18 @@ static void bmp_load_diag(GIMG_Diagnostics * d, size_t offset,
   }
   (void)gimg_diagnostics_append(
       d, "bmp", offset, 0u, GIMG_DIAG_ERROR, action);
+}
+
+/** A load-time recovery: something the load adjusted or dropped and went on
+ * without. */
+static void bmp_load_warn(GIMG_Diagnostics * d, size_t offset,
+    const char * what) {
+  if (!d) {
+    return;
+  }
+  // About the image, which is item 0 (an array entry's load restates it).
+  (void)gimg_diag_append_located(d, "bmp", 0u, GIMG_DIAG_NO_INDEX, offset, 0u,
+      GIMG_DIAG_WARNING, what);
 }
 
 // ---------------------------------------------------------------------------
@@ -930,9 +943,13 @@ static GIMG_Result bmp_load_array(GIMG_Codec * codec, GIMG_Stream * stream,
       break;
     }
     r = gimg_stream_seek(sub, begin);
+    const size_t mark = diagnostics ? diagnostics->count : 0u;
     if (r == GIMG_OK) {
       r = gimg_bmp_load(codec, sub, options, diagnostics, &entries[i]);
     }
+    // The entry's stream spans the file from its start, so the offsets are
+    // already the file's; the item is this entry.
+    gimg_diag_rebase(diagnostics, mark, 0u, (uint32_t)i);
     gimg_stream_destroy(sub);
     if (r != GIMG_OK) {
       bmp_load_diag(diagnostics, begin, "a bitmap array entry did not load");
@@ -1077,6 +1094,15 @@ static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
   if (height_override != 0u) {
     header.height = height_override;
   }
+  if (header.bit_count <= 8 && !gimg_bmp_is_embedded(header.compression) &&
+      header.clr_used > bmp_default_palette_count(header.bit_count)) {
+    // bmp_read_dib_header() clamped it: the entries past 2^bpp are in the
+    // file but no index can reach them, so the palette is cut to the ones
+    // that can.
+    bmp_load_warn(diagnostics, dib_at,
+        "biClrUsed names more palette entries than the bit depth can index; "
+        "the extra entries were ignored");
+  }
 
   // Reject images whose pixel count exceeds the caller's limit before any
   // large allocation happens.
@@ -1151,6 +1177,7 @@ static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
   state->palette_count = header.palette_count;
   state->pixels = pixels;
   state->pixels_size = pixels_size;
+  state->pixels_offset = (size_t)data_offset;
 
   // A Huffman stream is expanded here rather than at decode, into exactly the
   // packed rows an uncompressed 1-bit image would have carried.  After this
@@ -1177,11 +1204,17 @@ static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
       }
     }
     if (r == GIMG_OK) {
+      size_t clipped_at = SIZE_MAX;
       r = gimg_bmp_huffman_expand(state->pixels, state->pixels_size,
-          header.width, header.height, stride, expanded);
+          header.width, header.height, stride, expanded, &clipped_at);
       if (r != GIMG_OK) {
         bmp_load_diag(diagnostics, (size_t)data_offset,
             "the Huffman 1D stream could not be decoded");
+      }
+      else if (clipped_at != SIZE_MAX) {
+        bmp_load_warn(diagnostics, (size_t)data_offset + clipped_at,
+            "a Huffman 1D run overhangs its line; the pixels past the end "
+            "were dropped");
       }
     }
     if (r != GIMG_OK) {
@@ -1198,8 +1231,8 @@ static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
                                : (uint8_t)GIMG_BMP_RGB32_ALPHA_IGNORE;
 
   gimg_bmp_color_from_header(&header, &state->color);
-  r = gimg_bmp_read_profile(
-      stream, &header, limits, alloc, &state->icc, &state->icc_size);
+  r = gimg_bmp_read_profile(stream, &header, limits, alloc, diagnostics,
+      &state->icc, &state->icc_size);
   if (r != GIMG_OK) {
     gimg_bmp_free_doc_state(codec, state);
     return r;
@@ -1217,7 +1250,7 @@ static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
   // from and what it is willing to read.
   if (!state->icc) {
     r = gimg_bmp_read_linked_path(
-        stream, &header, alloc, &state->icc_linked_path);
+        stream, &header, alloc, diagnostics, &state->icc_linked_path);
     if (r != GIMG_OK) {
       gimg_bmp_free_doc_state(codec, state);
       return r;
@@ -1235,8 +1268,10 @@ static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
       if (gimg_metadata_verdict(limits, supplied_size) != GIMG_METADATA_KEEP ||
           (limits && limits->max_memory &&
               supplied_size > limits->max_memory)) {
-        bmp_load_diag(diagnostics, 0u,
-            "the resolved ICC profile is larger than the codec allows");
+        // The load goes on untagged, so this is a recovery, not a refusal.
+        bmp_load_warn(diagnostics, 0u,
+            "the resolved ICC profile is larger than the codec allows; the "
+            "image is untagged");
       }
       else {
         void * copy = gimg_malloc(alloc, supplied_size);
@@ -1263,8 +1298,11 @@ static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Stream * stream,
   }
 
   if (gimg_bmp_is_embedded(header.compression)) {
+    const size_t mark = diagnostics ? diagnostics->count : 0u;
     r = bmp_load_embedded(diagnostics, &header, state->pixels,
         state->pixels_size, options, &state->embedded);
+    // What the inner codec reported, at its place in this file.
+    gimg_diag_rebase(diagnostics, mark, (size_t)data_offset, 0u);
     if (r != GIMG_OK) {
       gimg_bmp_free_doc_state(codec, state);
       return r;

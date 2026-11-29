@@ -235,6 +235,55 @@ Short list of dimension/stream edge cases; update when adding tests. See `image/
 | **DNL after first scan** | make_minimal_jpeg_with_dnl_after_scan (DNL matches SOF 8); LoadJpegWithDnlMismatchFails, LoadJpegDnlBeforeScanFails (negative) |
 | **RST in scan** | make_minimal_jpeg_with_rst_in_scan (RST5), LoadJpegWithRstInScanSucceeds |
 
+## What a decode or a load recovers from
+
+Where a file is damaged in one of the ways below the decoder or the loader
+goes on, and says so: a decode appends a `GIMG_DIAG_WARNING` to
+`GIMG_Decode_Options.diagnostics` for each recovery, and under
+`GIMG_Decode_Options.strict` refuses it with `GIMG_ERR_CORRUPT` and one
+`GIMG_DIAG_ERROR` instead; a load appends its warnings to the diagnostics
+passed to `gimg_doc_load()` (see @ref api_options_decode_diagnostics). The
+pixels are the same whether diagnostics are asked for or not. `codec_name` is
+`"jpeg"`, `item_index` is 0 for the image and 1 for its thumbnail, and
+`part_index` is the scan, numbered from 0 in the order the file's SOS segments
+come (across every frame of a hierarchical sequence). `chunk_or_tag_id` is the
+marker's second byte.
+
+| Recovery | When | Marker | Offset |
+|---|---|---|---|
+| The entropy-coded data of a scan ends inside the scan's last block; the rest of that block is zero (sequential and progressive Huffman scans) | decode | `0xDA` | the marker that ends the scan's data |
+| With `jpeg_zero_fill_truncated_scans`, a scan's data runs out, or holds a bit pattern no code matches, and is decoded as zero bits (one warning per scan) | decode | `0xDA` | the marker that ends the scan's data, or where the pattern is |
+| A restart marker is missing where a restart interval ends; decoding goes on, and a later one is taken where it turns up | decode | `0xD0` | where the marker should have been |
+| A restart marker is out of turn (B.2.1 numbers them 0 to 7 in order); it is taken as the next interval's | decode | `0xD0` | the marker |
+| A scan that codes AC coefficients names a Huffman table no DHT defined; the Annex K luminance AC table is used (progressive and multi-scan frames; a single-scan sequential frame refuses it) | decode | `0xC4` | the scan's data |
+| A component of the frame is coded by no scan; it decodes as zero (a sample of 0 in a single-scan frame, a coefficient of 0, so mid-gray, in a multi-scan one) | decode | 0 | 0 |
+| Bytes that are neither a marker nor fill come between two segments; they are skipped | load | the marker after them | where they start |
+| A restart marker or a second SOI outside any scan; it is ignored | load | `0xD0`-`0xD7`, `0xD8` | the marker |
+| A JPEG thumbnail (Exif IFD1, JFXX) cannot be read; it is dropped, what its load refused is kept as warnings, and one more says it was dropped | load | 0 | where the thumbnail starts |
+
+What the thumbnail's own decode recovers from is reported at load, as of item
+1 and at its place in the file, and again by every decode of item 1, which
+strict refuses. A thumbnail assembled from the strips IFD1 names has no single
+place in the file and is reported at the APP1 segment that holds it.
+
+Not recoveries, and not reported: the zero bytes an arithmetic decoder reads
+once a scan's data ends (T.81 D.2.9 makes that part of decoding, and a real
+encoder's output relies on it; an arithmetic scan cut short is therefore
+indistinguishable from a complete one), an arithmetic decoder's search for the
+next restart marker, entropy-coded data left over after a scan's last block,
+and a TEM marker, which B.1.1.3 leaves for private use.
+
+Refused rather than recovered: a scan that runs out anywhere but inside its
+last block (unless `jpeg_zero_fill_truncated_scans` is set), a scan with no
+data, a file that ends before its EOI, a lossless scan that runs out inside a
+difference (this used to decode the last sample of a cut scan to a wrong value
+with `GIMG_OK`), and a marker segment inside scan data whose length is below
+two (which used to be read as the start of another segment).
+
+`jpeg_zero_fill_truncated_scans` replaces the environment variable
+`GIMG_JPEG_RECOVER_STUFF_ZERO`, which the decoder no longer reads; it also
+no longer writes a line to standard error when it fills.
+
 ## Decode cost
 
 A small file can ask for a great deal of decoding.  This is what bounds it, and what does not, counted as 8x8 blocks the entropy decoders visit (a visit counts even when the block is skipped inside an end-of-band run), so the figures are facts about the file and not about a host.  Times are from a release build at -O1 on a 32-thread x86-64 host.

@@ -40,6 +40,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../codec_internal.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -111,6 +112,7 @@ typedef struct {
   uint32_t vp8_payload_size;
   size_t vp8l_payload_off;
   uint32_t vp8l_payload_size;
+  size_t anmf_offset; ///< File offset of the ANMF chunk header.
 } gimg_webp_frame_t;
 
 extern const unsigned char gimg_webp_signature[GIMG_WEBP_SIGNATURE_LEN];
@@ -195,6 +197,10 @@ typedef struct {
   size_t cache_next;       ///< The frame the cached canvas is input to.
   int cache_prev_key;      ///< Whether frame `cache_next - 1` was a key frame.
   struct gimg_vp8_seq * cache_seq; ///< Sequence state after `cache_next - 1`, or NULL.
+  /** What decoding frames 0 to `cache_next - 1` recovered from, replayed by
+   * a decode that starts from the cached canvas so that it reports - and
+   * under strict refuses - what one that replayed the frames would. */
+  gimg_recovery_log_t cache_log;
   bool cache_lock_ready;   ///< `cache_lock` was created.
   GCU_MUTEX_T cache_lock;  ///< Guards every field in this group.
   /** @} */
@@ -334,6 +340,28 @@ GIMG_Result gimg_webp_vp8_decode(const unsigned char * data, size_t size,
 /** Reference pictures and probabilities carried across one VP8 sequence. */
 typedef struct gimg_vp8_seq gimg_vp8_seq;
 
+/** The first partition and up to eight token partitions. */
+#define GIMG_WEBP_VP8_MAX_PARTS 9u
+
+/**
+ * The partitions of the last VP8 frame decoded that ran dry: the bool decoder
+ * wanted bytes past their end, was given zeros, and the frame decoded because
+ * it wanted no more than VP8_BOOL_OVERRUN_ALLOWED.  A sound stream wants none
+ * (every libwebp and own-encoder fixture decodes with the allowance at zero),
+ * so each is a recovery for the caller to report.
+ */
+typedef struct {
+  struct {
+    uint32_t part;  ///< 0 for the first partition, 1 + n for token partition n.
+    size_t end;     ///< Offset into the VP8 payload where the partition ends.
+    uint32_t bytes; ///< Zero bytes supplied past it.
+  } parts[GIMG_WEBP_VP8_MAX_PARTS];
+  unsigned count;
+} gimg_webp_vp8_dry_t;
+
+/** What the last gimg_webp_vp8_decode_frame() on @p seq ran dry in. */
+const gimg_webp_vp8_dry_t * gimg_vp8_seq_dry(const gimg_vp8_seq * seq);
+
 GIMG_Result gimg_vp8_seq_create(const GIMG_Allocator * alloc,
     gimg_vp8_seq ** out);
 void gimg_vp8_seq_destroy(const GIMG_Allocator * alloc, gimg_vp8_seq * seq);
@@ -372,12 +400,13 @@ GIMG_Result gimg_webp_vp8_check_modes(const unsigned char * data, size_t size,
  * @brief Decode one still picture (VP8 and/or VP8L, optional ALPH) to RGBA8.
  *
  * Used by both the still-image path and per-ANMF frame decode. Exactly one of
- * @a vp8 / @a vp8l must be non-NULL.
+ * @a vp8 / @a vp8l must be non-NULL.  When @a dry is not NULL it receives the
+ * partitions a VP8 bitstream ran dry in (count 0 for VP8L).
  */
 GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
     const unsigned char * vp8l, size_t vp8l_size, const unsigned char * alph,
     size_t alph_size, const GIMG_Allocator * alloc, gimg_vp8_seq * seq,
-    GIMG_Raster ** out_raster);
+    gimg_webp_vp8_dry_t * dry, GIMG_Raster ** out_raster);
 
 /**
  * @brief Parse the 16-byte ANMF header into @a frame geometry and flags.
@@ -393,7 +422,15 @@ GIMG_Result gimg_webp_parse_anmf_header(const unsigned char * header16,
  * frame rectangle to transparent; blend OVER is non-premultiplied alpha.
  */
 GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
-    size_t index, GIMG_Raster ** out_raster);
+    size_t index, const GIMG_Decode_Options * options,
+    GIMG_Raster ** out_raster);
+
+/**
+ * Report the partitions @p dry names as recoveries of item @p item, whose VP8
+ * payload begins at file offset @p payload_off; see gimg_decode_recovered().
+ */
+GIMG_Result gimg_webp_report_dry(const GIMG_Decode_Options * options,
+    uint32_t item, size_t payload_off, const gimg_webp_vp8_dry_t * dry);
 
 /** VP8L transform types (bitstream order). */
 enum {

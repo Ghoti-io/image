@@ -303,8 +303,10 @@ static void bmp_rle_put(const gimg_bmp_header_t * h, uint8_t * dest,
     size_t dest_stride, uint32_t x, uint32_t y, uint8_t r, uint8_t g,
     uint8_t b) {
   if (x >= h->width || y >= h->height) {
-    // Encoders legitimately emit runs that overhang the row; the excess is
-    // discarded rather than treated as corruption.
+    // Encoders legitimately emit runs that overhang the row (an RLE4 run
+    // counts pixels in pairs, so an odd-width row's last run carries one
+    // more); the excess is discarded rather than treated as corruption, and
+    // is not a recovery to report.
     return;
   }
   bmp_put_rgb(dest + ((size_t)bmp_dest_row(h, y) * dest_stride), x, r, g, b);
@@ -331,8 +333,9 @@ static GIMG_Result bmp_rle_plot(const gimg_bmp_doc_state_t * state,
  * carries a BGR triple per pixel and uses no palette at all, which is why the
  * plotting is split into an index form and a literal form.
  */
-static GIMG_Result bmp_decode_rle(
-    const gimg_bmp_doc_state_t * state, GIMG_Raster * raster) {
+static GIMG_Result bmp_decode_rle(const gimg_bmp_doc_state_t * state,
+    GIMG_Raster * raster, const GIMG_Decode_Options * options,
+    uint32_t item_index) {
   const gimg_bmp_header_t * h = &state->header;
   bool rle4 = h->compression == GIMG_BMP_COMP_RLE4;
   bool rle24 = h->compression == GIMG_BMP_COMP_RLE24;
@@ -345,6 +348,10 @@ static GIMG_Result bmp_decode_rle(
 
   uint32_t x = 0;
   uint32_t y = 0;
+  // Set when the stream itself says it is done: an end-of-bitmap, or an
+  // end-of-line or delta that moves past the last row.  Running out of bytes
+  // without either is a stream cut short.
+  bool finished = false;
 
   while (p < end) {
     unsigned int count = *p++;
@@ -390,12 +397,14 @@ static GIMG_Result bmp_decode_rle(
       x = 0;
       y++;
       if (y >= h->height) {
+        finished = true;
         break;
       }
       continue;
     }
     if (value == 1) {
       // End of bitmap.
+      finished = true;
       break;
     }
     if (value == 2) {
@@ -407,6 +416,7 @@ static GIMG_Result bmp_decode_rle(
       x += *p++;
       y += *p++;
       if (y >= h->height) {
+        finished = true;
         break;
       }
       continue;
@@ -442,6 +452,15 @@ static GIMG_Result bmp_decode_rle(
     p += padded;
   }
 
+  if (!finished) {
+    GIMG_Result r = gimg_decode_recovered(options, "bmp", item_index,
+        GIMG_DIAG_NO_INDEX, state->pixels_offset + state->pixels_size, 0u,
+        "the RLE data ends without an end-of-bitmap marker; the pixels it "
+        "did not reach are transparent");
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
   return GIMG_OK;
 }
 
@@ -493,17 +512,29 @@ GIMG_Result gimg_bmp_decode(GIMG_Codec * codec, const GIMG_Item * item,
         !state->array_entries[item->index]) {
       return GIMG_ERR_INTERNAL;
     }
-    return gimg_item_decode(
+    // The entry's offsets are already the file's; its item is this one.
+    const size_t mark =
+        (options && options->diagnostics) ? options->diagnostics->count : 0u;
+    GIMG_Result ar = gimg_item_decode(
         gimg_doc_item(state->array_entries[item->index], 0), options,
         out_raster);
+    gimg_diag_rebase(options ? options->diagnostics : NULL, mark, 0u,
+        (uint32_t)item->index);
+    return ar;
   }
 
   if (gimg_bmp_is_embedded(h->compression)) {
     if (!state->embedded) {
       return GIMG_ERR_INTERNAL;
     }
-    return gimg_item_decode(
+    // What the inner codec reports, at its place in this file.
+    const size_t mark =
+        (options && options->diagnostics) ? options->diagnostics->count : 0u;
+    GIMG_Result er = gimg_item_decode(
         gimg_doc_item(state->embedded, 0), options, out_raster);
+    gimg_diag_rebase(options ? options->diagnostics : NULL, mark,
+        state->pixels_offset, (uint32_t)item->index);
+    return er;
   }
 
   const GIMG_Limits * limits = options ? options->limits : NULL;
@@ -524,7 +555,8 @@ GIMG_Result gimg_bmp_decode(GIMG_Codec * codec, const GIMG_Item * item,
     return r;
   }
 
-  r = gimg_bmp_is_rle(h->compression) ? bmp_decode_rle(state, raster)
+  r = gimg_bmp_is_rle(h->compression)
+      ? bmp_decode_rle(state, raster, options, (uint32_t)item->index)
       : h->bit_count == 64                ? bmp_decode_rgba64(state, raster)
                                           : bmp_decode_uncompressed(state, raster);
   if (r != GIMG_OK) {

@@ -61,8 +61,13 @@ typedef enum {
   GIMG_DIAG_SEVERITY_COUNT
 } GIMG_Diag_Severity;
 
+/** GIMG_Diagnostic.item_index or .part_index when the diagnostic is not about
+ * one item, or one part of an item. */
+#define GIMG_DIAG_NO_INDEX UINT32_MAX
+
 /**
- * @brief Single diagnostic: codec, offset, chunk/tag, severity, action.
+ * @brief Single diagnostic: codec, offset, chunk/tag, severity, action, and
+ * which item and which part of it.
  */
 typedef struct {
   const char * codec_name;        ///< Name of the codec that raised the diagnostic.
@@ -71,6 +76,15 @@ typedef struct {
   GIMG_Diag_Severity severity;    ///< Warning or error.
   const char *
       recommended_action; ///< Optional; e.g. "increase max_chunk_size".
+  /** The document item (page, frame, entry) concerned, numbered from 0 as
+   * gimg_doc_item() numbers them, or GIMG_DIAG_NO_INDEX. */
+  uint32_t item_index;
+  /** The part of that item: the strip or tile of a TIFF page, the scan of a
+   * JPEG frame, the token partition of a VP8 frame, numbered from 0 in the
+   * order the file lists them; or GIMG_DIAG_NO_INDEX when the item has no
+   * such parts or the diagnostic is about the whole item.  What a part is
+   * for each codec is in \ref api_options_decode_diagnostics. */
+  uint32_t part_index;
   uint8_t _reserved[8]; ///< Zero; room to grow.
 } GIMG_Diagnostic;
 
@@ -119,6 +133,8 @@ GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d,
  * @param recommended_action Optional message (e.g. "increase max_chunk_size");
  *   stored by reference, may be NULL.
  * @return GIMG_OK or GIMG_ERR_OOM if realloc failed.
+ *
+ * The appended diagnostic's item_index and part_index are GIMG_DIAG_NO_INDEX.
  */
 GIMG_API GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * diagnostics,
     const char * codec_name, size_t offset, uint32_t chunk_or_tag_id,

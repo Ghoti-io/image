@@ -119,6 +119,12 @@ GIMG_Result jpeg_lossless_decode_diff(gimg_jpeg_bitstream_t * bs,
     return GIMG_OK;
   }
   int32_t bits = (int32_t)jpeg_bitstream_read_bits(bs, s);
+  if (bits < 0) {
+    // The data ran out inside the difference's magnitude bits.  This used to
+    // go unchecked, so -1 went through EXTEND below as a difference and the
+    // last sample of a scan cut there came back as a wrong value with GIMG_OK.
+    return GIMG_ERR_CORRUPT;
+  }
   // EXTEND (T.81 Figure F.12): a value whose top bit is clear is negative.
   if (bits < (1 << (s - 1))) {
     bits += (int32_t)(((uint32_t)-1) << s) + 1;
@@ -397,8 +403,7 @@ GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t * state,
             }
           }
           else {
-            bs.expect_rst = 1;
-            jpeg_bitstream_align_skip_rst(&bs);
+            jpeg_bitstream_restart(&bs);
             if (bs.rst_just_skipped) {
               bs.rst_just_skipped = 0;
             }
@@ -486,6 +491,14 @@ GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t * state,
         restart_now = 0;
       }
     }
+    r = jpeg_report_scan(options, scan, is_arith ? NULL : &bs);
+    if (r != GIMG_OK) {
+      goto fail;
+    }
+  }
+  r = jpeg_report_uncoded(options, sof, state->scans, state->num_scans);
+  if (r != GIMG_OK) {
+    goto fail;
   }
 
   // Undo the point transform (H.1.2) and widen to the raster's depth.

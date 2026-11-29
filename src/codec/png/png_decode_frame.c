@@ -152,12 +152,15 @@ GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, const unsigned char * idat_ptr,
     size_t idat_len, uint32_t w, uint32_t h, const GIMG_Pixel_Format * format,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
-    void ** out_pixels, size_t * out_stride) {
+    void ** out_pixels, size_t * out_stride, bool * out_bad_index) {
   if (!out_pixels || !out_stride) {
     return GIMG_ERR_INTERNAL;
   }
   *out_pixels = NULL;
   *out_stride = 0;
+  if (out_bad_index) {
+    *out_bad_index = false;
+  }
 
   if (!idat_ptr || idat_len < GIMG_PNG_ZLIB_MIN_BYTES) {
     return GIMG_ERR_CORRUPT; // Truncated or empty zlib payload.
@@ -306,8 +309,11 @@ GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
     return GIMG_ERR_OOM;
   }
   memset(pixels, 0, stride * (size_t)h);
-  gimg_png_raw_full_to_pixels(
+  const bool bad_index = gimg_png_raw_full_to_pixels(
       state, ihdr, format, raw_full, w, h, row_bytes, pixels, stride);
+  if (out_bad_index) {
+    *out_bad_index = bad_index;
+  }
   gimg_free(alloc, raw_full);
   *out_pixels = pixels;
   *out_stride = stride;
@@ -318,7 +324,7 @@ GIMG_Result gimg_png_decode_one_apng_frame(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, size_t frame_index,
     const GIMG_Pixel_Format * format, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, void ** out_pixels, size_t * out_stride,
-    uint32_t * out_fw, uint32_t * out_fh) {
+    uint32_t * out_fw, uint32_t * out_fh, bool * out_bad_index) {
   if (!state->frames || frame_index >= state->frame_count) {
     return GIMG_ERR_FORMAT;
   }
@@ -326,7 +332,8 @@ GIMG_Result gimg_png_decode_one_apng_frame(const gimg_png_doc_state_t * state,
   uint32_t fw = frame->fctl.width;
   uint32_t fh = frame->fctl.height;
   GIMG_Result r = gimg_png_decode_idat_to_pixels(state, ihdr, frame->data,
-      frame->data_size, fw, fh, format, alloc, limits, out_pixels, out_stride);
+      frame->data_size, fw, fh, format, alloc, limits, out_pixels, out_stride,
+      out_bad_index);
   if (r == GIMG_OK && out_fw) {
     *out_fw = fw;
   }

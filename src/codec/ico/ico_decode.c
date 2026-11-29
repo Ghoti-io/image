@@ -47,8 +47,53 @@ static int32_t ico_i32(const unsigned char * p) {
   return (int32_t)raw;
 }
 
+/** The diagnostics a decode reports to, or NULL. */
+static GIMG_Diagnostics * ico_diag(const GIMG_Decode_Options * options) {
+  return options ? options->diagnostics : NULL;
+}
+
+/**
+ * Hand on what a payload's own load reported, restated at @p at and as of
+ * item @p index.  That load runs inside this decode, so a recovery it made is
+ * this decode's: each warning goes through gimg_decode_recovered(), which
+ * refuses it under strict; anything else (the reasons a load failed) is
+ * passed on as it is.
+ */
+static GIMG_Result ico_forward_nested_load(const GIMG_Decode_Options * options,
+    GIMG_Diagnostics * nested, size_t at, uint32_t index) {
+  gimg_diag_rebase(nested, 0u, at, index);
+  for (size_t i = 0; i < nested->count; i++) {
+    const GIMG_Diagnostic * e = &nested->items[i];
+    GIMG_Result r = GIMG_OK;
+    if (e->severity == GIMG_DIAG_WARNING) {
+      r = gimg_decode_recovered(options, e->codec_name, e->item_index,
+          e->part_index, e->offset, e->chunk_or_tag_id,
+          e->recommended_action);
+    }
+    else if (ico_diag(options)) {
+      GIMG_Diagnostics one;
+      memset(&one, 0, sizeof(one));
+      one.items = (GIMG_Diagnostic *)e;
+      one.count = 1u;
+      one.capacity = 1u;
+      r = gimg_diag_forward(ico_diag(options), &one);
+    }
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
+  return GIMG_OK;
+}
+
+/**
+ * A PNG payload.  Its load and its decode both report to the caller's
+ * diagnostics - what a nested load recovers from is part of this decode - and
+ * everything they append is restated at @p at, the payload's offset in the
+ * icon, and as of item @p index.
+ */
 static GIMG_Result ico_decode_png(const unsigned char * bytes, size_t size,
-    const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
+    size_t at, uint32_t index, const GIMG_Decode_Options * options,
+    GIMG_Raster ** out_raster) {
   GIMG_Codec * png = gimg_codec_by_name("png");
   if (!png || !png->load_cb || !png->decode_cb) {
     return GIMG_ERR_UNSUPPORTED;
@@ -65,23 +110,44 @@ static GIMG_Result ico_decode_png(const unsigned char * bytes, size_t size,
   if (options) {
     load_opts.limits = options->limits;
   }
+  GIMG_Diagnostics * diag = ico_diag(options);
+  GIMG_Diagnostics nested;
+  memset(&nested, 0, sizeof(nested));
   GIMG_Doc * doc = NULL;
-  r = png->load_cb(png, stream, &load_opts, NULL, &doc);
+  r = png->load_cb(png, stream, &load_opts, &nested, &doc);
   gimg_stream_destroy(stream);
+  GIMG_Result fr = ico_forward_nested_load(options, &nested, at, index);
+  gimg_diagnostics_destroy(&nested);
+  if (r == GIMG_OK && fr != GIMG_OK) {
+    r = fr;
+  }
   if (r != GIMG_OK || !doc || gimg_doc_item_count(doc) == 0) {
     if (doc) {
       gimg_doc_destroy(doc);
     }
     return r != GIMG_OK ? r : GIMG_ERR_CORRUPT;
   }
+  const size_t mark = diag ? diag->count : 0u;
   r = png->decode_cb(png, gimg_doc_item(doc, 0), options, out_raster);
   gimg_doc_destroy(doc);
+  gimg_diag_rebase(diag, mark, at, index);
+  if (r != GIMG_OK && *out_raster) {
+    gimg_raster_destroy(*out_raster);
+    *out_raster = NULL;
+  }
   return r;
 }
 
+/**
+ * A DIB payload.  As for a PNG one, the nested BMP load and decode report to
+ * the caller's diagnostics, restated at the entry's offset and as of item
+ * @p index; then this reports its own recoveries with the mask.
+ */
 static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
-    const unsigned char * bytes, size_t size, GIMG_Codec * bmp_codec,
-    const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
+    uint32_t index, const unsigned char * bytes, size_t size,
+    GIMG_Codec * bmp_codec, const GIMG_Decode_Options * options,
+    GIMG_Raster ** out_raster) {
+  GIMG_Diagnostics * diag = ico_diag(options);
   if (size < 40u) {
     return GIMG_ERR_CORRUPT;
   }
@@ -148,9 +214,19 @@ static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
     load_opts.limits = options->limits;
   }
   GIMG_Doc * dib_doc = NULL;
+  GIMG_Diagnostics nested;
+  memset(&nested, 0, sizeof(nested));
   r = gimg_bmp_load_dib(
-      bmp_codec, stream, real_height, &load_opts, NULL, &dib_doc);
+      bmp_codec, stream, real_height, &load_opts, &nested, &dib_doc);
   size_t after_xor = gimg_stream_tell(stream);
+  {
+    GIMG_Result fr = ico_forward_nested_load(
+        options, &nested, (size_t)entry->offset, index);
+    gimg_diagnostics_destroy(&nested);
+    if (r == GIMG_OK && fr != GIMG_OK) {
+      r = fr;
+    }
+  }
   if (r != GIMG_OK || !dib_doc) {
     gimg_stream_destroy(stream);
     if (dib_doc) {
@@ -181,6 +257,7 @@ static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
       bmp_state->header.compression == GIMG_BMP_COMP_RGB;
 
   GIMG_Raster * raster = NULL;
+  const size_t mark = diag ? diag->count : 0u;
   r = bmp_codec->decode_cb
       ? bmp_codec->decode_cb(bmp_codec, gimg_doc_item(dib_doc, 0), options,
             &raster)
@@ -188,6 +265,7 @@ static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
   gimg_doc_destroy(dib_doc);
   dib_doc = NULL;
   bmp_state = NULL;
+  gimg_diag_rebase(diag, mark, (size_t)entry->offset, index);
   if (r != GIMG_OK || !raster) {
     gimg_stream_destroy(stream);
     return r != GIMG_OK ? r : GIMG_ERR_CORRUPT;
@@ -221,14 +299,36 @@ static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
     }
   }
 
+  // Where the AND mask is, or would be, in the icon.
+  const size_t mask_at = (size_t)entry->offset + after_xor;
   if (xor_alpha || mask_avail > 0u) {
     // No alpha channel: the AND mask is the transparency (absent means
     // opaque).  With one: the mask is used only when the alpha channel is
     // identically zero (§5.3), and then only if it is complete.
     int force = !xor_alpha;
+    int made_opaque = 0;
     r = gimg_ico_apply_and_mask(raster,
         mask_avail > 0u ? bytes + after_xor : NULL, mask_avail, force,
-        top_down);
+        top_down, &made_opaque);
+    if (r == GIMG_OK && made_opaque) {
+      r = gimg_decode_recovered(options, "ico", index, GIMG_DIAG_NO_INDEX,
+          mask_at, 0u,
+          "a 32-bit entry's alpha is all zero and its AND mask is missing or "
+          "short; the icon was made opaque");
+    }
+    if (r != GIMG_OK) {
+      gimg_raster_destroy(raster);
+      gimg_stream_destroy(stream);
+      return r;
+    }
+  }
+  else {
+    // No alpha channel and no AND mask at all, which every DIB entry is
+    // meant to carry: nothing says which pixels are transparent, so the
+    // icon is opaque.
+    r = gimg_decode_recovered(options, "ico", index, GIMG_DIAG_NO_INDEX,
+        mask_at, 0u,
+        "the entry has no AND mask; the icon was made opaque");
     if (r != GIMG_OK) {
       gimg_raster_destroy(raster);
       gimg_stream_destroy(stream);
@@ -263,28 +363,16 @@ GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item * item,
   const unsigned char * payload = state->file_bytes + entry->offset;
 
   if (entry->kind == GIMG_ICO_PAYLOAD_KIND_PNG) {
-    return ico_decode_png(payload, entry->size, options, out_raster);
+    return ico_decode_png(payload, entry->size, (size_t)entry->offset,
+        (uint32_t)index, options, out_raster);
   }
 
   GIMG_Codec * bmp = gimg_codec_by_name("bmp");
   if (!bmp) {
     return GIMG_ERR_UNSUPPORTED;
   }
-  GIMG_Result r =
-      ico_decode_dib(entry, payload, entry->size, bmp, options, out_raster);
-  if (r != GIMG_OK) {
-    return r;
-  }
-
-  // Directory vs payload disagreement: note it, trust the payload.
-  uint32_t dir_w = gimg_ico_dir_dim(entry->dir_width);
-  uint32_t dir_h = gimg_ico_dir_dim(entry->dir_height);
-  if (*out_raster &&
-      (gimg_raster_width(*out_raster) != dir_w ||
-          gimg_raster_height(*out_raster) != dir_h)) {
-    // Decode has no diagnostics parameter; the note is recorded at load when
-    // we can. A mismatch discovered only at decode is still correct to trust
-    // the payload — leave the raster as-is.
-  }
-  return GIMG_OK;
+  // A directory that disagrees with the payload is reported at load; the
+  // payload is the picture, so a decode has nothing to recover from there.
+  return ico_decode_dib(entry, (uint32_t)index, payload, entry->size, bmp,
+      options, out_raster);
 }

@@ -50,6 +50,7 @@
 #include "../shared/ccitt.h"
 #include "bmp_internal.h"
 
+#include <stdint.h>
 #include <string.h>
 
 
@@ -90,7 +91,11 @@ static void g31d_skip_eol(gimg_ccitt_bits_t * b) {
 }
 
 GIMG_Result gimg_bmp_huffman_expand(const unsigned char * data, size_t size,
-    uint32_t width, uint32_t height, size_t stride, unsigned char * out) {
+    uint32_t width, uint32_t height, size_t stride, unsigned char * out,
+    size_t * out_clipped_at) {
+  if (out_clipped_at) {
+    *out_clipped_at = SIZE_MAX;
+  }
   if (!data || !out || !width || !height) {
     return GIMG_ERR_INTERNAL;
   }
@@ -116,7 +121,10 @@ GIMG_Result gimg_bmp_huffman_expand(const unsigned char * data, size_t size,
         // A run that overhangs the line is clipped rather than refused, the
         // same judgment the RLE decoder makes: the pixels it would have
         // written past the end have nowhere to go, and the rest of the image
-        // is still readable.
+        // is still readable.  The caller reports it.
+        if (out_clipped_at && *out_clipped_at == SIZE_MAX) {
+          *out_clipped_at = bits.bit / 8u;
+        }
         run = width - x;
       }
       if (!white) {

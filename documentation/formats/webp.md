@@ -137,6 +137,14 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   reverse, random and looping walks byte for byte with a cold decode of each
   frame, and count allocations (48 lossless frames: 8376 calls for a walk
   before, 528 after, against 340 for decoding the last frame cold).
+  The cache also keeps what decoding the frames it covers recovered from,
+  and a decode that starts from it reports those again (see Recoveries).
+- **Duration.** An ANMF duration is 24 bits of milliseconds and an item's
+  delay is a 16-bit numerator over 1000, so a duration above 65535 ms is
+  clamped to 65535 and the load reports it.
+- **`ALPH` beside `VP8L`.** `ALPH` is the alpha of a VP8 bitstream; a VP8L one
+  carries its own. Beside VP8L it is set aside, in a still image and in an
+  ANMF frame alike (a frame used to apply it), and the load reports it.
 - **VP8L encode** of a still image (first document item): Huffman over
   literals, subtract-green when `webp_effort` ≥ 1, optional `ICCP` / `EXIF` /
   `XMP ` via `VP8X`. See Save.
@@ -356,6 +364,45 @@ one-axis bar is unable to see.
 | VP8 decode | keyframe and, in one sequence, interframe → RGBA, optional ALPH merge, 9-3-3-1 chroma; a keyframe matches `dwebp` | a still interframe → `GIMG_ERR_CORRUPT`; version above 3 → `GIMG_ERR_UNSUPPORTED` |
 | Animation | ANMF → `FRAME` items; composite matches `anim_dump -pam` | rectangle past canvas / no bitstream → `GIMG_ERR_CORRUPT`; over `max_frame_count` → `GIMG_ERR_LIMIT` |
 | Encode | VP8L still (default) or VP8 lossy, with an `ALPH` plane (VP8L when shorter) when the lossy picture is non-opaque; a multi-item document is `ANIM`/`ANMF`, each frame the rectangle that changed; optional ICCP/EXIF/XMP; lossless round-trip identity | non-8-bit, a frame that is not the canvas size, or dispose-to-previous → `GIMG_ERR_UNSUPPORTED`; over the frame cap → `GIMG_ERR_LIMIT` |
+
+## Recoveries
+
+What the codec goes round rather than refuses is reported. At decode each
+recovery appends one `GIMG_DIAG_WARNING` to `GIMG_Decode_Options.diagnostics`
+when it is set, and `GIMG_Decode_Options.strict` turns it into
+`GIMG_ERR_CORRUPT` with no raster (and a `GIMG_DIAG_ERROR`); the pixels are
+the same either way. At load each is a `GIMG_DIAG_WARNING` in the diagnostics
+passed to `gimg_doc_load()`. All carry codec `webp`; `chunk_or_tag_id` is the
+chunk's four letters read as a big-endian number (`'ANMF'` is `0x414E4D46`).
+
+| When | What | Item, part | Offset | What the codec does |
+|---|---|---|---|---|
+| Decode | A VP8 partition the bool decoder runs past, by no more than the two bytes it allows | The frame; 0 for the first partition, 1 + *n* for token partition *n* | Where the partition ends | The missing bytes are read as zeros |
+| Load | An ANMF duration above 65535 ms | The frame | The ANMF chunk | Clamped to 65535 ms |
+| Load | `ALPH` beside `VP8L`, in a still image or a frame | The image or frame | The ALPH chunk | Set aside |
+| Load | A second `VP8 `, `VP8L` or `ALPH` chunk in a still image | 0 | That chunk | Only the first is used |
+| Load | One to seven bytes at the end of the RIFF payload | none | Where they start | Ignored |
+
+A partition that runs dry is damage and not the end of a sound stream: every
+lossy file in `tests/data/webp`, from libwebp and from this library's writer,
+decodes with the allowance set to zero, which the decode-diagnostics test
+`DecodeDiagWebp.NoFixtureRunsDry` measures again on every run. Past the allowance
+the frame is refused, as libwebp does. A partition shorter than the two bytes
+Section 7.3 warms the decoder with is reported for the bytes it lacked once
+anything is read from it; the allowance that refuses a frame is still
+measured without them.
+
+Decoding frame *i* of an animation composites frames `0…i`, so a recovery in
+an earlier frame is reported under that frame's item, whether the frames are
+decoded again or the decode starts from the cached canvas.
+
+A lossless stream that runs out inside the extra bits of its last backward
+reference used to decode that reference with a wrong distance and return
+`GIMG_OK`; it is refused with `GIMG_ERR_CORRUPT`. A lossy inter frame that
+keeps segmentation on without a map, when the frame before it had none,
+reads segment 0 for every macroblock: segment ids persist from frame to
+frame (RFC 6386 section 9.3) and start at 0, so that is the state the stream
+left, not a recovery.
 
 ## Where this codec differs from libwebp
 

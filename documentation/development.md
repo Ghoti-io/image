@@ -353,8 +353,9 @@ JPEG debug and trace output are controlled by **compile-time** defines in
 for a debug build, define it when compiling (e.g. `-DGIMG_JPEG_DEBUG_LOAD=1`).
 See that header for the full list (e.g. `GIMG_JPEG_DEBUG_LOAD`,
 `GIMG_JPEG_DEBUG_RST_DEC`, `GIMG_JPEG_DUMP_FIRST_MCU_COEF`). Dump options that
-write files may still read the output path from the same-named environment
-variable when the category is enabled at compile time.
+write files read the output path from the same-named environment variable,
+and only when the category is enabled at compile time; no build of the library
+turns one on. The decoder carries none of them any more.
 
 The progressive decoder's own step tracing is **not** among them any more. It
 was nineteen categories driving 785 lines across `jpeg_block.c`,
@@ -367,11 +368,12 @@ is why the comparison scripts under `tests/data/jpeg/` cannot drive our side
 against libjpeg, that work is done, and they were deleted rather than left
 looking like a debugging facility that works.
 
-**Behavior-altering options** `recover_stuff_zero` and `pad_at_eob` remain
-**runtime** (environment variable) for field debugging of truncated or
-non-byte-aligned streams. They are not part of T.81; use only for recovery.
-Set `GIMG_JPEG_RECOVER_STUFF_ZERO=1` to enable recover_stuff_zero (treat missing
-bits at segment end as 0). Do not set pad_at_eob for normal decode.
+**Nothing here changes what a decode returns.** The one switch that did -
+zero-filling a scan whose entropy-coded data runs out, once read from the
+environment variable `GIMG_JPEG_RECOVER_STUFF_ZERO` - is the decode option
+`GIMG_Decode_Options.jpeg_zero_fill_truncated_scans`, reported through the
+decode's diagnostics like every other recovery (see \ref format_jpeg "JPEG").
+The library reads no environment variable.
 
 **Other codecs (e.g. PNG):** If adding debug or trace in the future, use
 compile-time defines in a single internal header (e.g. `png_debug_internal.h`)

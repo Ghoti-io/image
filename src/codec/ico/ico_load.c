@@ -32,6 +32,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/diagnostics_internal.h"
 #include "../codec_internal.h"
 #include "ico_internal.h"
 
@@ -182,9 +183,9 @@ GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * stream,
           !(bi_h != 0u && dir_h == bi_h && dir_w == bi_w)) {
         bi_h /= 2u;
       }
-      if (bi_w != dir_w || bi_h != dir_h) {
-        ico_load_diag(diagnostics,
-            (size_t)ent->offset, GIMG_DIAG_WARNING,
+      if ((bi_w != dir_w || bi_h != dir_h) && diagnostics) {
+        (void)gimg_diag_append_located(diagnostics, "ico", (uint32_t)i,
+            GIMG_DIAG_NO_INDEX, (size_t)ent->offset, 0u, GIMG_DIAG_WARNING,
             "directory dimensions disagree with the DIB payload");
       }
     }

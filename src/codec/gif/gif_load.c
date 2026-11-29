@@ -43,6 +43,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../codec_internal.h"
@@ -54,6 +55,18 @@ static void gif_load_diag(
     return;
   }
   (void)gimg_diagnostics_append(d, "gif", offset, 0u, GIMG_DIAG_ERROR, action);
+}
+
+/** A load-time recovery: the load goes on without, or around, what is said.
+ * @p block is the block concerned: 0x2C an image, 0x21F9 a Graphic Control
+ * Extension, 0x21FE a Comment Extension, 0x3B the trailer, 0 the screen. */
+static void gif_load_warn(GIMG_Diagnostics * d, uint32_t item_index,
+    size_t offset, uint32_t block, const char * what) {
+  if (!d) {
+    return;
+  }
+  (void)gimg_diag_append_located(d, "gif", item_index, GIMG_DIAG_NO_INDEX,
+      offset, block, GIMG_DIAG_WARNING, what);
 }
 
 /** Every multi-byte field in a GIF is little-endian (89a 3). */
@@ -198,6 +211,7 @@ typedef struct {
   bool has_transparency;
   uint8_t transparent_index;
   uint16_t delay_cs;
+  size_t offset; ///< Where the extension's introducer is in the file.
 } gif_pending_control_t;
 
 static GIMG_Result gif_append_frame(const GIMG_Allocator * alloc,
@@ -230,6 +244,9 @@ static GIMG_Result gif_read_image(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, gimg_gif_doc_state_t * state,
     const gif_pending_control_t * control) {
+  // The separator was read by the caller, so the image starts one byte back.
+  const size_t here = gimg_stream_tell(stream);
+  const size_t image_offset = (here != (size_t)-1 && here > 0u) ? here - 1u : 0u;
   unsigned char desc[GIMG_GIF_IMAGE_DESCRIPTOR_LEN];
   GIMG_Result r = gimg_stream_read_exact(stream, desc, sizeof(desc));
   if (r != GIMG_OK) {
@@ -244,6 +261,7 @@ static GIMG_Result gif_read_image(GIMG_Stream * stream,
     return r;
   }
 
+  frame->offset = image_offset;
   frame->left = gif_read_u16(desc + 0);
   frame->top = gif_read_u16(desc + 2);
   frame->width = gif_read_u16(desc + 4);
@@ -258,6 +276,7 @@ static GIMG_Result gif_read_image(GIMG_Stream * stream,
     frame->has_transparency = control->has_transparency;
     frame->transparent_index = control->transparent_index;
     frame->delay_cs = control->delay_cs;
+    frame->control_offset = control->offset;
   }
 
   // An image of no area carries no pixels and cannot be composited anywhere.
@@ -324,7 +343,8 @@ static GIMG_Result gif_read_image(GIMG_Stream * stream,
  * offsets and a different length means the block is not the one named.
  */
 static GIMG_Result gif_read_graphic_control(GIMG_Stream * stream,
-    GIMG_Diagnostics * diagnostics, gif_pending_control_t * control) {
+    GIMG_Diagnostics * diagnostics, gif_pending_control_t * control,
+    size_t ext_offset) {
   unsigned char len = 0;
   GIMG_Result r = gimg_stream_read_exact(stream, &len, 1u);
   if (r != GIMG_OK) {
@@ -353,7 +373,16 @@ static GIMG_Result gif_read_graphic_control(GIMG_Stream * stream,
     return GIMG_ERR_CORRUPT;
   }
 
+  if (control->present) {
+    // 89a 23: at most one control block precedes an image.  The later one
+    // is the one in force, as in every other decoder, and the earlier is
+    // dropped.
+    gif_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, control->offset, 0x21F9u,
+        "a second graphic control extension before the same image replaced "
+        "this one");
+  }
   control->present = true;
+  control->offset = ext_offset;
   control->disposal = (uint8_t)((body[0] >> 2) & 0x07u);
   control->has_transparency = (body[0] & 0x01u) != 0u;
   control->delay_cs = gif_read_u16(body + 1);
@@ -425,7 +454,8 @@ static GIMG_Result gif_read_application(GIMG_Stream * stream,
  */
 static GIMG_Result gif_append_comment(gimg_gif_doc_state_t * state,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
-    const unsigned char * text, size_t len) {
+    const unsigned char * text, size_t len, bool * out_dropped) {
+  *out_dropped = false;
   size_t framed = 0;
   size_t need = 0;
   if (!gcu_safe_add_size(len, GIMG_GIF_RAW_COMMENT_PREFIX, &framed) ||
@@ -449,6 +479,7 @@ static GIMG_Result gif_append_comment(gimg_gif_doc_state_t * state,
     if (v == GIMG_METADATA_IMPLAUSIBLE) {
       // The picture is not wrong, so this comment is dropped rather than the
       // file refused.
+      *out_dropped = true;
       return GIMG_OK;
     }
   }
@@ -515,6 +546,7 @@ void gimg_gif_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   gimg_free(alloc, state->frames);
   gimg_free(alloc, state->comments);
   gimg_free(alloc, state->cache_canvas);
+  gimg_recovery_log_free(&state->cache_log, alloc);
   if (state->cache_lock_ready) {
     GCU_MUTEX_DESTROY(state->cache_lock);
   }
@@ -605,11 +637,8 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
         gimg_gif_free_doc_state(codec, state);
         return r;
       }
-      if (diagnostics) {
-        (void)gimg_diagnostics_append(diagnostics, "gif",
-            gimg_stream_tell(stream), 0u, GIMG_DIAG_WARNING,
-            "the stream ends without a trailer");
-      }
+      gif_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, gimg_stream_tell(stream),
+          GIMG_GIF_BLOCK_TRAILER, "the stream ends without a trailer");
       break;
     }
 
@@ -640,6 +669,9 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
       continue;
     }
     if (introducer == GIMG_GIF_BLOCK_EXTENSION) {
+      const size_t ext_here = gimg_stream_tell(stream);
+      const size_t ext_offset =
+          (ext_here != (size_t)-1 && ext_here > 0u) ? ext_here - 1u : 0u;
       unsigned char label = 0;
       r = gimg_stream_read_exact(stream, &label, 1u);
       if (r != GIMG_OK) {
@@ -647,7 +679,7 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
         return r;
       }
       if (label == GIMG_GIF_EXT_GRAPHIC_CONTROL) {
-        r = gif_read_graphic_control(stream, diagnostics, &control);
+        r = gif_read_graphic_control(stream, diagnostics, &control, ext_offset);
       }
       else if (label == GIMG_GIF_EXT_APPLICATION) {
         r = gif_read_application(stream, diagnostics, alloc, limits, state);
@@ -662,7 +694,13 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
         r = gif_read_sub_blocks(
             stream, diagnostics, alloc, limits, &text, &len);
         if (r == GIMG_OK) {
-          r = gif_append_comment(state, alloc, limits, text, len);
+          bool dropped = false;
+          r = gif_append_comment(state, alloc, limits, text, len, &dropped);
+          if (r == GIMG_OK && dropped) {
+            gif_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, ext_offset, 0x21FEu,
+                "a comment extension past the built-in size guard was "
+                "dropped");
+          }
         }
         gimg_free(alloc, text);
       }
@@ -699,6 +737,11 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const gimg_gif_frame_t * f = &state->frames[i];
     uint32_t right = (uint32_t)f->left + (uint32_t)f->width;
     uint32_t bottom = (uint32_t)f->top + (uint32_t)f->height;
+    if (right > state->canvas_width || bottom > state->canvas_height) {
+      gif_load_warn(diagnostics, (uint32_t)i, f->offset, GIMG_GIF_BLOCK_IMAGE,
+          "an image extends past the logical screen; the canvas was enlarged "
+          "to hold it");
+    }
     if (right > state->canvas_width) {
       state->canvas_width = (uint16_t)(right > 0xFFFFu ? 0xFFFFu : right);
     }
@@ -737,6 +780,13 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
     gimg_item_set_role(
         item, state->frame_count > 1u ? GIMG_ITEM_FRAME : GIMG_ITEM_IMAGE, i);
     gimg_item_set_frame_delay(item, f->delay_cs, 100u);
+    if (f->has_control && f->disposal > GIMG_GIF_DISPOSAL_PREVIOUS) {
+      // 89a 23 reserves 4 to 7.  Treated as 0, no disposal specified, which
+      // is what browsers do.
+      gif_load_warn(diagnostics, (uint32_t)i, f->control_offset, 0x21F9u,
+          "a graphic control extension names a reserved disposal method; no "
+          "disposal was applied");
+    }
     gimg_item_set_dispose_op(item,
         f->disposal == GIMG_GIF_DISPOSAL_BACKGROUND ? GIMG_DISPOSE_BACKGROUND
             : f->disposal == GIMG_GIF_DISPOSAL_PREVIOUS ? GIMG_DISPOSE_PREVIOUS
@@ -768,6 +818,15 @@ GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * stream,
   // and because it is what ImageMagick does: a two-frame file whose background
   // entry is transparent in frame 0 reports srgba(r,g,b,0) there, and the same
   // file with the flag moved to frame 1 reports the opaque colour.
+  if (state->has_global_palette &&
+      state->background_index >= state->global_palette_count) {
+    // The Background Color Index is byte 5 of the screen descriptor, which
+    // follows the six-byte header.
+    gif_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, GIMG_GIF_HEADER_LEN + 5u,
+        0u,
+        "the background colour index is past the global colour table; no "
+        "background colour is reported");
+  }
   if (state->has_global_palette &&
       state->background_index < state->global_palette_count) {
     const gimg_gif_rgb_t * bg = &state->global_palette[state->background_index];

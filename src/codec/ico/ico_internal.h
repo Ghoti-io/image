@@ -125,9 +125,13 @@ void gimg_ico_free_doc_state(GIMG_Codec * codec, void * codec_private);
  *   alpha, and if none does and the mask is NULL or short, the image becomes
  *   opaque.
  * @param top_down Non-zero when the DIB stored its rows top to bottom.
+ * @param out_made_opaque When not NULL, set to 1 when the fallback made the
+ *   image opaque for want of a complete mask (a recovery the caller reports),
+ *   0 otherwise.
  */
 GIMG_Result gimg_ico_apply_and_mask(GIMG_Raster * raster,
-    const unsigned char * mask, size_t mask_size, int force, int top_down);
+    const unsigned char * mask, size_t mask_size, int force, int top_down,
+    int * out_made_opaque);
 
 /** Directory width/height byte → real dimension (0 means 256). */
 static inline uint32_t gimg_ico_dir_dim(uint8_t byte) {

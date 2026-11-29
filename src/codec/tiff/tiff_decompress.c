@@ -186,10 +186,12 @@ static void tiff_undo_predictor(const gimg_tiff_ifd_t * ifd,
 
 GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
     const gimg_tiff_ifd_t * ifd, size_t block, size_t want,
-    const unsigned char ** out_bytes, size_t * out_size, bool * out_owned) {
+    const unsigned char ** out_bytes, size_t * out_size, bool * out_owned,
+    gimg_tiff_block_state_t * out_state) {
   *out_bytes = NULL;
   *out_size = 0;
   *out_owned = false;
+  *out_state = GIMG_TIFF_BLOCK_WHOLE;
   if (block >= ifd->block_count) {
     return GIMG_ERR_INTERNAL;
   }
@@ -199,6 +201,12 @@ GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
   if (ifd->compression == GIMG_TIFF_COMPRESSION_NONE) {
     *out_bytes = stored;
     *out_size = stored_size;
+    if (stored_size == 0u && want > 0u) {
+      *out_state = GIMG_TIFF_BLOCK_SPARSE;
+    }
+    else if (stored_size < want) {
+      *out_state = GIMG_TIFF_BLOCK_SHORT;
+    }
     return GIMG_OK;
   }
   if (want == 0u) {
@@ -218,11 +226,16 @@ GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
     if (!room) {
       return GIMG_ERR_OOM;
     }
+    size_t rows = 0;
     const GIMG_Result tr =
-        gimg_tiff_thunder_decode(ifd, stored, stored_size, room, want);
+        gimg_tiff_thunder_decode(ifd, stored, stored_size, room, want, &rows);
     if (tr != GIMG_OK) {
       gimg_free(st->allocator, room);
       return tr;
+    }
+    const size_t width = ifd->tiled ? ifd->tile_width : ifd->width;
+    if (rows < want / ((width + 1u) / 2u)) {
+      *out_state = GIMG_TIFF_BLOCK_SHORT;
     }
     *out_bytes = room;
     *out_size = want;
@@ -240,11 +253,16 @@ GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
     if (!fax) {
       return GIMG_ERR_OOM;
     }
+    size_t rows = 0;
     const GIMG_Result fr = gimg_tiff_fax_decode(
-        st->allocator, ifd, stored, stored_size, fax, want);
+        st->allocator, ifd, stored, stored_size, fax, want, &rows);
     if (fr != GIMG_OK) {
       gimg_free(st->allocator, fax);
       return fr;
+    }
+    const size_t width = ifd->tiled ? ifd->tile_width : ifd->width;
+    if (rows < want / ((width + 7u) / 8u)) {
+      *out_state = GIMG_TIFF_BLOCK_SHORT;
     }
     *out_bytes = fax;
     *out_size = want;
@@ -270,6 +288,7 @@ GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
     *out_bytes = room;
     *out_size = 0;
     *out_owned = true;
+    *out_state = GIMG_TIFF_BLOCK_SPARSE;
     return GIMG_OK;
   }
   GIMG_Result r =
@@ -291,6 +310,12 @@ GIMG_Result gimg_tiff_block_bytes(const gimg_tiff_doc_state_t * st,
   if (gs != GCOMP_OK && written == 0u) {
     gimg_free(st->allocator, room);
     return GIMG_ERR_CORRUPT;
+  }
+  // Only a shortfall is reported.  A method that complained after writing
+  // every byte the block needs (an LZW strip with no EOI code, trailing
+  // bytes past the last row) lost nothing the picture uses.
+  if (written < want) {
+    *out_state = GIMG_TIFF_BLOCK_SHORT;
   }
   *out_bytes = room;
   *out_size = written;

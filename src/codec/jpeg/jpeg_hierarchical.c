@@ -256,11 +256,12 @@ static const unsigned char * hier_scan_huff(const gimg_jpeg_doc_state_t * state,
  */
 // Defined below; the sequential frame decoder hands A.2.3 frames to it.
 static GIMG_Result hier_decode_progressive_frame(
-    const gimg_jpeg_doc_state_t * state, const gimg_jpeg_frame_t * f,
-    hier_plane_t * out, int sequential);
+    const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
+    const gimg_jpeg_frame_t * f, hier_plane_t * out, int sequential);
 
 static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_state_t * state,
-    const gimg_jpeg_frame_t * f, hier_plane_t * out) {
+    const GIMG_Decode_Options * options, const gimg_jpeg_frame_t * f,
+    hier_plane_t * out) {
   const gimg_jpeg_sof_t * sof = &f->sof;
   const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
   uint8_t num_comp = sof->num_components;
@@ -283,7 +284,7 @@ static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_state_t * state,
   // delegation the single-frame sequential decoder makes, for the same reason;
   // it used to be refused here only because nothing had needed it yet.
   if (f->num_scans > 1u || f->scans[0].comp_count != num_comp) {
-    return hier_decode_progressive_frame(state, f, out, 1);
+    return hier_decode_progressive_frame(state, options, f, out, 1);
   }
   const gimg_jpeg_scan_t * scan = &f->scans[0];
   if (!f->is_arithmetic && (!scan->data || scan->data_size == 0)) {
@@ -375,8 +376,7 @@ static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_state_t * state,
           }
         }
         else {
-          bs.expect_rst = 1;
-          jpeg_bitstream_align_skip_rst(&bs);
+          jpeg_bitstream_restart(&bs);
           if (bs.rst_just_skipped) {
             memset(dc_pred, 0, sizeof(dc_pred));
             bs.rst_just_skipped = 0;
@@ -463,6 +463,10 @@ static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_state_t * state,
     }
   }
   gimg_jpeg_work_add(work_blocks);
+  r = jpeg_report_scan(options, scan, f->is_arithmetic ? NULL : &bs);
+  if (r != GIMG_OK) {
+    goto fail;
+  }
   return GIMG_OK;
 
 fail:
@@ -488,8 +492,8 @@ fail:
  * multiplies back before the frame joins the sequence.
  */
 static GIMG_Result hier_decode_lossless_frame(
-    const gimg_jpeg_doc_state_t * state, const gimg_jpeg_frame_t * f,
-    hier_plane_t * out) {
+    const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
+    const gimg_jpeg_frame_t * f, hier_plane_t * out) {
   const gimg_jpeg_sof_t * sof = &f->sof;
   const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
   uint8_t num_comp = sof->num_components;
@@ -673,8 +677,7 @@ static GIMG_Result hier_decode_lossless_frame(
             }
           }
           else {
-            bs.expect_rst = 1;
-            jpeg_bitstream_align_skip_rst(&bs);
+            jpeg_bitstream_restart(&bs);
             bs.rst_just_skipped = 0;
           }
           restart_now = 1;
@@ -760,6 +763,14 @@ static GIMG_Result hier_decode_lossless_frame(
         restart_now = 0;
       }
     }
+    r = jpeg_report_scan(options, scan, f->is_arithmetic ? NULL : &bs);
+    if (r != GIMG_OK) {
+      goto fail;
+    }
+  }
+  r = jpeg_report_uncoded(options, sof, f->scans, f->num_scans);
+  if (r != GIMG_OK) {
+    goto fail;
   }
 
   // A.4: the point transform divided the input by 2^Pt, so undo it once the
@@ -799,8 +810,8 @@ fail:
  * level shift".
  */
 static GIMG_Result hier_decode_progressive_frame(
-    const gimg_jpeg_doc_state_t * state, const gimg_jpeg_frame_t * f,
-    hier_plane_t * out, int sequential) {
+    const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
+    const gimg_jpeg_frame_t * f, hier_plane_t * out, int sequential) {
   const gimg_jpeg_sof_t * sof = &f->sof;
   const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
   uint8_t num_comp = sof->num_components;
@@ -865,7 +876,8 @@ static GIMG_Result hier_decode_progressive_frame(
     }
   }
 
-  r = jpeg_decode_progressive_scans(state, sof, f->scans, f->num_scans,
+  r = jpeg_decode_progressive_scans(state, options, sof, f->scans,
+      f->num_scans,
       f->is_arithmetic, f->is_differential, sequential,
       mcu_per_row, mcu_per_col, blk_w, blk_h, grid_w, coef);
   if (r != GIMG_OK) {
@@ -1241,13 +1253,13 @@ GIMG_Result gimg_jpeg_decode_hierarchical(const gimg_jpeg_doc_state_t * state,
     }
 
     if (f->is_lossless) {
-      r = hier_decode_lossless_frame(state, f, cur);
+      r = hier_decode_lossless_frame(state, options, f, cur);
     }
     else if (f->is_progressive) {
-      r = hier_decode_progressive_frame(state, f, cur, 0);
+      r = hier_decode_progressive_frame(state, options, f, cur, 0);
     }
     else {
-      r = hier_decode_dct_frame(state, f, cur);
+      r = hier_decode_dct_frame(state, options, f, cur);
     }
     if (r != GIMG_OK) {
       goto done;

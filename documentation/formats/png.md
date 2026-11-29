@@ -302,6 +302,43 @@ reference decoder is stricter than the spec requires, or where the spec leaves
 the choice open: data after IEND, a gamma of zero, an sRGB rendering intent
 outside 0..3, and a palette index naming an entry the palette does not have -
 which decodes to black here, is bounds-checked, and is what libpng does too.
+Each of those is reported as a recovery, and refused under strict; see the
+next section.
+
+## What a decode or a load recovers from
+
+Each of these is reported, when the caller supplies diagnostics, as one
+`GIMG_DIAG_WARNING` with codec `"png"`, and each fails a decode with
+`GIMG_ERR_CORRUPT` under `GIMG_Decode_Options.strict` (see
+@ref api_options_decode_diagnostics). `chunk_or_tag_id` is the chunk type as a
+big-endian four-character code, `offset` the position of that chunk's length
+field, and `part_index` is always `GIMG_DIAG_NO_INDEX`. The pixels are the same
+whether the warning is asked for or not.
+
+| When | What was wrong | What the decoder does | Item | Chunk and offset |
+|---|---|---|---|---|
+| Decode | A palette index past the PLTE entries (11.2.3) | That pixel is opaque black | The frame whose data holds it | The frame's first IDAT or fdAT |
+| Decode | cICP with a matrix other than 0, or narrow range | The image is left without a colour description; nothing else is consulted | The item decoded | cICP |
+| Decode | sRGB rendering intent above 3 | Perceptual (0) is used | The item decoded | sRGB |
+| Decode | iCCP with no keyword terminator, a compression method other than 0, or no room for a zlib stream | The chunk is ignored; gAMA and cHRM speak instead | The item decoded | iCCP |
+| Decode | iCCP whose profile does not inflate, with no `max_metadata_size` set | The image is left without a colour description (with the cap set this is `GIMG_ERR_LIMIT`, as before) | The item decoded | iCCP |
+| Decode | gAMA of zero | Ignored | The item decoded | gAMA |
+| Load | eXIf that is not valid Exif | Kept for round trip; its orientation is not applied | `GIMG_DIAG_NO_INDEX` | eXIf |
+| Load | bKGD that does not fit the colour type or palette | No background colour is reported | `GIMG_DIAG_NO_INDEX` | bKGD |
+| Load | A Description or Comment text chunk that does not decode | Kept; not read as the description | `GIMG_DIAG_NO_INDEX` | its type |
+
+Decoding an APNG frame composes the frames before it, so a recovery in an
+earlier frame is reported, under that frame's item index, whenever a later one
+is decoded - and refused under strict - whether the decode starts from nothing
+or from the canvas an earlier decode left in the cache: the cache keeps the
+recoveries with the canvas.
+
+Not recoveries, and not reported: image data that ends before the rows the IHDR
+declares, or a zlib stream that fails, is refused (`GIMG_ERR_CORRUPT`), as is
+every CRC mismatch; data after IEND is not read; a cICP code point that this
+library cannot express leaves the image untagged, which is a limit of the
+library rather than damage in the file; and an fcTL `delay_den` of 0 is passed
+through, because the APNG specification defines it to mean 100.
 
 ## Tested scope
 

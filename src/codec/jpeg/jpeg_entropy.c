@@ -42,6 +42,7 @@
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../../raster/raster_internal.h"
+#include "../codec_internal.h"
 #include "jpeg_debug_internal.h"
 #include "jpeg_huffman_tables_internal.h"
 #include <ghoti.io/image/bitdepth.h>
@@ -50,6 +51,83 @@
 static GIMG_Result jpeg_decode_progressive_extended(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster);
+
+GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
+    const gimg_jpeg_scan_t * scan, const gimg_jpeg_bitstream_t * bs) {
+  if (!bs || !scan) {
+    return GIMG_OK;
+  }
+  // Where in the file: the scan's own position plus the reader's, or the
+  // marker that ended the scan's data when the reader had reached it.  The
+  // data is the file's bytes from file_offset on, less any 0xFF fill bytes
+  // before a marker, so the sum is exact up to those.
+  const size_t base = scan->file_offset;
+  const size_t end = scan->file_end;
+  struct {
+    int happened;
+    size_t at;
+    uint32_t marker;
+    const char * what;
+  } seen[4] = {
+      {bs->rst_missing, bs->rst_missing_at, 0xD0u,
+          "a restart marker is missing where a restart interval ends; "
+          "decoding went on without it"},
+      {bs->rst_wrong, bs->rst_wrong_at, 0xD0u,
+          "a restart marker is out of turn (B.2.1 numbers them 0 to 7 in "
+          "order); it was taken as the next interval's"},
+      {bs->ran_short, bs->ran_short_at, 0xDAu,
+          "the scan's entropy-coded data ends inside its last block; the rest "
+          "of that block was decoded as zero"},
+      {bs->zero_filled, bs->zero_filled_at, 0xDAu,
+          "the scan's entropy-coded data ran out, or held a code no table "
+          "matches; jpeg_zero_fill_truncated_scans decoded the rest as zero "
+          "bits"},
+  };
+  for (size_t i = 0; i < sizeof(seen) / sizeof(seen[0]); i++) {
+    if (!seen[i].happened) {
+      continue;
+    }
+    size_t offset = 0;
+    if (seen[i].at >= scan->data_size) {
+      offset = end;
+    }
+    else if (base != 0u) {
+      offset = base + seen[i].at;
+    }
+    GIMG_Result r = gimg_decode_recovered(options, "jpeg", 0u,
+        scan->file_index, offset, seen[i].marker, seen[i].what);
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
+  return GIMG_OK;
+}
+
+GIMG_Result jpeg_report_uncoded(const GIMG_Decode_Options * options,
+    const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
+    unsigned num_scans) {
+  // T.81 A.2 and G.1.1.1: every component of a frame is coded by some scan.
+  // One that none codes keeps the zero the decoder cleared it to - mid-gray
+  // for a DCT frame, zero for a lossless one - which is a recovery.
+  for (uint8_t c = 0; c < sof->num_components; c++) {
+    int coded = 0;
+    for (unsigned i = 0; i < num_scans && !coded; i++) {
+      for (uint8_t k = 0; k < scans[i].comp_count; k++) {
+        if (scans[i].comp_id[k] == sof->comp_id[c]) {
+          coded = 1;
+          break;
+        }
+      }
+    }
+    if (!coded) {
+      return gimg_decode_recovered(options, "jpeg", 0u, GIMG_DIAG_NO_INDEX,
+          0u, 0u,
+          "a component of the frame is coded by no scan; it was decoded as "
+          "though every value in it were zero");
+    }
+  }
+  return GIMG_OK;
+}
 
 /** Assemble a frame with no color convention; see the definition below. */
 static GIMG_Result jpeg_emit_unknown_components(const GIMG_Allocator * alloc,
@@ -255,8 +333,7 @@ static GIMG_Result jpeg_decode_baseline_extended(
             }
           }
           else {
-            bs.expect_rst = 1; // T.81 3.1.110: next 0xFF 0xD0..0xD7 is RST
-            jpeg_bitstream_align_skip_rst(&bs);
+            jpeg_bitstream_restart(&bs);
             if (bs.rst_just_skipped) {
               memset(dc_pred, 0, sizeof(dc_pred));
               bs.rst_just_skipped = 0;
@@ -354,7 +431,14 @@ static GIMG_Result jpeg_decode_baseline_extended(
 
   gimg_jpeg_work_add(block_counter);
 
-  GIMG_Result r;
+  GIMG_Result r = jpeg_report_scan(options, scan0, &bs);
+  if (r == GIMG_OK) {
+    r = jpeg_report_uncoded(options, sof, state->scans, state->num_scans);
+  }
+  if (r != GIMG_OK) {
+    fail_code = r;
+    goto ext_fail;
+  }
   if (num_comp == 4) {
     // A twelve-bit CMYK or YCCK frame; see jpeg_emit_four_component.
     int use_fancy_4 = (!options ||
@@ -916,8 +1000,7 @@ GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
             }
           }
           else {
-            bs.expect_rst = 1;
-            jpeg_bitstream_align_skip_rst(&bs);
+            jpeg_bitstream_restart(&bs);
             if (bs.rst_just_skipped) {
               memset(dc_pred, 0, sizeof(dc_pred));
               bs.rst_just_skipped = 0;
@@ -978,50 +1061,6 @@ GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
             jpeg_idct_8x8_islow(block_q, block_idct, 2);
 
 
-            // Bit-by-bit debug: first MCU coefficients and pipeline (compare to encoder dump).
-
-            if (mcu_x == 0 && mcu_y == 0) {
-#if GIMG_JPEG_DUMP_JPEG_COMPONENTS
-              const char * dump_dir =
-                  getenv("GIMG_JPEG_DUMP_JPEG_COMPONENTS");
-              if (dump_dir && dump_dir[0] != '\0') {
-                char path[1024];
-                int n = -1;
-                if (comp_idx == 0) {
-                  unsigned block_no =
-                      (unsigned)by * (unsigned)h_samp + (unsigned)bx;
-                  n = snprintf(path, sizeof(path), "%s/Y_block%u.bin", dump_dir,
-                      block_no);
-                }
-                else if (comp_idx == 1 && by == 0 && bx == 0) {
-                  n = snprintf(
-                      path, sizeof(path), "%s/Cb_block0.bin", dump_dir);
-                }
-                else if (comp_idx == 2 && by == 0 && bx == 0) {
-                  n = snprintf(
-                      path, sizeof(path), "%s/Cr_block0.bin", dump_dir);
-                }
-                if (n > 0 && (size_t)n < sizeof(path)) {
-                  FILE * f = fopen(path, "wb");
-                  if (f) {
-                    fwrite(block_zig, 2, 64, f);
-                    fwrite(quant, 2, 64, f);
-                    for (int i = 0; i < 64; i++) {
-                      int v = block_idct[i] + 128;
-                      if (v < 0)
-                        v = 0;
-                      if (v > 255)
-                        v = 255;
-                      unsigned char b = (unsigned char)v;
-                      fwrite(&b, 1, 1, f);
-                    }
-                    fclose(f);
-                  }
-                }
-              }
-#endif
-            }
-
             uint32_t dst_x = mcu_x * (uint32_t)(8 * h_samp) + (uint32_t)bx * 8;
             uint32_t dst_y = mcu_y * (uint32_t)(8 * v_samp) + (uint32_t)by * 8;
             uint32_t comp_width = comp_w[comp_idx];
@@ -1054,6 +1093,13 @@ GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
   }
 
   gimg_jpeg_work_add(block_counter_8);
+  r = jpeg_report_scan(options, scan0, &bs);
+  if (r == GIMG_OK) {
+    r = jpeg_report_uncoded(options, sof, state->scans, state->num_scans);
+  }
+  if (r != GIMG_OK) {
+    goto fail_decode;
+  }
 
   // Create output raster: grayscale or RGB.
   if (num_comp == 1) {
@@ -1071,35 +1117,6 @@ GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t * state,
     }
   }
   else if (num_comp == 3) {
-    // Optional debug dump: Y, Cb, Cr component buffers (see
-    // compare_ycbcr_components.py).
-#if GIMG_JPEG_DUMP_JPEG_COMPONENTS
-    {
-      const char * dir = getenv("GIMG_JPEG_DUMP_JPEG_COMPONENTS");
-      if (dir && dir[0] != '\0') {
-        const char * names[] = {"Y.raw", "Cb.raw", "Cr.raw"};
-        const uint32_t cw[] = {comp_w[0], comp_w[1], comp_w[2]};
-        const uint32_t ch[] = {comp_h[0], comp_h[1], comp_h[2]};
-        for (int i = 0; i < 3; i++) {
-          char path[1024];
-          int n = snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
-          if (n > 0 && (size_t)n < sizeof(path)) {
-            FILE * f = fopen(path, "wb");
-            if (f) {
-              uint32_t w = cw[i];
-              uint32_t h = ch[i];
-              fwrite(&w, 4, 1, f);
-              fwrite(&h, 4, 1, f);
-              for (uint32_t row = 0; row < h; row++) {
-                fwrite(comp_buf[i] + row * comp_stride[i], 1, (size_t)w, f);
-              }
-              fclose(f);
-            }
-          }
-        }
-      }
-    }
-#endif
     // YCbCr -> RGB per Rec. ITU-R BT.601 (JFIF/JPEG).
     r = gimg_raster_create_with_allocator(alloc, (uint32_t)width,
         (uint32_t)height, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL, 0,
@@ -1245,6 +1262,7 @@ fail_comp:
  * out to size those buffers.
  */
 GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
+    const GIMG_Decode_Options * options,
     const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
     unsigned num_scans, int is_arithmetic, int differential, int sequential,
     uint32_t mcu_per_row,
@@ -1273,6 +1291,7 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
     memset(dc_tables, 0, sizeof(dc_tables));
     memset(ac_tables, 0, sizeof(ac_tables));
     memset(ac_refine_tables, 0, sizeof(ac_refine_tables));
+    int ac_defaulted = 0;
     for (uint8_t c = 0; c < scan->comp_count; c++) {
       if (is_arithmetic) {
         // SOF10 carries no DHT segments; see the sequential path.
@@ -1300,7 +1319,14 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
           ? scan->huff_ac_len[ac_id]
           : state->huff_ac_len[ac_id];
       if (!ac_src || ac_len == 0) {
+        // A scan that codes AC coefficients and names a table no DHT defined.
+        // The Annex K table stands in for it - motion-JPEG frames are written
+        // that way - and that is a recovery.  A DC-only scan never reads its
+        // AC table, so naming an undefined one there is not.
         ac_src = jpeg_default_ac_dht_payload(&ac_len);
+        if (sequential || scan->se > 0) {
+          ac_defaulted = 1;
+        }
       }
       if (dc_id >= 4 || !dc_src || dc_len == 0 ||
           jpeg_build_huff_table(dc_src, dc_len, &dc_tables[dc_id]) != 0) {
@@ -1327,6 +1353,15 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
     // exception.  Walking the image MCU grid for those scans decoded blocks in
     // the wrong order and in the wrong quantity, which is why progressive
     // decode failed or returned wrong pixels on anything past a single MCU row.
+    if (ac_defaulted) {
+      GIMG_Result rep = gimg_decode_recovered(options, "jpeg", 0u,
+          scan->file_index, scan->file_offset, 0xC4u,
+          "a scan names an AC Huffman table no DHT defined; the Annex K "
+          "table was used in its place");
+      if (rep != GIMG_OK) {
+        return rep;
+      }
+    }
     int scan_interleaved = (scan->comp_count > 1);
     uint8_t solo_comp = 0;
     if (!scan_interleaved) {
@@ -1382,12 +1417,9 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
       jpeg_arith_decoder_init(&ad, scan->data, scan->data_size);
       jpeg_arith_stats_reset(&astats);
     }
-    {
-      const char * e = getenv("GIMG_JPEG_RECOVER_STUFF_ZERO");
-      if (e && e[0] == '1') {
-        bs.recover_stuff_zero = 1; // Opt-in recovery only; not from T.81.
-      }
-    }
+    // GIMG_Decode_Options.jpeg_zero_fill_truncated_scans: an opt-in recovery,
+    // not anything T.81 asks for.  Reported per scan below; strict refuses it.
+    bs.zero_fill = (options && options->jpeg_zero_fill_truncated_scans) ? 1 : 0;
     // The interval in force for this scan, not the frame's latest (B.2.4.4).
     uint16_t restart_interval = scan->restart_interval;
     int ss = (int)scan->ss;
@@ -1417,8 +1449,7 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
             // it has already consumed bits belonging to the wrong side of the
             // boundary, and the scan desynchronizes from there on.  That is why
             // every progressive file with a restart interval failed to decode.
-            bs.expect_rst = 1; // T.81 3.1.110: next 0xFF 0xD0..0xD7 is RST
-            jpeg_bitstream_align_skip_rst(&bs);
+            jpeg_bitstream_restart(&bs);
             if (bs.rst_just_skipped) {
               memset(dc_pred, 0, sizeof(dc_pred));
               bs.rst_just_skipped = 0;
@@ -1566,6 +1597,19 @@ GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
       }
     }
     gimg_jpeg_work_add(block_counter_prog);
+    {
+      GIMG_Result rep = jpeg_report_scan(options, scan, &bs);
+      if (rep != GIMG_OK) {
+        return rep;
+      }
+    }
+  }
+
+  {
+    GIMG_Result rep = jpeg_report_uncoded(options, sof, scans, num_scans);
+    if (rep != GIMG_OK) {
+      return rep;
+    }
   }
 
   return GIMG_OK;
@@ -1695,7 +1739,8 @@ static GIMG_Result jpeg_decode_progressive_extended(
   GIMG_Result fail_code = GIMG_ERR_CORRUPT;
 
   {
-    GIMG_Result rr = jpeg_decode_progressive_scans(state, sof, state->scans,
+    GIMG_Result rr = jpeg_decode_progressive_scans(state, options, sof,
+        state->scans,
         state->num_scans, state->is_arithmetic, 0,
         !state->is_progressive, mcu_per_row, mcu_per_col, blk_w, blk_h, grid_w,
         coef_blocks);

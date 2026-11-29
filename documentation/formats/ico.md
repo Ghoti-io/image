@@ -57,9 +57,32 @@ none was set).
   unless the channel is identically zero, so a short or absent mask is not an
   error there: with real alpha it is ignored, and with all-zero alpha it
   leaves the image opaque (the writer set neither, so nothing says otherwise).
+  The two cases that make an entry opaque for want of a mask are recoveries:
+  see "Recoveries" below.
 - PNG payloads, loaded through the nested PNG codec (by name, not by probe).
 - Directory dimensions and bpp are advisory: the payload is trusted, and a
-  `GIMG_DIAG_WARNING` is recorded when they disagree.
+  `GIMG_DIAG_WARNING` is recorded at load when they disagree, naming the
+  entry in `item_index` and the payload's offset.
+
+### Recoveries
+
+Where an entry is damaged in a way the decoder goes round, the decode
+succeeds, appends one `GIMG_DIAG_WARNING` to `GIMG_Decode_Options.diagnostics`
+when it is set, and refuses with `GIMG_ERR_CORRUPT` and no raster under
+`GIMG_Decode_Options.strict` (the warning is then a `GIMG_DIAG_ERROR`). Each
+names codec `ico`, the entry as `item_index`, no part, and the offset in the
+file where the AND mask is, or would be:
+
+| What | What the decoder does |
+|---|---|
+| A DIB with no alpha channel and no AND mask at all | The entry is opaque |
+| A 32-bpp DIB whose alpha is all zero and whose mask is missing or short | The entry is made opaque |
+
+A payload is read by the PNG or BMP codec, and what that codec's load or
+decode recovers from is part of the icon's decode: it is reported under that
+codec's name, restated at its place in the icon (the payload's offset is
+added) and as of the entry's item, and strict refuses it like any other.
+
 - CUR hotspots on the item (`gimg_item_hotspot` / `gimg_item_set_hotspot`).
 - Items: entry 0 is `GIMG_ITEM_IMAGE`; the rest are `GIMG_ITEM_ALTERNATE` of
   subject 0.

@@ -88,12 +88,13 @@ static uint32_t gimg_png_sample_at(
 // is applied for grayscale/palette when present; palette uses PLTE + optional
 // tRNS. Sample depths 1/2/4 are scaled to 8-bit; 16-bit stays big-endian in
 // raster. Called once per frame from decode path after DEFLATE + unfilter.
-void gimg_png_raw_full_to_pixels(const gimg_png_doc_state_t * state,
+bool gimg_png_raw_full_to_pixels(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, const GIMG_Pixel_Format * format,
     const unsigned char * raw_full, uint32_t w, uint32_t h, size_t row_bytes,
     void * pixels, size_t stride) {
   bool use_trns = (state->trns && state->trns_size > 0);
   uint8_t depth = ihdr->bit_depth;
+  bool bad_index = false;
 
   if (ihdr->color_type == 0) {
     uint16_t trns_gray = 0;
@@ -206,6 +207,12 @@ void gimg_png_raw_full_to_pixels(const gimg_png_doc_state_t * state,
           idx = GIMG_PNG_PLTE_MAX_ENTRIES - 1u;
         }
         size_t off = (size_t)idx * 3u;
+        // PNG 11.2.3: an index past the PLTE entries is an error.  It is
+        // decoded as opaque black (what browsers show), and the caller reports
+        // that recovery.
+        if (off + 2u >= state->plte_size) {
+          bad_index = true;
+        }
         dst[0] = off + 0 < state->plte_size ? state->plte[off + 0] : 0;
         dst[1] = off + 1 < state->plte_size ? state->plte[off + 1] : 0;
         dst[2] = off + 2 < state->plte_size ? state->plte[off + 2] : 0;
@@ -269,4 +276,5 @@ void gimg_png_raw_full_to_pixels(const gimg_png_doc_state_t * state,
       }
     }
   }
+  return bad_index;
 }

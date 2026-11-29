@@ -36,6 +36,7 @@
 #include "../container/doc_internal.h"
 #include "../core/alloc_internal.h"
 #include "../core/budget_internal.h"
+#include "../core/diagnostics_internal.h"
 #include "../meta/meta_loss.h"
 #include "codec_internal.h"
 
@@ -538,12 +539,119 @@ GIMG_API GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
   return r;
 }
 
+GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what) {
+  if (!options) {
+    return GIMG_OK;
+  }
+  const int strict = options->strict != 0;
+  if (options->diagnostics) {
+    GIMG_Result a = gimg_diag_append_located(options->diagnostics, codec_name,
+        item_index, part_index, offset, chunk_or_tag_id,
+        strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING, what);
+    if (a != GIMG_OK) {
+      return GIMG_ERR_OOM;
+    }
+  }
+  return strict ? GIMG_ERR_CORRUPT : GIMG_OK;
+}
+
+void gimg_diag_rebase(GIMG_Diagnostics * d, size_t mark, size_t base_offset,
+    uint32_t item_index) {
+  if (!d) {
+    return;
+  }
+  for (size_t i = mark; i < d->count; i++) {
+    d->items[i].offset += base_offset;
+    if (item_index != GIMG_DIAG_NO_INDEX) {
+      d->items[i].item_index = item_index;
+    }
+  }
+}
+
+void gimg_diag_demote(GIMG_Diagnostics * d, size_t mark) {
+  if (!d) {
+    return;
+  }
+  for (size_t i = mark; i < d->count; i++) {
+    d->items[i].severity = GIMG_DIAG_WARNING;
+  }
+}
+
+GIMG_Result gimg_recovery_log_set(gimg_recovery_log_t * log,
+    const GIMG_Allocator * alloc, const GIMG_Diagnostics * d, size_t mark) {
+  gimg_recovery_log_free(log, alloc);
+  if (!d || mark >= d->count) {
+    return GIMG_OK;
+  }
+  const size_t n = d->count - mark;
+  GIMG_Diagnostic * items = (GIMG_Diagnostic *)gimg_malloc(
+      gimg_alloc_or_default(alloc), n * sizeof(*items));
+  if (!items) {
+    return GIMG_ERR_OOM;
+  }
+  memcpy(items, d->items + mark, n * sizeof(*items));
+  log->items = items;
+  log->count = n;
+  return GIMG_OK;
+}
+
+void gimg_recovery_log_free(
+    gimg_recovery_log_t * log, const GIMG_Allocator * alloc) {
+  if (!log) {
+    return;
+  }
+  if (log->items) {
+    gimg_free(gimg_alloc_or_default(alloc), log->items);
+  }
+  log->items = NULL;
+  log->count = 0;
+}
+
+GIMG_Result gimg_recovery_log_replay(const GIMG_Decode_Options * options,
+    const gimg_recovery_log_t * log, uint32_t item_index) {
+  if (!log) {
+    return GIMG_OK;
+  }
+  for (size_t i = 0; i < log->count; i++) {
+    const GIMG_Diagnostic * e = &log->items[i];
+    GIMG_Result r = gimg_decode_recovered(options, e->codec_name,
+        item_index != GIMG_DIAG_NO_INDEX ? item_index : e->item_index,
+        e->part_index, e->offset, e->chunk_or_tag_id, e->recommended_action);
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
+  return GIMG_OK;
+}
+
+GIMG_Result gimg_diag_forward(
+    GIMG_Diagnostics * to, const GIMG_Diagnostics * from) {
+  if (!to || !from) {
+    return GIMG_OK;
+  }
+  for (size_t i = 0; i < from->count; i++) {
+    const GIMG_Diagnostic * e = &from->items[i];
+    if (gimg_diag_append_located(to, e->codec_name, e->item_index,
+            e->part_index, e->offset, e->chunk_or_tag_id, e->severity,
+            e->recommended_action) != GIMG_OK) {
+      return GIMG_ERR_OOM;
+    }
+  }
+  return GIMG_OK;
+}
+
 GIMG_API GIMG_Result gimg_item_decode(const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!item || !out_raster) {
     return GIMG_ERR_INTERNAL;
   }
   *out_raster = NULL;
+  if (options &&
+      (options->strict > 1u || options->jpeg_zero_fill_truncated_scans > 1u)) {
+    return GIMG_ERR_INVALID;
+  }
 
   const GIMG_Doc * doc = item->doc;
   if (!doc || !doc->loaded_by_codec) {

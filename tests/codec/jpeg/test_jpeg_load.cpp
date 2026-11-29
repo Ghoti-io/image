@@ -56,19 +56,6 @@ ORACLE_SENTINEL(JpegLoad, libjpeg)
 
 namespace {
 
-/** Set or remove GIMG_JPEG_RECOVER_STUFF_ZERO where the library's getenv()
- * will see it. Windows has no setenv; _putenv_s() updates the C runtime's
- * copy of the environment, which is the one getenv() reads, and an empty
- * value removes the variable. */
-void set_stuff_zero_recovery(bool on) {
-#if defined(_WIN32)
-  _putenv_s("GIMG_JPEG_RECOVER_STUFF_ZERO", on ? "1" : "");
-#else
-  if (on) { setenv("GIMG_JPEG_RECOVER_STUFF_ZERO", "1", 1); }
-  else { unsetenv("GIMG_JPEG_RECOVER_STUFF_ZERO"); }
-#endif
-}
-
 void append(std::vector<uint8_t> & out, const unsigned char * p, size_t n) {
   out.insert(out.end(), p, p + n);
 }
@@ -5411,7 +5398,7 @@ bool truncated_progressive(size_t cut, std::vector<uint8_t> & out) {
 
 /** Load and decode, reporting the result and the raster's size. */
 GIMG_Result decode_size(const std::vector<uint8_t> & bytes, uint32_t * w,
-    uint32_t * h) {
+    uint32_t * h, const GIMG_Decode_Options * opts = nullptr) {
   GIMG_Stream * s = nullptr;
   GIMG_Result r = gimg_stream_create_memory(bytes.data(), bytes.size(), &s);
   if (r != GIMG_OK) { return r; }
@@ -5421,7 +5408,7 @@ GIMG_Result decode_size(const std::vector<uint8_t> & bytes, uint32_t * w,
   if (r != GIMG_OK) { return r; }
   GIMG_Item * item = gimg_doc_item(doc, 0);
   GIMG_Raster * ras = nullptr;
-  r = item ? gimg_item_decode(item, nullptr, &ras) : GIMG_ERR_INTERNAL;
+  r = item ? gimg_item_decode(item, opts, &ras) : GIMG_ERR_INTERNAL;
   if (r == GIMG_OK && ras) {
     if (w) { *w = gimg_raster_width(ras); }
     if (h) { *h = gimg_raster_height(ras); }
@@ -5555,53 +5542,6 @@ bool cut_segment(const std::vector<uint8_t> & f, size_t index, size_t cut,
   return true;
 }
 
-/** Sets the recovery variable for a scope, so a failed assertion cannot leak
- * it into the tests that run after this one. */
-class WithStuffZeroRecovery {
-public:
-  WithStuffZeroRecovery() { set_stuff_zero_recovery(true); }
-  ~WithStuffZeroRecovery() { set_stuff_zero_recovery(false); }
-};
-
-/** Redirects fd 2 to a temporary file for a scope and hands back what was
- * written. The recovery mode announces itself on stderr once per bitstream,
- * and a sweep of it would otherwise bury the test output in warnings. */
-class CapturedStderr {
-public:
-  CapturedStderr() {
-    fflush(stderr);
-    saved_ = dup(2);
-    sink_ = tmpfile();
-    if (sink_ && saved_ >= 0) { dup2(fileno(sink_), 2); }
-  }
-
-  ~CapturedStderr() { restore(); if (sink_) { fclose(sink_); } }
-
-  /** Everything written to stderr since construction. */
-  std::string text() {
-    restore();
-    if (!sink_) { return std::string(); }
-    fseek(sink_, 0, SEEK_SET);
-    std::string s;
-    char buf[512];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, sink_)) > 0) { s.append(buf, n); }
-    return s;
-  }
-
-private:
-  void restore() {
-    if (saved_ < 0) { return; }
-    fflush(stderr);
-    dup2(saved_, 2);
-    close(saved_);
-    saved_ = -1;
-  }
-
-  int saved_ = -1;
-  FILE * sink_ = nullptr;
-};
-
 /** One truncation: which scan, how deep, and what decoding it produced. */
 struct CutResult {
   size_t segment;
@@ -5624,8 +5564,8 @@ struct CutResult {
  * is_last_block arms can be reached. A small fixture is swept to the bottom
  * instead, where a deep cut starves the first block of many.
  */
-std::vector<CutResult> sweep_cuts(
-    const std::vector<uint8_t> & file, size_t max_cuts = 0) {
+std::vector<CutResult> sweep_cuts(const std::vector<uint8_t> & file,
+    size_t max_cuts = 0, const GIMG_Decode_Options * opts = nullptr) {
   std::vector<CutResult> out;
   const std::vector<std::pair<size_t, size_t>> segs = entropy_segments(file);
   for (size_t si = 0; si < segs.size(); si++) {
@@ -5635,7 +5575,7 @@ std::vector<CutResult> sweep_cuts(
       std::vector<uint8_t> bytes;
       if (!cut_segment(file, si, cut, bytes)) { continue; }
       CutResult r{si, cut, len, GIMG_OK, 0, 0};
-      r.result = decode_size(bytes, &r.w, &r.h);
+      r.result = decode_size(bytes, &r.w, &r.h, opts);
       out.push_back(r);
     }
   }
@@ -5724,7 +5664,8 @@ TEST(JpegLoad, TruncatingAnyScanIsDecodedOrRefusedCleanly) {
 }
 
 /**
- * GIMG_JPEG_RECOVER_STUFF_ZERO decodes a truncated scan, but not an absent one.
+ * GIMG_Decode_Options.jpeg_zero_fill_truncated_scans decodes a truncated
+ * scan, but not an absent one.
  *
  * Turning refusals into decodes is the option's entire contract, so it is
  * stated here as a differential over the same sweep: what the strict decoder
@@ -5741,8 +5682,8 @@ TEST(JpegLoad, TruncatingAnyScanIsDecodedOrRefusedCleanly) {
  * tail of one. Sweeping past that distinction without naming it would leave
  * the test asserting whichever behaviour the code happened to have.
  *
- * The option is read only by the progressive decoder, so only the progressive
- * fixtures are swept here.
+ * The option is read only by the coefficient-buffer decoder (progressive and
+ * multi-scan frames), so only the progressive fixtures are swept here.
  */
 TEST(JpegLoad, TheStuffZeroRecoveryOptionDecodesATruncatedScan) {
   int recovered_cases = 0;
@@ -5765,14 +5706,24 @@ TEST(JpegLoad, TheStuffZeroRecoveryOptionDecodesATruncatedScan) {
            "there is nothing here for it to recover and this fixture would "
            "pass without exercising it";
 
-    std::string warnings;
-    std::vector<CutResult> recovered;
-    {
-      WithStuffZeroRecovery on;
-      CapturedStderr captured;
-      recovered = sweep_cuts(file, fx.max_cuts);
-      warnings = captured.text();
+    GIMG_Diagnostics diags;
+    memset(&diags, 0, sizeof(diags));
+    GIMG_Decode_Options zero_fill;
+    memset(&zero_fill, 0, sizeof(zero_fill));
+    zero_fill.jpeg_zero_fill_truncated_scans = 1;
+    zero_fill.diagnostics = &diags;
+    const std::vector<CutResult> recovered =
+        sweep_cuts(file, fx.max_cuts, &zero_fill);
+    size_t zero_fill_warnings = 0;
+    for (size_t i = 0; i < diags.count; i++) {
+      const char * what = diags.items[i].recommended_action;
+      if (diags.items[i].severity == GIMG_DIAG_WARNING && what &&
+          std::string(what).find("jpeg_zero_fill_truncated_scans") !=
+              std::string::npos) {
+        zero_fill_warnings++;
+      }
     }
+    gimg_diagnostics_destroy(&diags);
 
     ASSERT_EQ(recovered.size(), strict.size()) << fx.name;
     for (const CutResult & r : recovered) {
@@ -5795,12 +5746,11 @@ TEST(JpegLoad, TheStuffZeroRecoveryOptionDecodesATruncatedScan) {
       }
     }
 
-    // Recovery is not silent: it says on stderr that it is inventing data.
-    EXPECT_NE(warnings.find("premature end of data segment"), std::string::npos)
+    // Recovery is not silent: each decode it salvaged says so, in the
+    // diagnostics the caller passed, that it filled in data.
+    EXPECT_GT(zero_fill_warnings, 0u)
         << fx.name
-        << ": recovery must announce that the image is not what the file "
-           "said; stderr held: "
-        << warnings;
+        << ": recovery must report that the image is not what the file said";
   }
   EXPECT_GT(recovered_cases, 0) << "no progressive fixture was swept";
 }
@@ -7961,7 +7911,8 @@ struct Decoded {
   uint64_t hash = 0;
 };
 
-Decoded decode_described(const std::vector<uint8_t> & bytes) {
+Decoded decode_described(const std::vector<uint8_t> & bytes,
+    const GIMG_Decode_Options * opts = nullptr) {
   Decoded d;
   GIMG_Stream * s = nullptr;
   d.result = gimg_stream_create_memory(bytes.data(), bytes.size(), &s);
@@ -7972,7 +7923,7 @@ Decoded decode_described(const std::vector<uint8_t> & bytes) {
   if (d.result != GIMG_OK) { return d; }
   GIMG_Item * item = gimg_doc_item(doc, 0);
   GIMG_Raster * ras = nullptr;
-  d.result = item ? gimg_item_decode(item, nullptr, &ras) : GIMG_ERR_INTERNAL;
+  d.result = item ? gimg_item_decode(item, opts, &ras) : GIMG_ERR_INTERNAL;
   if (d.result == GIMG_OK && ras) {
     d.w = gimg_raster_width(ras);
     d.h = gimg_raster_height(ras);
@@ -8634,15 +8585,6 @@ TEST(JpegLoad, ADepthRestatedAndRestatedBackIsTheOriginal) {
 
 namespace {
 
-/** Set GIMG_JPEG_RECOVER_STUFF_ZERO for as long as this lives. */
-class RecoverStuffZero {
-public:
-  explicit RecoverStuffZero(bool on) { set_stuff_zero_recovery(on); }
-  ~RecoverStuffZero() { set_stuff_zero_recovery(false); }
-  RecoverStuffZero(const RecoverStuffZero &) = delete;
-  RecoverStuffZero & operator=(const RecoverStuffZero &) = delete;
-};
-
 /** Every way to shorten one scan's entropy data, keeping the rest of the
  * file - so the result still parses and the shortage is the decoder's to
  * find.  Cutting the tail off instead removes the EOI and the file is
@@ -8675,18 +8617,19 @@ std::vector<std::vector<uint8_t>> scans_cut_short(
 
 } // namespace
 
-// GIMG_JPEG_RECOVER_STUFF_ZERO, the opt-in recovery mode.
+// GIMG_Decode_Options.jpeg_zero_fill_truncated_scans, the opt-in recovery
+// mode (it was the environment variable GIMG_JPEG_RECOVER_STUFF_ZERO).
 //
 // T.81 B.2.2 leaves the value of the bits that pad a scan to a byte boundary
 // unspecified, and a progressive refinement scan that ends mid-block gives
 // this decoder nothing to read.  It refuses, which is right: the bits are
-// missing, not padding.  Setting GIMG_JPEG_RECOVER_STUFF_ZERO=1 says to
+// missing, not padding.  Setting the option says to
 // treat them as zero anyway and hand back whatever picture that makes -
 // which is what a tool recovering a damaged file wants and what a library
 // checking one does not, hence the opt-in.
 //
 // Nine arms across the progressive decoders read that flag, and the whole
-// mode was untested: the suite never set the variable, and the truncation
+// mode was untested: the suite never set it, and the truncation
 // sweep cannot reach it, because cutting the tail off a JPEG takes the EOI
 // with it and the file is refused while it is still being parsed.  Cutting
 // inside a scan and leaving the rest is what gets past the parser.
@@ -8718,7 +8661,6 @@ TEST(JpegLoad, TheStuffZeroRecoveryModeIsOptInAndSalvagesAShortScan) {
     cuts += (long)cut.size();
 
     {
-      RecoverStuffZero off(false);
       for (const std::vector<uint8_t> & b : cut) {
         const Decoded d = decode_described(b);
         if (d.result == GIMG_OK) { decoded_off++; }
@@ -8731,9 +8673,11 @@ TEST(JpegLoad, TheStuffZeroRecoveryModeIsOptInAndSalvagesAShortScan) {
       }
     }
     {
-      RecoverStuffZero on(true);
+      GIMG_Decode_Options on;
+      memset(&on, 0, sizeof(on));
+      on.jpeg_zero_fill_truncated_scans = 1;
       for (const std::vector<uint8_t> & b : cut) {
-        const Decoded d = decode_described(b);
+        const Decoded d = decode_described(b, &on);
         if (d.result == GIMG_OK) {
           decoded_on++;
           EXPECT_EQ(d.w, whole.w) << "a salvaged picture is the whole size";
@@ -8761,8 +8705,8 @@ TEST(JpegLoad, TheStuffZeroRecoveryModeIsOptInAndSalvagesAShortScan) {
       << "the recovery mode answers every short scan - it is a broad hammer, "
          "and this says so rather than leaving it to be discovered";
 
-  // And it is off again afterwards, which is what makes it opt-in rather than
-  // something a decode in this process inherits from an earlier one.
+  // And it belongs to the call: a decode without the option, after the ones
+  // with it, refuses again - nothing about the process was changed.
   std::vector<uint8_t> src;
   ASSERT_TRUE(jpeg_test::load_jpeg_file(fixtures[0], src));
   const std::vector<std::vector<uint8_t>> cut = scans_cut_short(src, kStride);
@@ -8770,8 +8714,7 @@ TEST(JpegLoad, TheStuffZeroRecoveryModeIsOptInAndSalvagesAShortScan) {
   for (const std::vector<uint8_t> & b : cut) {
     if (decode_described(b).result != GIMG_OK) { after++; }
   }
-  EXPECT_GT(after, 0)
-      << "the variable must not still be set once the guard is gone";
+  EXPECT_GT(after, 0) << "a decode without the option must not recover";
 }
 
 namespace {

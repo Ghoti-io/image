@@ -65,6 +65,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/diagnostics_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../codec_internal.h"
 #include "../../core/resolution_internal.h"
@@ -79,6 +80,26 @@ static void png_load_diag(GIMG_Diagnostics * d, size_t offset,
   (void)gimg_diagnostics_append(
       d, "png", offset, (uint32_t)type, GIMG_DIAG_ERROR, action);
   (void)r;
+}
+
+/** A load-time recovery: something dropped or ignored, the load going on. */
+static void png_load_warn(GIMG_Diagnostics * d, uint32_t item_index,
+    size_t offset, gimg_png_chunk_type_t type, const char * what) {
+  if (!d) {
+    return;
+  }
+  (void)gimg_diag_append_located(d, "png", item_index, GIMG_DIAG_NO_INDEX,
+      offset, (uint32_t)type, GIMG_DIAG_WARNING, what);
+}
+
+/** Remember where a frame's image data starts, the first time it gets some. */
+static void png_note_frame_data(gimg_png_doc_state_t * state,
+    size_t frame_index, size_t chunk_start, gimg_png_chunk_type_t type) {
+  if (state->frames && frame_index < state->frame_count &&
+      state->frames[frame_index].data_size == 0) {
+    state->frames[frame_index].data_offset = chunk_start;
+    state->frames[frame_index].data_type = type;
+  }
 }
 
 /** Chunk is critical if type has bit 5 of first byte = 0 (uppercase). */
@@ -139,6 +160,7 @@ void gimg_png_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   gimg_free(alloc, state->idat);
   gimg_free(alloc, state->cache_canvas);
   gimg_free(alloc, state->cache_prev);
+  gimg_recovery_log_free(&state->cache_log, alloc);
   if (state->cache_lock_ready) {
     GCU_MUTEX_DESTROY(state->cache_lock);
   }
@@ -573,6 +595,7 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
         return GIMG_ERR_FORMAT;
       }
       next_sequence++;
+      png_note_frame_data(state, num_fcTL_seen - 1, chunk_start, type);
       r = gimg_png_append_frame_data(state, num_fcTL_seen - 1,
           fdat_buf + GIMG_PNG_fdAT_SEQ_LEN, length - GIMG_PNG_fdAT_SEQ_LEN);
       gimg_free(alloc, fdat_buf);
@@ -735,9 +758,13 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
         }
         if (state->is_apng && fcTL_before_first_idat &&
             state->frame_count > 0) {
+          png_note_frame_data(state, 0, chunk_start, type);
           r = gimg_png_append_frame_data(state, 0, buf, length);
         }
         else {
+          if (state->idat_size == 0) {
+            state->idat_offset = chunk_start;
+          }
           r = gimg_png_append_idat(state, buf, length);
         }
         gimg_free(alloc, buf);
@@ -833,6 +860,7 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
         gimg_png_free_doc_state(codec, state);
         return r;
       }
+      state->ancillary[state->ancillary_count - 1].offset = chunk_start;
     }
     else {
       r = gimg_png_read_chunk_payload_and_crc(
@@ -849,6 +877,7 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
         gimg_png_free_doc_state(codec, state);
         return r;
       }
+      state->ancillary[state->ancillary_count - 1].offset = chunk_start;
     }
   }
 
@@ -944,9 +973,17 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
         return r;
       }
       GIMG_Orientation orient = GIMG_ORIENTATION_UNKNOWN;
-      if (gimg_exif_parse_orientation(state->ancillary[i].payload,
-              state->ancillary[i].payload_size, &orient) == GIMG_OK &&
-          orient != GIMG_ORIENTATION_UNKNOWN) {
+      const GIMG_Result er = gimg_exif_parse_orientation(
+          state->ancillary[i].payload, state->ancillary[i].payload_size,
+          &orient);
+      if (er != GIMG_OK) {
+        // Kept for round trip all the same; only its orientation is lost.
+        png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+            state->ancillary[i].offset, GIMG_PNG_eXIf,
+            "the eXIf chunk is not valid Exif, so its orientation was "
+            "ignored and the image is not rotated");
+      }
+      if (er == GIMG_OK && orient != GIMG_ORIENTATION_UNKNOWN) {
         GIMG_Meta_Common * meta_common = NULL;
         if (gimg_doc_ensure_meta_common(doc, &meta_common) == GIMG_OK) {
           gimg_meta_common_set_orientation(meta_common, orient);
@@ -976,6 +1013,12 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
             state->ancillary[i].payload_size, state->ihdr.color_type,
             state->ihdr.bit_depth, state->plte, state->plte_size, rgba)) {
       gimg_doc_set_background_color(doc, rgba);
+    }
+    else {
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+          state->ancillary[i].offset, GIMG_PNG_bKGD,
+          "the bKGD chunk does not fit the image's colour type or palette; "
+          "no background colour is reported");
     }
     break; // 5.6: one bKGD per datastream.
   }
@@ -1051,6 +1094,13 @@ GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
     r = gimg_png_text_chunk_decode(t, state->ancillary[i].payload,
         state->ancillary[i].payload_size, alloc, &kw_len, &text);
     if (r != GIMG_OK || !text) {
+      if (r != GIMG_ERR_OOM) {
+        png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+            state->ancillary[i].offset, t,
+            "a Description or Comment text chunk could not be decoded; it "
+            "is kept, but not read as the description");
+      }
+      r = GIMG_OK;
       continue;
     }
     const unsigned char * kw = state->ancillary[i].payload;

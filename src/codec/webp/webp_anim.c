@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "../../core/alloc_internal.h"
+#include "../codec_internal.h"
 #include "webp_internal.h"
 
 static uint32_t webp_u24(const unsigned char * p) {
@@ -74,7 +75,10 @@ static void webp_apply_alpha_plane(GIMG_Raster * raster, const uint8_t * alpha) 
 GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
     const unsigned char * vp8l, size_t vp8l_size, const unsigned char * alph,
     size_t alph_size, const GIMG_Allocator * alloc, gimg_vp8_seq * seq,
-    GIMG_Raster ** out_raster) {
+    gimg_webp_vp8_dry_t * dry, GIMG_Raster ** out_raster) {
+  if (dry) {
+    dry->count = 0u;
+  }
   if (!out_raster) {
     return GIMG_ERR_INTERNAL;
   }
@@ -83,7 +87,7 @@ GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
     return GIMG_ERR_UNSUPPORTED;
   }
 
-  // ALPH beside VP8L is unusual for still files; ANMF may still carry it.
+  // Neither caller passes ALPH beside VP8L: it is a VP8 bitstream's alpha.
   //
   // The alpha plane is decoded first when the bitstream header says how big
   // it is, so its working set (four bytes a pixel for the lossless decoder
@@ -118,9 +122,25 @@ GIMG_Result gimg_webp_decode_picture(const unsigned char * vp8, size_t vp8_size,
   if (vp8l) {
     r = gimg_webp_vp8l_decode(vp8l, vp8l_size, alloc, out_raster);
   }
+  else if (seq) {
+    r = gimg_webp_vp8_decode_frame(vp8, vp8_size, alloc, seq, out_raster);
+    if (r == GIMG_OK && dry) {
+      *dry = *gimg_vp8_seq_dry(seq);
+    }
+  }
   else {
-    r = seq ? gimg_webp_vp8_decode_frame(vp8, vp8_size, alloc, seq, out_raster)
-            : gimg_webp_vp8_decode(vp8, vp8_size, alloc, out_raster);
+    // gimg_webp_vp8_decode() with a sequence of its own, kept long enough
+    // to read what it ran dry in.
+    gimg_vp8_seq * own = NULL;
+    r = gimg_vp8_seq_create(alloc, &own);
+    if (r == GIMG_OK) {
+      gimg_vp8_seq_keep_refs(own, 0);
+      r = gimg_webp_vp8_decode_frame(vp8, vp8_size, alloc, own, out_raster);
+      if (r == GIMG_OK && dry) {
+        *dry = *gimg_vp8_seq_dry(own);
+      }
+      gimg_vp8_seq_destroy(alloc, own);
+    }
   }
   if (r != GIMG_OK) {
     gimg_free(alloc, alpha);
@@ -257,8 +277,24 @@ static int webp_is_key_frame(const gimg_webp_doc_state_t * st, size_t index,
   return prev_full || prev_was_key_frame;
 }
 
+GIMG_Result gimg_webp_report_dry(const GIMG_Decode_Options * options,
+    uint32_t item, size_t payload_off, const gimg_webp_vp8_dry_t * dry) {
+  for (unsigned i = 0u; i < dry->count; ++i) {
+    const GIMG_Result r = gimg_decode_recovered(options, "webp", item,
+        dry->parts[i].part, payload_off + dry->parts[i].end,
+        0x56503820u, // 'VP8 '
+        "a VP8 partition ends before the frame does; the bytes it lacked "
+        "were decoded as zeros");
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
+  return GIMG_OK;
+}
+
 static GIMG_Result webp_decode_one_frame(const gimg_webp_doc_state_t * st,
-    const gimg_webp_frame_t * fr, gimg_vp8_seq * seq, GIMG_Raster ** out) {
+    const gimg_webp_frame_t * fr, gimg_vp8_seq * seq,
+    gimg_webp_vp8_dry_t * dry, GIMG_Raster ** out) {
   const unsigned char * vp8 = NULL;
   size_t vp8_size = 0;
   const unsigned char * vp8l = NULL;
@@ -279,7 +315,10 @@ static GIMG_Result webp_decode_one_frame(const gimg_webp_doc_state_t * st,
     vp8l = st->file_bytes + fr->vp8l_payload_off;
     vp8l_size = fr->vp8l_payload_size;
   }
-  if (fr->alph_payload_size > 0u) {
+  // ALPH is a VP8 bitstream's alpha; beside VP8L it is set aside, as a still
+  // image's is (reported at load).  It used to be applied over the VP8L
+  // picture's own alpha here.
+  if (fr->alph_payload_size > 0u && fr->vp8l_payload_size == 0u) {
     if (fr->alph_payload_off + (size_t)fr->alph_payload_size > st->file_size) {
       return GIMG_ERR_CORRUPT;
     }
@@ -298,8 +337,8 @@ static GIMG_Result webp_decode_one_frame(const gimg_webp_doc_state_t * st,
      * has to follow a keyframe again. */
     gimg_vp8_seq_reset(st->allocator, seq);
   }
-  return gimg_webp_decode_picture(
-      vp8, vp8_size, vp8l, vp8l_size, alph, alph_size, st->allocator, seq, out);
+  return gimg_webp_decode_picture(vp8, vp8_size, vp8l, vp8l_size, alph,
+      alph_size, st->allocator, seq, dry, out);
 }
 
 /**
@@ -363,7 +402,7 @@ static int webp_frame_is_vp8_inter(
  */
 static int webp_cache_store(gimg_webp_doc_state_t * st, size_t index,
     const uint8_t * canvas, size_t stride, size_t bytes, int key,
-    gimg_vp8_seq * seq) {
+    gimg_vp8_seq * seq, const GIMG_Diagnostics * recovered) {
   GCU_MUTEX_LOCK(st->cache_lock);
   const bool worth_taking = !st->cache_canvas || st->cache_bytes != bytes ||
       st->cache_next <= index || index == 0u;
@@ -376,6 +415,13 @@ static int webp_cache_store(gimg_webp_doc_state_t * st, size_t index,
     return 0;
   }
   memcpy(snapshot, canvas, bytes);
+  // The recoveries go with the canvas they shaped; a log that cannot be
+  // kept means no canvas is kept either.
+  gimg_recovery_log_t log = {NULL, 0u};
+  if (gimg_recovery_log_set(&log, st->allocator, recovered, 0u) != GIMG_OK) {
+    gimg_free(st->allocator, snapshot);
+    return 0;
+  }
   int taken = 0;
   gimg_vp8_seq * displaced = NULL;
   GCU_MUTEX_LOCK(st->cache_lock);
@@ -389,17 +435,44 @@ static int webp_cache_store(gimg_webp_doc_state_t * st, size_t index,
     st->cache_next = index + 1u;
     st->cache_prev_key = key;
     st->cache_seq = seq;
+    gimg_recovery_log_t old = st->cache_log;
+    st->cache_log = log;
+    log = old;
     taken = seq != NULL;
     snapshot = NULL;
   }
   GCU_MUTEX_UNLOCK(st->cache_lock);
+  gimg_recovery_log_free(&log, st->allocator);
   gimg_free(st->allocator, snapshot);
   gimg_vp8_seq_destroy(st->allocator, displaced);
   return taken;
 }
 
+/**
+ * The frames' recoveries: frames [0, index] are drawn into one canvas, so each
+ * is reported under its own item, and a decode that starts from the cache
+ * replays the log kept with it.  Everything is collected in @p local, which
+ * goes to the cache with the canvas; the caller's list gets a copy at the end.
+ */
+/** Copy @p src into @p dst (emptied first). */
+static GIMG_Result webp_log_copy(gimg_recovery_log_t * dst,
+    const GIMG_Allocator * alloc, const gimg_recovery_log_t * src) {
+  GIMG_Diagnostics view;
+  memset(&view, 0, sizeof(view));
+  view.items = src->items;
+  view.count = src->count;
+  view.capacity = src->count;
+  return gimg_recovery_log_set(dst, alloc, &view, 0u);
+}
+
+static GIMG_Result webp_decode_animation_frame_into(
+    const gimg_webp_doc_state_t * st, size_t index,
+    const GIMG_Decode_Options * local_options, GIMG_Diagnostics * local,
+    GIMG_Raster ** out_raster);
+
 GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
-    size_t index, GIMG_Raster ** out_raster) {
+    size_t index, const GIMG_Decode_Options * options,
+    GIMG_Raster ** out_raster) {
   if (!st || !out_raster) {
     return GIMG_ERR_INTERNAL;
   }
@@ -407,6 +480,35 @@ GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
   if (index >= st->frame_count) {
     return GIMG_ERR_UNSUPPORTED;
   }
+  GIMG_Diagnostics local;
+  memset(&local, 0, sizeof(local));
+  gimg_diagnostics_init(&local, st->allocator);
+  GIMG_Decode_Options local_options;
+  memset(&local_options, 0, sizeof(local_options));
+  if (options) {
+    local_options = *options;
+  }
+  local_options.diagnostics = &local;
+  GIMG_Result r = webp_decode_animation_frame_into(
+      st, index, &local_options, &local, out_raster);
+  // Strict refusals land in `local` too; the caller sees them either way.
+  if (options && options->diagnostics &&
+      gimg_diag_forward(options->diagnostics, &local) != GIMG_OK &&
+      r == GIMG_OK) {
+    r = GIMG_ERR_OOM;
+  }
+  gimg_diagnostics_destroy(&local);
+  if (r != GIMG_OK && *out_raster) {
+    gimg_raster_destroy(*out_raster);
+    *out_raster = NULL;
+  }
+  return r;
+}
+
+static GIMG_Result webp_decode_animation_frame_into(
+    const gimg_webp_doc_state_t * st, size_t index,
+    const GIMG_Decode_Options * local_options, GIMG_Diagnostics * local,
+    GIMG_Raster ** out_raster) {
 
   const uint32_t canvas_w = st->canvas_width;
   const uint32_t canvas_h = st->canvas_height;
@@ -433,6 +535,7 @@ GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
   const size_t canvas_bytes = canvas_stride * (size_t)canvas_h;
   int prev_was_key_frame = 0;
   size_t start = 0;
+  gimg_recovery_log_t replay = {NULL, 0u};
   if (cache_st) {
     GCU_MUTEX_LOCK(cache_st->cache_lock);
     if (cache_st->cache_canvas && cache_st->cache_next <= index &&
@@ -444,7 +547,10 @@ GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
       // taken at.  Another decode may have the state out at the moment (it is
       // lent, not copied), and then this one replays, which is slower and
       // gives the same pixels.
-      if (fresh || cache_st->cache_seq) {
+      // The log is copied under the lock with the canvas it belongs to.
+      if ((fresh || cache_st->cache_seq) &&
+          webp_log_copy(&replay, st->allocator, &cache_st->cache_log) ==
+              GIMG_OK) {
         memcpy(canvas_px, cache_st->cache_canvas, canvas_bytes);
         start = cache_st->cache_next;
         prev_was_key_frame = cache_st->cache_prev_key;
@@ -455,6 +561,13 @@ GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
       }
     }
     GCU_MUTEX_UNLOCK(cache_st->cache_lock);
+  }
+  r = gimg_recovery_log_replay(local_options, &replay, GIMG_DIAG_NO_INDEX);
+  gimg_recovery_log_free(&replay, st->allocator);
+  if (r != GIMG_OK) {
+    gimg_vp8_seq_destroy(st->allocator, seq);
+    gimg_raster_destroy(canvas);
+    return r;
   }
   if (!seq) {
     r = gimg_vp8_seq_create(st->allocator, &seq);
@@ -488,7 +601,15 @@ GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
     // will read it.  The last frame asked for is kept for the cache's sake.
     gimg_vp8_seq_keep_refs(
         seq, (i < index || cache_st) && webp_frame_is_vp8_inter(st, i + 1u));
-    r = webp_decode_one_frame(st, fr, seq, &frame_ras);
+    gimg_webp_vp8_dry_t dry;
+    r = webp_decode_one_frame(st, fr, seq, &dry, &frame_ras);
+    if (r == GIMG_OK) {
+      r = gimg_webp_report_dry(
+          local_options, (uint32_t)i, fr->vp8_payload_off, &dry);
+      if (r != GIMG_OK) {
+        gimg_raster_destroy(frame_ras);
+      }
+    }
     if (r != GIMG_OK) {
       gimg_vp8_seq_destroy(st->allocator, seq);
       gimg_raster_destroy(canvas);
@@ -520,7 +641,7 @@ GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_state_t * st,
   if (!cache_st ||
       !webp_cache_store(cache_st, index, canvas_px, canvas_stride,
           canvas_bytes, last_key,
-          webp_frame_is_vp8_inter(st, index + 1u) ? seq : NULL)) {
+          webp_frame_is_vp8_inter(st, index + 1u) ? seq : NULL, local)) {
     gimg_vp8_seq_destroy(st->allocator, seq);
   }
   *out_raster = canvas;

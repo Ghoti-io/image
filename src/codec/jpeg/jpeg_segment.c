@@ -46,7 +46,12 @@ GIMG_Result gimg_jpeg_verify_soi(GIMG_Stream * stream) {
   return GIMG_OK;
 }
 
-GIMG_Result gimg_jpeg_read_marker(GIMG_Stream * stream, uint8_t * out_marker) {
+GIMG_Result gimg_jpeg_read_marker(
+    GIMG_Stream * stream, uint8_t * out_marker, size_t * out_skipped) {
+  size_t skipped = 0;
+  if (out_skipped) {
+    *out_skipped = 0;
+  }
   for (;;) {
     unsigned char b = 0;
     size_t n = 0;
@@ -55,7 +60,8 @@ GIMG_Result gimg_jpeg_read_marker(GIMG_Stream * stream, uint8_t * out_marker) {
       return (r != GIMG_OK) ? r : GIMG_ERR_FORMAT;
     }
     if (b != 0xFF) {
-      continue; // Skip until 0xFF.
+      skipped++; // Not a marker, and not a fill byte: skipped until 0xFF.
+      continue;
     }
     // T.81 B.1.1.2: "any marker may optionally be preceded by any number of
     // fill bytes, which are bytes assigned code X'FF'".  So a run of 0xFF is
@@ -71,9 +77,13 @@ GIMG_Result gimg_jpeg_read_marker(GIMG_Stream * stream, uint8_t * out_marker) {
       }
     } while (b == 0xFF);
     if (b == 0x00) {
-      continue; // Byte stuffing: 0xFF 0x00 is data.
+      skipped += 2; // 0xFF 0x00 outside a scan is data that belongs nowhere.
+      continue;
     }
     *out_marker = b;
+    if (out_skipped) {
+      *out_skipped = skipped;
+    }
     return GIMG_OK;
   }
 }

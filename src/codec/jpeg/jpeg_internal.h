@@ -39,6 +39,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "../codec_internal.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -440,6 +441,16 @@ typedef struct {
   /** AC refinement (17-symbol) tables when Ah!=0; NULL = use huff_ac[]. */
   unsigned char * huff_ac_refine[4];
   size_t huff_ac_refine_len[4];
+  /** @name Where the scan is in the file, for the diagnostics of a decode.
+   * @{ */
+  uint32_t file_index;  ///< Ordinal of its SOS among all the file's, from 0.
+  /** Offset of its first entropy-coded byte, or 0 when the stream could not
+   * say. */
+  size_t file_offset;
+  /** Offset of the marker that ended its data (where a scan that runs out
+   * ran out), or 0 when the stream could not say. */
+  size_t file_end;
+  /** @} */
 } gimg_jpeg_scan_t;
 
 /** @name Arithmetic entropy coding (T.81 Annex D and F.1.4/F.2.4; used by
@@ -788,6 +799,8 @@ typedef struct gimg_jpeg_doc_state {
    * whether the scan belongs to the document (single-frame) or to one of
    * frames[] (hierarchical). */
   gimg_jpeg_scan_t * cur_scan;
+  /** SOS segments read so far, whichever frame they belong to. */
+  uint32_t sos_count;
 
   // Quantization tables: 64 entries each; -1 = not present.
   int quant_tbl_present[GIMG_JPEG_MAX_QUANT_TABLES];
@@ -841,8 +854,13 @@ typedef struct gimg_jpeg_doc_state {
   /** APP0 JFXX (JFIF 1.02 extension) when present; preserved for round-trip. */
   unsigned char * app0_jfxx;
   size_t app0_jfxx_len;
+  size_t app0_jfxx_offset; ///< File offset of its payload, 0 if unknown.
   unsigned char * app1_exif;
   size_t app1_exif_len;
+  size_t app1_exif_offset; ///< File offset of its payload, 0 if unknown.
+  /** What decoding the thumbnail (item 1) at load recovered from, reported
+   * again by each decode of item 1. */
+  gimg_recovery_log_t thumb_log;
   unsigned char * app1_xmp;
   size_t app1_xmp_len;
   unsigned char * app2_icc;
@@ -954,11 +972,41 @@ typedef struct {
   size_t size;                    ///< Length of data in bytes.
   size_t byte_off;                ///< Current byte offset.
   int bit_off;                    ///< Current bit offset within byte (0..7).
-  int recover_stuff_zero; ///< If set, treat 0xFF 0x00 in wrong place (opt-in).
-  int stuffed_any;        ///< Internal: saw byte stuffing.
+  /** GIMG_Decode_Options.jpeg_zero_fill_truncated_scans: once the data is
+   * used up, read zero bits, and decode a pattern no code matches as symbol 0.
+   * Set by the caller after jpeg_bitstream_init(). */
+  int zero_fill;
   int expect_rst;         ///< Next 0xFF 0xDx is RST marker (restart).
   int rst_just_skipped;   ///< Caller should reset DC predictor.
+  /** @name What the reader recovered from, for the caller to report once the
+   * scan is done.  Each `_at` is the byte offset into @a data where it first
+   * happened.  @{ */
+  int zero_filled;     ///< zero_fill supplied bits or a symbol.
+  size_t zero_filled_at;
+  int ran_short;       ///< The last block ran out of data; its rest is zero.
+  size_t ran_short_at;
+  int rst_missing;     ///< A restart marker was not where an interval ends.
+  size_t rst_missing_at;
+  unsigned rst_next;   ///< The number (0-7) the next restart marker carries.
+  int rst_wrong;       ///< A restart marker carried another number.
+  size_t rst_wrong_at;
+  /** @} */
 } gimg_jpeg_bitstream_t;
+
+/** A block decoder whose data ran out: when it is the scan's last block,
+ * note the recovery and return 1 (finish the block with zeros); otherwise
+ * return 0 (the scan is corrupt). */
+static inline int jpeg_bitstream_last_block_short(
+    gimg_jpeg_bitstream_t * bs, int is_last_block) {
+  if (!is_last_block) {
+    return 0;
+  }
+  if (!bs->ran_short) {
+    bs->ran_short = 1;
+    bs->ran_short_at = bs->byte_off;
+  }
+  return 1;
+}
 
 /**
  * Read and verify SOI (0xFF 0xD8) at current stream position.
@@ -972,10 +1020,13 @@ GIMG_Result gimg_jpeg_verify_soi(GIMG_Stream * stream);
  * Read next marker (0xFF + marker_byte). Handles byte stuffing (0xFF 0x00).
  * @param stream Stream at any position (will consume to next 0xFF).
  * @param out_marker Filled with marker byte (0xD8, 0xC0, etc.).
+ * @param out_skipped When not NULL, the number of bytes skipped on the way
+ *   that were neither the marker nor 0xFF fill bytes before it (B.1.1.2).
  * @return GIMG_OK, GIMG_ERR_IO, or GIMG_ERR_FORMAT if stream ends before
  * marker.
  */
-GIMG_Result gimg_jpeg_read_marker(GIMG_Stream * stream, uint8_t * out_marker);
+GIMG_Result gimg_jpeg_read_marker(
+    GIMG_Stream * stream, uint8_t * out_marker, size_t * out_skipped);
 
 /** True for the markers T.81 B.1.1.3 Table B.1 gives no length field: SOI,
  * EOI, TEM and RST0-RST7.  Defined in jpeg_load.c. */
@@ -1308,6 +1359,7 @@ GIMG_Result gimg_jpeg_decode_hierarchical(const gimg_jpeg_doc_state_t * state,
  * coefficient decoded directly rather than predicted.
  */
 GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
+    const GIMG_Decode_Options * options,
     const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
     unsigned num_scans, int is_arithmetic, int differential, int sequential,
     uint32_t mcu_per_row,
@@ -1458,8 +1510,20 @@ void jpeg_idct_8x8_islow(const int32_t * in, int32_t * out, int pass1_bits);
 /** @name Bitstream module (init, read bits, skip RST, Huffman table, decode;
  * used by jpeg_block.c and jpeg_entropy.c) */
 /** @{ */
-/** Initialize bitstream over scan data; caller sets
- * recover_stuff_zero if needed. */
+/** Start a restart interval: expect a restart marker at the next byte
+ * boundary and consume it, noting rst_missing when it is not there. */
+void jpeg_bitstream_restart(gimg_jpeg_bitstream_t * bs);
+/** Report what @p bs recovered from while decoding @p scan (frame item 0):
+ * see gimg_decode_recovered().  @p bs may be NULL (an arithmetic scan).
+ * @return GIMG_OK, or the code the decode must fail with. */
+GIMG_Result jpeg_report_scan(const GIMG_Decode_Options * options,
+    const gimg_jpeg_scan_t * scan, const gimg_jpeg_bitstream_t * bs);
+/** Report a component of @p sof that none of @p scans codes (item 0).
+ * @return GIMG_OK, or the code the decode must fail with. */
+GIMG_Result jpeg_report_uncoded(const GIMG_Decode_Options * options,
+    const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
+    unsigned num_scans);
+/** Initialize bitstream over scan data; caller sets zero_fill if needed. */
 void jpeg_bitstream_init(
     gimg_jpeg_bitstream_t * bs, const unsigned char * data, size_t size);
 /** Build decode table from DHT payload. @return 0 on success, -1 on invalid. */
