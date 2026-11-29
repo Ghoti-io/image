@@ -541,7 +541,7 @@ or not.
 | Decode | A pixel names an index past the image's colour table | The pixel is not drawn; what is under it shows | The frame | Its image |
 | Decode | The image has no colour table, local or global | None of it is drawn | The frame | Its image |
 | Decode | The LZW data goes wrong after the last pixel: an invalid code, or no end code before the data runs out | The rest of it is ignored | The frame | Its image |
-| Decode | `gif_background` = `GIMG_GIF_BACKGROUND_PAINT` and the background index is past the global table | No background is painted | `GIMG_DIAG_NO_INDEX` | The screen, offset 11 |
+| Decode | `gif_background` = `GIMG_GIF_BACKGROUND_PAINT` and the background index is past the global table | No background is painted: the screen starts transparent and disposal 2 clears to transparent, as without the option | `GIMG_DIAG_NO_INDEX` | The screen, offset 11 |
 | Load | The stream ends at a block boundary with no trailer | The frames read so far are kept | `GIMG_DIAG_NO_INDEX` | The trailer, where the stream ends |
 | Load | An image extends past the logical screen | The canvas is enlarged to hold it | The frame | Its image |
 | Load | A Graphic Control Extension names disposal 4 to 7 (reserved) | No disposal is applied | The frame | That extension |

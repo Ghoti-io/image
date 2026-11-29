@@ -384,6 +384,85 @@ TEST(GifScreen, PaintingHasNoEffectWithoutAGlobalColourTable) {
   EXPECT_TRUE(gimg_ops_raster_equal(img.raster(), plain.raster()));
 }
 
+namespace {
+
+/**
+ * A 4x2 screen and two frames: frame 0 covers it, through a two-entry Local
+ * Color Table, and asks for disposal 2; frame 1 is one pixel at (3,1). With
+ * @p gct_background_past_table the screen also has a two-entry Global Color
+ * Table and a Background Color Index of 9, past it; otherwise it has none.
+ * Either way there is no background colour, so restoring to it can only
+ * clear. Both frames are minimum code size 2: Clear, the indices, End.
+ */
+std::vector<uint8_t> disposal_two_with_no_color(bool gct_background_past_table) {
+  std::vector<uint8_t> b = {'G', 'I', 'F', '8', '9', 'a', 4, 0, 2, 0};
+  if (gct_background_past_table) {
+    b.insert(b.end(), {0xF0, 9, 0, 10, 20, 30, 40, 50, 60});
+  } else {
+    b.insert(b.end(), {0x00, 0, 0});
+  }
+  // Frame 0: GCE disposal 2; descriptor with a 2-entry LCT (size field 0).
+  b.insert(b.end(), {0x21, 0xF9, 4, 2u << 2, 0, 0, 0, 0});
+  b.insert(b.end(), {0x2C, 0, 0, 0, 0, 4, 0, 2, 0, 0x80, 200, 0, 0, 0, 0, 200});
+  // Eight pixels of index 1 at code size 3: Clear(4) 1 1 1 1 1 1 1 1 End(5),
+  // written out as codes without the table (each a literal), LSB first.
+  {
+    std::vector<unsigned> codes = {4, 1, 1, 1, 1, 1, 1, 1, 1, 5};
+    // Each code at the width the decoder reads it at: it adds an entry for
+    // every code after the first, entry 6 after the second literal and 7
+    // after the third, and then widens to four bits, as the next entry, 8,
+    // needs them (89a Appendix F).
+    std::vector<unsigned> widths = {3, 3, 3, 3, 4, 4, 4, 4, 4, 4};
+    std::vector<uint8_t> data;
+    uint32_t acc = 0, n = 0;
+    for (size_t i = 0; i < codes.size(); i++) {
+      acc |= codes[i] << n;
+      n += widths[i];
+      while (n >= 8) { data.push_back((uint8_t)acc); acc >>= 8; n -= 8; }
+    }
+    if (n) { data.push_back((uint8_t)acc); }
+    b.push_back(2);
+    b.push_back((uint8_t)data.size());
+    b.insert(b.end(), data.begin(), data.end());
+    b.push_back(0);
+  }
+  // Frame 1: one pixel of index 0 at (3,1), its own 2-entry LCT.
+  b.insert(b.end(), {0x2C, 3, 0, 1, 0, 1, 0, 1, 0, 0x80, 0, 0, 250, 0, 0, 0});
+  b.insert(b.end(), {2, 2, 0x44, 0x01, 0, 0x3B});  // Clear(4) 0 End(5), width 3
+  return b;
+}
+
+} // namespace
+
+TEST(GifScreen, PaintingWithNoColourToPaintStillClearsWhatDisposalTwoRemoves) {
+  // GIMG_GIF_BACKGROUND_PAINT paints the colour the Background Color Index
+  // names; with no Global Color Table there is none (89a 18), and with an
+  // index past the table there is none either. Painting then has no effect,
+  // so disposal 2 must restore to transparent exactly as it does without the
+  // option. It used to restore nothing at all: frame 0's pixels stayed on the
+  // canvas under PAINT and were cleared without it.
+  for (bool past : {false, true}) {
+    SCOPED_TRACE(past ? "a Background Color Index past the Global Color Table"
+                      : "no Global Color Table");
+    const std::vector<uint8_t> bytes = disposal_two_with_no_color(past);
+    GIMG_Decode_Options paint;
+    gimg_decode_options_default(&paint);
+    paint.gif_background = GIMG_GIF_BACKGROUND_PAINT;
+    Loaded painted, plain;
+    ASSERT_EQ(painted.load_bytes(bytes), GIMG_OK);
+    ASSERT_EQ(plain.load_bytes(bytes), GIMG_OK);
+    ASSERT_EQ(plain.decode(nullptr, 0), GIMG_OK);
+    EXPECT_EQ(plain.at(0, 0), (Rgba{0, 0, 200, 255})) << "frame 0 draws index 1";
+    ASSERT_EQ(painted.decode(&paint, 1), GIMG_OK);
+    ASSERT_EQ(plain.decode(nullptr, 1), GIMG_OK);
+    EXPECT_EQ(plain.at(0, 0), kTransparent);
+    EXPECT_EQ(painted.at(0, 0), kTransparent)
+        << "disposal 2 left frame 0 in place when painting had nothing to paint";
+    EXPECT_EQ(painted.at(3, 1), (Rgba{0, 0, 250, 255}));
+    EXPECT_TRUE(gimg_ops_raster_equal(painted.raster(), plain.raster()));
+  }
+}
+
 TEST(GifCanvasCache, TheTwoBackgroundSettingsDoNotShareACachedCanvas) {
   // The cache holds a canvas composited under one setting, and the two differ
   // wherever no frame has drawn.  Seeding one from the other would hand back a

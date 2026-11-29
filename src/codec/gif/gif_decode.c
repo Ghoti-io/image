@@ -204,13 +204,16 @@ static bool gif_paint(const gimg_gif_doc_state_t * state,
   return missing;
 }
 
-/** Clear a frame's rectangle back to transparent (the disposal case). */
+/** Restore a frame's rectangle to the background (disposal 2): the colour
+ * the Background Color Index names when painting it and there is one, and
+ * transparent otherwise - with no colour to paint, painting has no effect and
+ * the rectangle is cleared exactly as it is when not painting. */
 static void gif_clear_rect(const gimg_gif_doc_state_t * state,
     const gimg_gif_frame_t * frame, uint8_t * canvas, size_t stride,
     uint8_t background) {
-  if (background == GIMG_GIF_BACKGROUND_PAINT) {
-    gimg_gif_paint_background(state, canvas, stride, frame->left, frame->top,
-        frame->width, frame->height);
+  if (background == GIMG_GIF_BACKGROUND_PAINT &&
+      gimg_gif_paint_background(state, canvas, stride, frame->left, frame->top,
+          frame->width, frame->height)) {
     return;
   }
   for (uint32_t y = 0; y < frame->height; y++) {
@@ -233,15 +236,16 @@ static void gif_clear_rect(const gimg_gif_doc_state_t * state,
  * Fill a rectangle with the colour the Background Color Index names (89a 18).
  *
  * A file with no Global Color Table is left alone: 89a 18 says the index is
- * then to be ignored, so there is no colour to paint and the rectangle keeps
- * whatever the transparent path put there.
+ * then to be ignored, so there is no colour to paint, and the same holds for
+ * an index past the table. Returns whether it painted; a caller that needed
+ * the rectangle cleared clears it to transparent when it did not.
  */
-void gimg_gif_paint_background(const gimg_gif_doc_state_t * state,
+bool gimg_gif_paint_background(const gimg_gif_doc_state_t * state,
     uint8_t * canvas, size_t stride, uint32_t left, uint32_t top,
     uint32_t width, uint32_t height) {
   if (!state->has_global_palette ||
       state->background_index >= state->global_palette_count) {
-    return;
+    return false;
   }
   const gimg_gif_rgb_t bg = state->global_palette[state->background_index];
   for (uint32_t y = 0; y < height; y++) {
@@ -262,6 +266,7 @@ void gimg_gif_paint_background(const gimg_gif_doc_state_t * state,
       px[3] = 255u;
     }
   }
+  return true;
 }
 
 /**
@@ -388,7 +393,8 @@ GIMG_NODISCARD static GIMG_Result gif_draw(const gimg_gif_doc_state_t * state,
       memset(canvas + (size_t)y * stride, 0, (size_t)state->canvas_width * 4u);
     }
     if (background == GIMG_GIF_BACKGROUND_PAINT) {
-      gimg_gif_paint_background(state, canvas, stride, 0u, 0u,
+      // Nothing to paint leaves the screen as cleared just above.
+      (void)gimg_gif_paint_background(state, canvas, stride, 0u, 0u,
           state->canvas_width, state->canvas_height);
     }
   }

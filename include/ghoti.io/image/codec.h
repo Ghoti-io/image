@@ -1138,7 +1138,9 @@ typedef struct {
    * GIMG_GIF_BACKGROUND_PAINT paints the colour the Background Color Index
    * names (89a 18), and restores that colour for disposal method 2 (89a 23) -
    * the literal reading of the specification.  It has no effect on a file with
-   * no Global Color Table, where 89a 18 says the index is to be ignored.
+   * no Global Color Table, where 89a 18 says the index is to be ignored, or
+   * whose index is past that table: there, as without it, the screen starts
+   * transparent and disposal 2 clears to transparent.
    *
    * Painting it is lossy in one direction: it makes every such GIF opaque, and
    * a caller who wanted the alpha cannot recover it afterwards.  That is why

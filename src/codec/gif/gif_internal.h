@@ -261,8 +261,10 @@ void gimg_gif_free_doc_state(GIMG_Codec * codec, void * codec_private);
  *
  * Shared by the initial screen and by disposal method 2, so the two cannot
  * drift apart; both are 89a's one background colour under two names.
+ * @return false, having painted nothing, when there is no colour to paint (no
+ * Global Color Table, or an index past it).
  */
-void gimg_gif_paint_background(const gimg_gif_doc_state_t * state,
+bool gimg_gif_paint_background(const gimg_gif_doc_state_t * state,
     uint8_t * canvas, size_t stride, uint32_t left, uint32_t top,
     uint32_t width, uint32_t height);
 
