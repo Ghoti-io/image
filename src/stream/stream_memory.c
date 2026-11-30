@@ -64,6 +64,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_with_allocator(
   s->allocator = allocator;
   s->data = (unsigned char *)data;
   s->size = size;
+  s->length = 0;
   s->position = 0;
   s->error = GIMG_OK;
   s->can_seek = true;
@@ -93,6 +94,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_with_alloc
   s->allocator = allocator;
   s->data = (unsigned char *)data;
   s->size = size;
+  s->length = 0;
   s->position = 0;
   s->error = GIMG_OK;
   s->can_seek = false;
@@ -129,6 +131,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_chunked_with_alloc
   s->allocator = allocator;
   s->data = (unsigned char *)data;
   s->size = size;
+  s->length = 0;
   s->position = 0;
   s->error = GIMG_OK;
   s->can_seek = true;
@@ -165,6 +168,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_chunked_wi
   s->allocator = allocator;
   s->data = (unsigned char *)data;
   s->size = size;
+  s->length = 0;
   s->position = 0;
   s->error = GIMG_OK;
   s->can_seek = false;
@@ -213,6 +217,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output_with_alloca
   s->allocator = allocator;
   s->data = NULL;
   s->size = 0;
+  s->length = 0;
   s->position = 0;
   s->error = GIMG_OK;
   s->can_seek = true;
@@ -229,8 +234,13 @@ GIMG_API void gimg_stream_output_buffer(const GIMG_Stream * stream,
   if (!stream || !out_data || !out_size) {
     return;
   }
-  *out_data = stream->writable ? stream->data : NULL;
-  *out_size = stream->writable ? stream->position : 0;
+  // A memory output stream only: a caller's stream has no buffer here, and
+  // its writes went to the callback.  The size is the high-water mark, not
+  // the write position, so a seek back to patch a header does not cut the
+  // file there (until 2026-11 it did, and the bytes after it were dropped).
+  const bool memory_output = stream->writable && !stream->cb;
+  *out_data = memory_output ? stream->data : NULL;
+  *out_size = memory_output ? stream->length : 0;
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks(
@@ -271,6 +281,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks_with_allocator(
   s->allocator = allocator;
   s->data = NULL;
   s->size = 0;
+  s->length = 0;
   s->position = 0;
   s->error = GIMG_OK;
   s->can_seek = callbacks->seek != NULL;
@@ -335,6 +346,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
     *out_bytes_written = wrote;
     return GIMG_OK;
   }
+  // A write past the end - after a seek there - holds a buffer reaching to
+  // its last byte, and one whose end is past SIZE_MAX cannot be held at all.
+  if (size > (size_t)-1 - stream->position) {
+    stream->error = GIMG_ERR_OOM;
+    return GIMG_ERR_OOM;
+  }
   size_t need = stream->position + size;
   if (need > stream->size) {
     GIMG_Result r = grow_output(stream, need);
@@ -343,8 +360,18 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
       return r;
     }
   }
+  // The gap between the end and a write past it reads as zeros, the way a
+  // file's does. Until 2026-11 it was whatever the buffer held there: the
+  // growth of a realloc, which nothing had written.
+  if (stream->position > stream->length) {
+    memset(stream->data + stream->length, 0,
+        stream->position - stream->length);
+  }
   memcpy(stream->data + stream->position, buffer, size);
   stream->position += size;
+  if (stream->position > stream->length) {
+    stream->length = stream->position;
+  }
   *out_bytes_written = size;
   return GIMG_OK;
 }
@@ -553,7 +580,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_seek(GIMG_Stream * stream, size_
     stream->position = offset;
     return GIMG_OK;
   }
-  if (offset > stream->size) {
+  // An output stream seeks anywhere, as a file does: the size is unchanged
+  // until a write there, which zero-fills the gap. Until 2026-11 an offset
+  // past the buffer's capacity - a number the caller cannot see - was an
+  // error, and one short of it was not. An input stream cannot grow, so an
+  // offset past its end names bytes that are not there.
+  if (!stream->writable && offset > stream->size) {
     stream->error = GIMG_ERR_IO;
     return GIMG_ERR_IO;
   }
@@ -580,7 +612,10 @@ GIMG_API size_t gimg_stream_size(const GIMG_Stream * stream) {
     return stream->cb->size ? stream->cb->size(stream->cb->ctx)
                             : GIMG_STREAM_SIZE_UNKNOWN;
   }
-  return stream->size;
+  // An output stream's size is what it holds, the high-water mark of its
+  // writes. Until 2026-11 this answered the buffer's capacity: 4096 after a
+  // one-byte write.
+  return stream->writable ? stream->length : stream->size;
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_error(const GIMG_Stream * stream) {

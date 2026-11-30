@@ -39,13 +39,16 @@
  * @brief Stream implementation (memory stream).
  * For read streams: data is input buffer, size is length, position is read
  * offset. For output streams: data is write buffer (owned, may realloc), size
- * is capacity, position is bytes written.
+ * is capacity, length is the high-water mark of what was written (the
+ * stream's size, and every byte below it written or zero-filled), position is
+ * where the next write goes, which a seek can put anywhere.
  */
 struct GIMG_Stream {
   const GIMG_Allocator * allocator;
   unsigned char * data;  ///< Read: const in use; output: owned, growable.
   size_t size;           ///< Read: total bytes; output: capacity.
-  size_t position;       ///< Read: read offset; output: bytes written.
+  size_t length;         ///< Output: bytes the stream holds; read: unused.
+  size_t position;       ///< Read: read offset; output: next write offset.
   GIMG_Result error;     ///< Stored error state.
   bool can_seek;         ///< True if seek/tell/size supported.
   bool writable;         ///< True if stream supports write (output stream).

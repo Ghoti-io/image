@@ -46,6 +46,35 @@ extern "C" {
  * an input one, gimg_doc_load(), gimg_probe() or gimg_jpeg_tables_load() given
  * an output stream, gimg_doc_save() an input one - is GIMG_ERR_INVALID, and
  * the stream is left as it was.
+ *
+ * **Size, position and gaps** follow a file's rules, for every kind of stream
+ * this library makes:
+ *
+ * - gimg_stream_size() is the number of bytes the stream holds: an input
+ *   memory stream's length, and for a memory output stream the high-water
+ *   mark of what was written - the end of the furthest write, never the
+ *   capacity of the buffer behind it. A seek does not change it; only a write
+ *   does.
+ * - gimg_stream_tell() is where the next read or write happens.
+ * - An output stream seeks to any offset, before or past its end. A write past
+ *   the end fills the gap between the old end and the write with zero bytes,
+ *   and gimg_stream_output_buffer() hands back exactly gimg_stream_size()
+ *   bytes, every one of them written or zero-filled. Seeking back and
+ *   rewriting earlier bytes - a header patched once its lengths are known -
+ *   leaves the size where it was.
+ * - An input memory stream cannot grow, so a seek past its end is
+ *   GIMG_ERR_IO: the offset names bytes the source does not hold. A seek to
+ *   the end itself is allowed, and a read there reads nothing.
+ * - A stream of the caller's (gimg_stream_create_callbacks()) has no bytes of
+ *   its own: its size is what its @a size callback answers, its seeks go to
+ *   its @a seek callback, and a gap left by a write past its end is what the
+ *   sink makes of it. A sink over a POSIX file follows the rules above
+ *   because a file does.
+ *
+ * Until 2026-11 a memory output stream answered its capacity from
+ * gimg_stream_size(), refused a seek past its capacity but not one past its
+ * end, left the bytes of a gap as whatever the buffer held, and reported its
+ * write position, not its end, as the size of gimg_stream_output_buffer().
  */
 typedef struct GIMG_Stream GIMG_Stream;
 
@@ -79,8 +108,14 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read_exact(
  * @param size Bytes to write.
  * @param buffer Input buffer; may be NULL only when @p size is 0.
  * @param out_bytes_written On success, bytes actually written; 0 on failure.
+ *
+ * The bytes go at gimg_stream_tell(), which advances past them. On a memory
+ * output stream positioned past its end the gap is zero-filled first (see
+ * ::GIMG_Stream), and the stream's size becomes the end of this write if that
+ * is further than it was.
  * @return GIMG_OK, GIMG_ERR_IO, GIMG_ERR_OOM (a memory stream that could not
- *   grow), or the stream's stored error; GIMG_ERR_INVALID for a NULL
+ *   grow, including one whose write would end past SIZE_MAX; it is then the
+ *   stream's stored error), or the stream's stored error; GIMG_ERR_INVALID for a NULL
  *   @p stream or @p out_bytes_written, a NULL @p buffer with a non-zero
  *   @p size, or an input @p stream (GIMG_ERR_UNSUPPORTED until 2026-11).
  */
@@ -118,15 +153,20 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_skip(
 
 /**
  * @brief Seek to offset (if stream supports seeking).
+ *
+ * A memory output stream takes any offset, past its end included; the size
+ * does not change until a write there (see ::GIMG_Stream).
  * @return GIMG_OK; GIMG_ERR_UNSUPPORTED for a stream that cannot seek;
- *   GIMG_ERR_IO for an offset past the end of a memory stream, or the
+ *   GIMG_ERR_IO for an offset past the end of an input memory stream, or the
  *   callback's own error (either is then the stream's stored error);
  *   GIMG_ERR_INVALID for a NULL @p stream.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_seek(GIMG_Stream * stream, size_t offset);
 
 /**
- * @brief Current position (if stream supports tell).
+ * @brief Current position (if stream supports tell): where the next read or
+ * write happens, which after a seek on an output stream may be before or past
+ * its end.
  * @return Byte offset or (size_t)-1 if not supported or @p stream is NULL.
  */
 GIMG_API size_t gimg_stream_tell(const GIMG_Stream * stream);
@@ -136,6 +176,12 @@ GIMG_API size_t gimg_stream_tell(const GIMG_Stream * stream);
 
 /**
  * @brief Total size in bytes, or ::GIMG_STREAM_SIZE_UNKNOWN if not known.
+ *
+ * For an input memory stream, the length it was given. For a memory output
+ * stream, the bytes it holds: the high-water mark of its writes, which a seek
+ * alone does not move (see ::GIMG_Stream); not the capacity of its buffer,
+ * which is what this answered until 2026-11. For a stream of the caller's,
+ * what its @a size callback answers.
  *
  * A stream that cannot seek cannot know where its end is, so the
  * non-seekable constructors answer ::GIMG_STREAM_SIZE_UNKNOWN here even
@@ -309,7 +355,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_chunked_wi
 
 /**
  * @brief Create a writable memory stream (for save/output).
- * Data is appended on write; buffer grows as needed.
+ * Each write goes at the position, which starts at 0 and advances past it;
+ * the buffer grows as needed. The stream seeks to any offset, and a write past
+ * its end zero-fills the gap (see ::GIMG_Stream).
  * @param out_stream On success, a stream that supports gimg_stream_write.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output(
@@ -324,8 +372,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output_with_alloca
 /**
  * @brief Get the buffer and size written to a memory output stream.
  * Only valid for streams created with gimg_stream_create_memory_output*.
- * The buffer is owned by the stream and invalid after gimg_stream_destroy.
- * Any other stream answers NULL and 0. A NULL argument writes nothing.
+ * The size is gimg_stream_size()'s, the high-water mark of the writes, and
+ * every byte below it was written or zero-filled; until 2026-11 it was the
+ * write position, so a seek back cut the file there. The buffer is owned by
+ * the stream and invalid after gimg_stream_destroy or the next write.
+ * Any other stream answers NULL and 0 (until 2026-11 an output stream of the
+ * caller's answered NULL and its byte count). A NULL argument writes nothing.
  */
 GIMG_API void gimg_stream_output_buffer(const GIMG_Stream * stream,
     const void ** out_data, size_t * out_size);

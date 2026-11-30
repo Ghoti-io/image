@@ -1193,3 +1193,22 @@ the source holds before it allocates. `gimg_stream_peek()` works on any of them,
 up to `GIMG_STREAM_PEEK_MAX` bytes, by reading ahead into the stream's own
 buffer. A callback that reports more bytes than it was given room for makes the
 stream fail with `GIMG_ERR_IO`.
+
+### Size, position and gaps
+
+Every stream follows a file's rules, and `ghoti.io/image/stream.h` states them
+on `GIMG_Stream`:
+
+| Stream | `gimg_stream_size()` | A seek past the end | A write past the end |
+| --- | --- | --- | --- |
+| Input memory (`gimg_stream_create_memory*`) | the length it was given; `GIMG_STREAM_SIZE_UNKNOWN` for the non-seekable ones | `GIMG_ERR_IO`: the bytes are not there | not a write stream (`GIMG_ERR_INVALID`) |
+| Memory output (`gimg_stream_create_memory_output*`) | the high-water mark of the writes: the end of the furthest one, never the buffer's capacity | allowed; the size does not change | the gap from the old end is zero-filled, and the size becomes the write's end |
+| Callbacks (`gimg_stream_create_callbacks*`) | what the `size` callback answers, or `GIMG_STREAM_SIZE_UNKNOWN` without one | whatever the `seek` callback answers | whatever the sink does; a POSIX file zero-fills, so a sink over one agrees with the memory output stream |
+
+`gimg_stream_tell()` is where the next read or write happens. Seeking a memory
+output stream back to rewrite earlier bytes leaves its size where it was, and
+`gimg_stream_output_buffer()` hands back exactly `gimg_stream_size()` bytes,
+each written or zero-filled. Until 2026-11 a memory output stream answered its
+capacity as its size, accepted a seek past its end only up to that capacity,
+left a gap holding whatever its buffer held, and reported its write position as
+the output's length, so a seek back cut the file there.
