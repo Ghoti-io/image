@@ -75,6 +75,7 @@
 #include <ghoti.io/image/stream.h>
 #include <gtest/gtest.h>
 #include <dirent.h>
+#include <sys/stat.h>
 #include <algorithm>
 #include <map>
 #include <string>
@@ -239,6 +240,19 @@ std::vector<Dir> fixture_dirs() {
   };
 }
 
+/** Whether entry @p e of directory @p dir is itself a directory. MinGW's
+ * struct dirent has no d_type, so Windows asks stat() instead. */
+bool entry_is_directory(const std::string & dir, const struct dirent * e) {
+#if defined(_WIN32)
+  struct stat st;
+  return stat((dir + "/" + e->d_name).c_str(), &st) == 0 &&
+      S_ISDIR(st.st_mode);
+#else
+  (void)dir;
+  return e->d_type == DT_DIR;
+#endif
+}
+
 /** The files under @p dir (and its subdirectories) ending in @p ext, as
  * paths relative to it. */
 void collect(const std::string & dir, const std::string & prefix,
@@ -252,7 +266,7 @@ void collect(const std::string & dir, const std::string & prefix,
     if (n.size() > el && n.compare(n.size() - el, el, ext) == 0) {
       out->push_back(prefix + n);
     }
-    else if (e->d_type == DT_DIR) {
+    else if (entry_is_directory(dir + "/" + prefix, e)) {
       collect(dir, prefix + n + "/", ext, out);
     }
   }
