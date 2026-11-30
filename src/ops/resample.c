@@ -61,6 +61,7 @@
 #include <string.h>
 
 #include "../core/alloc_internal.h"
+#include "../core/color_desc_internal.h"
 #include "../core/limits_guard_internal.h"
 #include "../core/safe_math_internal.h"
 #include "../raster/raster_internal.h"
@@ -474,37 +475,16 @@ static void gimg_transfer_free(
 }
 
 /**
- * True when @p info names a transfer color can decode and encode.
- *
- * UNKNOWN is not usable here: the caller substitutes sRGB for that case.
- * GAMMA needs a positive gamma_value; PARAMETRIC needs a positive g term.
+ * Tables for @p info's transfer, which the caller has found usable
+ * (gimg_color_transfer_usable(): every stated curve is one libs/color
+ * evaluates) and not UNKNOWN (the caller substitutes sRGB for that).
  */
-static bool gimg_transfer_info_usable(const GCOL_Color_Info * info) {
-  if (!info) {
-    return false;
-  }
-  switch (info->transfer) {
-  case GCOL_TRANSFER_LINEAR:
-  case GCOL_TRANSFER_SRGB:
-  case GCOL_TRANSFER_BT1886:
-  case GCOL_TRANSFER_PQ:
-  case GCOL_TRANSFER_HLG:
-    return true;
-  case GCOL_TRANSFER_GAMMA:
-    return info->gamma_value > 0.0 && isfinite(info->gamma_value);
-  case GCOL_TRANSFER_PARAMETRIC:
-    return info->transfer_params[0] > 0.0 &&
-        isfinite(info->transfer_params[0]);
-  default:
-    return false;
-  }
-}
-
 GIMG_NODISCARD static GIMG_Result gimg_transfer_build(const GIMG_Allocator * alloc,
     uint32_t max, const GCOL_Color_Info * info, gimg_transfer_tables * out) {
   memset(out, 0, sizeof(*out));
-  if (!gimg_transfer_info_usable(info)) {
-    return GIMG_ERR_UNSUPPORTED;
+  if (!gimg_color_transfer_usable(info) ||
+      info->transfer == GCOL_TRANSFER_UNKNOWN) {
+    return GIMG_ERR_INTERNAL;
   }
   const size_t count = (size_t)max + 1u;
   out->forward = (uint16_t *)gimg_malloc(alloc, count * sizeof(uint16_t));
@@ -802,13 +782,16 @@ GIMG_NODISCARD static GIMG_Result ops_resize(const GIMG_Raster * src, uint32_t d
   const GCOL_Color_Info * transfer = NULL;
   if (options->space == GIMG_RESAMPLE_SPACE_LINEAR) {
     const GCOL_Color_Info * info = gimg_raster_color_info_const(src);
+    if (info && !gimg_color_info_usable(info)) {
+      // The raster's description is the caller's, as for a colour transform:
+      // the decoders leave one that cannot be one out of what they load. It
+      // was GIMG_ERR_UNSUPPORTED until 2026-11, and only for the transfer.
+      return GIMG_ERR_INVALID;
+    }
     if (!info || info->transfer == GCOL_TRANSFER_UNKNOWN) {
       gcol_color_info_default(&srgb_fallback);
       srgb_fallback.transfer = GCOL_TRANSFER_SRGB;
       transfer = &srgb_fallback;
-    }
-    else if (!gimg_transfer_info_usable(info)) {
-      return GIMG_ERR_UNSUPPORTED;
     }
     else {
       transfer = info;

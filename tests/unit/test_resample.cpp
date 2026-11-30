@@ -910,7 +910,10 @@ TEST(Resize, LinearHonoursTheStatedTransfer) {
 /**
  * An incomplete GAMMA or PARAMETRIC is refused rather than treated as the
  * identity: color would decode those as a no-op, and a no-op under LINEAR
- * would silently darken the same way ENCODED does.
+ * would silently darken the same way ENCODED does. The raster's description
+ * is the caller's (the decoders leave one that cannot be one out of what they
+ * load), so it is GIMG_ERR_INVALID, as for a colour transform; it was
+ * GIMG_ERR_UNSUPPORTED until 2026-11.
  */
 TEST(Resize, LinearRefusesAnIncompleteTransfer) {
   GIMG_Raster * src = make_raster(8, 8, &GIMG_PIXEL_GRAY8);
@@ -923,7 +926,7 @@ TEST(Resize, LinearRefusesAnIncompleteTransfer) {
   ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
   GIMG_Raster * out = nullptr;
   EXPECT_EQ(resize_linear(src, 4, 4, GIMG_FILTER_BOX, &out),
-      GIMG_ERR_UNSUPPORTED);
+      GIMG_ERR_INVALID);
   EXPECT_EQ(out, nullptr);
 
   gcol_color_info_default(&info);
@@ -931,10 +934,56 @@ TEST(Resize, LinearRefusesAnIncompleteTransfer) {
   ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
   out = nullptr;
   EXPECT_EQ(resize_linear(src, 4, 4, GIMG_FILTER_BOX, &out),
-      GIMG_ERR_UNSUPPORTED);
+      GIMG_ERR_INVALID);
   EXPECT_EQ(out, nullptr);
 
   gimg_raster_destroy(src);
+}
+
+/**
+ * The rest of the description is judged too, though linearisation reads only
+ * the transfer: a field holding a value it cannot have is no description.
+ * Each row has a control that resizes.
+ */
+TEST(Resize, LinearRefusesADescriptionThatCannotBeOne) {
+  const struct {
+    const char * what;
+    void (*spoil)(GCOL_Color_Info &);
+  } rows[] = {
+      {"an intent past its enum",
+          [](GCOL_Color_Info & c) {
+            c.intent = static_cast<GCOL_Rendering_Intent>(4);
+          }},
+      {"a sample scale past its enum",
+          [](GCOL_Color_Info & c) {
+            c.sample_scale = static_cast<GCOL_Sample_Scale>(3);
+          }},
+      {"a parametric term that is not finite beside a GAMMA transfer",
+          [](GCOL_Color_Info & c) { c.transfer_params[3] = NAN; }},
+      {"an unstated white that is not finite",
+          [](GCOL_Color_Info & c) { c.gamut.white.x = INFINITY; }},
+  };
+  for (const auto & row : rows) {
+    SCOPED_TRACE(row.what);
+    GIMG_Raster * src = make_raster(8, 8, &GIMG_PIXEL_GRAY8);
+    ASSERT_NE(src, nullptr);
+    GCOL_Color_Info info;
+    gcol_color_info_default(&info);
+    info.transfer = GCOL_TRANSFER_GAMMA;
+    info.gamma_value = 2.2;
+    ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
+    GIMG_Raster * out = nullptr;
+    ASSERT_EQ(resize_linear(src, 4, 4, GIMG_FILTER_BOX, &out), GIMG_OK)
+        << "control";
+    gimg_raster_destroy(out);
+    row.spoil(info);
+    ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
+    out = reinterpret_cast<GIMG_Raster *>(0x1);
+    EXPECT_EQ(resize_linear(src, 4, 4, GIMG_FILTER_BOX, &out),
+        GIMG_ERR_INVALID);
+    EXPECT_EQ(out, nullptr);
+    gimg_raster_destroy(src);
+  }
 }
 
 /**

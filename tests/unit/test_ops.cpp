@@ -10,6 +10,7 @@
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/raster.h>
+#include <cmath>
 #include <cstring>
 #include <gtest/gtest.h>
 #include <vector>
@@ -1008,6 +1009,51 @@ TEST(Ops, CmykWithNoStatedPolarityIsRefusedRatherThanGuessed) {
       GIMG_ERR_UNSUPPORTED);
   EXPECT_EQ(dst, nullptr);
   gimg_raster_destroy(src);
+}
+
+// A polarity past its enum is not one that was left unstated, and a
+// description that cannot be one is the caller's: the decoders leave such a
+// description out of what they load. Until 2026-11 the polarity read as
+// unstated (GIMG_ERR_UNSUPPORTED) and the rest was not looked at.
+TEST(Ops, CmykWhoseDescriptionCannotBeOneIsTheCallersMistake) {
+  const struct {
+    const char * what;
+    void (*spoil)(GCOL_Color_Info &);
+  } rows[] = {
+      {"a polarity past its enum",
+          [](GCOL_Color_Info & c) {
+            c.cmyk_polarity = static_cast<GCOL_CMYK_Polarity>(7);
+          }},
+      {"a reference past its enum",
+          [](GCOL_Color_Info & c) {
+            c.reference = static_cast<GCOL_Reference>(9);
+          }},
+      {"an intent past its enum",
+          [](GCOL_Color_Info & c) {
+            c.intent = static_cast<GCOL_Rendering_Intent>(4);
+          }},
+      {"a white luminance that is not finite",
+          [](GCOL_Color_Info & c) { c.white_luminance = NAN; }},
+  };
+  for (const auto & row : rows) {
+    SCOPED_TRACE(row.what);
+    GIMG_Raster * src =
+        one_cmyk_pixel(10, 20, 30, 40, GCOL_CMYK_POLARITY_INK);
+    ASSERT_NE(src, nullptr);
+    GIMG_Raster * dst = nullptr;
+    ASSERT_EQ(gimg_ops_convert_pixel_format(src, &GIMG_PIXEL_RGBA8, &dst),
+        GIMG_OK)
+        << "control";
+    gimg_raster_destroy(dst);
+    GCOL_Color_Info ci = *gimg_raster_color_info_const(src);
+    row.spoil(ci);
+    ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
+    dst = reinterpret_cast<GIMG_Raster *>(0x1);
+    EXPECT_EQ(gimg_ops_convert_pixel_format(src, &GIMG_PIXEL_RGBA8, &dst),
+        GIMG_ERR_INVALID);
+    EXPECT_EQ(dst, nullptr);
+    gimg_raster_destroy(src);
+  }
 }
 
 TEST(Ops, CmykToRgbCarriesNoColorInfo) {

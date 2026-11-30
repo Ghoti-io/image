@@ -907,6 +907,65 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
             o.dest.icc_bytes = nullptr;
             o.dest.icc_size = 128u;
           }},
+      // Judged whether or not the conversion reads them (until 2026-11 none
+      // of these was judged on an RGB matrix path, which reads none).
+      {"a destination reference past its enum",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.reference = (GCOL_Reference)3;
+          }},
+      {"a destination sample scale past its enum",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.sample_scale = (GCOL_Sample_Scale)3;
+          }},
+      {"a destination intent past its enum",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.intent = (GCOL_Rendering_Intent)4;
+          }},
+      {"a destination polarity past its enum on an RGB destination",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.cmyk_polarity = (GCOL_CMYK_Polarity)3;
+          }},
+      {"a destination profile with an intent past its enum",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            static std::vector<uint8_t> p = load_icc("srgb_g22.icc");
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = p.data();
+            o.dest.icc_size = p.size();
+            o.dest.intent = (GCOL_Rendering_Intent)9;
+          }},
+      {"a destination gamma that is not finite beside an sRGB transfer",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.gamma_value = NAN;
+          }},
+      {"a destination parametric term that is not finite beside an sRGB "
+       "transfer",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.transfer_params[6] = -INFINITY;
+          }},
+      {"a destination unstated white that is not finite",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            static std::vector<uint8_t> p = load_icc("srgb_g22.icc");
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = p.data();
+            o.dest.icc_size = p.size();
+            o.dest.gamut.white.y = NAN;
+          }},
+      {"destination profile bytes with no length",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            static const uint8_t some[4] = {0};
+            o.dest.icc_bytes = some;
+            o.dest.icc_size = 0u;
+          }},
+      {"a destination black luminance above its white",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.white_luminance = 80.0;
+            o.dest.black_luminance = 100.0;
+          }},
+      {"a destination black luminance equal to its white",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.white_luminance = 80.0;
+            o.dest.black_luminance = 80.0;
+          }},
       {"a CMYK destination profile with no polarity",
           [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> & c) {
             gimg_color_transform_options_default(&o);
@@ -969,6 +1028,14 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
             c.icc_bytes = junk;
             c.icc_size = sizeof junk;
           }},
+      {"a source intent past its enum",
+          [](GCOL_Color_Info & c) { c.intent = (GCOL_Rendering_Intent)4; }},
+      {"a source reference past its enum",
+          [](GCOL_Color_Info & c) { c.reference = (GCOL_Reference)3; }},
+      {"a source polarity past its enum on an RGB raster",
+          [](GCOL_Color_Info & c) { c.cmyk_polarity = (GCOL_CMYK_Polarity)3; }},
+      {"a source parametric term that is not finite",
+          [](GCOL_Color_Info & c) { c.transfer_params[0] = NAN; }},
       {"a source profile cut short",
           [](GCOL_Color_Info & c) {
             static std::vector<uint8_t> p = cut_short(load_icc("srgb_g22.icc"));
@@ -997,6 +1064,61 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
     out = nullptr;
     EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK) << "control";
     gimg_raster_destroy(out);
+  }
+  gimg_raster_destroy(src);
+}
+
+// The other side of the rule: what a description may hold still converts. A
+// stated black below a stated white, either unstated (zero), each enum at its
+// last value, and finite numbers in fields the transfer does not read.
+TEST(ColorTransform, WhatADescriptionMayHoldStillConverts) {
+  GIMG_Raster * src = make_rgba8(1, 1);
+  ASSERT_NE(src, nullptr);
+  tag_srgb(src);
+  const struct {
+    const char * what;
+    void (*set)(GCOL_Color_Info &);
+  } rows[] = {
+      {"a black below a white",
+          [](GCOL_Color_Info & c) {
+            c.white_luminance = 80.0;
+            c.black_luminance = 0.2;
+          }},
+      {"a black with no white",
+          [](GCOL_Color_Info & c) {
+            c.white_luminance = 0.0;
+            c.black_luminance = 0.2;
+          }},
+      {"each enum at its last value",
+          [](GCOL_Color_Info & c) {
+            c.reference = (GCOL_Reference)(GCOL_REFERENCE_COUNT - 1);
+            c.sample_scale = (GCOL_Sample_Scale)(GCOL_SAMPLE_SCALE_COUNT - 1);
+            c.intent = (GCOL_Rendering_Intent)(GCOL_INTENT_COUNT - 1);
+            c.cmyk_polarity = (GCOL_CMYK_Polarity)(GCOL_CMYK_POLARITY_COUNT - 1);
+          }},
+      {"finite numbers the sRGB transfer does not read",
+          [](GCOL_Color_Info & c) {
+            c.gamma_value = -3.0;
+            c.transfer_params[0] = 0.0;
+            c.transfer_params[6] = -1.0;
+          }},
+  };
+  for (const auto & row : rows) {
+    SCOPED_TRACE(row.what);
+    GIMG_Color_Transform_Options o;
+    gimg_color_transform_options_srgb(&o);
+    row.set(o.dest);
+    GIMG_Raster * out = nullptr;
+    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK) << "dest";
+    gimg_raster_destroy(out);
+    GCOL_Color_Info ci = *gimg_raster_color_info_const(src);
+    row.set(ci);
+    ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
+    gimg_color_transform_options_srgb(&o);
+    out = nullptr;
+    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK) << "source";
+    gimg_raster_destroy(out);
+    tag_srgb(src);
   }
   gimg_raster_destroy(src);
 }

@@ -217,8 +217,42 @@ bool gimg_color_transfer_usable(const GCOL_Color_Info * info) {
   return true;
 }
 
+/** Every number @p info holds is finite, whether or not a flag or the
+ * transfer says it is read: no field has a value that is not. */
+static bool gimg_cd_all_finite(const GCOL_Color_Info * info) {
+  const GCOL_Chromaticity points[4] = {info->gamut.white, info->gamut.red,
+      info->gamut.green, info->gamut.blue};
+  for (int i = 0; i < 4; i++) {
+    if (!gimg_cd_finite(points[i].x) || !gimg_cd_finite(points[i].y)) {
+      return false;
+    }
+  }
+  for (int i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
+    if (!gimg_cd_finite(info->transfer_params[i])) {
+      return false;
+    }
+  }
+  return gimg_cd_finite(info->gamma_value) &&
+      gimg_cd_finite(info->white_luminance) &&
+      gimg_cd_finite(info->black_luminance);
+}
+
 bool gimg_color_info_usable(const GCOL_Color_Info * info) {
-  if (!info) {
+  if (!info || !gimg_cd_all_finite(info)) {
+    return false;
+  }
+  // Each enum within its values, whatever path reads it: a reference or a
+  // sample scale only the tone map reads, an intent only a profile reads, a
+  // polarity only CMYK reads.
+  if ((unsigned)info->reference >= (unsigned)GCOL_REFERENCE_COUNT ||
+      (unsigned)info->sample_scale >= (unsigned)GCOL_SAMPLE_SCALE_COUNT ||
+      (unsigned)info->intent >= (unsigned)GCOL_INTENT_COUNT ||
+      (unsigned)info->cmyk_polarity >= (unsigned)GCOL_CMYK_POLARITY_COUNT) {
+    return false;
+  }
+  // A profile is bytes and their length together: either without the other
+  // says nothing a reader can act on.
+  if ((info->icc_bytes == NULL) != (info->icc_size == 0u)) {
     return false;
   }
   if (info->white_stated && !gimg_color_white_usable(info->gamut.white)) {
@@ -234,9 +268,14 @@ bool gimg_color_info_usable(const GCOL_Color_Info * info) {
   if (!gimg_color_transfer_usable(info)) {
     return false;
   }
-  return gimg_cd_finite(info->white_luminance) &&
-      info->white_luminance >= 0.0 && gimg_cd_finite(info->black_luminance) &&
-      info->black_luminance >= 0.0;
+  if (!(info->white_luminance >= 0.0) || !(info->black_luminance >= 0.0)) {
+    return false;
+  }
+  // Zero is "unstated" for each; two stated luminances put black below
+  // white, or there is no range between them (black point compensation
+  // divides by white).
+  return info->white_luminance == 0.0 || info->black_luminance == 0.0 ||
+      info->black_luminance < info->white_luminance;
 }
 
 GIMG_NODISCARD GIMG_Result gimg_color_profile_check(

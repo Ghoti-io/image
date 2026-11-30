@@ -33,7 +33,11 @@
  * primaries that together have an inverse, and a transfer curve libs/color
  * evaluates as stated (a GAMMA exponent finite and above zero, PARAMETRIC
  * terms finite with an exponent above zero - libs/color reads a gamma of zero
- * as no curve at all, and a parametric exponent of zero is a constant). The
+ * as no curve at all, and a parametric exponent of zero is a constant). Every
+ * other field holds a value it can have, whether or not the transform reads
+ * it on the path it takes: no number anywhere that is not finite, each enum
+ * within its values, a profile's pointer and length set together, and
+ * luminances not below zero with a stated black below a stated white. The
  * same file's description is either kept whole or has the unusable part left
  * out, and a decoder reports that as a recovery, which a strict call refuses.
  *
@@ -94,9 +98,15 @@ bool gimg_color_gamut_usable(const GCOL_Gamut * gamut);
  * usable: it states nothing. */
 bool gimg_color_transfer_usable(const GCOL_Color_Info * info);
 
-/** Every part @p info states, each on its own and white with primaries
- * together, its transfer, and its luminances (finite, not below 0). The
- * profile is not read: see gimg_color_profile_check(). NULL is false. */
+/** Whether @p info is a description at all, every field of it: each part it
+ * states, on its own and white with primaries together; its transfer; every
+ * number it holds finite, read or not (an unstated white, the parametric
+ * terms of a GAMMA transfer); its reference, sample scale, intent and CMYK
+ * polarity each a value of its enum; a profile pointer and length either both
+ * set or both not; and its luminances not below 0, with a stated black below
+ * a stated white. Each is judged whether or not the path a transform takes
+ * reads it. The profile's bytes are not read: see
+ * gimg_color_profile_check(). NULL is false. */
 bool gimg_color_info_usable(const GCOL_Color_Info * info);
 
 /**

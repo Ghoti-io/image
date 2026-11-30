@@ -32,6 +32,7 @@
 #include <string.h>
 
 #include "../core/alloc_internal.h"
+#include "../core/color_desc_internal.h"
 #include "../core/limits_guard_internal.h"
 #include "../core/safe_math_internal.h"
 #include "../raster/raster_internal.h"
@@ -324,6 +325,12 @@ GIMG_NODISCARD static GIMG_Result ops_cmyk_to_rgba(const GIMG_Raster * src,
   }
 
   const GCOL_Color_Info * ci = gimg_raster_color_info_const(src);
+  if (ci && !gimg_color_info_usable(ci)) {
+    // A description that cannot be one, which only the caller can have set
+    // (the decoders leave one out of what they load): a polarity past its
+    // enum among them, which until 2026-11 read as one not stated.
+    return GIMG_ERR_INVALID;
+  }
   GCOL_CMYK_Polarity polarity =
       ci ? ci->cmyk_polarity : GCOL_CMYK_POLARITY_UNKNOWN;
   if (polarity != GCOL_CMYK_POLARITY_INK &&

@@ -137,7 +137,8 @@ static void gimg_color_endpoint_clear(gimg_color_endpoint * e) {
  * description, which is refused rather than guessed: GIMG_ERR_UNSUPPORTED.
  *
  * What either states that cannot be used (gimg_color_info_usable(): a white
- * or primary with y of zero, three primaries on one line, a gamma of zero),
+ * or primary with y of zero, three primaries on one line, a gamma of zero, an
+ * intent or polarity past its enum, a number that is not finite),
  * profile bytes that are not a profile, and a damaged profile, are
  * GIMG_ERR_INVALID on both sides. The destination is the caller's argument, and so is the raster: a
  * decoder leaves such a description out of what it loads, with a recovery,
@@ -150,7 +151,10 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
   if (!in) {
     return GIMG_ERR_INTERNAL;
   }
-  if (is_dest && !in->icc_bytes && in->icc_size > 0u) {
+  // The whole description first, profile or not: an intent, a reference, a
+  // polarity past its enum, a number that is not finite, a profile length
+  // with no bytes, are no description whichever path below reads them.
+  if (!gimg_color_info_usable(in)) {
     return GIMG_ERR_INVALID;
   }
   if (in->icc_bytes && in->icc_size > 0u) {
@@ -205,9 +209,6 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
   if (is_cmyk_raster) {
     /* Untagged CMYK has no safe default (no SWOP/FOGRA guess). */
     return GIMG_ERR_UNSUPPORTED;
-  }
-  if (!gimg_color_info_usable(in)) {
-    return GIMG_ERR_INVALID;
   }
   out->gray = gimg_color_info_gray_ready(in);
   if (!out->gray && !gimg_color_info_matrix_ready(in)) {
