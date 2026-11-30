@@ -382,8 +382,14 @@ LIB_CFLAGS := $(CFLAGS) -fvisibility=hidden -DGIMG_BUILD $(EXTRA_CFLAGS)
 # made with $(CC), whose driver appends no -lm of its own as $(CXX)'s does -
 # failed to link ("DSO missing from command line"). The C++ links only worked
 # because their driver adds -lm after everything.
+#
+# No -lstdc++: the library and the examples are C, linked by $(CC), and use
+# nothing from it; the C++ programs get it from $(CXX), which names it itself.
+# It sat in the old LDFLAGS and was carried here with the order fix, and it put
+# a NEEDED libstdc++ into the shipped library that nothing in it called.
+# check-link reads the library and the examples back for it.
 LDFLAGS := -L /usr/lib $(HARDEN_LDFLAGS) $(EXTRA_LDFLAGS)
-LDLIBS := -lstdc++ -lm
+LDLIBS := -lm
 ifdef PREFIX
 # So that a library, a test or an example finds its Ghoti.io dependencies in the
 # prefix at run time without LD_LIBRARY_PATH.
@@ -529,7 +535,7 @@ CXXFLAGS += $(GTEST_CFLAGS)
 # $(APP_DIR)/$(TARGET), which the ASan targets do not build; making it a
 # dependency there would link a release library as a side effect of asking for
 # an instrumented run, to re-check exactly what `make test` already checked.
-TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-spec-fixtures check-test-run check-hardening check-tool-answers
+TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-spec-fixtures check-test-run check-hardening check-link check-tool-answers
 
 
 # Valgrind flags (exclude "still reachable" as it's not a leak)
@@ -685,7 +691,7 @@ $(APP_DIR)/$(TARGET): \
 		$(LIBOBJECTS)
 	@printf "\n### Compiling Image Library ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -shared -o $@ $^ $(LDFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG) $(LDLIBS)
+	$(CC) $(CFLAGS) -shared -o $@ $^ $(LDFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG) $(LDLIBS)
 
 ifeq ($(OS_NAME), Linux)
 	@ln -f -s $(TARGET) $(APP_DIR)/$(SO_NAME)
@@ -1250,8 +1256,9 @@ $(APP_DIR)/testPng_encode$(EXE_EXTENSION): $(OBJ_DIR)/tests/test_png_encode.o $(
 # library left nothing in the chain that builds the archive, so a clean tree
 # could not build the examples at all.
 #
-# The one $(CC) link here: $(LDLIBS) after the archive is what supplies libm
-# to it (see LDLIBS), where the $(CXX) links also get it from their driver.
+# A $(CC) link, as the library's is: $(LDLIBS) after the archive is what
+# supplies libm to it (see LDLIBS), where the $(CXX) links also get it from
+# their driver.
 $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 		$(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Compiling Example: $* ###\n"
@@ -1271,7 +1278,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 .PHONY: fuzz-run-webp_load fuzz-run-webp_encode
 .PHONY: bmp-dump-raster ico-dump-raster bmpsuite resample-tool
 # Release build commands
-.PHONY: all install test test-build test-run test-verify test-run-check check-test-run check-tool-answers check-hardening test-quiet test-asan test-asan-build test-asan-run test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
+.PHONY: all install test test-build test-run test-verify test-run-check check-test-run check-tool-answers check-hardening check-link test-quiet test-asan test-asan-build test-asan-run test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
 # Debug build commands
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -1620,6 +1627,29 @@ ifeq ($(OS_NAME), Linux)
 	printf '\033[0;32mThe library carries RELRO, BIND_NOW, the stack canary and the fortified calls its flags ask for.\033[0m\n'
 else
 	@printf "check-hardening: not looked at (it reads ELF; this is $(OS_NAME))\n"
+endif
+
+# What the C links name. The library and the examples are C, and a NEEDED
+# libstdc++ in either is a C++ runtime loaded by every program that uses them
+# for nothing (it came from a -lstdc++ in LDFLAGS, then LDLIBS, and from linking
+# the library with $(CXX)). readelf reads each one back.
+check-link: ## Fail if the library or an example needs libstdc++
+check-link: $(APP_DIR)/$(TARGET) $(EXAMPLES)
+ifeq ($(OS_NAME), Linux)
+	@printf "\n### Checking what the C links name ###\n"
+	@command -v readelf >/dev/null 2>&1 || { printf 'check-link: readelf is required\n' >&2; exit 1; }; \
+	bad=0; \
+	for f in $(APP_DIR)/$(TARGET) $(EXAMPLES); do \
+		dyn=$$(readelf -d -W "$$f") || exit 1; \
+		if printf '%s\n' "$$dyn" | grep -q '(NEEDED).*\[libstdc++'; then \
+			printf '  %s needs libstdc++, and it is C\n' "$$f" >&2; bad=1; \
+		else printf '  %s: no libstdc++\n' "$$(basename "$$f")"; fi; \
+	done; \
+	if [ "$$bad" != 0 ]; then \
+		printf '\033[0;31m### a C link names libstdc++ ###\033[0m\n' >&2; exit 1; fi; \
+	printf '\033[0;32mThe library and the examples need no libstdc++.\033[0m\n'
+else
+	@printf "check-link: not looked at (it reads ELF; this is $(OS_NAME))\n"
 endif
 
 # The committed include is what the library compiles. This fails when it is
@@ -2241,7 +2271,7 @@ $(ASAN_OBJ_DIR)/%.o: src/%.c $(ASAN_FLAGS_STAMP) | $(LIBVER_GEN)
 $(ASAN_APP_DIR)/$(ASAN_TARGET): $(ASAN_LIBOBJECTS)
 	@printf "\n### Linking ASan+UBSan Image Library ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(ASAN_CXXFLAGS) -shared -o $@ $^ $(ASAN_LDFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CC) $(ASAN_CFLAGS) -shared -o $@ $^ $(ASAN_LDFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
 
 # ASan test helper (optional)
 ASAN_TEST_HELPER_OBJ := $(patsubst $(OBJ_DIR)/%,$(ASAN_OBJ_DIR)/%,$(TEST_HELPER_OBJ))

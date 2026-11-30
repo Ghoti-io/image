@@ -64,6 +64,11 @@ sanitizer rather than a checked call reports an overflow. `make check-hardening`
 (one of the gates of `make test`) reads the built library back for RELRO,
 BIND_NOW, the stack canary and the checked calls.
 
+The library and the examples are C and are linked by `cc`, with no
+`-lstdc++`: the C++ test programs get the C++ runtime from `g++`, which names
+it itself. `make check-link` (a gate of `make test` too) reads the library and
+the examples back on Linux and fails if either needs `libstdc++`.
+
 ## Code layout
 
 Public API headers live under `include/ghoti.io/image/`. Internal implementation is under `src/` with the following structure:
