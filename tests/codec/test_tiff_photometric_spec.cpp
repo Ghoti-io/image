@@ -910,6 +910,93 @@ TEST(TiffPhotometricSpec, AYCbCrSubsamplingTallerThanWideIsReadAndRefusedWhenStr
   }
 }
 
+namespace {
+
+/** What the load says of a YCbCr subsampling of 3. */
+const char k_ycbcr_three[] =
+    "a YCbCr subsampling of 3, which TIFF 6.0 section 21 does not define "
+    "(it allows 1, 2 and 4); the page was read with the data units the "
+    "section lays out for it";
+
+} // namespace
+
+TEST(TiffPhotometricSpec, AYCbCrSubsamplingOfThreeIsReadAndRefusedWhenStrict) {
+  // Section 21 gives 1, 2 and 4 as the values of YCbCrSubsampleHoriz and
+  // YCbCrSubsampleVert; 3 is a value the format does not define, which is
+  // damage. Its data units - h*v luma samples in rows of h, then Cb and Cr,
+  // a unit row spanning v image rows - are as defined as the others', so the
+  // default load reads them so, with a warning (tag 530, at the directory),
+  // and a strict load refuses the file. Each luma sample is a different value
+  // and the chroma neutral, so every pixel names the sample the reader put
+  // there, checked against that layout. libtiff refuses every one of these
+  // (TiffOracle.TileSizesSectionFifteenDoesNotAllowReadAsLibtiffReadsThem).
+  // 1x3 and 2x3 are also taller than wide, said second. The controls are the
+  // subsamplings the section allows, read in silence and strict; zero and
+  // values past 4 are refused by both loads.
+  struct Case {
+    uint32_t hs, vs;
+    std::vector<const char *> said;
+  };
+  const std::vector<Case> cases = {{3, 1, {k_ycbcr_three}},
+      {3, 3, {k_ycbcr_three}}, {3, 2, {k_ycbcr_three}}, {4, 3, {k_ycbcr_three}},
+      {1, 3, {k_ycbcr_three, k_ycbcr_vert}}, {2, 3, {k_ycbcr_three, k_ycbcr_vert}},
+      {2, 2, {}}, {4, 4, {}}, {4, 1, {}}};
+  for (const Case & c : cases) {
+    SCOPED_TRACE(std::to_string(c.hs) + "x" + std::to_string(c.vs));
+    const uint32_t w = 12, h = 12, uw = w / c.hs, uh = h / c.vs;
+    Bytes strip;
+    std::vector<uint32_t> want(w * h, 0u);
+    uint32_t k = 1;
+    for (uint32_t uy = 0; uy < uh; uy++) {
+      for (uint32_t ux = 0; ux < uw; ux++) {
+        for (uint32_t i = 0; i < c.hs * c.vs; i++) {
+          strip.push_back((uint8_t)k);
+          want[(uy * c.vs + i / c.hs) * w + ux * c.hs + i % c.hs] = k;
+          k = k % 254u + 1u;
+        }
+        strip.push_back(128u);
+        strip.push_back(128u);
+      }
+    }
+    std::vector<Ent> e = page(w, h, {8, 8, 8}, 6);
+    e.push_back(shorts(530, {c.hs, c.vs}));
+    const Bytes file = build(e, {strip});
+    const Decoded lenient = decode(file, GIMG_TIFF_NARROW_ROUND, true);
+    ASSERT_TRUE(lenient.ok) << lenient.why;
+    ASSERT_EQ(lenient.load_said.size(), c.said.size());
+    for (size_t i = 0; i < c.said.size(); i++) {
+      EXPECT_EQ(lenient.load_said[i].first, c.said[i]);
+      EXPECT_EQ(lenient.load_said[i].second, 530u);
+    }
+    ASSERT_EQ(lenient.w, w);
+    ASSERT_EQ(lenient.h, h);
+    for (uint32_t i = 0; i < w * h; i++) {
+      for (unsigned ch = 0; ch < 3u; ch++) {
+        ASSERT_EQ(lenient.v[i * 4u + ch], want[i])
+            << "pixel " << i % w << "," << i / w << " channel " << ch;
+      }
+    }
+    const Decoded strict = decode(file, GIMG_TIFF_NARROW_ROUND, false, 1);
+    if (c.said.empty()) {
+      EXPECT_TRUE(strict.ok) << strict.why;
+    } else {
+      EXPECT_EQ(strict.result, GIMG_ERR_CORRUPT);
+      EXPECT_EQ(strict.first_error, k_ycbcr_three);
+    }
+  }
+  for (const auto & sub : {std::pair<uint32_t, uint32_t>{0, 2},
+           std::pair<uint32_t, uint32_t>{5, 1}, std::pair<uint32_t, uint32_t>{8, 8}}) {
+    SCOPED_TRACE(std::to_string(sub.first) + "x" + std::to_string(sub.second));
+    std::vector<Ent> e = page(40, 40, {8, 8, 8}, 6);
+    e.push_back(shorts(530, {sub.first, sub.second}));
+    const Bytes file = build(e, {Bytes(40u * 40u * 3u, 128u)});
+    for (const uint8_t strict : {(uint8_t)0, (uint8_t)1}) {
+      const Decoded d = decode(file, GIMG_TIFF_NARROW_ROUND, false, strict);
+      EXPECT_EQ(d.result, GIMG_ERR_CORRUPT) << (int)strict;
+    }
+  }
+}
+
 TEST(TiffPhotometricSpec, ATileSizeSectionFifteenDoesNotAllowIsReadAndRefusedWhenStrict) {
   // Section 15: "TileWidth must be a multiple of 16" and "TileLength must be
   // a multiple of 16". A tile of another size is still a rectangle of pixels

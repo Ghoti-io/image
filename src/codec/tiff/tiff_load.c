@@ -168,6 +168,10 @@ static const char tiff_msg_predictor_damaged_ignored[] =
     "outside the file, or a value larger than its field) under a "
     "compression other than LZW or Deflate, where readers apply none (TIFF "
     "6.0 section 14); it was ignored";
+static const char tiff_msg_ycbcr_three[] =
+    "a YCbCr subsampling of 3, which TIFF 6.0 section 21 does not define "
+    "(it allows 1, 2 and 4); the page was read with the data units the "
+    "section lays out for it";
 static const char tiff_msg_ycbcr_vert[] =
     "YCbCrSubsampleVert is greater than YCbCrSubsampleHoriz, which TIFF 6.0 "
     "section 21 does not allow; the page was read with the subsampling it "
@@ -2003,6 +2007,23 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
       tiff_diag_page(diag, which, (size_t)ifd->at,
         "a YCbCr subsampling the format does not define");
       return GIMG_ERR_CORRUPT;
+    }
+    // Section 21 gives 1, 2 and 4 as the values of each field, so 3 is a
+    // value the format does not define: damage. Its data units are as well defined as the others' - h*v luma
+    // samples in rows of h, then Cb and Cr, a unit row spanning v image rows
+    // - and they are what a writer of such a file stored, so the page is
+    // read with them and the field is said, so that a strict load refuses
+    // it. libtiff 4.7.0, measured as a black box, refuses every subsampling
+    // but 1, 2 and 4 when it opens the file ("Invalid YCbCr subsampling"),
+    // which is no other reading. Under old-style JPEG the 3 becomes the
+    // luma's sampling factor in the frame this codec builds, which T.81
+    // allows; under JPEG compression the subsampling read is the JPEG's own,
+    // and the field is said all the same. Zero has no data unit at all, and
+    // a value past 4 is refused above: no reader takes one, and a unit that
+    // large is no longer bounded by what the picture needs.
+    if (ifd->ycbcr_h == 3u || ifd->ycbcr_v == 3u) {
+      tiff_warn(diag, which, (size_t)ifd->at, GIMG_TIFF_TAG_YCBCR_SUBSAMPLING,
+          tiff_msg_ycbcr_three);
     }
     // "YCbCrSubsampleVert shall always be less than or equal to
     // YCbCrSubsampleHoriz" (section 21). The data units the section lays out

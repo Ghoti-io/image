@@ -1876,14 +1876,20 @@ TEST(TiffOracle, TileSizesSectionFifteenDoesNotAllowReadAsLibtiffReadsThem) {
             blocks, 324, 325),
         allowed ? 0u : (t.first % 16u ? 322u : 323u), true});
   }
-  const std::pair<uint32_t, uint32_t> subs[] = {
-      {1, 1}, {2, 1}, {2, 2}, {4, 2}, {1, 2}, {1, 4}, {2, 4}};
+  // A subsampling of 3, which section 21 does not define, is read with the
+  // section's data units and a warning (tag 530); libtiff refuses every one
+  // when it opens the file, as measured (2026-11-30), so it is no other
+  // reading. Those pictures are 12 square, whole units at 3 and at 4.
+  const std::pair<uint32_t, uint32_t> subs[] = {{1, 1}, {2, 1}, {2, 2},
+      {4, 2}, {1, 2}, {1, 4}, {2, 4}, {3, 1}, {3, 3}, {3, 2}, {4, 3}};
   // Two pictures a subsampling: every luma sample a different value with
   // neutral chroma, so each pixel names the sample it was given; and neutral
   // luma with each unit's Cb its own, so each pixel names its unit.
   for (const auto & sub : subs) {
     for (const bool luma : {true, false}) {
-      const uint32_t hs = sub.first, vs = sub.second, n = 8;
+      const uint32_t hs = sub.first, vs = sub.second;
+      const bool three = hs == 3u || vs == 3u;
+      const uint32_t n = three ? 12u : 8u;
       std::vector<uint8_t> strip;
       uint32_t k = 1;
       for (uint32_t u = 0; u < (n / hs) * (n / vs); u++) {
@@ -1900,7 +1906,8 @@ TEST(TiffOracle, TileSizesSectionFifteenDoesNotAllowReadAsLibtiffReadsThem) {
                       {262, {6}}, {277, {3}}, {278, {n}}, {284, {1}},
                       {530, {hs, vs}}},
               {strip}, 273, 279),
-          vs > hs ? 530u : 0u, vs <= hs || hs * vs == 2u});
+          vs > hs || three ? 530u : 0u,
+          !three && (vs <= hs || hs * vs == 2u)});
     }
   }
   const std::string dir = out_dir() + "/batchb2";
@@ -1943,7 +1950,7 @@ TEST(TiffOracle, TileSizesSectionFifteenDoesNotAllowReadAsLibtiffReadsThem) {
   std::printf("  %zu files compared with libtiff, %zu it refuses\n", compared,
       refused);
   EXPECT_EQ(compared + refused, files.size());
-  EXPECT_EQ(refused, 4u);
+  EXPECT_EQ(refused, 12u);
 }
 
 int main(int argc, char ** argv) {
