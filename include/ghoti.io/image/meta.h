@@ -162,8 +162,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy_with_allocator(
  * @brief Attach raw block (format_id + tag/chunk id, bytes). Library copies.
  *
  * A block of an id already attached is attached beside it, and
- * gimg_meta_raw_get() goes on returning the first; to replace a block, remove
- * it with gimg_meta_raw_remove() first.
+ * gimg_meta_raw_get() goes on returning the first; gimg_meta_raw_count() and
+ * gimg_meta_raw_get_at() reach every one, in the order attached. To replace a
+ * block, remove it with gimg_meta_raw_remove() first.
  *
  * @param data The block's bytes; NULL only with a @p size of 0, which attaches
  *   an empty block.
@@ -190,6 +191,40 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, void * data,
     size_t * size);
+
+/**
+ * @brief How many blocks of this format id and tag or chunk id are attached.
+ *
+ * A file may hold several segments of one kind - a JPEG several JFXX APP0
+ * segments, each with a thumbnail, or (damaged) a second JFIF APP0 or Exif
+ * APP1 - and a loader keeps each as a block of its own, in file order.
+ * gimg_meta_raw_get() answers the first; this and gimg_meta_raw_get_at()
+ * reach the rest.
+ *
+ * @return The number of such blocks; 0 when there is none, and for a NULL
+ *   @p raw or @p format_id.
+ */
+GIMG_API size_t gimg_meta_raw_count(const GIMG_Meta_Raw * raw,
+    const char * format_id, uint32_t tag_or_chunk_id);
+
+/**
+ * @brief Retrieve the block of this format id and tag or chunk id at
+ * @p index, counting from 0 in the order the blocks were attached (for a
+ * loaded file, the order its segments came in). Index 0 is the block
+ * gimg_meta_raw_get() answers.
+ *
+ * Size query and buffer exactly as gimg_meta_raw_get(): with @p data NULL,
+ * *size is set to the block's length; with a buffer, *size holds its
+ * capacity on entry, is set to the block's length, and the block is copied
+ * only if it fits (GIMG_ERR_LIMIT and nothing written otherwise).
+ *
+ * @return GIMG_OK; GIMG_ERR_UNSUPPORTED if there is no block at @p index
+ *   (gimg_meta_raw_count() or more); GIMG_ERR_LIMIT if @p data is too small;
+ *   GIMG_ERR_INVALID for a NULL @p raw, @p format_id or @p size.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get_at(
+    const GIMG_Meta_Raw * raw, const char * format_id,
+    uint32_t tag_or_chunk_id, size_t index, void * data, size_t * size);
 
 /**
  * @brief The XMP packet the raw metadata holds, as one packet, whatever

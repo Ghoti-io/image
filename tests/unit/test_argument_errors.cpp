@@ -400,6 +400,9 @@ std::vector<Row> Rows() {
   add("meta_raw_get", "null_raw", [](Scratch &) { size_t n = 0; return gimg_meta_raw_get(nullptr, "png", 1, nullptr, &n); });
   add("meta_raw_get", "null_format_id", [](Scratch & s) { size_t n = 0; return gimg_meta_raw_get(s.Raw(), nullptr, 1, nullptr, &n); });
   add("meta_raw_get", "null_size", [](Scratch & s) { return gimg_meta_raw_get(s.Raw(), "png", 1, nullptr, nullptr); });
+  add("meta_raw_get_at", "null_raw", [](Scratch &) { size_t n = 0; return gimg_meta_raw_get_at(nullptr, "png", 1, 0, nullptr, &n); });
+  add("meta_raw_get_at", "null_format_id", [](Scratch & s) { size_t n = 0; return gimg_meta_raw_get_at(s.Raw(), nullptr, 1, 0, nullptr, &n); });
+  add("meta_raw_get_at", "null_size", [](Scratch & s) { return gimg_meta_raw_get_at(s.Raw(), "png", 1, 0, nullptr, nullptr); });
   add("meta_raw_remove", "null_raw", [](Scratch &) { return gimg_meta_raw_remove(nullptr, "png", 1); });
   add("meta_raw_remove", "null_format_id", [](Scratch & s) { return gimg_meta_raw_remove(s.Raw(), nullptr, 1); });
   add("meta_raw_copy", "null_out", [](Scratch & s) { return gimg_meta_raw_copy(s.Raw(), nullptr); });

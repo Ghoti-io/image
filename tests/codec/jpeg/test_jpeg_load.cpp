@@ -6896,14 +6896,19 @@ TEST(JpegLoad, ADuplicateXmpKeepsTheLastAndEveryJfxxIsKept) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
   gimg_stream_destroy(s);
+  // Through the public API: gimg_meta_raw_count() and gimg_meta_raw_get_at()
+  // reach every block of an id, in file order.
   std::vector<std::vector<uint8_t>> jfxx;
   const GIMG_Meta_Raw * raw = gimg_doc_meta_raw(doc);
-  for (size_t i = 0; raw && i < raw->count; i++) {
-    const gimg_meta_raw_block_t & b = raw->blocks[i];
-    if (b.tag_or_chunk_id == kJpegRawApp0Jfxx) {
-      const uint8_t * d = static_cast<const uint8_t *>(b.data);
-      jfxx.emplace_back(d, d + b.size);
-    }
+  const size_t jfxx_count = gimg_meta_raw_count(raw, "jpeg", kJpegRawApp0Jfxx);
+  for (size_t i = 0; i < jfxx_count; i++) {
+    size_t n = 0;
+    ASSERT_EQ(gimg_meta_raw_get_at(raw, "jpeg", kJpegRawApp0Jfxx, i, nullptr, &n),
+        GIMG_OK);
+    std::vector<uint8_t> b(n);
+    ASSERT_EQ(gimg_meta_raw_get_at(raw, "jpeg", kJpegRawApp0Jfxx, i, b.data(), &n),
+        GIMG_OK);
+    jfxx.push_back(b);
   }
   gimg_doc_destroy(doc);
   ASSERT_EQ(jfxx.size(), 2u) << "every JFXX segment is kept";

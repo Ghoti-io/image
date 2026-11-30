@@ -580,7 +580,8 @@ own, a `GIMG_ITEM_THUMBNAIL` of item 0, in this order: Exif's (item 1, the one
 a JPEG save rebuilds into IFD1), then JFIF's, then the JFXX ones as the file
 gives them - the order ExifTool lists them in. A strict load takes such a file
 and says nothing. Every JFXX segment is kept, in file order, as a raw block of
-its own (`gimg_meta_raw_get()` gives the first), and a JPEG save writes each
+its own (`gimg_meta_raw_get()` gives the first, `gimg_meta_raw_count()` and
+`gimg_meta_raw_get_at()` each in turn), and a JPEG save writes each
 again. Until 2026-11-30 the document held one thumbnail, the first of Exif's,
 JFIF's and JFXX's; one behind it was left out with a warning ("an embedded
 thumbnail was left out: the document holds one...") that a strict load refused

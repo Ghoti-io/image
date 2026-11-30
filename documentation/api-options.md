@@ -1198,6 +1198,7 @@ whatever the document has.
 | `gimg_item_ensure_own_meta(item, &raw, &common)` | Gives an item that shares a **copy** of the document's metadata, so that nothing it carries changes until the caller changes it; an item that has its own keeps it. For the first item it is the document's (`gimg_doc_ensure_meta_*`), so a change there reaches every item that shares it. `GIMG_ERR_OOM` leaves the item as it was. |
 | `gimg_item_share_doc_meta(item)` | Drops the item's own metadata; it shares the document's again. |
 | `gimg_meta_raw_remove(raw, id, tag)` | Removes every block of that id. `gimg_meta_raw_attach()` attaches a second block of an id beside the first, and `gimg_meta_raw_get()` returns the first, so a block is replaced by removing it and attaching the new one. |
+| `gimg_meta_raw_count(raw, id, tag)`, `gimg_meta_raw_get_at(raw, id, tag, index, data, &size)` | How many blocks of that id there are, and the one at `index` in the order attached (a loaded file's order); index 0 is what `gimg_meta_raw_get()` returns. A file can hold several segments of one kind - a JPEG's JFXX segments, each with a thumbnail, or a damaged one's second JFIF APP0 or Exif APP1 - and until 2026-11-30 only the first was reachable. `gimg_meta_raw_get_at()` answers `GIMG_ERR_UNSUPPORTED` past the last. |
 
 **Who sets it.** A multi-page TIFF is the one format here whose items each
 carry metadata: every page has its own directory of tags. A later page or

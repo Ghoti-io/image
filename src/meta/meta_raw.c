@@ -112,17 +112,36 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
   return GIMG_OK;
 }
 
-GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
-    const char * format_id, uint32_t tag_or_chunk_id, void * data,
-    size_t * size) {
+GIMG_API size_t gimg_meta_raw_count(const GIMG_Meta_Raw * raw,
+    const char * format_id, uint32_t tag_or_chunk_id) {
+  if (!raw || !format_id) {
+    return 0u;
+  }
+  size_t n = 0;
+  for (size_t i = 0; i < raw->count; i++) {
+    if (raw->blocks[i].tag_or_chunk_id == tag_or_chunk_id &&
+        strcmp(raw->blocks[i].format_id, format_id) == 0) {
+      n++;
+    }
+  }
+  return n;
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get_at(
+    const GIMG_Meta_Raw * raw, const char * format_id,
+    uint32_t tag_or_chunk_id, size_t index, void * data, size_t * size) {
   if (!raw || !format_id || !size) {
     return GIMG_ERR_INVALID;
   }
+  size_t seen = 0;
   for (size_t i = 0; i < raw->count; i++) {
     if (raw->blocks[i].tag_or_chunk_id != tag_or_chunk_id) {
       continue;
     }
     if (strcmp(raw->blocks[i].format_id, format_id) != 0) {
+      continue;
+    }
+    if (seen++ != index) {
       continue;
     }
     // With a buffer, *size is how much it holds.  A block's length comes
@@ -139,6 +158,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     return GIMG_OK;
   }
   return GIMG_ERR_UNSUPPORTED; // Not found
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
+    const char * format_id, uint32_t tag_or_chunk_id, void * data,
+    size_t * size) {
+  return gimg_meta_raw_get_at(raw, format_id, tag_or_chunk_id, 0u, data, size);
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_remove(GIMG_Meta_Raw * raw,
