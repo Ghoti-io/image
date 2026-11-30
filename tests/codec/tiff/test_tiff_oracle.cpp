@@ -1730,8 +1730,10 @@ TEST(TiffOracle, APredictorMeansWhatLibtiffReadsItToMeanUnderEveryCompression) {
         EXPECT_EQ(mine.other_diagnostics, mine1.other_diagnostics);
       }
       else {
-        // A refusal, which names itself in an error of its own.
-        EXPECT_EQ(mine.result, GIMG_ERR_UNSUPPORTED);
+        // A refusal, which names itself in an error of its own: Technical
+        // Note 3's floating-point predictor on integer samples contradicts
+        // the SampleFormat, which is damage (UNSUPPORTED until 2026-11-30).
+        EXPECT_EQ(mine.result, GIMG_ERR_CORRUPT);
       }
       if (they_read && !they_ignored && mine.ok) {
         // Both undid it: the same picture. ours() narrows as libtiff does.

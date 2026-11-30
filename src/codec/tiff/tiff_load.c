@@ -1912,10 +1912,29 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
       return GIMG_ERR_UNSUPPORTED;
     }
   }
+  // Here a Predictor applies (LZW or Deflate). 1 and 2 are read. 3 is
+  // Technical Note 3's floating-point predictor, which this codec does not
+  // undo, on floating-point samples (SampleFormat 3) a valid file it cannot
+  // read; on any other samples it contradicts the SampleFormat, since the
+  // note defines it for floating point only, and that is damage. Any other
+  // value is one no specification defines (section 14 defines 1 and 2), so
+  // that is damage too, whatever the compression - it is refused here and
+  // ignored with a warning above. libtiff 4.7.0, measured as a black box,
+  // refuses all of these under both compressions.
   if (ifd->predictor != 1u && ifd->predictor != 2u) {
-    tiff_diag_page(diag, which, (size_t)ifd->at,
-        "a Predictor other than 1 or 2; not read yet");
-    return GIMG_ERR_UNSUPPORTED;
+    if (ifd->predictor == 3u && ifd->sample_format == 3u) {
+      tiff_diag_page(diag, which, (size_t)ifd->at,
+          "a Predictor other than 1 or 2; not read yet");
+      return GIMG_ERR_UNSUPPORTED;
+    }
+    tiff_diag_page(diag, which,
+        ifd->predictor_at ? ifd->predictor_at : (size_t)ifd->at,
+        ifd->predictor == 3u
+            ? "the floating-point Predictor (3, Technical Note 3) on samples "
+              "that are not floating point (TIFF 6.0 section 19)"
+            : "a Predictor of a value no specification defines (TIFF 6.0 "
+              "section 14 defines 1 and 2, and Technical Note 3 adds 3)");
+    return GIMG_ERR_CORRUPT;
   }
   if (ifd->planar_config != 1u && ifd->planar_config != 2u) {
     tiff_diag_page(diag, which, (size_t)ifd->at,

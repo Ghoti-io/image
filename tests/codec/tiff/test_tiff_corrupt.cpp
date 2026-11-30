@@ -353,7 +353,7 @@ TEST(TiffCorrupt, TheSampleTagsNameWhatTheyCannotDescribe) {
   // has no effect, and a value no specification defines is ignored with a
   // warning (damage).
   cases.push_back({"a Predictor the format does not define, under LZW",
-      "Predictor other than 1 or 2", GIMG_ERR_UNSUPPORTED,
+      "a Predictor of a value no specification defines", GIMG_ERR_CORRUPT,
       make_tiff(with(with(good_tags(), {259u, T_SHORT, {5u}}),
                     {317u, T_SHORT, {7u}}),
           kPixels)});

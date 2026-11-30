@@ -84,6 +84,12 @@ const char kUndefinedIgnored[] =
     "defines 1 and 2, and Technical Note 3 adds 3), under a compression other "
     "than LZW or Deflate, where the field has no effect; it was ignored";
 const char kNotRead[] = "a Predictor other than 1 or 2; not read yet";
+const char kUndefinedRefused[] =
+    "a Predictor of a value no specification defines (TIFF 6.0 section 14 "
+    "defines 1 and 2, and Technical Note 3 adds 3)";
+const char kFloatOnIntegers[] =
+    "the floating-point Predictor (3, Technical Note 3) on samples that are "
+    "not floating point (TIFF 6.0 section 19)";
 const char kDamagedIgnored[] =
     "a Predictor that cannot be read (a type this codec cannot size, values "
     "outside the file, or a value larger than its field) under a compression "
@@ -609,12 +615,37 @@ TEST(TiffPredictor, IsUndoneUnderLzwAndDeflateAndOtherwiseRefusedThere) {
       ASSERT_EQ(undone.decode, GIMG_OK) << listed(undone.load_diags);
       EXPECT_EQ(undone.pixels, plain.pixels);
       EXPECT_TRUE(undone.load_diags.empty()) << listed(undone.load_diags);
-      for (uint32_t pred : {3u, 0u, 7u}) {
-        const Read r = read(build(e, zlib_stored(s), (int)pred));
-        EXPECT_EQ(r.load, GIMG_ERR_UNSUPPORTED) << pred;
-        ASSERT_FALSE(r.load_diags.empty()) << pred;
-        EXPECT_EQ(r.load_diags[0].text, kNotRead) << pred;
+      // A value no specification defines is damage, refused as CORRUPT by
+      // either load; so is Technical Note 3's floating-point predictor on
+      // integer samples, which contradicts the SampleFormat. (Until
+      // 2026-11-30 all three were UNSUPPORTED, "not read yet".)
+      for (uint32_t pred : {3u, 0u, 7u, 4u, 65535u}) {
+        for (const bool strict : {false, true}) {
+          const Read r = read(build(e, zlib_stored(s), (int)pred), strict);
+          EXPECT_EQ(r.load, GIMG_ERR_CORRUPT) << pred;
+          ASSERT_EQ(r.load_diags.size(), 1u) << pred;
+          EXPECT_EQ(r.load_diags[0].severity, GIMG_DIAG_ERROR) << pred;
+          EXPECT_EQ(r.load_diags[0].text,
+              pred == 3u ? kFloatOnIntegers : kUndefinedRefused)
+              << pred;
+          EXPECT_EQ(r.load_diags[0].tag, 0u) << pred;
+        }
       }
+      // On floating-point samples the 3 is the note's own and the file a
+      // valid one this codec does not undo: UNSUPPORTED, before the
+      // SampleFormat's own refusal, which the control at Predictor 1 shows.
+      std::vector<Ent> f = e;
+      f[2].vals.assign((size_t)spp, 32u);
+      f.push_back({339, 3, std::vector<uint32_t>((size_t)spp, 3u)});
+      const Bytes floats = zlib_stored(samples(s.size() * 4u, 11u));
+      const Read fp3 = read(build(f, floats, 3));
+      EXPECT_EQ(fp3.load, GIMG_ERR_UNSUPPORTED);
+      ASSERT_EQ(fp3.load_diags.size(), 1u);
+      EXPECT_EQ(fp3.load_diags[0].text, kNotRead);
+      const Read fp1 = read(build(f, floats, 1));
+      EXPECT_EQ(fp1.load, GIMG_ERR_UNSUPPORTED);
+      ASSERT_EQ(fp1.load_diags.size(), 1u);
+      EXPECT_NE(fp1.load_diags[0].text, kNotRead);
     }
   }
   // LZW, from the fixtures: the same picture with and without the predictor,
@@ -630,7 +661,13 @@ TEST(TiffPredictor, IsUndoneUnderLzwAndDeflateAndOtherwiseRefusedThere) {
   EXPECT_NE(tagged.pixels, lzw.pixels) << "the predictor was not undone";
   EXPECT_TRUE(tagged.load_diags.empty()) << listed(tagged.load_diags);
   const Read three = read(with_predictor(slurp("tiff_16x8_lzw.tif"), 3));
-  EXPECT_EQ(three.load, GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(three.load, GIMG_ERR_CORRUPT);
+  for (uint32_t pred : {0u, 7u}) {
+    const Read r = read(with_predictor(slurp("tiff_16x8_lzw.tif"), pred));
+    EXPECT_EQ(r.load, GIMG_ERR_CORRUPT) << pred;
+    ASSERT_EQ(r.load_diags.size(), 1u) << pred;
+    EXPECT_EQ(r.load_diags[0].text, kUndefinedRefused) << pred;
+  }
 }
 
 TEST(TiffPredictor, ADamagedEntryIsIgnoredWithAWarningWhereNoReaderAppliesOne) {
