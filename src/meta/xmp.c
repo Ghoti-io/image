@@ -42,6 +42,12 @@ static const char xmp_ns_xmp[] = "http://ns.adobe.com/xap/1.0/";
 static const char xmp_ns_crs[] = "http://ns.adobe.com/camera-raw-settings/1.0/";
 static const char xmp_ns_photoshop[] = "http://ns.adobe.com/photoshop/1.0/";
 
+/** Why a split cannot keep a tree whose rdf:RDF is in the default namespace;
+ * the one shape a merge can still keep (see gimg_xmp_merge()). */
+static const char xmp_why_default_rdf[] =
+    "the packet's rdf:RDF is in the default namespace, so a Description "
+    "written beside its own has no prefix for rdf:about";
+
 /** The wrapper a main packet gets (XMP Part 1, 7.3: the begin attribute holds
  * a byte-order mark, U+FEFF in UTF-8; the id is the fixed one). */
 static const char xmp_wrapper_begin[] =
@@ -485,6 +491,7 @@ typedef struct {
 /** One property: an attribute of its Description, or a child element. */
 typedef struct {
   xmp_range raw;
+  xmp_range uri, local; ///< Its expanded name (for a merge's duplicates).
   size_t desc;
   bool is_attr;
   bool stale; ///< An xmpNote:HasExtendedXMP; the split writes its own.
@@ -611,8 +618,8 @@ static int xmp_order(xmp_range uri, xmp_range local) {
   return 3;
 }
 
-static GIMG_Result xmp_add_prop(
-    xmp_tree * t, xmp_range raw, bool is_attr, bool stale, int order) {
+static GIMG_Result xmp_add_prop(xmp_tree * t, xmp_range raw, xmp_range uri,
+    xmp_range local, bool is_attr, bool stale, int order) {
   if (!t->collect) {
     return GIMG_OK;
   }
@@ -631,6 +638,8 @@ static GIMG_Result xmp_add_prop(
   }
   xmp_prop * p = &t->prop[t->nprop++];
   p->raw = raw;
+  p->uri = uri;
+  p->local = local;
   p->desc = t->ndesc - 1u;
   p->is_attr = is_attr;
   p->stale = stale;
@@ -697,9 +706,7 @@ static GIMG_Result xmp_parse(xmp_tree * t, const unsigned char * s, size_t len) 
     return GIMG_ERR_CORRUPT;
   }
   if (xmp_prefix(t->rdf.name).n == 0u) {
-    t->unsplittable =
-        "the packet's rdf:RDF is in the default namespace, so a "
-        "Description written beside its own has no prefix for rdf:about";
+    t->unsplittable = xmp_why_default_rdf;
   }
   if (t->rdf.empty) {
     return GIMG_OK;
@@ -795,8 +802,8 @@ static GIMG_Result xmp_parse(xmp_tree * t, const unsigned char * s, size_t len) 
       if (note) {
         xmp_note_guid(t, a.value);
       }
-      GIMG_Result r = xmp_add_prop(
-          t, a.raw, true, note, xmp_order(uri, xmp_local(a.name)));
+      GIMG_Result r = xmp_add_prop(t, a.raw, uri, xmp_local(a.name), true,
+          note, xmp_order(uri, xmp_local(a.name)));
       if (r != GIMG_OK) {
         return r;
       }
@@ -846,8 +853,8 @@ static GIMG_Result xmp_parse(xmp_tree * t, const unsigned char * s, size_t len) 
       const bool note = xmp_named_at(t, &c, dscope, nd, c.name, xmp_ns_note,
           "HasExtendedXMP");
       int order = 3;
+      xmp_range uri = {NULL, 0};
       if (!note) {
-        xmp_range uri;
         bool is_xml = false;
         if (!xmp_resolve_at(t, &c, dscope, nd, xmp_prefix(c.name), &uri,
                 &is_xml) ||
@@ -863,8 +870,8 @@ static GIMG_Result xmp_parse(xmp_tree * t, const unsigned char * s, size_t len) 
           xmp_note_guid(t, xmp_trim(body));
         }
       }
-      GIMG_Result r = xmp_add_prop(
-          t, (xmp_range){s + start, i - start}, false, note, order);
+      GIMG_Result r = xmp_add_prop(t, (xmp_range){s + start, i - start}, uri,
+          xmp_local(c.name), false, note, order);
       if (r != GIMG_OK) {
         return r;
       }
@@ -1227,4 +1234,270 @@ GIMG_NODISCARD GIMG_Result gimg_xmp_split(const GIMG_Allocator * alloc,
   *out_main = mainp.buf;
   *out_main_len = mainp.len;
   return GIMG_OK;
+}
+
+// ---------------------------------------------------------------------------
+// Joining a main packet and its extended part (Part 3, 1.1.3.1: a reader
+// "must recompose the StandardXMP and ExtendedXMP into a single data model
+// tree ... and remove the xmpNote:HasExtendedXMP property").
+// ---------------------------------------------------------------------------
+
+/** Whether @p tag carries an attribute named exactly @p name. */
+static bool xmp_tag_has(const xmp_tag * tag, xmp_range name) {
+  size_t at = 0;
+  xmp_attr a;
+  while (xmp_next_attr(tag, &at, &a)) {
+    if (xmp_range_cmp(a.name, name) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether @p t's x:xmpmeta or rdf:RDF declares a default namespace. */
+static bool xmp_tree_has_default(const xmp_tree * t) {
+  const xmp_range dflt = {(const unsigned char *)"xmlns", 5};
+  return xmp_tag_has(&t->rdf, dflt) || (t->has_meta && xmp_tag_has(&t->meta, dflt));
+}
+
+/**
+ * The declarations and xml: attributes @p t's rdf:RDF and x:xmpmeta give a
+ * Description @p d of it that @p d does not give itself, innermost first,
+ * each name once: what @p d needs to mean the same under another packet's
+ * rdf:RDF.
+ */
+static void xmp_emit_inherited(xmp_out * o, const xmp_tree * t, const xmp_tag * d) {
+  const xmp_tag * up[2] = {&t->rdf, t->has_meta ? &t->meta : NULL};
+  for (int k = 0; k < 2; k++) {
+    if (!up[k]) {
+      continue;
+    }
+    size_t at = 0;
+    xmp_attr a;
+    while (xmp_next_attr(up[k], &at, &a)) {
+      if (!xmp_is_decl(a.name) && !xmp_is(xmp_prefix(a.name), "xml")) {
+        continue;
+      }
+      if (xmp_tag_has(d, a.name) || (k == 1 && xmp_tag_has(&t->rdf, a.name))) {
+        continue; // Declared closer in, which is the binding in force.
+      }
+      xmp_puts(o, " ");
+      xmp_putr(o, a.raw);
+    }
+  }
+}
+
+/**
+ * Description @p d of @p t, every property but a HasExtendedXMP; nothing when
+ * that leaves none. @p from, when set, is the packet @p d came from, whose
+ * outer declarations it is given (xmp_emit_inherited()); @p blank_default
+ * undeclares a default namespace the packet it is written into has and its
+ * own did not.
+ */
+static void xmp_emit_joined(xmp_out * o, const xmp_tree * t, const xmp_desc * d,
+    const xmp_tree * from, bool blank_default) {
+  size_t attrs = 0, children = 0;
+  for (size_t k = 0; k < d->nprops; k++) {
+    const xmp_prop * p = &t->prop[d->first_prop + k];
+    if (!p->stale) {
+      if (p->is_attr) {
+        attrs++;
+      }
+      else {
+        children++;
+      }
+    }
+  }
+  if (attrs + children == 0u) {
+    return;
+  }
+  xmp_puts(o, "<");
+  xmp_putr(o, d->tag.name);
+  if (d->has_about) {
+    xmp_puts(o, " ");
+    xmp_putr(o, d->about.raw);
+  }
+  if (from) {
+    xmp_emit_inherited(o, from, &d->tag);
+  }
+  size_t at = 0;
+  xmp_attr a;
+  while (xmp_next_attr(&d->tag, &at, &a)) {
+    if (xmp_is_decl(a.name) || xmp_is(xmp_prefix(a.name), "xml")) {
+      xmp_puts(o, " ");
+      xmp_putr(o, a.raw);
+    }
+  }
+  if (blank_default) {
+    xmp_puts(o, " xmlns=\"\"");
+  }
+  for (size_t k = 0; k < d->nprops; k++) {
+    const xmp_prop * p = &t->prop[d->first_prop + k];
+    if (p->is_attr && !p->stale) {
+      xmp_puts(o, " ");
+      xmp_putr(o, p->raw);
+    }
+  }
+  if (children == 0u) {
+    xmp_puts(o, "/>");
+    return;
+  }
+  xmp_puts(o, ">");
+  for (size_t k = 0; k < d->nprops; k++) {
+    const xmp_prop * p = &t->prop[d->first_prop + k];
+    if (!p->is_attr && !p->stale) {
+      xmp_putr(o, p->raw);
+    }
+  }
+  xmp_close(o, &d->tag);
+}
+
+static void xmp_emit_merged(xmp_out * o, const xmp_tree * m, const xmp_tree * e) {
+  const xmp_range dflt = {(const unsigned char *)"xmlns", 5};
+  const bool main_default = xmp_tree_has_default(m);
+  const bool ext_default = xmp_tree_has_default(e);
+  xmp_puts(o, xmp_wrapper_begin);
+  if (m->has_meta) {
+    xmp_open(o, &m->meta);
+  }
+  xmp_open(o, &m->rdf);
+  for (size_t k = 0; k < m->ndesc; k++) {
+    xmp_emit_joined(o, m, &m->desc[k], NULL, false);
+  }
+  for (size_t k = 0; k < e->ndesc; k++) {
+    const bool blank = main_default && !ext_default &&
+        !xmp_tag_has(&e->desc[k].tag, dflt);
+    xmp_emit_joined(o, e, &e->desc[k], e, blank);
+  }
+  xmp_close(o, &m->rdf);
+  if (m->has_meta) {
+    xmp_close(o, &m->meta);
+  }
+  xmp_puts(o, xmp_wrapper_end);
+}
+
+typedef struct {
+  xmp_range uri, local;
+} xmp_name;
+
+static int xmp_name_cmp(const void * a, const void * b) {
+  const xmp_name * x = (const xmp_name *)a;
+  const xmp_name * y = (const xmp_name *)b;
+  const int c = xmp_range_cmp(x->uri, y->uri);
+  return c != 0 ? c : xmp_range_cmp(x->local, y->local);
+}
+
+/** The expanded names of @p t's properties but HasExtendedXMP, sorted. */
+static GIMG_Result xmp_names(const xmp_tree * t, xmp_name ** out, size_t * n) {
+  *out = NULL;
+  *n = 0;
+  if (t->nprop == 0u) {
+    return GIMG_OK;
+  }
+  if (t->nprop > SIZE_MAX / sizeof(xmp_name)) {
+    return GIMG_ERR_OOM;
+  }
+  xmp_name * v = (xmp_name *)gimg_malloc(t->alloc, t->nprop * sizeof(xmp_name));
+  if (!v) {
+    return GIMG_ERR_OOM;
+  }
+  size_t m = 0;
+  for (size_t k = 0; k < t->nprop; k++) {
+    if (!t->prop[k].stale) {
+      v[m].uri = t->prop[k].uri;
+      v[m].local = t->prop[k].local;
+      m++;
+    }
+  }
+  if (m > 1u) {
+    qsort(v, m, sizeof(xmp_name), xmp_name_cmp);
+  }
+  *out = v;
+  *n = m;
+  return GIMG_OK;
+}
+
+/** Whether a property of the one tree is a property of the other too. */
+static GIMG_Result xmp_shared_property(
+    const xmp_tree * a, const xmp_tree * b, bool * shared) {
+  *shared = false;
+  xmp_name * x = NULL;
+  xmp_name * y = NULL;
+  size_t nx = 0, ny = 0;
+  GIMG_Result r = xmp_names(a, &x, &nx);
+  if (r == GIMG_OK) {
+    r = xmp_names(b, &y, &ny);
+  }
+  for (size_t i = 0, j = 0; r == GIMG_OK && i < nx && j < ny;) {
+    const int c = xmp_name_cmp(&x[i], &y[j]);
+    if (c == 0) {
+      *shared = true;
+      break;
+    }
+    if (c < 0) {
+      i++;
+    }
+    else {
+      j++;
+    }
+  }
+  gimg_free(a->alloc, x);
+  gimg_free(b->alloc, y);
+  return r;
+}
+
+/** Read @p s as a tree a merge can join: CORRUPT for one it cannot. */
+static GIMG_Result xmp_parse_joinable(xmp_tree * t, const unsigned char * s, size_t len) {
+  GIMG_Result r = xmp_parse(t, s, len);
+  if (r == GIMG_OK && t->unsplittable && t->unsplittable != xmp_why_default_rdf) {
+    // A typed node, an RDF attribute other than rdf:about, an attribute in no
+    // namespace or text between properties: not the shape Part 1 gives an
+    // XMP tree, so nothing a join could keep whole.
+    r = GIMG_ERR_CORRUPT;
+  }
+  return r;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_xmp_merge(const GIMG_Allocator * alloc,
+    const unsigned char * main_packet, size_t main_len, const unsigned char * ext,
+    size_t ext_len, unsigned char ** out, size_t * out_len) {
+  if (!main_packet || !ext || !out || !out_len) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  *out_len = 0;
+  xmp_tree m, e;
+  memset(&m, 0, sizeof m);
+  memset(&e, 0, sizeof e);
+  m.alloc = e.alloc = gimg_alloc_or_default(alloc);
+  m.collect = e.collect = true;
+  GIMG_Result r = xmp_parse_joinable(&m, main_packet, main_len);
+  if (r == GIMG_OK) {
+    r = xmp_parse_joinable(&e, ext, ext_len);
+  }
+  bool shared = false;
+  if (r == GIMG_OK) {
+    r = xmp_shared_property(&m, &e, &shared);
+  }
+  if (r == GIMG_OK && shared) {
+    // One data model tree holds a property once; two values for one name are
+    // two trees, and which one Part 3's reader keeps is not said.
+    r = GIMG_ERR_CORRUPT;
+  }
+  if (r == GIMG_OK) {
+    xmp_out count = {NULL, 0};
+    xmp_emit_merged(&count, &m, &e);
+    xmp_out o = {(unsigned char *)gimg_malloc(m.alloc, count.len), 0};
+    if (!o.buf) {
+      r = GIMG_ERR_OOM;
+    }
+    else {
+      xmp_emit_merged(&o, &m, &e);
+      *out = o.buf;
+      *out_len = o.len;
+    }
+  }
+  xmp_tree_free(&m);
+  xmp_tree_free(&e);
+  return r;
 }

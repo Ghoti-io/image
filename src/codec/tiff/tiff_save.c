@@ -61,6 +61,7 @@
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../../meta/meta_loss.h"
+#include "../../meta/xmp_internal.h"
 #include "../codec_internal.h"
 #include "../shared/gcomp_alloc_internal.h"
 #include "tiff_internal.h"
@@ -1248,25 +1249,23 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     }
     GIMG_Meta_Raw * raw = use_raw ? gimg_item_meta_raw(item) : NULL;
     if (raw) {
-      size_t xmp_size = 0;
-      if (use_xmp &&
-          gimg_meta_raw_get(raw, "tiff", GIMG_TIFF_TAG_XMP, NULL,
-              &xmp_size) == GIMG_OK &&
-          xmp_size > 0u) {
-        // A copy that cannot be had fails the save, as every other block
-        // this writer carries does. It used to leave the packet out and go
-        // on: a file without the document's XMP, and GIMG_OK.
-        page->xmp_copy = (unsigned char *)gimg_malloc(alloc, xmp_size);
-        if (!page->xmp_copy) {
-          r = GIMG_ERR_OOM;
-        }
-        else if (gimg_meta_raw_get(raw, "tiff", GIMG_TIFF_TAG_XMP,
-                     page->xmp_copy, &xmp_size) != GIMG_OK) {
-          r = GIMG_ERR_INTERNAL; // Its size was just read.
-        }
-        else {
+      if (use_xmp) {
+        // The page's XMP as one packet: its own tag 700 when it has one,
+        // byte for byte, and otherwise whatever form it arrived in (a JPEG's
+        // main and extended parts joined). A copy that cannot be had fails
+        // the save, as every other block this writer carries does.
+        size_t xmp_size = 0;
+        const GIMG_Result xr = gimg_meta_raw_xmp_copy(
+            alloc, raw, "tiff", &page->xmp_copy, &xmp_size);
+        if (xr == GIMG_OK) {
           page->xmp = page->xmp_copy;
           page->xmp_size = xmp_size;
+        }
+        else if (xr == GIMG_ERR_CORRUPT) {
+          gimg_save_loss_note_reason(GIMG_LOSS_XMP, GIMG_XMP_UNJOINABLE);
+        }
+        else if (xr != GIMG_ERR_UNSUPPORTED) {
+          r = xr;
         }
       }
       for (size_t k = 0; k < GIMG_TIFF_INFO_COUNT && r == GIMG_OK; k++) {

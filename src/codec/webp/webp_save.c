@@ -42,6 +42,7 @@
 #include "../../meta/exif_internal.h"
 #include "webp_internal.h"
 #include "../../meta/meta_loss.h"
+#include "../../meta/xmp_internal.h"
 
 /**
  * Apply an Exif policy to the chunks about to be written.
@@ -751,20 +752,19 @@ GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const 
         }
         exif_size = sz;
       }
-      sz = 0;
-      if (gimg_meta_raw_get(raw, "webp", GIMG_WEBP_XMP, NULL, &sz) == GIMG_OK &&
-          sz > 0u) {
-        xmp = (unsigned char *)gimg_malloc(alloc, sz);
-        if (!xmp) {
-          r = GIMG_ERR_OOM;
+      // The XMP as one packet: the WebP's own chunk when it has one, and
+      // otherwise whatever form it arrived in (a JPEG's main and extended
+      // parts joined).
+      {
+        const GIMG_Result xr =
+            gimg_meta_raw_xmp_copy(alloc, raw, "webp", &xmp, &xmp_size);
+        if (xr == GIMG_ERR_CORRUPT) {
+          gimg_save_loss_note_reason(GIMG_LOSS_XMP, GIMG_XMP_UNJOINABLE);
+        }
+        else if (xr != GIMG_OK && xr != GIMG_ERR_UNSUPPORTED) {
+          r = xr;
           goto Done;
         }
-        if (gimg_meta_raw_get(raw, "webp", GIMG_WEBP_XMP, xmp, &sz) != GIMG_OK) {
-          gimg_free(alloc, xmp);
-          xmp = NULL;
-          sz = 0;
-        }
-        xmp_size = sz;
       }
     }
     r = webp_apply_exif_policy(
@@ -1041,21 +1041,19 @@ GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * d
         }
         exif_size = sz;
       }
-      sz = 0;
-      if (gimg_meta_raw_get(raw, "webp", GIMG_WEBP_XMP, NULL, &sz) == GIMG_OK &&
-          sz > 0u) {
-        xmp = (unsigned char *)gimg_malloc(alloc, sz);
-        if (!xmp) {
-          r = GIMG_ERR_OOM;
+      // The XMP as one packet: the WebP's own chunk when it has one, and
+      // otherwise whatever form it arrived in (a JPEG's main and extended
+      // parts joined).
+      {
+        const GIMG_Result xr =
+            gimg_meta_raw_xmp_copy(alloc, raw, "webp", &xmp, &xmp_size);
+        if (xr == GIMG_ERR_CORRUPT) {
+          gimg_save_loss_note_reason(GIMG_LOSS_XMP, GIMG_XMP_UNJOINABLE);
+        }
+        else if (xr != GIMG_OK && xr != GIMG_ERR_UNSUPPORTED) {
+          r = xr;
           goto Done;
         }
-        if (gimg_meta_raw_get(raw, "webp", GIMG_WEBP_XMP, xmp, &sz) !=
-            GIMG_OK) {
-          gimg_free(alloc, xmp);
-          xmp = NULL;
-          sz = 0;
-        }
-        xmp_size = sz;
       }
     }
     r = webp_apply_exif_policy(

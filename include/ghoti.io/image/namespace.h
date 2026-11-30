@@ -228,6 +228,7 @@
 #define gimg_meta_raw_destroy GHOTIIO_IMAGE(gimg_meta_raw_destroy)
 #define gimg_meta_raw_get GHOTIIO_IMAGE(gimg_meta_raw_get)
 #define gimg_meta_raw_remove GHOTIIO_IMAGE(gimg_meta_raw_remove)
+#define gimg_meta_raw_xmp GHOTIIO_IMAGE(gimg_meta_raw_xmp)
 #define gimg_ops_apply_orientation GHOTIIO_IMAGE(gimg_ops_apply_orientation)
 #define gimg_ops_apply_orientation_with_limits GHOTIIO_IMAGE(gimg_ops_apply_orientation_with_limits)
 #define gimg_ops_convert_bit_depth GHOTIIO_IMAGE(gimg_ops_convert_bit_depth)

@@ -173,6 +173,9 @@ typedef enum {
 #define F_GIF UINT32_C(16)
 /** A block no writer reads: another family's, or an id none of them knows. */
 #define F_OTHER UINT32_C(32)
+/** XMP, whatever form it arrived in: every writer that carries XMP writes the
+ * document's packet (gimg_meta_raw_xmp_copy()). */
+#define F_XMP (F_JPEG | F_PNG | F_TIFF | F_WEBP)
 
 static const uint32_t writer_family[W_COUNT] = {
     F_JPEG, F_PNG, F_TIFF, F_WEBP, F_GIF, 0u, 0u};
@@ -235,7 +238,8 @@ static const uint32_t writes[W_COUNT][P_COUNT] = {
         [P_COMMON] = K(GIMG_LOSS_RESOLUTION),
     },
     // PNG: ancillary chunks from the chunk list of a PNG-loaded document (and
-    // eXIf from a raw block); the common policy writes pHYs and a colour chunk
+    // eXIf from a raw block, and the document's XMP packet whatever its form,
+    // F_XMP); the common policy writes pHYs and a colour chunk
     // and no text, so no description.
     [W_PNG] = {
         [P_ALL] = K(GIMG_LOSS_EXIF) | K(GIMG_LOSS_XMP) | K(GIMG_LOSS_TEXT) |
@@ -406,10 +410,10 @@ static const message_t messages[GIMG_LOSS_COUNT][W_COUNT] = {
         [W_ICO] = {NO_PLACE("Exif", "Exif", "ICO"), NULL},
     },
     [GIMG_LOSS_XMP] = {
-        [W_JPEG] = {OWN_FORM("XMP", "XMP", "JPEG"), NULL},
-        [W_PNG] = {OWN_FORM("XMP", "XMP", "PNG"), NULL},
-        [W_TIFF] = {OWN_FORM("XMP", "XMP", "TIFF"), NULL},
-        [W_WEBP] = {OWN_FORM("XMP", "XMP", "WebP"), NULL},
+        [W_JPEG] = {NOT_WRITTEN("XMP", "JPEG"), NULL},
+        [W_PNG] = {NOT_WRITTEN("XMP", "PNG"), NULL},
+        [W_TIFF] = {NOT_WRITTEN("XMP", "TIFF"), NULL},
+        [W_WEBP] = {NOT_WRITTEN("XMP", "WebP"), NULL},
         [W_GIF] = {NO_PLACE("XMP", "XMP", "GIF"), NULL},
         [W_BMP] = {NO_PLACE("XMP", "XMP", "BMP"), NULL},
         [W_ICO] = {NO_PLACE("XMP", "XMP", "ICO"), NULL},
@@ -710,7 +714,7 @@ static void classify_raw(
       return;
     case GIMG_JPEG_RAW_APP1_XMP:
     case GIMG_JPEG_RAW_APP1_XMP_EXTENDED:
-      add_raw(inv, GIMG_LOSS_XMP, F_JPEG);
+      add_raw(inv, GIMG_LOSS_XMP, F_XMP);
       return;
     case GIMG_JPEG_RAW_COM:
       // The first comment is the description; only more than that, or a
@@ -728,6 +732,9 @@ static void classify_raw(
     if (id == (uint32_t)GIMG_PNG_eXIf) {
       add_raw(inv, GIMG_LOSS_EXIF, F_PNG);
     }
+    else if (id == (uint32_t)GIMG_PNG_RAW_XMP) {
+      add_raw(inv, GIMG_LOSS_XMP, F_XMP);
+    }
     else {
       // No writer reads a PNG raw block other than eXIf; the chunk list is
       // what the PNG writer writes from.
@@ -740,7 +747,7 @@ static void classify_raw(
       add_raw(inv, GIMG_LOSS_EXIF, F_WEBP);
     }
     else if (id == GIMG_WEBP_XMP) {
-      add_raw(inv, GIMG_LOSS_XMP, F_WEBP);
+      add_raw(inv, GIMG_LOSS_XMP, F_XMP);
     }
     else if (id == GIMG_WEBP_ICCP) {
       inv->webp_profile_off_raster = true; // Settled in take_inventory().
@@ -752,7 +759,7 @@ static void classify_raw(
   }
   if (strcmp(b->format_id, "tiff") == 0) {
     if (id == GIMG_TIFF_TAG_XMP) {
-      add_raw(inv, GIMG_LOSS_XMP, F_TIFF);
+      add_raw(inv, GIMG_LOSS_XMP, F_XMP);
       return;
     }
     for (size_t i = 0; i < GIMG_TIFF_INFO_COUNT; i++) {
@@ -936,6 +943,9 @@ static void take_inventory(
   const uint32_t png = gimg_png_doc_loss_kinds(doc);
   for (int k = 0; k < GIMG_LOSS_COUNT; k++) {
     if (png & K(k)) {
+      // XMP in the chunk list is the PNG writer's alone; the loader also
+      // keeps an iTXt packet as a raw block, which every XMP writer reads
+      // and classify_raw() counts.
       add_raw(inv, (gimg_loss_kind_t)k, F_PNG);
     }
   }
@@ -1143,8 +1153,14 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
     }
     bool is_lost = false;
     if (bit & RAW_KINDS) {
-      const uint32_t own = inv.family[kind] & writer_family[w];
-      const uint32_t foreign = inv.family[kind] & ~writer_family[w];
+      // A writer reads its own family's blocks, and the one that carries XMP
+      // reads every family's packet (gimg_meta_raw_xmp_copy()).
+      uint32_t carried = writer_family[w];
+      if (kind == GIMG_LOSS_XMP && (carried & F_XMP) != 0u) {
+        carried |= F_XMP;
+      }
+      const uint32_t own = inv.family[kind] & carried;
+      const uint32_t foreign = inv.family[kind] & ~carried;
       is_lost = foreign != 0u || (own != 0u && !(writes[w][p] & bit));
       if (is_lost && foreign == 0u && writer_ever_writes(w, kind)) {
         under_common |= bit;

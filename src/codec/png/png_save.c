@@ -87,6 +87,7 @@
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../../meta/meta_loss.h"
+#include "../../meta/xmp_internal.h"
 #include "../../raster/raster_internal.h"
 #include "../codec_internal.h"
 #include "../shared/gcomp_alloc_internal.h"
@@ -1052,6 +1053,23 @@ static bool gimg_png_text_keyword_is_gps(
       !png_keyword_starts(payload, kw_len, "raw profile type icc") &&
       !png_keyword_starts(payload, kw_len, "raw profile type icm")) {
     return true;
+  }
+  return false;
+}
+
+/** Whether a PNG-loaded document's chunk list holds an XMP packet: a text
+ * chunk of keyword XML:com.adobe.xmp (Part 3 names iTXt; a tEXt or zTXt of
+ * that keyword is counted too, as the save report counts it). */
+static bool gimg_png_state_has_xmp(const gimg_png_doc_state_t * state) {
+  for (size_t i = 0; state && state->ancillary && i < state->ancillary_count;
+       i++) {
+    const gimg_png_chunk_type_t t = state->ancillary[i].type;
+    const unsigned char * payload = state->ancillary[i].payload;
+    const size_t size = state->ancillary[i].payload_size;
+    if ((t == GIMG_PNG_tEXt || t == GIMG_PNG_zTXt || t == GIMG_PNG_iTXt) &&
+        payload && size >= 18u && memcmp(payload, "XML:com.adobe.xmp", 18) == 0) {
+      return true;
+    }
   }
   return false;
 }
@@ -2725,6 +2743,51 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
             return r;
           }
         }
+      }
+    }
+    // The document's XMP, when its own chunk list does not hold it: a packet
+    // that arrived in another format (a JPEG's main and extended parts
+    // joined), written as Part 3 has a PNG carry one - an iTXt chunk of
+    // keyword XML:com.adobe.xmp, uncompressed, with no language tag or
+    // translated keyword. STRIP_GPS leaves XMP out, as for the chunk list.
+    if (policy != GIMG_META_STRIP_GPS && !gimg_png_state_has_xmp(state)) {
+      unsigned char * xmp = NULL;
+      size_t xmp_size = 0;
+      r = gimg_meta_raw_xmp_copy(
+          alloc, gimg_doc_meta_raw(doc), "png", &xmp, &xmp_size);
+      if (r == GIMG_OK) {
+        static const unsigned char head[] = "XML:com.adobe.xmp\0\0\0\0\0";
+        const size_t head_size = sizeof(head) - 1u; // keyword, NUL, flag,
+                                                    // method, two empty fields
+        unsigned char * itxt = NULL;
+        if (xmp_size <= SIZE_MAX - head_size) {
+          itxt = (unsigned char *)gimg_malloc(alloc, head_size + xmp_size);
+        }
+        if (!itxt) {
+          r = GIMG_ERR_OOM;
+        }
+        else {
+          memcpy(itxt, head, head_size);
+          memcpy(itxt + head_size, xmp, xmp_size);
+          r = gimg_png_write_chunk(
+              stream, GIMG_PNG_iTXt, itxt, head_size + xmp_size);
+          if (r == GIMG_OK) {
+            report->bytes_written += 8 + head_size + xmp_size + 4;
+          }
+          gimg_free(alloc, itxt);
+        }
+        gimg_free(alloc, xmp);
+      }
+      else if (r == GIMG_ERR_CORRUPT) {
+        gimg_save_loss_note_reason(GIMG_LOSS_XMP, GIMG_XMP_UNJOINABLE);
+        r = GIMG_OK;
+      }
+      else if (r == GIMG_ERR_UNSUPPORTED) {
+        r = GIMG_OK;
+      }
+      if (r != GIMG_OK) {
+        gimg_free(alloc, zlib_buf);
+        return r;
       }
     }
   }

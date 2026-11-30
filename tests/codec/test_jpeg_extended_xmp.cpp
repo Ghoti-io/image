@@ -1662,6 +1662,368 @@ TEST(JpegExtendedXmp, ThisReaderMergesWhatExifToolWrote) {
   EXPECT_EQ(count_of(main_p, history), 1u);
 }
 
+// ---------------------------------------------------------------------------
+// One packet: gimg_meta_raw_xmp(), and every writer that carries XMP
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** gimg_meta_raw_xmp() of @p raw, or the empty string with *@p r set. */
+std::string joined(const GIMG_Meta_Raw * raw, GIMG_Result * r) {
+  size_t n = 0;
+  *r = gimg_meta_raw_xmp(raw, nullptr, &n);
+  if (*r != GIMG_OK) {
+    return std::string();
+  }
+  std::string out(n, '\0');
+  *r = gimg_meta_raw_xmp(raw, &out[0], &n);
+  return *r == GIMG_OK ? out : std::string();
+}
+
+/** Save @p doc as @p format under PRESERVE_ALL, with what the report said. */
+Bytes save_as(const GIMG_Doc * doc, const char * format,
+    std::vector<std::string> * said = nullptr) {
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;
+  rep.diagnostics = &d;
+  EXPECT_EQ(gimg_doc_save(doc, s, format, nullptr, &rep), GIMG_OK) << format;
+  const void * data = nullptr;
+  size_t size = 0;
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &data, &size));
+  Bytes out(static_cast<const uint8_t *>(data),
+      static_cast<const uint8_t *>(data) + size);
+  for (size_t i = 0; said && i < d.count; i++) {
+    said->push_back(
+        d.items[i].recommended_action ? d.items[i].recommended_action : "");
+  }
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+/** The document @p file loads to (any format), or NULL. */
+GIMG_Doc * reload(const Bytes & file) {
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+  gimg_stream_destroy(s);
+  return doc;
+}
+
+/** A raw container with a JPEG main packet and, when given, an extended part. */
+GIMG_Meta_Raw * jpeg_raw(const std::string & main_packet, const std::string * ext) {
+  GIMG_Meta_Raw * raw = nullptr;
+  EXPECT_EQ(gimg_meta_raw_create(&raw), GIMG_OK);
+  const Bytes m = main_segment(main_packet);
+  EXPECT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP, m.data(),
+                m.size()),
+      GIMG_OK);
+  if (ext) {
+    EXPECT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP_EXTENDED,
+                  ext->data(), ext->size()),
+        GIMG_OK);
+  }
+  return raw;
+}
+
+/** A main packet naming @p ext by its digest, with @p body inside rdf:RDF and
+ * @p rdf_attrs on it. */
+std::string main_naming(const std::string & ext, const std::string & body,
+    const std::string & rdf_attrs = "") {
+  char guid[33];
+  gimg_md5_hex(ext.data(), ext.size(), guid);
+  return kWrapBegin + "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"" +
+      kRdf + "\"" + rdf_attrs +
+      "><rdf:Description rdf:about=\"\" "
+      "xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\" "
+      "xmpNote:HasExtendedXMP=\"" +
+      guid + "\"/>" + body + "</rdf:RDF></x:xmpmeta>" + kWrapEnd;
+}
+
+} // namespace
+
+// The one packet a split JPEG's two parts make (Part 3, 1.1.3.1): every
+// property of the packet the file was written from, each once and byte for
+// byte, under one x:xmpmeta and one rdf:RDF, no HasExtendedXMP, a fresh
+// wrapper, and a tree this library's reader takes (which fails if a
+// Description of the extended part lost a declaration it relied on: the
+// source declares dc, rdf and x only on the outer elements).
+TEST(JpegExtendedXmp, TheJoinedPacketHoldsEveryPropertyOnceInOneTree) {
+  for (size_t total : {size_t(200000), size_t(1000000)}) {
+    SCOPED_TRACE(total);
+    std::vector<std::string> props;
+    const std::string src = big_packet(total, &props);
+    GIMG_Doc * doc = doc_with_xmp(main_segment(src));
+    Bytes jpeg;
+    ASSERT_EQ(save(doc, &jpeg), GIMG_OK);
+    gimg_doc_destroy(doc);
+    Loaded l;
+    load(jpeg, &l, true);
+    ASSERT_EQ(l.load, GIMG_OK);
+    ASSERT_TRUE(l.has_extended) << "the packet was not split";
+    GIMG_Result r = GIMG_OK;
+    const std::string m = joined(gimg_doc_meta_raw(l.doc), &r);
+    ASSERT_EQ(r, GIMG_OK);
+    for (const std::string & p : props) {
+      ASSERT_EQ(count_of(m, p), 1u) << p.substr(0, 60);
+    }
+    EXPECT_EQ(count_of(m, "HasExtendedXMP"), 0u);
+    EXPECT_EQ(count_of(m, "<x:xmpmeta"), 1u);
+    EXPECT_EQ(count_of(m, "<rdf:RDF"), 1u);
+    EXPECT_EQ(m.compare(0, kWrapBegin.size(), kWrapBegin), 0);
+    EXPECT_EQ(m.compare(m.size() - kWrapEnd.size(), kWrapEnd.size(), kWrapEnd), 0);
+    char guid[33];
+    bool named = true;
+    EXPECT_EQ(gimg_xmp_extended_guid((const unsigned char *)m.data(), m.size(),
+                  guid, &named),
+        GIMG_OK)
+        << "the joined packet is not a tree this library reads";
+    EXPECT_FALSE(named);
+    // The size query, a buffer one byte short, and the copy.
+    size_t n = 0;
+    ASSERT_EQ(gimg_meta_raw_xmp(gimg_doc_meta_raw(l.doc), nullptr, &n), GIMG_OK);
+    EXPECT_EQ(n, m.size());
+    std::string small(n - 1u, '\0');
+    size_t cap = n - 1u;
+    EXPECT_EQ(gimg_meta_raw_xmp(gimg_doc_meta_raw(l.doc), &small[0], &cap),
+        GIMG_ERR_LIMIT);
+    EXPECT_EQ(cap, n);
+  }
+}
+
+// What the reader refuses and what it leaves out. An extended part the main
+// packet does not name by its digest is not part of the packet (Part 3: a
+// reader incorporates only portions whose GUID matches), and the main packet
+// alone comes back, without the APP1 signature; a property in both parts is
+// two trees, refused; a document with no XMP has none; a NULL argument is the
+// caller's.
+TEST(JpegExtendedXmp, TheJoinedPacketIsRefusedOrLeftOutAsPartThreeSays) {
+  const std::string ext = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+                          "xmlns:rdf=\"" + kRdf +
+      "\"><rdf:Description rdf:about=\"\" xmlns:t=\"http://example.com/t/\" "
+      "t:a=\"1\"/></rdf:RDF></x:xmpmeta>";
+  GIMG_Result r = GIMG_OK;
+  {
+    // Named by another digest.
+    std::string other = ext;
+    other[other.size() - 20] = ' ';
+    const std::string m = main_naming(other, "");
+    GIMG_Meta_Raw * raw = jpeg_raw(m, &ext);
+    EXPECT_EQ(joined(raw, &r), m);
+    EXPECT_EQ(r, GIMG_OK);
+    gimg_meta_raw_destroy(raw);
+  }
+  {
+    // t:a in both.
+    const std::string m = main_naming(ext,
+        "<rdf:Description rdf:about=\"\" xmlns:t=\"http://example.com/t/\" "
+        "t:a=\"2\"/>");
+    GIMG_Meta_Raw * raw = jpeg_raw(m, &ext);
+    EXPECT_EQ(joined(raw, &r), "");
+    EXPECT_EQ(r, GIMG_ERR_CORRUPT);
+    gimg_meta_raw_destroy(raw);
+  }
+  {
+    // The same property name in another namespace is another property.
+    const std::string m = main_naming(ext,
+        "<rdf:Description rdf:about=\"\" xmlns:t=\"http://example.com/other/\" "
+        "t:a=\"2\"/>");
+    GIMG_Meta_Raw * raw = jpeg_raw(m, &ext);
+    const std::string j = joined(raw, &r);
+    EXPECT_EQ(r, GIMG_OK);
+    EXPECT_EQ(count_of(j, "t:a="), 2u);
+    gimg_meta_raw_destroy(raw);
+  }
+  {
+    // An extended part that is not a tree.
+    const std::string bad = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF";
+    GIMG_Meta_Raw * raw = jpeg_raw(main_naming(bad, ""), &bad);
+    EXPECT_EQ(joined(raw, &r), "");
+    EXPECT_EQ(r, GIMG_ERR_CORRUPT);
+    gimg_meta_raw_destroy(raw);
+  }
+  GIMG_Meta_Raw * empty = nullptr;
+  ASSERT_EQ(gimg_meta_raw_create(&empty), GIMG_OK);
+  size_t n = 0;
+  EXPECT_EQ(gimg_meta_raw_xmp(empty, nullptr, &n), GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(gimg_meta_raw_xmp(nullptr, nullptr, &n), GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_meta_raw_xmp(empty, nullptr, nullptr), GIMG_ERR_INVALID);
+  gimg_meta_raw_destroy(empty);
+}
+
+// A Description of the extended part means what it meant: it is given the
+// declarations its own rdf:RDF and x:xmpmeta made (here a prefix and xml:lang
+// on its rdf:RDF only), and where the main packet's rdf:RDF declares a default
+// namespace its own did not, an empty one, so that an unprefixed name inside
+// a property stays in no namespace.
+TEST(JpegExtendedXmp, AnExtendedDescriptionKeepsTheDeclarationsItsPacketGaveIt) {
+  const std::string ext = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" "
+                          "xmlns:q=\"http://example.com/q/\"><rdf:RDF xmlns:rdf=\"" +
+      kRdf +
+      "\" xmlns:v=\"http://example.com/v/\" xml:lang=\"fr\">"
+      "<rdf:Description rdf:about=\"\"><v:p><inner>text</inner></v:p>"
+      "<q:r>x</q:r></rdf:Description></rdf:RDF></x:xmpmeta>";
+  const std::string m = main_naming(ext,
+      "<rdf:Description rdf:about=\"\" xmlns:w=\"http://example.com/w/\" "
+      "w:a=\"1\"/>",
+      " xmlns=\"http://example.com/default/\"");
+  GIMG_Meta_Raw * raw = jpeg_raw(m, &ext);
+  GIMG_Result r = GIMG_OK;
+  const std::string j = joined(raw, &r);
+  ASSERT_EQ(r, GIMG_OK);
+  const size_t at = j.find("<rdf:Description rdf:about=\"\" xmlns:rdf=");
+  ASSERT_NE(at, std::string::npos) << j;
+  const std::string tag = j.substr(at, j.find('>', at) - at);
+  EXPECT_NE(tag.find("xmlns:v=\"http://example.com/v/\""), std::string::npos) << tag;
+  EXPECT_NE(tag.find("xmlns:q=\"http://example.com/q/\""), std::string::npos) << tag;
+  EXPECT_NE(tag.find("xml:lang=\"fr\""), std::string::npos) << tag;
+  EXPECT_NE(tag.find("xmlns=\"\""), std::string::npos) << tag;
+  EXPECT_EQ(count_of(j, "HasExtendedXMP"), 0u);
+  EXPECT_EQ(count_of(j, "w:a=\"1\""), 1u);
+  gimg_meta_raw_destroy(raw);
+}
+
+// HasExtendedXMP goes wherever it stands: beside other properties of its
+// Description, as an attribute or as an element, the others stay and it does
+// not (Part 3: the reader "must ... remove the xmpNote:HasExtendedXMP
+// property").
+TEST(JpegExtendedXmp, TheJoinedPacketDropsHasExtendedXmpInEitherForm) {
+  const std::string ext = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+                          "xmlns:rdf=\"" + kRdf +
+      "\"><rdf:Description rdf:about=\"\" xmlns:t=\"http://example.com/t/\" "
+      "t:e=\"1\"/></rdf:RDF></x:xmpmeta>";
+  char guid[33];
+  gimg_md5_hex(ext.data(), ext.size(), guid);
+  const std::string head = kWrapBegin +
+      "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"" + kRdf +
+      "\"><rdf:Description rdf:about=\"\" "
+      "xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\" "
+      "xmlns:w=\"http://example.com/w/\" w:a=\"1\"";
+  const std::string tail = "</rdf:RDF></x:xmpmeta>" + kWrapEnd;
+  for (const std::string & m :
+      {head + " xmpNote:HasExtendedXMP=\"" + guid + "\"><w:b>2</w:b></rdf:Description>" + tail,
+          head + "><xmpNote:HasExtendedXMP>" + guid +
+              "</xmpNote:HasExtendedXMP><w:b>2</w:b></rdf:Description>" + tail}) {
+    GIMG_Meta_Raw * raw = jpeg_raw(m, &ext);
+    GIMG_Result r = GIMG_OK;
+    const std::string j = joined(raw, &r);
+    ASSERT_EQ(r, GIMG_OK);
+    EXPECT_EQ(count_of(j, "HasExtendedXMP"), 0u) << j;
+    EXPECT_EQ(count_of(j, "w:a=\"1\""), 1u) << j;
+    EXPECT_EQ(count_of(j, "<w:b>2</w:b>"), 1u) << j;
+    EXPECT_EQ(count_of(j, "t:e=\"1\""), 1u) << j;
+    gimg_meta_raw_destroy(raw);
+  }
+}
+
+// Every writer that carries XMP writes the one packet: a split JPEG's XMP,
+// saved as PNG, TIFF and WebP, comes back from each as the same packet,
+// and as a JPEG again as the same main and extended parts. They used to drop
+// it with a warning that each carried only XMP that had arrived in its own
+// form. A packet that arrived in another format goes into a JPEG too, split
+// when it is past one APP1; and a pair that cannot be joined is reported and
+// left out, not written as half a packet.
+TEST(JpegExtendedXmp, EveryWriterThatCarriesXmpWritesTheJoinedPacket) {
+  std::vector<std::string> props;
+  const std::string src = big_packet(200000, &props);
+  GIMG_Doc * doc = doc_with_xmp(main_segment(src));
+  Bytes jpeg;
+  ASSERT_EQ(save(doc, &jpeg), GIMG_OK);
+  gimg_doc_destroy(doc);
+  GIMG_Doc * split = reload(jpeg);
+  ASSERT_NE(split, nullptr);
+  GIMG_Result r = GIMG_OK;
+  const std::string m = joined(gimg_doc_meta_raw(split), &r);
+  ASSERT_EQ(r, GIMG_OK);
+  for (const char * format : {"png", "tiff", "webp"}) {
+    SCOPED_TRACE(format);
+    std::vector<std::string> said;
+    const Bytes file = save_as(split, format, &said);
+    for (const std::string & w : said) {
+      EXPECT_EQ(w.find("XMP"), std::string::npos) << w;
+    }
+    GIMG_Doc * back = reload(file);
+    ASSERT_NE(back, nullptr);
+    EXPECT_EQ(joined(gimg_doc_meta_raw(back), &r), m);
+    EXPECT_EQ(r, GIMG_OK);
+    // And into a JPEG from there: split again, joined to the same set.
+    const Bytes again = save_as(back, "jpeg");
+    GIMG_Doc * j = reload(again);
+    ASSERT_NE(j, nullptr);
+    const std::string mj = joined(gimg_doc_meta_raw(j), &r);
+    ASSERT_EQ(r, GIMG_OK);
+    for (const std::string & p : props) {
+      ASSERT_EQ(count_of(mj, p), 1u) << p.substr(0, 60);
+    }
+    Bytes ext;
+    EXPECT_TRUE(block(j, GIMG_JPEG_RAW_APP1_XMP_EXTENDED, &ext))
+        << "a packet past one APP1 was not split";
+    gimg_doc_destroy(j);
+    gimg_doc_destroy(back);
+  }
+  gimg_doc_destroy(split);
+
+  // Two parts that do not make one packet: reported, and no XMP written.
+  const std::string ext = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+                          "xmlns:rdf=\"" + kRdf +
+      "\"><rdf:Description rdf:about=\"\" xmlns:t=\"http://example.com/t/\" "
+      "t:a=\"1\"/></rdf:RDF></x:xmpmeta>";
+  const std::string twice = main_naming(ext,
+      "<rdf:Description rdf:about=\"\" xmlns:t=\"http://example.com/t/\" "
+      "t:a=\"2\"/>");
+  const Bytes main_bytes = main_segment(twice), ext_bytes = bytes_of(ext);
+  GIMG_Doc * bad = doc_with_xmp(main_bytes, &ext_bytes);
+  for (const char * format : {"png", "tiff", "webp"}) {
+    SCOPED_TRACE(format);
+    std::vector<std::string> said;
+    const Bytes file = save_as(bad, format, &said);
+    EXPECT_NE(std::find(said.begin(), said.end(), GIMG_XMP_UNJOINABLE), said.end());
+    GIMG_Doc * back = reload(file);
+    ASSERT_NE(back, nullptr);
+    size_t n = 0;
+    EXPECT_EQ(gimg_meta_raw_xmp(gimg_doc_meta_raw(back), nullptr, &n),
+        gimg_doc_meta_raw(back) ? GIMG_ERR_UNSUPPORTED : GIMG_ERR_INVALID);
+    gimg_doc_destroy(back);
+  }
+  gimg_doc_destroy(bad);
+}
+
+// ExifTool, a reader that is not this library, reads the packet each writer
+// wrote from a split JPEG as the packet the JPEG was written from: every
+// property a tag with the source's value. The control is the same document
+// with its extended part taken away, whose PNG ExifTool must not call whole.
+TEST(JpegExtendedXmp, ExifToolReadsTheJoinedPacketInEveryFormat) {
+  if (!oracle_gate::reachable("exiftool")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
+  const Written w = write_split("joined_xmp", 200000);
+  GIMG_Doc * split = reload(w.jpeg);
+  ASSERT_NE(split, nullptr);
+  std::vector<std::string> files;
+  for (const char * format : {"png", "tiff", "webp"}) {
+    const std::string path = out_dir() + "/joined_xmp." + format;
+    write_file(path, str(save_as(split, format)));
+    files.push_back(path);
+  }
+  GIMG_Meta_Raw * raw = gimg_doc_meta_raw(split);
+  ASSERT_EQ(gimg_meta_raw_remove(raw, "jpeg", GIMG_JPEG_RAW_APP1_XMP_EXTENDED),
+      GIMG_OK);
+  const std::string control = out_dir() + "/joined_xmp_control.png";
+  write_file(control, str(save_as(split, "png")));
+  files.push_back(control);
+  gimg_doc_destroy(split);
+  std::string raw_out;
+  std::map<std::string, std::string> v =
+      exiftool_verdicts(w.source_path, files, &raw_out);
+  for (const char * name : {"joined_xmp.png", "joined_xmp.tiff", "joined_xmp.webp"}) {
+    EXPECT_EQ(v[name], "merged") << name << "\n" << raw_out;
+  }
+  EXPECT_EQ(v["joined_xmp_control.png"].compare(0, 12, "not merged: "), 0) << raw_out;
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

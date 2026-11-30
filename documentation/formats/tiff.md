@@ -213,7 +213,10 @@ still round-trips. A save follows `metadata_policy`: `GIMG_META_DROP_ALL`
 writes none of these, `GIMG_META_KEEP_COMMON_ONLY` the description alone,
 `GIMG_META_KEEP_RAW_ONLY` the raw tags and XMP without the description, and
 `GIMG_META_STRIP_GPS` everything but the XMP packet, which can carry a
-location and is not parsed. The ICC profile and the resolution follow the
+location and is not parsed. A page whose metadata holds no XMP tag 700 gets
+the packet `gimg_meta_raw_xmp()` gives - a JPEG's main and extended XMP
+joined into one, or a PNG's or a WebP's packet - as its tag 700, so XMP that
+arrived in another format is carried, whole. The ICC profile and the resolution follow the
 rule the BMP and PNG writers apply to them: `GIMG_META_DROP_ALL` and
 `GIMG_META_KEEP_RAW_ONLY` leave both out, and the other four policies write
 them.

@@ -67,6 +67,7 @@
 
 #include <ghoti.io/image/allocator.h>
 #include <ghoti.io/image/core.h>
+#include <ghoti.io/image/meta.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -120,6 +121,54 @@ GIMG_NODISCARD GIMG_Result gimg_xmp_split(const GIMG_Allocator * alloc,
     const unsigned char * packet, size_t len, size_t main_max,
     unsigned char ** out_main, size_t * out_main_len, unsigned char ** out_ext,
     size_t * out_ext_len, const char ** out_why);
+
+/** The save report's sentence when gimg_meta_raw_xmp_copy() answers
+ * GIMG_ERR_CORRUPT and a writer leaves the XMP out. */
+#define GIMG_XMP_UNJOINABLE                                                    \
+  "XMP dropped: the document's JPEG main and extended XMP do not make one "    \
+  "packet (one of them is not an XMP tree, or a property is in both)"
+
+/**
+ * The XMP packet @p raw holds, as one, in memory of @p alloc's (NULL = the
+ * default): what gimg_meta_raw_xmp() answers, except that @p prefer, a format
+ * id or NULL, names the format whose block is taken first - a writer's own,
+ * so that a packet it read comes back byte for byte.
+ *
+ * @return GIMG_OK; GIMG_ERR_UNSUPPORTED when @p raw (or NULL) holds none;
+ *   GIMG_ERR_CORRUPT when a JPEG's main packet and the extended part it names
+ *   do not make one tree (gimg_xmp_merge()); GIMG_ERR_OOM;
+ *   GIMG_ERR_INTERNAL for a null @p out or @p out_len.
+ */
+GIMG_NODISCARD GIMG_Result gimg_meta_raw_xmp_copy(const GIMG_Allocator * alloc,
+    const GIMG_Meta_Raw * raw, const char * prefer, unsigned char ** out,
+    size_t * out_len);
+
+/**
+ * Join a JPEG's main packet and its extended serialization into one packet,
+ * as Part 3 has a reader recompose them (1.1.3.1): one tree, the main
+ * packet's x:xmpmeta and rdf:RDF around every Description of both, the
+ * extended part's after the main packet's, and no xmpNote:HasExtendedXMP.
+ *
+ * Each Description of the extended part keeps its own start tag's
+ * declarations and xml: attributes and is given the ones its packet's
+ * rdf:RDF and x:xmpmeta gave it (and an empty default namespace where the
+ * main packet's would otherwise reach it), so every name in it means what it
+ * meant. Its properties are copied byte for byte. The result has a fresh
+ * wrapper, as a split's main packet does; padding, comments and processing
+ * instructions inside either tree are not carried.
+ *
+ * Whether @p ext is the extended part @p main_packet names is the caller's to
+ * have checked (its MD5 against xmpNote:HasExtendedXMP).
+ *
+ * @return GIMG_OK; GIMG_ERR_CORRUPT when either is not an XMP tree this
+ *   reader takes (gimg_xmp_extended_guid()'s refusals, and a typed node, an
+ *   RDF attribute other than rdf:about, an attribute in no namespace or text
+ *   between properties), or when a property is in both, so that the two do
+ *   not make one tree; GIMG_ERR_OOM; GIMG_ERR_INTERNAL for a null argument.
+ */
+GIMG_NODISCARD GIMG_Result gimg_xmp_merge(const GIMG_Allocator * alloc,
+    const unsigned char * main_packet, size_t main_len, const unsigned char * ext,
+    size_t ext_len, unsigned char ** out, size_t * out_len);
 
 #ifdef __cplusplus
 }

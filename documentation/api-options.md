@@ -303,7 +303,7 @@ appear.
 | Kind | JPEG | PNG | TIFF | WebP | GIF | BMP | ICO |
 |---|---|---|---|---|---|---|---|
 | Exif | own | own | no | own | no | no | no |
-| XMP | own | own | own | own | no | no | no |
+| XMP | yes | yes | yes | yes | no | no | no |
 | ICC profile | yes | yes | yes | yes | no | yes | no |
 | Resolution | yes | yes | yes | no | no | yes (not as a wrapper) | no |
 | Description | yes (not under `GIMG_META_KEEP_COMMON_ONLY`) | yes (not under `GIMG_META_KEEP_COMMON_ONLY`) | yes | no | yes | no | no |
@@ -325,7 +325,10 @@ appear.
 format it came from. *own*: written only when it arrived in that format's own
 form - the writers read raw metadata by the format id it was loaded under, so a
 JPEG's Exif is not converted into a PNG's `eXIf` chunk, and is reported as
-dropped. *animation*: written when the document has more than one item; a
+dropped. XMP is *yes* for the four writers that carry it: each writes the one
+packet `gimg_meta_raw_xmp()` gives, whatever format it arrived in, and reports
+it dropped only when a JPEG's main and extended XMP cannot be joined (the
+sentence says so). *animation*: written when the document has more than one item; a
 single-frame PNG or WebP has nowhere to put it. *no*: the writer has no place
 for it. *Item roles*: a thumbnail, level or alternate item that the writer
 stores as a plain page or animation frame. *Item metadata*: an item after the

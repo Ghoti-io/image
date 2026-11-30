@@ -1204,6 +1204,51 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
     gimg_free(alloc, text);
   }
 
+  // The XMP packet (Adobe XMP Specification Part 3: an iTXt chunk of keyword
+  // XML:com.adobe.xmp), as a raw block beside the chunk list. The PNG writer
+  // writes the chunk from the list; this is what every other writer that
+  // carries XMP reads (gimg_meta_raw_xmp()), so a PNG's XMP is not lost on
+  // the way to a TIFF, a WebP or a JPEG. Part 3 allows one such chunk, and the
+  // first is taken.
+  for (size_t i = 0; i < state->ancillary_count; i++) {
+    if (state->ancillary[i].type != GIMG_PNG_iTXt ||
+        !state->ancillary[i].payload ||
+        state->ancillary[i].payload_size < 18u ||
+        memcmp(state->ancillary[i].payload, "XML:com.adobe.xmp", 18) != 0) {
+      continue; // 18: the keyword and its NUL, compared together.
+    }
+    size_t kw_len = 0;
+    char * text = NULL;
+    r = gimg_png_text_chunk_decode(GIMG_PNG_iTXt, state->ancillary[i].payload,
+        state->ancillary[i].payload_size, alloc, &kw_len, &text);
+    if (r == GIMG_ERR_OOM) {
+      gimg_doc_destroy(doc);
+      return r;
+    }
+    if (r != GIMG_OK || !text) {
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+          state->ancillary[i].offset, GIMG_PNG_iTXt,
+          "the XMP iTXt chunk could not be decoded; it is kept, and a PNG "
+          "save writes it again, but no other format's writer can carry it");
+      r = GIMG_OK;
+      break;
+    }
+    const size_t n = strlen(text);
+    if (n > 0u) {
+      GIMG_Meta_Raw * raw = NULL;
+      r = gimg_doc_ensure_meta_raw(doc, &raw);
+      if (r == GIMG_OK) {
+        r = gimg_meta_raw_attach(raw, "png", GIMG_PNG_RAW_XMP, text, n);
+      }
+    }
+    gimg_free(alloc, text);
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
+    }
+    break;
+  }
+
   *out_doc = doc;
   return GIMG_OK;
 }

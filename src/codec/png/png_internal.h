@@ -150,6 +150,11 @@ typedef uint32_t gimg_png_chunk_type_t;
 #define GIMG_PNG_gAMA UINT32_C(0x67414D41) // 'gAMA' §11.3.2.2
 #define GIMG_PNG_cHRM UINT32_C(0x6348524D) // 'cHRM' §11.3.2.1
 #define GIMG_PNG_eXIf UINT32_C(0x65584966) // 'eXIf' §11.3.4
+/** The raw block (format id "png") holding the document's XMP packet: the
+ * text of its iTXt chunk of keyword XML:com.adobe.xmp, inflated when the
+ * chunk was compressed. Kept beside the chunk list, which the PNG writer
+ * writes the chunk itself from; this is what the other writers carry. */
+#define GIMG_PNG_RAW_XMP GIMG_PNG_iTXt
 
 /**
  * Ancillary chunks whose payload layout is a function of the color type, and

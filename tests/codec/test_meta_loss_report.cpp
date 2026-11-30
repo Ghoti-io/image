@@ -768,7 +768,6 @@ TEST(MetaLossReport, ALoadedPngsChunkListIsInventoried) {
   const Saved jpeg = save(loaded.doc, "jpeg", GIMG_META_PRESERVE_ALL, true);
   std::vector<std::string> expect = {
       "Exif dropped: the JPEG writer carries only Exif that arrived in JPEG form",
-      "XMP dropped: the JPEG writer carries only XMP that arrived in JPEG form",
       "Text fields dropped: the JPEG writer does not write it",
       "Format-specific metadata dropped: the JPEG writer carries only "
       "format-specific metadata that arrived in JPEG form"};
@@ -813,7 +812,6 @@ TEST(MetaLossReport, WhatEveryWriterSaysOfADocumentThatCarriesEverything) {
       // jpeg
       {
           "Exif dropped: the JPEG writer carries only Exif that arrived in JPEG form",
-          "XMP dropped: the JPEG writer carries only XMP that arrived in JPEG form",
           "Additional comments dropped: the JPEG writer carries only comments that arrived in JPEG form",
           "Text fields dropped: the JPEG writer does not write it",
           "Format-specific metadata dropped: the JPEG writer carries only format-specific metadata that arrived in JPEG form",
@@ -824,7 +822,6 @@ TEST(MetaLossReport, WhatEveryWriterSaysOfADocumentThatCarriesEverything) {
       // png
       {
           "Exif dropped: the PNG writer carries only Exif that arrived in PNG form",
-          "XMP dropped: the PNG writer carries only XMP that arrived in PNG form",
           "Additional comments dropped: the PNG writer does not write it",
           "Text fields dropped: the PNG writer carries only text fields that arrived in PNG form",
           "Format-specific metadata dropped: the PNG writer carries only format-specific metadata that arrived in PNG form",
@@ -834,7 +831,6 @@ TEST(MetaLossReport, WhatEveryWriterSaysOfADocumentThatCarriesEverything) {
       // tiff
       {
           "Exif dropped: the TIFF writer does not write it",
-          "XMP dropped: the TIFF writer carries only XMP that arrived in TIFF form",
           "Additional comments dropped: the TIFF writer does not write it",
           "Format-specific metadata dropped: the TIFF writer does not write it",
           "Loop count dropped: the TIFF format has no animation loop count",
@@ -845,7 +841,6 @@ TEST(MetaLossReport, WhatEveryWriterSaysOfADocumentThatCarriesEverything) {
       // webp
       {
           "Exif dropped: the WebP writer carries only Exif that arrived in WebP form",
-          "XMP dropped: the WebP writer carries only XMP that arrived in WebP form",
           "Resolution dropped: the WebP format has no resolution",
           "Description dropped: the WebP format has no description",
           "Additional comments dropped: the WebP format has no comments",

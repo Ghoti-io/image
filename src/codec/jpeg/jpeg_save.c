@@ -4504,6 +4504,37 @@ have_scan:;
           gimg_save_loss_note_reason(GIMG_LOSS_XMP,
               "XMP dropped: extended XMP with no main XMP packet to name it");
         }
+        // A packet that arrived in another format (gimg_meta_raw_xmp()): one
+        // APP1 when it fits, split into main and extended XMP when it does not.
+        unsigned char * other = NULL;
+        size_t other_size = 0;
+        r = gimg_meta_raw_xmp_copy(alloc, meta_raw, "jpeg", &other, &other_size);
+        if (r == GIMG_OK) {
+          // jpeg_write_xmp() takes the APP1 payload: the signature first.
+          unsigned char * payload = NULL;
+          if (other_size <= SIZE_MAX - GIMG_JPEG_XMP_SIGNATURE_LEN) {
+            payload = (unsigned char *)gimg_malloc(
+                alloc, GIMG_JPEG_XMP_SIGNATURE_LEN + other_size);
+          }
+          if (!payload) {
+            r = GIMG_ERR_OOM;
+          }
+          else {
+            memcpy(payload, GIMG_JPEG_XMP_SIGNATURE, GIMG_JPEG_XMP_SIGNATURE_LEN);
+            memcpy(payload + GIMG_JPEG_XMP_SIGNATURE_LEN, other, other_size);
+            r = jpeg_write_xmp(stream, alloc, payload,
+                GIMG_JPEG_XMP_SIGNATURE_LEN + other_size, NULL, 0u,
+                &report->bytes_written);
+            gimg_free(alloc, payload);
+          }
+          gimg_free(alloc, other);
+        }
+        else if (r == GIMG_ERR_UNSUPPORTED || r == GIMG_ERR_CORRUPT) {
+          r = GIMG_OK; // None; CORRUPT is a JPEG pair, which is not this arm.
+        }
+        if (r != GIMG_OK) {
+          goto done;
+        }
       }
 
       // APP2 ICC: multi-segment (CHUNKS) or single segment (APP2_ICC).

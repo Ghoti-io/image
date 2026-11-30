@@ -192,6 +192,45 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     size_t * size);
 
 /**
+ * @brief The XMP packet the raw metadata holds, as one packet, whatever
+ * format it arrived in.
+ *
+ * The blocks searched, in this order, are a JPEG's main packet (format id
+ * `"jpeg"`), a PNG's (`"png"`, the text of its `XML:com.adobe.xmp` iTXt
+ * chunk), a TIFF's (`"tiff"`, tag 700) and a WebP's (`"webp"`, its `XMP `
+ * chunk); the first that holds any bytes is the answer, and a container
+ * holding several (which no loader makes) answers the first.
+ *
+ * A JPEG whose packet was too large for one APP1 segment stores it as a main
+ * packet and an *extended* part (Adobe XMP Specification Part 3, 1.1.3.1),
+ * and a JPEG load keeps both. This answers them as the one packet they are:
+ * one tree under the main packet's x:xmpmeta and rdf:RDF, every Description
+ * of both parts, the main packet's first, and no xmpNote:HasExtendedXMP,
+ * with a fresh packet wrapper; each property is copied byte for byte, and
+ * each Description of the extended part carries the namespace declarations
+ * its packet gave it. An extended part whose MD5 digest is not the GUID the
+ * main packet names is not part of it and is left out, as Part 3 has a
+ * reader do. Every other packet comes back as the bytes the file held.
+ *
+ * Writers that carry XMP (JPEG, PNG, TIFF, WebP) write this packet when the
+ * document holds none in their own form, so a document's XMP survives a
+ * change of format whole.
+ *
+ * With @p data NULL this is a size query: *size is set to the packet's
+ * length. With a buffer, *size must hold the buffer's capacity on entry; it
+ * is set to the packet's length, and the packet is copied only if it fits.
+ * Each call joins a JPEG's parts afresh.
+ *
+ * @return GIMG_OK; GIMG_ERR_UNSUPPORTED when there is no XMP; GIMG_ERR_LIMIT
+ *   when @p data is too small (*size the length needed, nothing written);
+ *   GIMG_ERR_CORRUPT when a JPEG's main packet and the extended part it names
+ *   cannot be joined into one tree: one is not an XMP tree, or a property is
+ *   in both; GIMG_ERR_OOM; GIMG_ERR_INVALID for a NULL @p raw or @p size.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_xmp(
+    const GIMG_Meta_Raw * raw, void * data, size_t * size);
+
+/**
  * @brief Remove every block of this format id and tag or chunk id.
  * @return GIMG_OK when at least one was removed; GIMG_ERR_UNSUPPORTED when
  *   there was none; GIMG_ERR_INVALID for a NULL @p raw or @p format_id.
