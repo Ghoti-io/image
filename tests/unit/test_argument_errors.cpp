@@ -37,6 +37,7 @@
 #include <cstring>
 #include <functional>
 #include <gtest/gtest.h>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -227,6 +228,14 @@ struct Row {
   std::function<GIMG_Result(Scratch &)> call;
   GIMG_Result expected;
 };
+
+/** What gtest prints for a row, where it would otherwise print the row's
+ * bytes: they include the struct's tail padding, which nothing writes, so
+ * every run read uninitialised memory before a test began (Valgrind: 3,552
+ * errors from the parameter registration alone). */
+void PrintTo(const Row & r, std::ostream * os) {
+  *os << r.function << " (" << r.argument << ")";
+}
 
 std::string RowName(const testing::TestParamInfo<Row> & info) {
   std::string n = std::string(info.param.function) + "__" + info.param.argument;
