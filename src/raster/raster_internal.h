@@ -60,6 +60,21 @@ struct GIMG_Raster {
 size_t gimg_raster_bytes_per_pixel(const GIMG_Pixel_Format * format);
 
 /**
+ * Whether @p format describes a raster this library can hold: GIMG_OK, with
+ * the format as a raster would store it (an RGBA alpha form of zero read as
+ * straight) in @p out_resolved when that is not NULL; GIMG_ERR_INVALID for a
+ * format that describes nothing (NULL, a field outside its enum, a channel
+ * count its model does not have, no channels, channels of no bits or of
+ * different widths, an alpha form its model cannot carry);
+ * GIMG_ERR_UNSUPPORTED for one that describes samples this library does not
+ * store (planar, a depth that is not 8, 12, 16 or 32 bits, a float channel
+ * that is not 32). gimg_raster_create() and every operation handed a target
+ * format ask this, so they agree about which is which.
+ */
+GIMG_NODISCARD GIMG_Result gimg_pixel_format_check(
+    const GIMG_Pixel_Format * format, GIMG_Pixel_Format * out_resolved);
+
+/**
  * @brief Replace an owned raster's pixel buffer, dimensions and stride.
  *
  * Frees the buffer the raster held and takes ownership of @a pixels, which

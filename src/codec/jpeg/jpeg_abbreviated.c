@@ -52,6 +52,7 @@
 
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../../stream/stream_internal.h"
 #include "jpeg_internal.h"
 
 /** Read a big-endian 16-bit segment length. */
@@ -75,9 +76,12 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_load_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Stream * stream,
     GIMG_JPEG_Tables ** out_tables) {
   if (!stream || !out_tables) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_tables = NULL;
+  if (gimg_stream_is_output(stream)) {
+    return GIMG_ERR_INVALID;
+  }
   const GIMG_Allocator * alloc = gimg_alloc_or_default(allocator);
   GIMG_Result r = gimg_jpeg_verify_soi(stream);
   if (r != GIMG_OK) {

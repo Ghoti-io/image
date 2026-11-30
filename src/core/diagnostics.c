@@ -114,6 +114,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * d
   if (!diagnostics || !gimg_diagnostics_valid(diagnostics)) {
     return GIMG_ERR_INVALID;
   }
+  // A severity outside the enum is the caller's argument being wrong; until
+  // 2026-11 it was stored, and a strict load read it as neither kind.
+  if ((unsigned)severity >= (unsigned)GIMG_DIAG_SEVERITY_COUNT) {
+    return GIMG_ERR_INVALID;
+  }
   return gimg_diag_append_located(diagnostics, codec_name, GIMG_DIAG_NO_INDEX,
       GIMG_DIAG_NO_INDEX, offset, chunk_or_tag_id, severity,
       recommended_action);

@@ -60,4 +60,15 @@ struct GIMG_Stream {
   size_t pushback_len;
 };
 
+/**
+ * Whether @p stream is one written to (a memory output stream, or a callback
+ * stream with a write callback) rather than read from. The entry points that
+ * read a file refuse an output stream, and gimg_doc_save() an input one, with
+ * GIMG_ERR_INVALID before anything is done: the stream is the caller's
+ * argument, and the wrong direction is the caller's mistake.
+ */
+static inline bool gimg_stream_is_output(const GIMG_Stream * stream) {
+  return stream->writable;
+}
+
 #endif // GHOTI_IO_GIMG_SRC_STREAM_STREAM_INTERNAL_H

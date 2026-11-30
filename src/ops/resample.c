@@ -734,13 +734,7 @@ static GIMG_Resample_Filter gimg_resample_resolve(GIMG_Resample_Filter f) {
 GIMG_NODISCARD static GIMG_Result ops_resize(const GIMG_Raster * src, uint32_t dst_width,
     uint32_t dst_height, const GIMG_Resize_Options * options,
     GIMG_Raster ** out_raster) {
-  if (!src || !out_raster) {
-    return GIMG_ERR_INTERNAL;
-  }
   *out_raster = NULL;
-  if (dst_width == 0u || dst_height == 0u) {
-    return GIMG_ERR_INTERNAL;
-  }
 
   GIMG_Resize_Options defaults;
   if (!options) {
@@ -882,8 +876,13 @@ GIMG_NODISCARD static GIMG_Result ops_resize(const GIMG_Raster * src, uint32_t d
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
     uint32_t dst_width, uint32_t dst_height,
     const GIMG_Resize_Options * options, GIMG_Raster ** out_raster) {
-  if (!src || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+  // A NULL argument or a zero target dimension is the caller's argument being
+  // wrong (GIMG_ERR_INTERNAL until 2026-11).
+  if (!src || !out_raster || dst_width == 0u || dst_height == 0u) {
+    if (out_raster) {
+      *out_raster = NULL;
+    }
+    return GIMG_ERR_INVALID;
   }
   if (options && !GIMG_STRUCT_VALID(options, GIMG_Resize_Options,
                      GIMG_RESIZE_OPTIONS_MAGIC)) {

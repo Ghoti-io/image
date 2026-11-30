@@ -62,6 +62,9 @@ typedef enum {
 
 /**
  * @brief Set/get orientation on common metadata.
+ *
+ * The setter stores the value it is given and does nothing for a NULL
+ * @p meta; the getter answers GIMG_ORIENTATION_UNKNOWN for a NULL @p meta.
  */
 GIMG_API void gimg_meta_common_set_orientation(
     GIMG_Meta_Common * meta, GIMG_Orientation value);
@@ -70,6 +73,10 @@ GIMG_API GIMG_Orientation gimg_meta_common_orientation(
 
 /**
  * @brief DPI (0 = unknown).
+ *
+ * The setter does nothing for a NULL @p meta. The getter writes both values
+ * only when @p meta, @p out_x and @p out_y are all non-NULL, and leaves them
+ * untouched otherwise.
  */
 GIMG_API void gimg_meta_common_set_dpi(
     GIMG_Meta_Common * meta, uint32_t x_dpi, uint32_t y_dpi);
@@ -104,6 +111,11 @@ GIMG_API void gimg_meta_common_dpi(
  * comment 7-bit ASCII, and this library writes the UTF-8 bytes as given
  * anyway, matching every GIF writer in use rather than the text of the
  * specification. A reader that assumes ASCII will see the encoded bytes.
+ *
+ * The setter copies @p description, and a NULL one clears it. It returns
+ * GIMG_OK, GIMG_ERR_OOM (the description is then cleared), or
+ * GIMG_ERR_INVALID for a NULL @p meta. The getter answers NULL for a NULL
+ * @p meta or one with no description.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_description(
     GIMG_Meta_Common * meta, const char * description);
@@ -112,6 +124,8 @@ GIMG_API const char * gimg_meta_common_description(
 
 /**
  * @brief Create/destroy common metadata block (create uses default allocator).
+ * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INVALID for a NULL @p out_meta.
+ *   Destroying NULL does nothing.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create(GIMG_Meta_Common ** out_meta);
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create_with_allocator(
@@ -121,6 +135,7 @@ GIMG_API void gimg_meta_common_destroy(GIMG_Meta_Common * meta);
 /**
  * @brief Deep-copy common metadata: orientation, DPI and description. A NULL
  * @p src gives a NULL copy and GIMG_OK. Uses the default allocator.
+ * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INVALID for a NULL @p out_meta.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy(
     const GIMG_Meta_Common * src, GIMG_Meta_Common ** out_meta);
@@ -142,6 +157,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy_with_allocator(
  * A block of an id already attached is attached beside it, and
  * gimg_meta_raw_get() goes on returning the first; to replace a block, remove
  * it with gimg_meta_raw_remove() first.
+ *
+ * @param data The block's bytes; NULL only with a @p size of 0, which attaches
+ *   an empty block.
+ * @return GIMG_OK, GIMG_ERR_OOM (nothing attached), or GIMG_ERR_INVALID for a
+ *   NULL @p raw or @p format_id, or a NULL @p data with a non-zero @p size.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, const void * data,
@@ -157,7 +177,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
  * nothing written.
  *
  * @return GIMG_OK; GIMG_ERR_UNSUPPORTED if there is no such block;
- *   GIMG_ERR_LIMIT if @p data is too small.
+ *   GIMG_ERR_LIMIT if @p data is too small; GIMG_ERR_INVALID for a NULL
+ *   @p raw, @p format_id or @p size.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, void * data,
@@ -166,7 +187,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
 /**
  * @brief Remove every block of this format id and tag or chunk id.
  * @return GIMG_OK when at least one was removed; GIMG_ERR_UNSUPPORTED when
- *   there was none; GIMG_ERR_INTERNAL for a NULL @p raw or @p format_id.
+ *   there was none; GIMG_ERR_INVALID for a NULL @p raw or @p format_id.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_remove(GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id);
@@ -174,6 +195,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_remove(GIMG_Meta_Raw * raw,
 /**
  * @brief Create/destroy raw metadata container (create uses default
  * allocator).
+ * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INVALID for a NULL @p out_raw.
+ *   Destroying NULL does nothing.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create(GIMG_Meta_Raw ** out_raw);
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create_with_allocator(
@@ -181,7 +204,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create_with_allocator(
 GIMG_API void gimg_meta_raw_destroy(GIMG_Meta_Raw * raw);
 
 /**
- * @brief Deep-copy raw metadata (all blocks). Uses default allocator.
+ * @brief Deep-copy raw metadata (all blocks). Uses default allocator. A NULL
+ * @p src gives a NULL copy and GIMG_OK.
+ * @return GIMG_OK, GIMG_ERR_OOM (nothing left allocated), or GIMG_ERR_INVALID
+ *   for a NULL @p out_raw.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy(
     const GIMG_Meta_Raw * src, GIMG_Meta_Raw ** out_raw);

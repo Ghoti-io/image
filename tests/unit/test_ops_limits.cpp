@@ -737,16 +737,22 @@ TEST(OpsLimits, AnInvalidCallKeepsItsOwnError) {
   GIMG_Raster * out = nullptr;
   const GIMG_Limits generous = memory(kHuge);
   EXPECT_EQ(gimg_ops_crop_with_limits(nullptr, 0, 0, 1, 1, &out, &generous),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
   EXPECT_EQ(gimg_ops_crop_with_limits(src, 0, 0, 1, 1, nullptr, &generous),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
   EXPECT_EQ(gimg_ops_crop_with_limits(src, 0, 0, 0, 1, &out, &generous),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
+  EXPECT_EQ(out, nullptr);
+  // A rectangle that leaves the source is refused as that, not as too large
+  // for limits it would also break (GIMG_ERR_LIMIT until 2026-11).
+  const GIMG_Limits one_pixel = pixels(1);
+  EXPECT_EQ(gimg_ops_crop_with_limits(src, 0, 0, 9, 9, &out, &one_pixel),
+      GIMG_ERR_INVALID);
   EXPECT_EQ(out, nullptr);
   EXPECT_EQ(gimg_ops_convert_bit_depth_with_limits(src, 7, &out, &generous),
       GIMG_ERR_UNSUPPORTED);
   EXPECT_EQ(gimg_ops_convert_bit_depth_with_limits(src, 16, nullptr, &generous),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
   // The identity orientation does nothing, and is never refused.
   const GIMG_Limits tiny = memory(1);
   const GIMG_Limits no_pixels = pixels(1);
@@ -943,7 +949,7 @@ TEST(RasterLimits, ADefaultLimitsRefusesAHugeRasterWithoutAllocatingIt) {
   // Argument errors are reported as themselves.
   EXPECT_EQ(gimg_raster_create_with_allocator_and_limits(&t.a, &defaults, 0, 4,
                 &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
 }
 
 TEST(RasterLimits, CopyIsHeldToMemoryAndPixelsAndCarriesItsProfile) {

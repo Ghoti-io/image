@@ -386,7 +386,12 @@ TEST(Ops, ConvertBitDepthRefusesWhatItCannotName) {
                 nullptr, 0, &gray8),
       GIMG_OK);
   GIMG_Raster * out = nullptr;
-  for (uint8_t bits : {(uint8_t)0u, (uint8_t)1u, (uint8_t)7u, (uint8_t)10u,
+  // Zero bits is no depth at all, the caller's mistake (GIMG_ERR_UNSUPPORTED
+  // until 2026-11); the others are depths this does not convert to.
+  out = nullptr;
+  EXPECT_EQ(gimg_ops_convert_bit_depth(gray8, 0u, &out), GIMG_ERR_INVALID);
+  EXPECT_EQ(out, nullptr);
+  for (uint8_t bits : {(uint8_t)1u, (uint8_t)7u, (uint8_t)10u,
            (uint8_t)24u, (uint8_t)32u}) {
     out = nullptr;
     EXPECT_EQ(gimg_ops_convert_bit_depth(gray8, bits, &out),
@@ -1156,9 +1161,10 @@ TEST(OpsAlphaForm, CompositeOverRefusesPremultipliedAndMismatchedForms) {
   GIMG_Raster * src = make_rgba8_pixel(10, 20, 30, 128);
   EXPECT_EQ(gimg_ops_composite(dst, src, 0, 0, GIMG_COMPOSITE_OVER), GIMG_OK);
   ASSERT_EQ(gimg_alpha_premultiply(src), GIMG_OK);
-  // Mismatched forms.
+  // Mismatched forms: the two rasters must agree (GIMG_ERR_UNSUPPORTED until
+  // 2026-11).
   EXPECT_EQ(gimg_ops_composite(dst, src, 0, 0, GIMG_COMPOSITE_OVER),
-      GIMG_ERR_UNSUPPORTED);
+      GIMG_ERR_INVALID);
   // Both premultiplied: OVER is the straight formula, so refused.
   ASSERT_EQ(gimg_alpha_premultiply(dst), GIMG_OK);
   EXPECT_EQ(gimg_ops_composite(dst, src, 0, 0, GIMG_COMPOSITE_OVER),

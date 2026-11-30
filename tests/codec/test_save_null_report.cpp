@@ -164,11 +164,11 @@ TEST(SaveNullReport, ARefusedSaveStillSaysWhy) {
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   EXPECT_EQ(gimg_doc_save(nullptr, out, "png", nullptr, nullptr),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
   EXPECT_EQ(gimg_doc_save(doc, nullptr, "png", nullptr, nullptr),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
   EXPECT_EQ(gimg_doc_save(doc, out, nullptr, nullptr, nullptr),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
 }

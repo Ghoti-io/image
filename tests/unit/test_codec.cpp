@@ -94,13 +94,15 @@ TEST(Codec, DocLoadReturnsUnsupported) {
   gimg_stream_destroy(s);
 }
 
-TEST(Codec, ItemDecodeReturnsUnsupported) {
+TEST(Codec, ItemDecodeOfABuiltDocumentIsInvalid) {
+  // Nothing coded behind the item: asking is the caller's mistake
+  // (GIMG_ERR_UNSUPPORTED until 2026-11).
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   GIMG_Item * item = gimg_doc_item(doc, 0);
   GIMG_Raster * raster = nullptr;
   GIMG_Result r = gimg_item_decode(item, nullptr, &raster);
-  EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
   EXPECT_EQ(raster, nullptr);
   gimg_doc_destroy(doc);
 }

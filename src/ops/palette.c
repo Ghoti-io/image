@@ -609,7 +609,7 @@ static bool pal_options_in_range(const GIMG_Quantize_Options * options) {
 GIMG_NODISCARD static GIMG_Result pal_count_colors(const GIMG_Raster * src, size_t limit,
     size_t * out_count, bool * out_exact) {
   if (!src || !out_count) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   const uint8_t channels = pal_channels(src);
   if (!channels) {
@@ -652,7 +652,7 @@ GIMG_NODISCARD GIMG_Result gimg_ops_count_colors(const GIMG_Raster * src, size_t
 GIMG_NODISCARD static GIMG_Result pal_from_raster(
     const GIMG_Raster * src, uint16_t max_colors, GIMG_Palette * out_palette) {
   if (!src || !out_palette) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   const uint8_t channels = pal_channels(src);
   if (!channels) {
@@ -710,21 +710,32 @@ GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster(
 
 GIMG_NODISCARD static GIMG_Result pal_build(const GIMG_Raster * const * src, size_t count,
     const GIMG_Quantize_Options * options, GIMG_Palette * out_palette) {
+  // The array, its count, each raster in it and the out-parameter are the
+  // caller's arguments (GIMG_ERR_INTERNAL until 2026-11).
   if (!src || count == 0u || !out_palette) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   const uint16_t max_colors = pal_max_colors(options);
 
-  uint8_t channels = 0;
   for (size_t i = 0; i < count; i++) {
     if (!src[i]) {
-      return GIMG_ERR_INTERNAL;
+      return GIMG_ERR_INVALID;
     }
-    const uint8_t ch = pal_channels(src[i]);
-    if (!ch || (channels && ch != channels)) {
-      // Rasters that disagree about their format have no common colour space
-      // to be reduced in; converting one of them is not this function's call.
+  }
+  // A format this does not reduce is unsupported whichever raster has it;
+  // two supported formats that differ are the caller's arguments
+  // disagreeing, which the header forbids (GIMG_ERR_UNSUPPORTED until
+  // 2026-11). Converting one of them is not this function's call.
+  uint8_t channels = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (!pal_channels(src[i])) {
       return GIMG_ERR_UNSUPPORTED;
+    }
+  }
+  for (size_t i = 0; i < count; i++) {
+    const uint8_t ch = pal_channels(src[i]);
+    if (channels && ch != channels) {
+      return GIMG_ERR_INVALID;
     }
     channels = ch;
   }
@@ -1002,7 +1013,10 @@ GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply_with_limits(const GIMG_Raster 
     const GIMG_Palette * palette, GIMG_Dither dither,
     GIMG_Raster ** out_raster, const GIMG_Limits * limits) {
   if (!src || !palette || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+    if (out_raster) {
+      *out_raster = NULL;
+    }
+    return GIMG_ERR_INVALID;
   }
   // A palette of 1 to 256 entries and a dither of the enum's, or the caller's
   // argument is wrong (these were GIMG_ERR_INTERNAL until 2026-11).
@@ -1038,7 +1052,10 @@ GIMG_NODISCARD GIMG_Result gimg_ops_quantize(const GIMG_Raster * src,
     const GIMG_Quantize_Options * options, GIMG_Raster ** out_raster,
     GIMG_Palette * out_palette) {
   if (!src || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+    if (out_raster) {
+      *out_raster = NULL;
+    }
+    return GIMG_ERR_INVALID;
   }
   *out_raster = NULL;
   if (options && !GIMG_STRUCT_VALID(options, GIMG_Quantize_Options,

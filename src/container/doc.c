@@ -44,7 +44,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create(GIMG_Doc ** out_doc) {
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Doc ** out_doc) {
   if (!out_doc) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Doc * doc = (GIMG_Doc *)gimg_malloc(allocator, sizeof(GIMG_Doc));
@@ -63,6 +63,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create_with_allocator(
     return GIMG_ERR_OOM;
   }
   doc->loaded_by_codec = NULL;
+  doc->coded_item_count = 0u; // Not recorded; set by gimg_doc_load().
   doc->codec_private = NULL;
   doc->meta_raw = NULL;
   doc->meta_common = NULL;
@@ -129,7 +130,7 @@ void gimg_item_init(GIMG_Item * item, GIMG_Doc * doc, size_t index) {
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size_t count) {
   if (!doc || count < 1) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   const GIMG_Allocator * alloc = doc->allocator;
   if (count == doc->item_count) {
@@ -165,6 +166,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size
   gimg_free(alloc, doc->items);
   doc->items = new_items;
   doc->item_count = count;
+  // An item cut off takes its coded data with it: growing the document again
+  // makes a new, empty item at that index, not the old one back.
+  if (doc->coded_item_count != 0u && count < doc->coded_item_count) {
+    doc->coded_item_count = count;
+  }
   return GIMG_OK;
 }
 
@@ -342,7 +348,7 @@ GIMG_API GIMG_Meta_Raw * gimg_doc_meta_raw(const GIMG_Doc * doc) {
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_raw(
     GIMG_Doc * doc, GIMG_Meta_Raw ** out_raw) {
   if (!doc || !out_raw) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_raw = NULL;
   if (doc->meta_raw) {
@@ -365,7 +371,7 @@ GIMG_API GIMG_Meta_Common * gimg_doc_meta_common(const GIMG_Doc * doc) {
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_common(
     GIMG_Doc * doc, GIMG_Meta_Common ** out_meta) {
   if (!doc || !out_meta) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_meta = NULL;
   if (doc->meta_common) {
@@ -448,8 +454,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_own_meta(GIMG_Item * item,
   if (out_common) {
     *out_common = NULL;
   }
-  if (!item || !item->doc) {
-    return GIMG_ERR_INTERNAL;
+  if (!item) {
+    return GIMG_ERR_INVALID;
+  }
+  if (!item->doc) {
+    return GIMG_ERR_INTERNAL; // Every item belongs to a document.
   }
   GIMG_Doc * doc = item->doc;
   GIMG_Result r = GIMG_OK;
@@ -548,7 +557,7 @@ GIMG_NODISCARD static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
     const gimg_limits_guard_t * guard, const GIMG_Doc * src,
     GIMG_Doc ** out_doc) {
   if (!src || !out_doc) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_doc = NULL;
   GIMG_Result r = gimg_doc_create_with_allocator(allocator, out_doc);
@@ -651,7 +660,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Doc * src, GIMG_Doc ** out_doc) {
   if (!src || !out_doc) {
-    return GIMG_ERR_INTERNAL;
+    if (out_doc) {
+      *out_doc = NULL;
+    }
+    return GIMG_ERR_INVALID;
   }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
@@ -682,7 +694,7 @@ GIMG_NODISCARD static GIMG_Result doc_from_raster(const GIMG_Allocator * allocat
     const gimg_limits_guard_t * guard, const GIMG_Raster * raster,
     GIMG_Doc ** out_doc) {
   if (!raster || !out_doc) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_doc = NULL;
   GIMG_Result r = gimg_doc_create_with_allocator(allocator, out_doc);
@@ -714,7 +726,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator_and_limi
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Raster * raster, GIMG_Doc ** out_doc) {
   if (!raster || !out_doc) {
-    return GIMG_ERR_INTERNAL;
+    if (out_doc) {
+      *out_doc = NULL;
+    }
+    return GIMG_ERR_INVALID;
   }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
@@ -763,7 +778,7 @@ GIMG_API void gimg_item_set_role(
 GIMG_NODISCARD static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
     const GIMG_Item * src_item, GIMG_Item * dst_item) {
   if (!src_item || !dst_item) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   gimg_item_set_frame_delay(dst_item,
       (uint16_t)(src_item->frame_delay_num),
@@ -812,7 +827,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_copy(const GIMG_Item * src_item,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_copy_with_limits(const GIMG_Item * src_item,
     GIMG_Item * dst_item, const GIMG_Limits * limits) {
   if (!src_item || !dst_item) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {

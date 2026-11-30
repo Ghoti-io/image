@@ -95,6 +95,14 @@ struct GIMG_Doc {
   size_t item_count;
   struct GIMG_Codec * loaded_by_codec; ///< Codec that loaded this doc (NULL if
                                        ///< created, not loaded).
+  /** How many of the first items hold coded data loaded_by_codec can decode:
+   * every item gimg_doc_load() returned with, lowered when the caller
+   * shrinks the document, so that an item added afterwards is known to have
+   * none. Zero says it was not recorded and every item has: a document a
+   * codec builds and loads for itself through a load callback (an embedded
+   * stream, a thumbnail), which only ever decodes what it made. A count is
+   * never zero once recorded, since a document always has an item. */
+  size_t coded_item_count;
   void * codec_private; ///< Format-specific state; owned and freed by codec.
   GIMG_Meta_Raw *
       meta_raw; ///< Optional raw metadata (eXIf, etc.); owned by doc.

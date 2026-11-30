@@ -143,12 +143,15 @@ TEST(FloatRaster, OnlyThirtyTwoBitFloatIsAccepted) {
         << (int)bits;
     EXPECT_EQ(r, nullptr);
   }
+  // Channels of different widths describe no raster, float or not
+  // (GIMG_ERR_UNSUPPORTED for a float format until 2026-11, GIMG_ERR_INVALID
+  // for every other).
   GIMG_Pixel_Format mixed = GIMG_PIXEL_RGBAF32;
   mixed.bits_per_channel[3] = 16;
   GIMG_Raster * r = nullptr;
   EXPECT_EQ(gimg_raster_create(4, 4, &mixed, GIMG_RASTER_OWNED, nullptr, 0,
                 &r),
-      GIMG_ERR_UNSUPPORTED);
+      GIMG_ERR_INVALID);
   GIMG_Pixel_Format gray16 = GIMG_PIXEL_GRAYF32;
   gray16.bits_per_channel[0] = 16;
   EXPECT_EQ(gimg_raster_create(4, 4, &gray16, GIMG_RASTER_OWNED, nullptr, 0,

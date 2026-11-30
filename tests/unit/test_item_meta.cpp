@@ -195,7 +195,7 @@ TEST(ItemMeta, NullAndOrphanArgumentsAreAnswered) {
   EXPECT_EQ(gimg_item_has_own_meta(nullptr), 0);
   GIMG_Meta_Raw * r = reinterpret_cast<GIMG_Meta_Raw *>(1);
   GIMG_Meta_Common * c = reinterpret_cast<GIMG_Meta_Common *>(1);
-  EXPECT_EQ(gimg_item_ensure_own_meta(nullptr, &r, &c), GIMG_ERR_INTERNAL);
+  EXPECT_EQ(gimg_item_ensure_own_meta(nullptr, &r, &c), GIMG_ERR_INVALID);
   EXPECT_EQ(r, nullptr);
   EXPECT_EQ(c, nullptr);
   gimg_item_share_doc_meta(nullptr);
@@ -215,8 +215,8 @@ TEST(ItemMeta, RemoveTakesEveryBlockOfTheId) {
   EXPECT_EQ(block(raw, "tiff", 306u), "kept");
   EXPECT_EQ(block(raw, "png", 305u), "other id");
   EXPECT_EQ(gimg_meta_raw_remove(raw, "tiff", 305u), GIMG_ERR_UNSUPPORTED);
-  EXPECT_EQ(gimg_meta_raw_remove(nullptr, "tiff", 305u), GIMG_ERR_INTERNAL);
-  EXPECT_EQ(gimg_meta_raw_remove(raw, nullptr, 305u), GIMG_ERR_INTERNAL);
+  EXPECT_EQ(gimg_meta_raw_remove(nullptr, "tiff", 305u), GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_meta_raw_remove(raw, nullptr, 305u), GIMG_ERR_INVALID);
   // Replacing a block is a removal and an attach.
   ASSERT_EQ(gimg_meta_raw_attach(raw, "tiff", 306u, "new", 3u), GIMG_OK);
   EXPECT_EQ(block(raw, "tiff", 306u), "kept");
@@ -230,7 +230,7 @@ TEST(ItemMeta, CommonCopyCopiesEveryField) {
   GIMG_Meta_Common * out = reinterpret_cast<GIMG_Meta_Common *>(1);
   EXPECT_EQ(gimg_meta_common_copy(nullptr, &out), GIMG_OK);
   EXPECT_EQ(out, nullptr);
-  EXPECT_EQ(gimg_meta_common_copy(nullptr, nullptr), GIMG_ERR_INTERNAL);
+  EXPECT_EQ(gimg_meta_common_copy(nullptr, nullptr), GIMG_ERR_INVALID);
   GIMG_Meta_Common * src = nullptr;
   ASSERT_EQ(gimg_meta_common_create(&src), GIMG_OK);
   gimg_meta_common_set_orientation(src, GIMG_ORIENTATION_ROTATE_90_CW);

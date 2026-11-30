@@ -745,14 +745,17 @@ TEST(Resize, WhatIsRefused) {
   ASSERT_NE(src, nullptr);
   GIMG_Raster * dst = (GIMG_Raster *)0x1;
 
-  EXPECT_EQ(gimg_ops_resize(nullptr, 4, 4, nullptr, &dst), GIMG_ERR_INTERNAL);
-  EXPECT_EQ(gimg_ops_resize(src, 4, 4, nullptr, nullptr), GIMG_ERR_INTERNAL);
+  // The caller's mistakes, every one GIMG_ERR_INVALID (GIMG_ERR_INTERNAL
+  // until 2026-11).
+  EXPECT_EQ(gimg_ops_resize(nullptr, 4, 4, nullptr, &dst), GIMG_ERR_INVALID);
+  EXPECT_EQ(dst, nullptr);
+  EXPECT_EQ(gimg_ops_resize(src, 4, 4, nullptr, nullptr), GIMG_ERR_INVALID);
 
   dst = (GIMG_Raster *)0x1;
-  EXPECT_EQ(gimg_ops_resize(src, 0, 4, nullptr, &dst), GIMG_ERR_INTERNAL);
+  EXPECT_EQ(gimg_ops_resize(src, 0, 4, nullptr, &dst), GIMG_ERR_INVALID);
   EXPECT_EQ(dst, nullptr);
   dst = (GIMG_Raster *)0x1;
-  EXPECT_EQ(gimg_ops_resize(src, 4, 0, nullptr, &dst), GIMG_ERR_INTERNAL);
+  EXPECT_EQ(gimg_ops_resize(src, 4, 0, nullptr, &dst), GIMG_ERR_INVALID);
   EXPECT_EQ(dst, nullptr);
 
   GIMG_Resize_Options o;

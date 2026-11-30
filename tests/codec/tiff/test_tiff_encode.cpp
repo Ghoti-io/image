@@ -533,10 +533,12 @@ TEST(TiffEncode, MorePagesThanTheLayoutKeepsOnTheStack) {
 TEST(TiffEncode, AnEmptyDocumentIsNotAFile) {
   // A raster of no area, which gimg_raster_create will not make - so the
   // document carries an item with nothing attached, and the writer has
-  // nothing to decode either. That is a document this format cannot hold.
+  // nothing to decode either. That is the caller's document missing what the
+  // save needs, GIMG_ERR_INVALID (GIMG_ERR_FORMAT until 2026-11, as though
+  // the bytes of a file were wrong).
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  EXPECT_EQ(save(doc, nullptr, nullptr), GIMG_ERR_FORMAT);
+  EXPECT_EQ(save(doc, nullptr, nullptr), GIMG_ERR_INVALID);
   gimg_doc_destroy(doc);
 }
 

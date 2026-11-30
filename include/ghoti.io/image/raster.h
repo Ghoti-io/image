@@ -159,7 +159,8 @@ typedef struct {
  * @brief Bits in one channel of @p format, for any channel count.
  *
  * Reads bits_per_channel[index] for the first eight channels and
- * bits_per_channel[0] beyond them; see the note on that field.
+ * bits_per_channel[0] beyond them; see the note on that field. 0 for a NULL
+ * @p format or an @p index past its channel count.
  */
 GIMG_API uint8_t gimg_pixel_format_channel_bits(
     const GIMG_Pixel_Format * format, uint8_t index);
@@ -177,7 +178,10 @@ GIMG_API uint8_t gimg_pixel_format_channel_bits(
  * @param channel_count 1 to 255.
  * @param bits 8, 12 or 16.  A 12-bit sample occupies a uint16_t and runs
  *   0..4095; a JPEG frame at P=12 decodes to 16 bits, left-justified.
- * @return GIMG_ERR_UNSUPPORTED for any other count or depth.
+ * @param out_format Filled on success; untouched on failure.
+ * @return GIMG_OK; GIMG_ERR_INVALID for a NULL @p out_format, a
+ *   @p channel_count of 0 or a @p bits of 0; GIMG_ERR_UNSUPPORTED for any
+ *   other depth (these were all GIMG_ERR_UNSUPPORTED until 2026-11).
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_pixel_format_multichannel(
     uint8_t channel_count, uint8_t bits, GIMG_Pixel_Format * out_format);
@@ -261,8 +265,29 @@ typedef enum {
  * load, a decode or a save is counted against that call's max_memory while
  * the call runs.
  *
- * @return GIMG_ERR_UNSUPPORTED for a format with no whole-byte pixel, or a
- *   GIMG_CHANNEL_FLOAT format with any channel not 32 bits wide.
+ * @param width Pixels across; above zero.
+ * @param height Rows; above zero.
+ * @param format The pixel format; copied.
+ * @param ownership GIMG_RASTER_OWNED or GIMG_RASTER_BORROWED.
+ * @param buffer The pixels, or NULL for OWNED to have them allocated and
+ *   zeroed; required for BORROWED, and then aligned for its samples.
+ * @param stride_bytes Bytes from one row to the next, or 0 for the format's
+ *   own (its row rounded up to its alignment).
+ * @param out_raster Receives the raster; written only on success.
+ * @return GIMG_OK;
+ *   GIMG_ERR_INVALID for a NULL @p format or @p out_raster, a zero
+ *   @p width or @p height, an @p ownership outside the enum, BORROWED with a
+ *   NULL @p buffer or one (or a stride) not aligned for the samples, a
+ *   non-zero @p stride_bytes shorter than a row, or a format that describes
+ *   nothing: a field outside its enum, no channels or a count its model does
+ *   not have, channels of no bits or of different widths, an alpha form its
+ *   model cannot carry (the stride and the first four were GIMG_ERR_INTERNAL
+ *   until 2026-11);
+ *   GIMG_ERR_UNSUPPORTED for a format with no whole-byte pixel (planar, or a
+ *   depth other than 8, 12, 16 or 32), or a GIMG_CHANNEL_FLOAT format with
+ *   channels not 32 bits wide;
+ *   GIMG_ERR_LIMIT when the buffer's size does not fit in a size_t;
+ *   GIMG_ERR_OOM.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create(uint32_t width, uint32_t height,
     const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
@@ -273,6 +298,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create(uint32_t width, uint32_t 
  * @param allocator Allocator for the raster struct and, when OWNED and @a buffer is NULL,
  * for the pixel buffer. When OWNED and @a buffer is non-NULL, @a buffer must have been
  * allocated with this same allocator (freed with it on destroy). NULL = default allocator.
+ * @return As gimg_raster_create().
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator(
     const GIMG_Allocator * allocator, uint32_t width, uint32_t height,
@@ -325,6 +351,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator_and_limits
 GIMG_API void gimg_raster_destroy(GIMG_Raster * raster);
 
 /**
+ * @name Accessors
+ * Each answers 0, NULL or GIMG_RASTER_OWNED for a NULL raster.
+ * @{
+ */
+
+/**
  * @brief Width in pixels.
  */
 GIMG_API uint32_t gimg_raster_width(const GIMG_Raster * raster);
@@ -354,7 +386,8 @@ GIMG_API const void * gimg_raster_pixels_const(const GIMG_Raster * raster);
 
 /**
  * @brief Bytes per pixel for packed/interleaved format.
- * @return Bytes per pixel or 0 if format is invalid or planar.
+ * @return Bytes per pixel or 0 if format is NULL, has no channels, or is
+ *   planar.
  */
 GIMG_API size_t gimg_raster_bytes_per_pixel(const GIMG_Pixel_Format * format);
 
@@ -369,9 +402,13 @@ GIMG_API const GIMG_Allocator * gimg_raster_allocator(const GIMG_Raster * raster
 GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
     const GIMG_Raster * raster);
 
+/** @} */
+
 /**
  * @brief Set color info on the raster. If @a info->icc_size > 0, the library
  * copies the ICC bytes and owns them (freed with the raster).
+ * @return GIMG_OK; GIMG_ERR_OOM, the raster's description then as it was; or
+ *   GIMG_ERR_INVALID for a NULL @p raster or @p info.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
     const GCOL_Color_Info * info);
@@ -382,15 +419,16 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * ras
  * info is copied if set on the source. Uses default allocator.
  * @param src Source raster (not modified).
  * @param out_raster On success, new raster; caller owns it.
- * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (e.g. planar format), GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (e.g. planar format), GIMG_ERR_OOM,
+ *   or GIMG_ERR_INVALID for a NULL @p src or @p out_raster.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
     GIMG_Raster ** out_raster);
 
 /**
  * @brief Copy a raster with a specific allocator. Same semantics as
- * gimg_raster_copy; the new raster and its buffer use @a allocator (NULL =
- * default).
+ * gimg_raster_copy, and the same results; the new raster and its buffer use
+ * @a allocator (NULL = default).
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Raster * src,

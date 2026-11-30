@@ -71,6 +71,11 @@ typedef struct {
 
 /**
  * @brief Create a stub codec for registration (uses default allocator).
+ * @param name The codec's name; copied.
+ * @param magic_bytes Bytes that identify the format at offset 0, copied; NULL
+ *   with a @p magic_len of 0 for none.
+ * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INVALID for a NULL @p name or
+ *   @p out_codec, or a NULL @p magic_bytes with a non-zero @p magic_len.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub(const char * name,
     const void * magic_bytes, size_t magic_len, GIMG_Codec ** out_codec);
@@ -79,6 +84,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub(const char * name,
  * @brief Create a stub codec with a specific allocator.
  * @param allocator Allocator for codec and its name/magic copies (NULL =
  * default).
+ * @return As gimg_codec_create_stub().
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub_with_allocator(
     const GIMG_Allocator * allocator, const char * name,
@@ -86,8 +92,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub_with_allocator(
 
 /**
  * @brief Register a codec (by name, probe, capabilities).
- * @param codec Codec to register (library takes ownership of pointer).
- * @return GIMG_OK or GIMG_ERR_OOM / duplicate name.
+ * @param codec Codec to register (library takes ownership of pointer on
+ *   success; on failure it stays the caller's).
+ * @return GIMG_OK; GIMG_ERR_OOM; GIMG_ERR_INVALID for a NULL @p codec, or one
+ *   whose name is already registered (GIMG_ERR_INTERNAL until 2026-11).
  *
  * The built-in codecs register themselves before main() runs, so the registry
  * is read-only for the life of a program that adds none, and calls that work
@@ -114,12 +122,12 @@ GIMG_API GIMG_Codec * gimg_codec_by_index(size_t index);
 GIMG_API GIMG_Codec * gimg_codec_by_name(const char * name);
 
 /**
- * @brief Get codec display name.
+ * @brief Get codec display name; NULL for a NULL @p codec.
  */
 GIMG_API const char * gimg_codec_name(const GIMG_Codec * codec);
 
 /**
- * @brief Get codec capability bitmask (GIMG_CAP_*).
+ * @brief Get codec capability bitmask (GIMG_CAP_*); 0 for a NULL @p codec.
  */
 GIMG_API unsigned int gimg_codec_capabilities(const GIMG_Codec * codec);
 
@@ -127,7 +135,10 @@ GIMG_API unsigned int gimg_codec_capabilities(const GIMG_Codec * codec);
  * @brief Probe stream to identify format (peek where possible).
  * @param stream Stream to probe.
  * @param result Filled with format name and confidence.
- * @return GIMG_OK; result->format_name NULL if no codec matched.
+ * @return GIMG_OK; result->format_name NULL if no codec matched. A stream
+ *   that fails while it is peeked at returns its error (until 2026-11 that
+ *   was reported as no match). GIMG_ERR_INVALID for a NULL @p stream or
+ *   @p result, or an output @p stream, with @p result untouched.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_probe(
     GIMG_Stream * stream, GIMG_Probe_Result * result);
@@ -156,6 +167,11 @@ typedef struct GIMG_JPEG_Tables GIMG_JPEG_Tables;
  * The stream must be SOI, table-specification and miscellaneous segments, then
  * EOI, with no frame header.  A stream that carries a frame is not a
  * table-specification stream and returns GIMG_ERR_FORMAT.
+ *
+ * @return GIMG_OK; GIMG_ERR_FORMAT, GIMG_ERR_CORRUPT or the stream's error
+ *   for a stream that is not one; GIMG_ERR_OOM; GIMG_ERR_INVALID for a NULL
+ *   @p stream or @p out_tables, or an output @p stream. A non-NULL
+ *   @p out_tables is set to NULL on every failure.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_load(
     GIMG_Stream * stream, GIMG_JPEG_Tables ** out_tables);
@@ -336,7 +352,9 @@ GIMG_API void gimg_load_options_init(
  * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, when @p options
  *   or its `limits` was not made by its initialiser (see
  *   \ref GIMG_STRUCT_HEADER_INIT) or `strict` or `bmp_rgb32_alpha` holds a
- *   value its field does not define;
+ *   value its field does not define, and for @p diagnostics not made by its
+ *   initialiser, a NULL @p stream or @p out_doc, or an output @p stream
+ *   (the NULL arguments were GIMG_ERR_INTERNAL until 2026-11);
  *   GIMG_ERR_UNSUPPORTED when no registered codec claims the bytes;
  *   GIMG_ERR_OOM when @p diagnostics could not take a diagnostic; otherwise
  *   the codec's result.
@@ -1081,7 +1099,14 @@ GIMG_API void gimg_save_report_init(
  *   written and one GIMG_DIAG_ERROR in the report's diagnostics naming the
  *   field, when a field of @p options holds a value it does not define, for
  *   every format (see GIMG_Save_Options);
- *   GIMG_ERR_INTERNAL for a null @p doc, @p stream or @p format_name.
+ *   GIMG_ERR_INVALID, with nothing written, for a null @p doc, @p stream or
+ *   @p format_name, or an input @p stream (GIMG_ERR_INTERNAL and
+ *   GIMG_ERR_UNSUPPORTED until 2026-11); GIMG_ERR_INVALID, with nothing
+ *   written, for an item the format needs pixels from that has none: no
+ *   raster attached and nothing coded behind it to decode (see
+ *   gimg_item_decode()). Until 2026-11 such a document was
+ *   GIMG_ERR_FORMAT from BMP, PNG and TIFF and GIMG_ERR_UNSUPPORTED from the
+ *   others.
  *
  * **Memory.** A save is held to the live total of its own allocations, as a
  * load is, under GIMG_Save_Options::limits when @p options carries it, and
@@ -1299,8 +1324,14 @@ GIMG_API void gimg_decode_options_init(
  *   out of range, or for @p options or its `limits` not made by its
  *   initialiser (see \ref GIMG_STRUCT_HEADER_INIT), before anything is
  *   decoded; GIMG_ERR_LIMIT, GIMG_ERR_OOM, GIMG_ERR_UNSUPPORTED as the
- *   decode found; GIMG_ERR_INTERNAL for a null argument.  No raster unless
- *   GIMG_OK.
+ *   decode found, and GIMG_ERR_UNSUPPORTED from a registered codec with no
+ *   decoder; GIMG_ERR_INVALID for a null argument (GIMG_ERR_INTERNAL until
+ *   2026-11), and for an item with nothing coded behind it: one in a
+ *   document built in memory or made by gimg_doc_copy(), or one added to a
+ *   loaded document by gimg_doc_set_item_count() (until 2026-11 the first was
+ *   GIMG_ERR_UNSUPPORTED, and the second GIMG_ERR_INTERNAL from GIF, ICO and
+ *   TIFF, GIMG_ERR_UNSUPPORTED from PNG and BMP, and the first item's picture
+ *   from JPEG and WebP).  No raster unless GIMG_OK.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
@@ -1309,10 +1340,15 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
  * @brief Ensure the item has an attached raster: if already present, no-op;
  * otherwise decode via the document's codec and attach the raster to the item.
  * The document owns the attached raster. Use for load -> modify -> save flows.
- * @param item Item (must belong to a document that was loaded with a codec).
- * @param options Decode options (limits, etc.); NULL for defaults.
- * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (no codec / not loaded), or decode
- * error.
+ * @param item Item (must belong to a document that was loaded with a codec,
+ *   unless it already holds a raster).
+ * @param options Decode options (limits, etc.); NULL for defaults. Checked as
+ *   gimg_item_decode() checks it whether or not a decode is needed.
+ * @return GIMG_OK, or gimg_item_decode()'s result: GIMG_ERR_INVALID for a
+ *   NULL @p item, @p options it refuses, or an item with no raster and
+ *   nothing coded behind it (GIMG_ERR_INTERNAL and GIMG_ERR_UNSUPPORTED until
+ *   2026-11; and until then an option value out of range was not refused when
+ *   the item already held a raster).
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_decoded(
     GIMG_Item * item, const GIMG_Decode_Options * options);

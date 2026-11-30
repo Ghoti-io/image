@@ -33,7 +33,7 @@
 #include <algorithm>
 #include <string>
 
-TEST(PngEncode, SaveNullDocReturnsInternal) {
+TEST(PngEncode, SaveNullDocReturnsInvalid) {
   GIMG_Stream * out_s = nullptr;
   GIMG_Result r = gimg_stream_create_memory_output(&out_s);
   ASSERT_EQ(r, GIMG_OK);
@@ -42,11 +42,11 @@ TEST(PngEncode, SaveNullDocReturnsInternal) {
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   r = gimg_doc_save(nullptr, out_s, "png", &opts, &report);
-  EXPECT_EQ(r, GIMG_ERR_INTERNAL);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
   gimg_stream_destroy(out_s);
 }
 
-TEST(PngEncode, SaveNullStreamReturnsInternal) {
+TEST(PngEncode, SaveNullStreamReturnsInvalid) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_NE(doc, nullptr);
@@ -54,11 +54,11 @@ TEST(PngEncode, SaveNullStreamReturnsInternal) {
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, nullptr, "png", &opts, &report);
-  EXPECT_EQ(r, GIMG_ERR_INTERNAL);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
   gimg_doc_destroy(doc);
 }
 
-TEST(PngEncode, SaveNullFormatReturnsInternal) {
+TEST(PngEncode, SaveNullFormatReturnsInvalid) {
   GIMG_Doc * doc = nullptr;
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
@@ -67,7 +67,7 @@ TEST(PngEncode, SaveNullFormatReturnsInternal) {
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_s, nullptr, &opts, &report);
-  EXPECT_EQ(r, GIMG_ERR_INTERNAL);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
   gimg_doc_destroy(doc);
   gimg_stream_destroy(out_s);
 }
@@ -136,7 +136,10 @@ TEST(PngEncode, ATwelveBitRasterHasNoPngDepthAndIsRefused) {
       << "PNG 11.2.2 has no twelve-bit truecolor";
 }
 
-TEST(PngEncode, SaveUnsupportedFormatReturnsUnsupported) {
+TEST(PngEncode, SaveOfADocumentWithNoPixelsReturnsInvalid) {
+  // An item with no raster and nothing coded behind it: the caller's
+  // document is missing what the save needs (GIMG_ERR_UNSUPPORTED from the
+  // JPEG writer until 2026-11).
   GIMG_Doc * doc = nullptr;
   GIMG_Stream * out_s = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
@@ -145,7 +148,7 @@ TEST(PngEncode, SaveUnsupportedFormatReturnsUnsupported) {
   opts.metadata_policy = GIMG_META_PRESERVE_ALL;
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   GIMG_Result r = gimg_doc_save(doc, out_s, "jpeg", &opts, &report);
-  EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
   gimg_doc_destroy(doc);
   gimg_stream_destroy(out_s);
 }

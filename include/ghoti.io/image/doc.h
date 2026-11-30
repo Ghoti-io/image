@@ -125,7 +125,7 @@ GIMG_API void gimg_item_set_role(
     GIMG_Item * item, GIMG_Item_Role role, size_t subject);
 
 /**
- * @brief Number of items in the document (always >= 1).
+ * @brief Number of items in the document (always >= 1); 0 for a NULL @p doc.
  */
 GIMG_API size_t gimg_doc_item_count(const GIMG_Doc * doc);
 
@@ -133,16 +133,23 @@ GIMG_API size_t gimg_doc_item_count(const GIMG_Doc * doc);
  * @brief Get item by index (0 = primary).
  * @param doc Document.
  * @param index Zero-based index.
- * @return Item pointer or NULL if index out of range.
+ * @return Item pointer, or NULL for a NULL @p doc or an index out of range.
  */
 GIMG_API GIMG_Item * gimg_doc_item(const GIMG_Doc * doc, size_t index);
 
 /**
  * @brief Set number of items (reallocates item array; new items get default
  * animation fields). Existing items keep their data up to the new count.
+ *
+ * An item this adds holds nothing: no raster, and, in a loaded document,
+ * nothing the codec that loaded it can decode, so gimg_item_decode() refuses
+ * it with GIMG_ERR_INVALID until a raster is attached. That holds for an
+ * index that held a loaded item before the document was shrunk below it, too:
+ * shrinking discards the items cut off, coded data included.
  * @param doc Document.
  * @param count New item count (must be >= 1).
- * @return GIMG_OK or GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_OOM or GIMG_ERR_LIMIT (the document as it was),
+ *   or GIMG_ERR_INVALID for a NULL @p doc or a @p count of 0.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size_t count);
 
@@ -181,7 +188,7 @@ GIMG_API int gimg_doc_loop_count(const GIMG_Doc * doc, uint32_t * out_count);
  * is why the option is an override rather than the source: a caller who wants
  * "for ever" on a document that says otherwise says so here, with a count of 0.
  *
- * @param doc Document.
+ * @param doc Document; NULL is a no-op.
  * @param count Times to play; 0 means forever.
  */
 GIMG_API void gimg_doc_set_loop_count(GIMG_Doc * doc, uint32_t count);
@@ -200,7 +207,7 @@ GIMG_API void gimg_doc_set_loop_count(GIMG_Doc * doc, uint32_t count);
  * therefore gains an instruction it did not have; that is a limit of the
  * destination, not a choice made here.
  *
- * @param doc Document.
+ * @param doc Document; NULL is a no-op.
  */
 GIMG_API void gimg_doc_clear_loop_count(GIMG_Doc * doc);
 
@@ -249,7 +256,7 @@ GIMG_API int gimg_doc_background_color(
  * nowhere to put one at all.
  *
  * An alpha of 0 is the same statement as declaring none, and GIF writes it as
- * such.
+ * such. A NULL @p doc or @p rgba is a no-op.
  */
 GIMG_API void gimg_doc_set_background_color(
     GIMG_Doc * doc, const uint8_t * rgba);
@@ -260,7 +267,7 @@ GIMG_API void gimg_doc_set_background_color(
  * This is the only way to express "say nothing", which is a different output
  * from any colour: a PNG written for such a document carries no bKGD at all,
  * and a GIF names the entry its first frame marks transparent, which is the
- * nearest thing 89a 18 has to leaving the field out.
+ * nearest thing 89a 18 has to leaving the field out. NULL is a no-op.
  */
 GIMG_API void gimg_doc_clear_background_color(GIMG_Doc * doc);
 
@@ -293,11 +300,13 @@ GIMG_API void gimg_doc_clear_background_color(GIMG_Doc * doc);
 GIMG_API int gimg_doc_pixel_aspect_ratio(
     const GIMG_Doc * doc, uint32_t * out_num, uint32_t * out_den);
 
-/** @brief Say what shape a pixel is.  A zero in either term is ignored. */
+/** @brief Say what shape a pixel is.  A zero in either term, or a NULL
+ * @p doc, is ignored: the document keeps what it declared. */
 GIMG_API void gimg_doc_set_pixel_aspect_ratio(
     GIMG_Doc * doc, uint32_t num, uint32_t den);
 
-/** @brief Remove a pixel aspect ratio, so the document declares none. */
+/** @brief Remove a pixel aspect ratio, so the document declares none. NULL is
+ * a no-op. */
 GIMG_API void gimg_doc_clear_pixel_aspect_ratio(GIMG_Doc * doc);
 
 /**
@@ -311,7 +320,7 @@ GIMG_API void gimg_item_frame_delay(
 
 /**
  * @brief Set frame delay (e.g. for APNG fcTL).
- * @param item Item.
+ * @param item Item; NULL is a no-op.
  * @param num Delay numerator.
  * @param den Delay denominator (0 interpreted as 100 per APNG spec when used).
  */
@@ -322,7 +331,8 @@ GIMG_API void gimg_item_set_frame_delay(
  * @brief Cursor hotspot for a CUR entry (pixels from the top-left of the image).
  *
  * ICO entries leave both coordinates at zero. A non-zero hotspot on save makes
- * the written file a CUR (`type = 2`) rather than an ICO.
+ * the written file a CUR (`type = 2`) rather than an ICO. A NULL @p item
+ * reads as (0, 0); a NULL @p x or @p y is not written.
  */
 GIMG_API void gimg_item_hotspot(
     const GIMG_Item * item, uint16_t * x, uint16_t * y);
@@ -331,34 +341,39 @@ GIMG_API void gimg_item_hotspot(
 GIMG_API void gimg_item_set_hotspot(GIMG_Item * item, uint16_t x, uint16_t y);
 
 /**
- * @brief Get frame dispose operation (APNG fcTL).
+ * @brief Get frame dispose operation (APNG fcTL); GIMG_DISPOSE_NONE for a NULL
+ * @p item.
  */
 GIMG_API GIMG_Dispose_Op gimg_item_dispose_op(const GIMG_Item * item);
 
 /**
  * @brief Set frame dispose operation.
- * @param item Item.
+ * @param item Item; NULL is a no-op.
  * @param op Dispose op (GIMG_DISPOSE_NONE, GIMG_DISPOSE_BACKGROUND,
- * GIMG_DISPOSE_PREVIOUS).
+ * GIMG_DISPOSE_PREVIOUS). A value outside the enum is ignored: the item keeps
+ * the op it had.
  */
 GIMG_API void gimg_item_set_dispose_op(GIMG_Item * item, GIMG_Dispose_Op op);
 
 /**
- * @brief Get frame blend operation (APNG fcTL).
+ * @brief Get frame blend operation (APNG fcTL); GIMG_BLEND_SOURCE for a NULL
+ * @p item.
  */
 GIMG_API GIMG_Blend_Op gimg_item_blend_op(const GIMG_Item * item);
 
 /**
  * @brief Set frame blend operation.
- * @param item Item.
- * @param op Blend op (GIMG_BLEND_SOURCE or GIMG_BLEND_OVER).
+ * @param item Item; NULL is a no-op.
+ * @param op Blend op (GIMG_BLEND_SOURCE or GIMG_BLEND_OVER). A value outside
+ * the enum is ignored: the item keeps the op it had.
  */
 GIMG_API void gimg_item_set_blend_op(GIMG_Item * item, GIMG_Blend_Op op);
 
 /**
  * @brief Get attached raster (for programmatically created documents).
  * @param item Item.
- * @return Attached raster or NULL. Caller does not take ownership.
+ * @return Attached raster, or NULL for none or a NULL @p item. Caller does not
+ * take ownership.
  */
 GIMG_API GIMG_Raster * gimg_item_raster(const GIMG_Item * item);
 
@@ -366,19 +381,22 @@ GIMG_API GIMG_Raster * gimg_item_raster(const GIMG_Item * item);
  * @brief Attach a raster to an item (e.g. for saving a synthetic document).
  * The item takes ownership of the raster; any previously attached raster is
  * destroyed.
- * @param item Item.
- * @param raster Raster to attach (may be NULL to clear).
+ * @param item Item; NULL is a no-op, and @p raster stays the caller's.
+ * @param raster Raster to attach (may be NULL to clear). It must not be
+ * attached to another item, or freed by the caller, afterwards.
  */
 GIMG_API void gimg_item_set_raster(GIMG_Item * item, GIMG_Raster * raster);
 
 /**
  * @brief Create a minimal document with one item (uses default allocator).
+ * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INVALID for a NULL @p out_doc.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create(GIMG_Doc ** out_doc);
 
 /**
  * @brief Create a minimal document with one item using a specific allocator.
  * @param allocator Allocator for doc and items (NULL = default).
+ * @return As gimg_doc_create().
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Doc ** out_doc);
@@ -390,7 +408,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create_with_allocator(
 GIMG_API void gimg_doc_destroy(GIMG_Doc * doc);
 
 /**
- * @brief Get raw metadata (eXIf, etc.). Returns NULL if not set.
+ * @brief Get raw metadata (eXIf, etc.). Returns NULL if not set, or for a NULL
+ * @p doc.
  */
 GIMG_API GIMG_Meta_Raw * gimg_doc_meta_raw(const GIMG_Doc * doc);
 
@@ -399,14 +418,15 @@ GIMG_API GIMG_Meta_Raw * gimg_doc_meta_raw(const GIMG_Doc * doc);
  * @param doc Document.
  * @param out_raw On success, set to the document's meta_raw (caller may attach
  * blocks).
- * @return GIMG_OK or GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INVALID for a NULL @p doc or
+ *   @p out_raw.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_raw(
     GIMG_Doc * doc, GIMG_Meta_Raw ** out_raw);
 
 /**
  * @brief Get normalized common metadata (orientation, DPI). Returns NULL if not
- * set.
+ * set, or for a NULL @p doc.
  */
 GIMG_API GIMG_Meta_Common * gimg_doc_meta_common(const GIMG_Doc * doc);
 
@@ -414,7 +434,8 @@ GIMG_API GIMG_Meta_Common * gimg_doc_meta_common(const GIMG_Doc * doc);
  * @brief Ensure document has common metadata; create if missing.
  * @param doc Document.
  * @param out_meta On success, set to the document's meta_common.
- * @return GIMG_OK or GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_OOM, or GIMG_ERR_INVALID for a NULL @p doc or
+ *   @p out_meta.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_ensure_meta_common(
     GIMG_Doc * doc, GIMG_Meta_Common ** out_meta);
@@ -475,7 +496,7 @@ GIMG_API int gimg_item_has_own_meta(const GIMG_Item * item);
  * @param out_raw Receives the item's raw metadata; may be NULL.
  * @param out_common Receives its common metadata; may be NULL.
  * @return GIMG_OK; GIMG_ERR_OOM, leaving the item as it was;
- *   GIMG_ERR_INTERNAL for a NULL @p item or an item in no document.
+ *   GIMG_ERR_INVALID for a NULL @p item.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_own_meta(GIMG_Item * item,
     GIMG_Meta_Raw ** out_raw, GIMG_Meta_Common ** out_common);
@@ -491,12 +512,18 @@ GIMG_API void gimg_item_share_doc_meta(GIMG_Item * item);
  * attached rasters (each raster is copied via gimg_raster_copy). Doc-level
  * meta_common and meta_raw are deep-copied if present, and so is each item's
  * own metadata: an item that shares the document's shares the copy's. loaded_by_codec and
- * codec_private are not copied (the copy is a synthetic document). Caller owns
- * the returned document.
+ * codec_private are not copied (the copy is a synthetic document): an item
+ * the copy holds no raster for has nothing to decode, and gimg_item_decode()
+ * refuses it with GIMG_ERR_INVALID. Caller owns the returned document.
+ * @return GIMG_OK, GIMG_ERR_OOM, GIMG_ERR_UNSUPPORTED for a raster
+ *   gimg_raster_copy() cannot copy, or GIMG_ERR_INVALID for a NULL @p src or
+ *   @p out_doc. @p out_doc is NULL on every failure, and nothing is left
+ *   allocated.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc ** out_doc);
 /**
- * @brief Copy document with a specific allocator (NULL = default).
+ * @brief Copy document with a specific allocator (NULL = default); results as
+ * gimg_doc_copy().
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Doc * src, GIMG_Doc ** out_doc);
@@ -523,11 +550,15 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy_with_allocator_and_limits(
  * @brief Create a one-item document with a copy of the given raster attached to
  * item 0. Caller keeps ownership of the original raster. Use with
  * gimg_doc_save to "save this one raster".
+ * @return GIMG_OK, GIMG_ERR_OOM, GIMG_ERR_UNSUPPORTED for a raster
+ *   gimg_raster_copy() cannot copy, or GIMG_ERR_INVALID for a NULL @p raster
+ *   or @p out_doc. @p out_doc is NULL on every failure.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster(const GIMG_Raster * raster,
     GIMG_Doc ** out_doc);
 /**
- * @brief Same as gimg_doc_from_raster with a specific allocator (NULL = default).
+ * @brief Same as gimg_doc_from_raster with a specific allocator (NULL =
+ * default), and the same results.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Raster * raster,
@@ -562,6 +593,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator_and_limi
  * document's metadata whatever the source holds (gimg_doc_copy() is what
  * carries a document's), and a first item as the source has none of its own
  * to give.
+ * @return GIMG_OK; GIMG_ERR_OOM or GIMG_ERR_UNSUPPORTED (a raster
+ *   gimg_raster_copy() cannot copy), @a dst_item's raster and metadata then
+ *   as they were (its frame, role and hotspot fields are copied first); or
+ *   GIMG_ERR_INVALID, with nothing changed, for a NULL @p src_item or
+ *   @p dst_item.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_copy(const GIMG_Item * src_item,
     GIMG_Item * dst_item);

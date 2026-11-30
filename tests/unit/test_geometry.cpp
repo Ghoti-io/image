@@ -164,7 +164,7 @@ TEST(Crop, ARectangleOutsideTheImageIsRefused) {
   };
   for (const auto & c : cases) {
     GIMG_Raster * dst = (GIMG_Raster *)0x1;
-    EXPECT_EQ(gimg_ops_crop(src, c.x, c.y, c.w, c.h, &dst), GIMG_ERR_INTERNAL)
+    EXPECT_EQ(gimg_ops_crop(src, c.x, c.y, c.w, c.h, &dst), GIMG_ERR_INVALID)
         << c.why;
     EXPECT_EQ(dst, nullptr) << c.why;
   }
@@ -175,8 +175,8 @@ TEST(Crop, NullArgumentsAreRefused) {
   GIMG_Raster * src = make_positional_rgba8(4, 4);
   ASSERT_NE(src, nullptr);
   GIMG_Raster * dst = nullptr;
-  EXPECT_EQ(gimg_ops_crop(nullptr, 0, 0, 1, 1, &dst), GIMG_ERR_INTERNAL);
-  EXPECT_EQ(gimg_ops_crop(src, 0, 0, 1, 1, nullptr), GIMG_ERR_INTERNAL);
+  EXPECT_EQ(gimg_ops_crop(nullptr, 0, 0, 1, 1, &dst), GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_ops_crop(src, 0, 0, 1, 1, nullptr), GIMG_ERR_INVALID);
   gimg_raster_destroy(src);
 }
 
@@ -503,12 +503,20 @@ TEST(Composite, OverTwoTranslucentLayersFollowsPorterDuff) {
 TEST(Composite, WhatIsRefused) {
   GIMG_Raster * rgba = make_rgba8(4, 4, 0u, 0u, 0u, 255u);
   ASSERT_NE(rgba, nullptr);
+  GIMG_Raster * rgba2 = make_rgba8(4, 4, 0u, 0u, 0u, 255u);
+  ASSERT_NE(rgba2, nullptr);
+  // Every argument error is GIMG_ERR_INVALID: the NULLs (GIMG_ERR_INTERNAL
+  // until 2026-11), an operator outside the enum and mismatched formats
+  // (GIMG_ERR_UNSUPPORTED), and a raster drawn onto itself (an overlapping
+  // copy).
   EXPECT_EQ(gimg_ops_composite(nullptr, rgba, 0, 0, GIMG_COMPOSITE_SOURCE),
-      GIMG_ERR_INTERNAL);
+      GIMG_ERR_INVALID);
   EXPECT_EQ(gimg_ops_composite(rgba, nullptr, 0, 0, GIMG_COMPOSITE_SOURCE),
-      GIMG_ERR_INTERNAL);
-  EXPECT_EQ(gimg_ops_composite(rgba, rgba, 0, 0, (GIMG_Composite_Op)42),
-      GIMG_ERR_UNSUPPORTED);
+      GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_ops_composite(rgba, rgba2, 0, 0, (GIMG_Composite_Op)42),
+      GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_ops_composite(rgba, rgba, 1, 1, GIMG_COMPOSITE_SOURCE),
+      GIMG_ERR_INVALID);
 
   // Mismatched formats: converting unasked would change the picture's colour.
   GIMG_Raster * gray = nullptr;
@@ -516,7 +524,7 @@ TEST(Composite, WhatIsRefused) {
                 nullptr, 0, &gray),
       GIMG_OK);
   EXPECT_EQ(gimg_ops_composite(rgba, gray, 0, 0, GIMG_COMPOSITE_SOURCE),
-      GIMG_ERR_UNSUPPORTED);
+      GIMG_ERR_INVALID);
 
   // "Over" needs an alpha channel to mean anything.
   GIMG_Raster * gray2 = nullptr;
@@ -531,6 +539,7 @@ TEST(Composite, WhatIsRefused) {
 
   gimg_raster_destroy(gray2);
   gimg_raster_destroy(gray);
+  gimg_raster_destroy(rgba2);
   gimg_raster_destroy(rgba);
 }
 

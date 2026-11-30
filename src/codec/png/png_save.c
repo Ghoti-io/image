@@ -1860,8 +1860,11 @@ GIMG_NODISCARD static GIMG_Result gimg_png_doc_fits_palette(const GIMG_Doc * doc
     }
     // The frame loop's own reading of a decode that gave nothing.
     const GIMG_Result dr = gimg_item_decode(item, NULL, &raster);
-    if (dr != GIMG_OK || !raster) {
-      return dr != GIMG_OK ? dr : GIMG_ERR_FORMAT;
+    if (dr != GIMG_OK) {
+      return dr;
+    }
+    if (!raster) {
+      return GIMG_ERR_INTERNAL; // A decode that succeeds returns a raster.
     }
     bool fits = gimg_png_raster_fits_palette(raster, state);
     gimg_raster_destroy(raster);
@@ -2036,16 +2039,18 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
     raster_owned = 0;
   }
   else {
+    // The decode's own answer: an item with no pixels and nothing coded
+    // behind it is GIMG_ERR_INVALID there. Until 2026-11 the decode called it
+    // GIMG_ERR_UNSUPPORTED and this turned that, and every other UNSUPPORTED
+    // decode, into GIMG_ERR_FORMAT, as the frame loop below already does not.
     r = gimg_item_decode(item, NULL, &raster);
-    if (r == GIMG_OK && raster) {
-      raster_owned = 1;
+    if (r != GIMG_OK) {
+      return r;
     }
-    else if (r == GIMG_ERR_UNSUPPORTED) {
-      return GIMG_ERR_FORMAT;
+    if (!raster) {
+      return GIMG_ERR_INTERNAL; // A decode that succeeds returns a raster.
     }
-    else {
-      return r != GIMG_OK ? r : GIMG_ERR_FORMAT;
-    }
+    raster_owned = 1;
   }
   // codec_private belongs to whichever codec loaded this document, and the type
   // is that codec's.  Saving a document that some other codec loaded - a JPEG
@@ -3040,20 +3045,18 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       frame_raster_owned = 0;
     }
     else {
+      // Passed through rather than turned into GIMG_ERR_FORMAT. A frame this
+      // library cannot decode is not a malformed document: FORMAT says the
+      // bytes are broken, and here the bytes are fine and the codec is short
+      // (UNSUPPORTED), or the frame has nothing coded behind it (INVALID).
       r = gimg_item_decode(frame_item, NULL, &frame_raster);
-      if (r == GIMG_OK && frame_raster) {
-        frame_raster_owned = 1;
+      if (r != GIMG_OK) {
+        return r;
       }
-      else if (r == GIMG_ERR_UNSUPPORTED) {
-        // Passed through rather than turned into GIMG_ERR_FORMAT. A frame this
-        // library cannot decode is not a malformed document: FORMAT says the
-        // bytes are broken, and here the bytes are fine and the codec is
-        // short.
-        return GIMG_ERR_UNSUPPORTED;
+      if (!frame_raster) {
+        return GIMG_ERR_INTERNAL; // A decode that succeeds returns a raster.
       }
-      else {
-        return r != GIMG_OK ? r : GIMG_ERR_FORMAT;
-      }
+      frame_raster_owned = 1;
     }
     if (gimg_raster_width(frame_raster) != width ||
         gimg_raster_height(frame_raster) != height) {

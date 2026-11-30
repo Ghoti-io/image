@@ -50,29 +50,7 @@
 
 GIMG_NODISCARD static GIMG_Result ops_crop(const GIMG_Raster * src, uint32_t x, uint32_t y,
     uint32_t width, uint32_t height, GIMG_Raster ** out_raster) {
-  if (!src || !out_raster) {
-    return GIMG_ERR_INTERNAL;
-  }
   *out_raster = NULL;
-
-  const uint32_t src_w = gimg_raster_width(src);
-  const uint32_t src_h = gimg_raster_height(src);
-
-  // An empty rectangle is refused rather than yielding an empty raster: every
-  // other part of this library takes a raster's dimensions to be above zero,
-  // and gimg_raster_create rejects a zero one anyway.
-  if (width == 0u || height == 0u) {
-    return GIMG_ERR_INTERNAL;
-  }
-  // Written as a subtraction so that neither sum can wrap: x + width overflows
-  // uint32_t for a large enough x, and the obvious bounds test would then pass
-  // for a rectangle that starts past the end of the image.
-  if (width > src_w || x > src_w - width) {
-    return GIMG_ERR_INTERNAL;
-  }
-  if (height > src_h || y > src_h - height) {
-    return GIMG_ERR_INTERNAL;
-  }
 
   const GIMG_Pixel_Format * fmt = gimg_raster_format(src);
   const size_t bpp = gimg_raster_bytes_per_pixel(fmt);
@@ -121,11 +99,37 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster 
     uint32_t x, uint32_t y, uint32_t width, uint32_t height,
     GIMG_Raster ** out_raster, const GIMG_Limits * limits) {
   if (!src || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+    if (out_raster) {
+      *out_raster = NULL;
+    }
+    return GIMG_ERR_INVALID;
   }
+  *out_raster = NULL;
+
+  const uint32_t src_w = gimg_raster_width(src);
+  const uint32_t src_h = gimg_raster_height(src);
+
+  // The rectangle is the caller's argument, and one that is empty or leaves
+  // the source is wrong (GIMG_ERR_INTERNAL until 2026-11). It is refused
+  // ahead of the limits, so a rectangle too large for them that is also out of
+  // bounds is called out of bounds. An empty one is refused rather than
+  // yielding an empty raster: every other part of this library takes a
+  // raster's dimensions to be above zero.
+  if (width == 0u || height == 0u) {
+    return GIMG_ERR_INVALID;
+  }
+  // Written as a subtraction so that neither sum can wrap: x + width overflows
+  // uint32_t for a large enough x, and the obvious bounds test would then pass
+  // for a rectangle that starts past the end of the image.
+  if (width > src_w || x > src_w - width) {
+    return GIMG_ERR_INVALID;
+  }
+  if (height > src_h || y > src_h - height) {
+    return GIMG_ERR_INVALID;
+  }
+
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
-    *out_raster = NULL;
     return GIMG_ERR_INVALID;
   }
   GIMG_Result r = GIMG_ERR_LIMIT;
@@ -235,18 +239,24 @@ static void gimg_composite_over_pixel(unsigned char * dst_pixel,
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_composite(GIMG_Raster * dst,
     const GIMG_Raster * src, int32_t x, int32_t y, GIMG_Composite_Op op) {
-  if (!dst || !src) {
-    return GIMG_ERR_INTERNAL;
+  // Each of these is the caller's argument being wrong, refused before a
+  // pixel is touched: a NULL raster, an operator outside the enum, two
+  // rasters whose formats differ (the header requires them to agree), and a
+  // raster drawn onto itself, whose rows the copy below would read after
+  // writing them. They were GIMG_ERR_INTERNAL, GIMG_ERR_UNSUPPORTED,
+  // GIMG_ERR_UNSUPPORTED and an overlapping memcpy until 2026-11.
+  if (!dst || !src || dst == src) {
+    return GIMG_ERR_INVALID;
   }
   if (op != GIMG_COMPOSITE_SOURCE && op != GIMG_COMPOSITE_OVER) {
-    return GIMG_ERR_UNSUPPORTED;
+    return GIMG_ERR_INVALID;
   }
   const GIMG_Pixel_Format * dst_fmt = gimg_raster_format(dst);
   const GIMG_Pixel_Format * src_fmt = gimg_raster_format(src);
   if (!gimg_geometry_same_format(dst_fmt, src_fmt)) {
     // Converting on the caller's behalf would be changing an image's colour
     // without being asked, which nothing else in this library does either.
-    return GIMG_ERR_UNSUPPORTED;
+    return GIMG_ERR_INVALID;
   }
   const size_t bpp = gimg_raster_bytes_per_pixel(dst_fmt);
   if (bpp == 0u) {

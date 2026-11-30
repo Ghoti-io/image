@@ -202,12 +202,19 @@ TEST(StreamMemory, AFailedOutputStreamRefusesToWrite) {
   gimg_stream_output_buffer(s, &written, &written_size);
   EXPECT_EQ(written_size, 3u) << "none of that changed the contents";
 
-  // Reading an output stream is not an error either; there is simply nothing
-  // to read, and a caller that asks gets told so rather than refused.
+  // Reading an output stream is the caller's mistake, GIMG_ERR_INVALID. It
+  // answered an empty read until 2026-11, which told a reader handed the
+  // wrong stream that the file was short; and a peek answered with the bytes
+  // between the write position and the buffer's capacity, which nothing had
+  // written.
   unsigned char buf[3] = {0, 0, 0};
   n = 99;
-  EXPECT_EQ(gimg_stream_read(s, buf, 3, &n), GIMG_OK);
+  EXPECT_EQ(gimg_stream_read(s, buf, 3, &n), GIMG_ERR_INVALID);
   EXPECT_EQ(n, 0u);
+  n = 99;
+  EXPECT_EQ(gimg_stream_peek(s, buf, 3, &n), GIMG_ERR_INVALID);
+  EXPECT_EQ(n, 0u);
+  EXPECT_EQ(gimg_stream_error(s), GIMG_OK) << "a refused call stores nothing";
 
   ASSERT_EQ(gimg_stream_seek(s, gimg_stream_size(s) + 1u), GIMG_ERR_IO);
   // Past the buffer's capacity, which is what seek measures against.

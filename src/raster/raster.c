@@ -190,8 +190,13 @@ GIMG_API uint8_t gimg_pixel_format_channel_bits(
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_pixel_format_multichannel(
     uint8_t channel_count, uint8_t bits, GIMG_Pixel_Format * out_format) {
-  if (!out_format || channel_count == 0u ||
-      (bits != 8u && bits != 12u && bits != 16u)) {
+  // No out-parameter, no channels, or channels of no bits is the caller's
+  // argument being wrong (GIMG_ERR_UNSUPPORTED until 2026-11); a depth that
+  // samples have, and this does not build, is not.
+  if (!out_format || channel_count == 0u || bits == 0u) {
+    return GIMG_ERR_INVALID;
+  }
+  if (bits != 8u && bits != 12u && bits != 16u) {
     return GIMG_ERR_UNSUPPORTED;
   }
   memset(out_format, 0, sizeof(*out_format));
@@ -263,26 +268,18 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create(uint32_t width, uint32_t 
       NULL, width, height, format, ownership, buffer, stride_bytes, out_raster);
 }
 
-// The constructor proper.  @p guard is the limits the caller gave, or NULL
-// for none; the memory cap is the scope the guard has already opened, so the
-// only thing it is asked here is whether the size is within the pixel cap,
-// once the arguments are known to describe a raster at all.
-GIMG_NODISCARD static GIMG_Result raster_create(const GIMG_Allocator * allocator,
-    const gimg_limits_guard_t * guard, uint32_t width, uint32_t height,
-    const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
-    void * buffer, size_t stride_bytes, GIMG_Raster ** out_raster) {
-  if (!format || !out_raster || width == 0 || height == 0) {
-    return GIMG_ERR_INTERNAL;
+GIMG_NODISCARD GIMG_Result gimg_pixel_format_check(
+    const GIMG_Pixel_Format * format, GIMG_Pixel_Format * out_resolved) {
+  if (!format) {
+    return GIMG_ERR_INVALID;
   }
-  if (ownership != GIMG_RASTER_OWNED && ownership != GIMG_RASTER_BORROWED) {
-    return GIMG_ERR_INTERNAL;
-  }
-  if (ownership == GIMG_RASTER_BORROWED && !buffer) {
-    return GIMG_ERR_INTERNAL;
-  }
-
   GIMG_Pixel_Format resolved = *format;
   if (resolved.alpha_form > GIMG_ALPHA_PREMULTIPLIED) {
+    return GIMG_ERR_INVALID;
+  }
+  if ((unsigned)resolved.channel_model >= (unsigned)GIMG_CHANNEL_COUNT ||
+      (unsigned)resolved.channel_type >= (unsigned)GIMG_CHANNEL_TYPE_COUNT ||
+      (unsigned)resolved.layout >= (unsigned)GIMG_LAYOUT_COUNT) {
     return GIMG_ERR_INVALID;
   }
   if (resolved.channel_model == GIMG_CHANNEL_RGBA) {
@@ -295,35 +292,17 @@ GIMG_NODISCARD static GIMG_Result raster_create(const GIMG_Allocator * allocator
   else if (resolved.alpha_form != GIMG_ALPHA_NONE) {
     return GIMG_ERR_INVALID;
   }
-  format = &resolved;
 
-  // A float channel is a C float.  Any other width would be read by every
-  // integer path that switches on bits_per_channel - a sixteen-bit "float"
-  // is a UNORM16 to all of them - so it is refused here, once.
-  if (format->channel_type == GIMG_CHANNEL_FLOAT) {
-    for (uint8_t i = 0; i < format->channel_count; i++) {
-      if (gimg_pixel_format_channel_bits(format, i) != 32u) {
-        return GIMG_ERR_UNSUPPORTED;
-      }
-    }
-  }
-
-  // The rest of the format, as a whole.  Every operation reads the channel
-  // count the model implies and the depth of the first channel, so a format
-  // that disagrees with itself - four channels of 16, 8, 8 and 8 bits under
-  // an RGBA model, or two channels under CMYK - is one they would read and
-  // write at a size the buffer does not have.
-  if ((unsigned)format->channel_model >= (unsigned)GIMG_CHANNEL_COUNT ||
-      (unsigned)format->channel_type >= (unsigned)GIMG_CHANNEL_TYPE_COUNT) {
-    return GIMG_ERR_INVALID;
-  }
-  if (format->layout != GIMG_LAYOUT_INTERLEAVED) {
-    // There is no planar storage for the operations to be correct about.
-    return GIMG_ERR_UNSUPPORTED;
-  }
+  // Every operation reads the channel count the model implies and the depth
+  // of the first channel, so a format that disagrees with itself - four
+  // channels of 16, 8, 8 and 8 bits under an RGBA model, or two channels
+  // under CMYK - is one they would read and write at a size the buffer does
+  // not have. These are checked before anything about the format is called
+  // unsupported: a format that describes nothing is the caller's mistake
+  // whatever else it says.
   {
     unsigned expected = 0; // 0: any count
-    switch (format->channel_model) {
+    switch (resolved.channel_model) {
     case GIMG_CHANNEL_GRAY:
     case GIMG_CHANNEL_INDEXED:
       expected = 1u;
@@ -340,31 +319,83 @@ GIMG_NODISCARD static GIMG_Result raster_create(const GIMG_Allocator * allocator
     default:
       break;
     }
-    if (expected != 0u && format->channel_count != expected) {
-      return GIMG_ERR_INVALID;
-    }
-    if (format->channel_count == 0u) {
+    if (resolved.channel_count == 0u ||
+        (expected != 0u && resolved.channel_count != expected)) {
       return GIMG_ERR_INVALID;
     }
   }
+  const unsigned depth = resolved.bits_per_channel[0];
   {
-    const unsigned depth = format->bits_per_channel[0];
-    if (depth != 8u && depth != 12u && depth != 16u && depth != 32u) {
-      // Whole-byte samples only; a depth below eight bits is not stored.
-      return GIMG_ERR_UNSUPPORTED;
-    }
-    const unsigned n = format->channel_count < 8u ? format->channel_count : 8u;
+    const unsigned n =
+        resolved.channel_count < 8u ? resolved.channel_count : 8u;
     for (unsigned i = 1; i < n; i++) {
-      if (format->bits_per_channel[i] != depth) {
+      if (resolved.bits_per_channel[i] != depth) {
         return GIMG_ERR_INVALID;
       }
     }
   }
+  if (depth == 0u) {
+    return GIMG_ERR_INVALID; // A channel of no bits holds nothing.
+  }
 
-  size_t bpp = gimg_raster_bytes_per_pixel(format);
-  if (bpp == 0) {
+  // A float channel is a C float.  Any other width would be read by every
+  // integer path that switches on bits_per_channel - a sixteen-bit "float"
+  // is a UNORM16 to all of them - so it is refused here, once.
+  if (resolved.channel_type == GIMG_CHANNEL_FLOAT && depth != 32u) {
     return GIMG_ERR_UNSUPPORTED;
   }
+  if (resolved.layout != GIMG_LAYOUT_INTERLEAVED) {
+    // There is no planar storage for the operations to be correct about.
+    return GIMG_ERR_UNSUPPORTED;
+  }
+  if (depth != 8u && depth != 12u && depth != 16u && depth != 32u) {
+    // Whole-byte samples only; a depth below eight bits is not stored.
+    return GIMG_ERR_UNSUPPORTED;
+  }
+  if (gimg_raster_bytes_per_pixel(&resolved) == 0u) {
+    return GIMG_ERR_UNSUPPORTED;
+  }
+  if (out_resolved) {
+    *out_resolved = resolved;
+  }
+  return GIMG_OK;
+}
+
+/** What raster_plan() worked out, for raster_build() to allocate. */
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  GIMG_Pixel_Format format; ///< The caller's, its alpha form resolved.
+  GIMG_Raster_Ownership ownership;
+  void * buffer;
+  size_t stride_bytes;
+  size_t total; ///< stride_bytes * height.
+} raster_plan_t;
+
+// Every argument the constructor takes, checked before anything is allocated
+// or any limit is consulted: argument errors are reported ahead of the
+// limits, and a refusal of either leaves nothing behind.
+GIMG_NODISCARD static GIMG_Result raster_plan(uint32_t width, uint32_t height,
+    const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
+    void * buffer, size_t stride_bytes, GIMG_Raster ** out_raster,
+    raster_plan_t * plan) {
+  // Every one of these is the caller's argument being wrong. They were
+  // GIMG_ERR_INTERNAL until 2026-11, which says the library is at fault.
+  if (!format || !out_raster || width == 0 || height == 0) {
+    return GIMG_ERR_INVALID;
+  }
+  if (ownership != GIMG_RASTER_OWNED && ownership != GIMG_RASTER_BORROWED) {
+    return GIMG_ERR_INVALID;
+  }
+  if (ownership == GIMG_RASTER_BORROWED && !buffer) {
+    return GIMG_ERR_INVALID;
+  }
+  GIMG_Result fr = gimg_pixel_format_check(format, &plan->format);
+  if (fr != GIMG_OK) {
+    return fr;
+  }
+  format = &plan->format;
+  const size_t bpp = gimg_raster_bytes_per_pixel(format);
 
   // Every size below is checked, here and nowhere else.  Each decoder and
   // operation ends in this constructor, and a product that wraps is not a
@@ -382,7 +413,8 @@ GIMG_NODISCARD static GIMG_Result raster_create(const GIMG_Allocator * allocator
     stride_bytes = align_stride(min_stride, align);
   }
   else if (stride_bytes < min_stride) {
-    return GIMG_ERR_INTERNAL;
+    // A row shorter than its pixels: the caller's stride is wrong.
+    return GIMG_ERR_INVALID;
   }
   size_t total = 0;
   if (!gcu_safe_mul_size(stride_bytes, (size_t)height, &total)) {
@@ -401,8 +433,23 @@ GIMG_NODISCARD static GIMG_Result raster_create(const GIMG_Allocator * allocator
       return GIMG_ERR_INVALID;
     }
   }
+  plan->width = width;
+  plan->height = height;
+  plan->ownership = ownership;
+  plan->buffer = buffer;
+  plan->stride_bytes = stride_bytes;
+  plan->total = total;
+  return GIMG_OK;
+}
 
-  if (guard && !gimg_limits_guard_pixels_ok(guard, width, height)) {
+// The constructor proper, for arguments raster_plan() accepted.  @p guard is
+// the limits the caller gave, or NULL for none; the memory cap is the scope
+// the guard has already opened, so the only thing it is asked here is whether
+// the size is within the pixel cap.
+GIMG_NODISCARD static GIMG_Result raster_build(const GIMG_Allocator * allocator,
+    const gimg_limits_guard_t * guard, const raster_plan_t * plan,
+    GIMG_Raster ** out_raster) {
+  if (guard && !gimg_limits_guard_pixels_ok(guard, plan->width, plan->height)) {
     return GIMG_ERR_LIMIT;
   }
 
@@ -413,22 +460,22 @@ GIMG_NODISCARD static GIMG_Result raster_create(const GIMG_Allocator * allocator
   }
 
   r->allocator = allocator;
-  r->width = width;
-  r->height = height;
-  r->stride_bytes = stride_bytes;
-  r->format = *format;
-  r->ownership = ownership;
+  r->width = plan->width;
+  r->height = plan->height;
+  r->stride_bytes = plan->stride_bytes;
+  r->format = plan->format;
+  r->ownership = plan->ownership;
   gcol_color_info_default(&r->color_info);
   r->color_icc_owned = NULL;
   r->color_icc_linked_path_owned = NULL;
 
-  if (ownership == GIMG_RASTER_OWNED) {
-    if (buffer) {
+  if (plan->ownership == GIMG_RASTER_OWNED) {
+    if (plan->buffer) {
       // Caller transferred ownership; see raster.h OWNED + non-NULL.
-      r->pixels = buffer;
+      r->pixels = plan->buffer;
     }
     else {
-      r->pixels = gimg_calloc(allocator, 1, total);
+      r->pixels = gimg_calloc(allocator, 1, plan->total);
       if (!r->pixels) {
         gimg_free(allocator, r);
         return GIMG_ERR_OOM;
@@ -436,7 +483,7 @@ GIMG_NODISCARD static GIMG_Result raster_create(const GIMG_Allocator * allocator
     }
   }
   else {
-    r->pixels = buffer;
+    r->pixels = plan->buffer;
   }
 
   *out_raster = r;
@@ -447,8 +494,13 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator(
     const GIMG_Allocator * allocator, uint32_t width, uint32_t height,
     const GIMG_Pixel_Format * format, GIMG_Raster_Ownership ownership,
     void * buffer, size_t stride_bytes, GIMG_Raster ** out_raster) {
-  return raster_create(allocator, NULL, width, height, format, ownership,
-      buffer, stride_bytes, out_raster);
+  raster_plan_t plan;
+  const GIMG_Result r = raster_plan(width, height, format, ownership, buffer,
+      stride_bytes, out_raster, &plan);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  return raster_build(allocator, NULL, &plan, out_raster);
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator_and_limits(
@@ -459,12 +511,19 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator_and_limits
   if (out_raster) {
     *out_raster = NULL;
   }
+  // The arguments, then the limits, as raster.h states (the limits were
+  // checked first until 2026-11).
+  raster_plan_t plan;
+  GIMG_Result r = raster_plan(width, height, format, ownership, buffer,
+      stride_bytes, out_raster, &plan);
+  if (r != GIMG_OK) {
+    return r;
+  }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
     return GIMG_ERR_INVALID;
   }
-  GIMG_Result r = raster_create(allocator, guard.active ? &guard : NULL, width,
-      height, format, ownership, buffer, stride_bytes, out_raster);
+  r = raster_build(allocator, guard.active ? &guard : NULL, &plan, out_raster);
   return gimg_limits_guard_close(&guard, r, out_raster);
 }
 
@@ -538,7 +597,7 @@ GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
     const GCOL_Color_Info * info) {
   if (!raster || !info) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   const GIMG_Allocator * alloc = raster->allocator;
   // Both copies are made before anything the raster holds is released.
@@ -594,7 +653,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
 GIMG_NODISCARD static GIMG_Result raster_copy(const GIMG_Allocator * allocator,
     const GIMG_Raster * src, GIMG_Raster ** out_raster) {
   if (!src || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_raster = NULL;
   const GIMG_Pixel_Format * fmt = gimg_raster_format(src);
@@ -642,7 +701,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy_with_allocator_and_limits(
     const GIMG_Allocator * allocator, const GIMG_Limits * limits,
     const GIMG_Raster * src, GIMG_Raster ** out_raster) {
   if (!src || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+    if (out_raster) {
+      *out_raster = NULL;
+    }
+    return GIMG_ERR_INVALID;
   }
   *out_raster = NULL;
   gimg_limits_guard_t guard;

@@ -856,8 +856,8 @@ When to return which result code, when to append diagnostics, and how output par
 | **GIMG_ERR_LIMIT** | A configured limit was exceeded (e.g. max_chunk_size, max_decoded_pixels, max_frame_count). Use when the operation would exceed a safety or resource limit. |
 | **GIMG_ERR_CORRUPT** | Data is corrupt or invalid for the format (e.g. CRC mismatch, truncated chunk, invalid DEFLATE, invalid filter). Use when the format is correct but the payload is damaged or inconsistent. |
 | **GIMG_ERR_OOM** | Allocation failed. Use when malloc/realloc or allocator callback fails. |
-| **GIMG_ERR_INTERNAL** | Internal library error (assertion, unexpected state). Use only for bugs; prefer a specific code (e.g. GIMG_ERR_CORRUPT) when the cause is input or limits. |
-| **GIMG_ERR_INVALID** | A caller-supplied argument is wrong: an option value out of its range, or an options or limits struct not made by its initialiser (@ref api_options_struct_header). Returned before the call does anything else. |
+| **GIMG_ERR_INTERNAL** | The library's own invariant failed: a bug in it. Never a caller's argument, a file's bytes or a limit; no argument a caller can pass produces it. |
+| **GIMG_ERR_INVALID** | A caller-supplied argument is wrong: NULL where a pointer is required, a zero size or one that leaves the object it describes, an index or enum value out of range, an option value its field does not define, two arguments that must agree and do not (rasters of different formats, a stream of the wrong direction), an object in a state the call cannot start from (an item with no raster and nothing coded behind it), or an options, limits, diagnostics or callbacks struct not made by its initialiser (@ref api_options_struct_header). Returned before the call does anything else. Until 2026-11 most of these were GIMG_ERR_INTERNAL. |
 
 Guideline: Prefer the most specific code that fits (e.g. GIMG_ERR_CORRUPT for bad CRC, GIMG_ERR_LIMIT for pixel count overflow) so callers can handle errors appropriately.
 

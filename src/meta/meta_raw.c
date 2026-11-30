@@ -41,7 +41,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create(GIMG_Meta_Raw ** out_ra
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Meta_Raw ** out_raw) {
   if (!out_raw) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Meta_Raw * r =
@@ -73,8 +73,10 @@ GIMG_API void gimg_meta_raw_destroy(GIMG_Meta_Raw * raw) {
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, const void * data,
     size_t size) {
-  if (!raw || !format_id) {
-    return GIMG_ERR_INTERNAL;
+  // A size with no bytes behind it is the caller's mistake; until 2026-11 it
+  // was attached as an empty block.
+  if (!raw || !format_id || (!data && size > 0u)) {
+    return GIMG_ERR_INVALID;
   }
   const GIMG_Allocator * alloc = raw->allocator;
   if (raw->count >= raw->capacity) {
@@ -105,7 +107,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
   raw->blocks[raw->count].format_id = id_copy;
   raw->blocks[raw->count].tag_or_chunk_id = tag_or_chunk_id;
   raw->blocks[raw->count].data = data_copy;
-  raw->blocks[raw->count].size = data ? size : 0;
+  raw->blocks[raw->count].size = data_copy ? size : 0u;
   raw->count++;
   return GIMG_OK;
 }
@@ -114,7 +116,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id, void * data,
     size_t * size) {
   if (!raw || !format_id || !size) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   for (size_t i = 0; i < raw->count; i++) {
     if (raw->blocks[i].tag_or_chunk_id != tag_or_chunk_id) {
@@ -142,7 +144,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_get(const GIMG_Meta_Raw * raw,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_remove(GIMG_Meta_Raw * raw,
     const char * format_id, uint32_t tag_or_chunk_id) {
   if (!raw || !format_id) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   // Every match goes, not the first: attach keeps a second block of an id
   // beside the first, and removing one would bring the other into view.
@@ -172,7 +174,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Meta_Raw * src,
     GIMG_Meta_Raw ** out_raw) {
   if (!out_raw) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_raw = NULL;
   if (!src) {

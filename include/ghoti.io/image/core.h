@@ -38,6 +38,28 @@ extern "C" {
 
 /**
  * @brief Result code for image library operations.
+ *
+ * **Argument errors are GIMG_ERR_INVALID, everywhere.** Every function that
+ * returns a GIMG_Result refuses an argument it cannot use with
+ * GIMG_ERR_INVALID before it does anything else: NULL where a pointer is
+ * required, a size of zero or one that leaves the object it describes, an
+ * index or enum value out of range, two arguments that must agree and do not
+ * (the formats of the two rasters gimg_ops_composite() is given, a stream
+ * opened for the wrong direction), an object in a state the call cannot
+ * start from (an item with nothing to decode), and an options, limits,
+ * diagnostics or callbacks struct its initialiser did not make. Nothing is
+ * written through an out-parameter, and nothing is allocated, when it does.
+ * GIMG_ERR_UNSUPPORTED is kept for a well-formed request the library does not
+ * implement (a pixel format an operation or a writer does not handle).
+ *
+ * **GIMG_ERR_INTERNAL is never a caller's mistake.** It means one of the
+ * library's own invariants failed - a bug in it - and no argument a caller
+ * can pass produces it. Until 2026-11 most functions answered a NULL argument,
+ * a zero size or an out-of-range rectangle with GIMG_ERR_INTERNAL instead.
+ *
+ * A function that returns a value rather than a result (an accessor, a
+ * setter, a destructor) says in its own documentation what it does with an
+ * argument it cannot use.
  */
 typedef enum {
   GIMG_OK = 0,          ///< Operation succeeded.
@@ -47,9 +69,11 @@ typedef enum {
   GIMG_ERR_LIMIT,       ///< Resource or size limit exceeded.
   GIMG_ERR_CORRUPT,     ///< Corrupt or invalid data.
   GIMG_ERR_OOM,         ///< Out of memory.
-  GIMG_ERR_INTERNAL,    ///< Internal library error.
+  /** The library's own invariant failed: a bug in it, never an argument. */
+  GIMG_ERR_INTERNAL,
   /** A caller-supplied argument is wrong: NULL where a pointer is required,
-   * a value out of range, or a struct its initialiser did not make. */
+   * a value out of range, arguments that disagree, an object in the wrong
+   * state, or a struct its initialiser did not make. */
   GIMG_ERR_INVALID,
   GIMG_RESULT_COUNT
 } GIMG_Result;
@@ -210,12 +234,12 @@ GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d, size_t struct_size);
  * @param codec_name Codec name (e.g. "png"); stored by reference.
  * @param offset Stream offset when relevant (e.g. chunk start).
  * @param chunk_or_tag_id Chunk type or tag (e.g. PNG 4-byte type as uint32_t).
- * @param severity Warning or error.
+ * @param severity Warning or error; another value is GIMG_ERR_INVALID.
  * @param recommended_action Optional message (e.g. "increase max_chunk_size");
  *   stored by reference, may be NULL.
  * @return GIMG_OK; GIMG_ERR_OOM if the list could not grow; GIMG_ERR_INVALID
- *   for a NULL list or one its initialiser did not make, which is left as it
- *   was.
+ *   for a NULL list, one its initialiser did not make or a @p severity
+ *   outside GIMG_Diag_Severity, the list then left as it was.
  *
  * The appended diagnostic's item_index and part_index are GIMG_DIAG_NO_INDEX.
  */
@@ -241,7 +265,8 @@ GIMG_API void gimg_diagnostics_destroy(GIMG_Diagnostics * d);
 /**
  * @brief Get a human-readable string for a result code.
  * @param result The result code.
- * @return Static string describing the result, or "unknown" for invalid values.
+ * @return Static string describing the result, or "unknown" for a value
+ *   outside GIMG_Result.
  */
 GIMG_API const char * gimg_result_string(GIMG_Result result);
 

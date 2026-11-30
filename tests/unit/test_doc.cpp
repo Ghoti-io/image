@@ -229,8 +229,9 @@ TEST(Doc, EnsureDecodedNoCodec) {
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
+  // Nothing to decode: GIMG_ERR_INVALID (GIMG_ERR_UNSUPPORTED until 2026-11).
   GIMG_Result r = gimg_item_ensure_decoded(item, nullptr);
-  EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
   EXPECT_EQ(gimg_item_raster(item), nullptr);
   gimg_doc_destroy(doc);
 }

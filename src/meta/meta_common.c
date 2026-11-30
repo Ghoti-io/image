@@ -39,7 +39,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create(GIMG_Meta_Common ** 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_create_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Meta_Common ** out_meta) {
   if (!out_meta) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Meta_Common * m =
@@ -95,7 +95,7 @@ GIMG_API void gimg_meta_common_dpi(
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_description(
     GIMG_Meta_Common * meta, const char * description) {
   if (!meta) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   gimg_free(meta->allocator, meta->description);
   meta->description = NULL;
@@ -125,7 +125,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_copy_with_allocator(
     const GIMG_Allocator * allocator, const GIMG_Meta_Common * src,
     GIMG_Meta_Common ** out_meta) {
   if (!out_meta) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_meta = NULL;
   if (!src) {

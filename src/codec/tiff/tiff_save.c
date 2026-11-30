@@ -1116,13 +1116,13 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     if (!page->raster) {
       GIMG_Result dr = gimg_item_decode(item, NULL, &page->raster);
       if (dr != GIMG_OK || !page->raster) {
-        // An item with no raster and no codec behind it to make one is a
-        // document with no pixels, which is a fact about the input rather
-        // than about what this format can hold - GIMG_ERR_FORMAT, the same
-        // answer the BMP writer gives to the same document. Any other
-        // decode failure is passed through as itself.
-        r = (dr == GIMG_OK || dr == GIMG_ERR_UNSUPPORTED) ? GIMG_ERR_FORMAT
-                                                          : dr;
+        // The decode's own answer. An item with no raster and no codec
+        // behind it to make one is the caller's document missing what the
+        // save needs, which the decode calls GIMG_ERR_INVALID; until 2026-11
+        // it called that GIMG_ERR_UNSUPPORTED and this turned it, and every
+        // other UNSUPPORTED decode, into GIMG_ERR_FORMAT. A decode that
+        // succeeds returns a raster.
+        r = dr != GIMG_OK ? dr : GIMG_ERR_INTERNAL;
         break;
       }
       page->raster_owned = true;

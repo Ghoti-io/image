@@ -306,7 +306,7 @@ TEST(ColorTransform, NullOptionsRefused) {
   GIMG_Raster * src = make_rgba8(1, 1);
   ASSERT_NE(src, nullptr);
   GIMG_Raster * out = (GIMG_Raster *)0x1;
-  EXPECT_EQ(gimg_ops_transform_color(src, nullptr, &out), GIMG_ERR_INTERNAL);
+  EXPECT_EQ(gimg_ops_transform_color(src, nullptr, &out), GIMG_ERR_INVALID);
   EXPECT_EQ(out, nullptr);
   gimg_raster_destroy(src);
 }

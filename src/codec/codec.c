@@ -39,6 +39,7 @@
 #include "../core/diagnostics_internal.h"
 #include "../core/struct_header_internal.h"
 #include "../meta/meta_loss.h"
+#include "../stream/stream_internal.h"
 #include "anim_cache_internal.h"
 #include "codec_internal.h"
 
@@ -60,8 +61,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub(const char * name,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub_with_allocator(
     const GIMG_Allocator * allocator, const char * name,
     const void * magic_bytes, size_t magic_len, GIMG_Codec ** out_codec) {
-  if (!name || !out_codec) {
-    return GIMG_ERR_INTERNAL;
+  // A NULL name or out-parameter, or magic bytes of a length with no bytes
+  // behind them, is the caller's argument being wrong (GIMG_ERR_INTERNAL, and
+  // a stub with no magic, until 2026-11).
+  if (!name || !out_codec || (!magic_bytes && magic_len > 0u)) {
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Codec * c = (GIMG_Codec *)gimg_malloc(allocator, sizeof(GIMG_Codec));
@@ -167,11 +171,13 @@ void gimg_codec_set_probe_cb(GIMG_Codec * codec, gimg_codec_probe_fn fn) {
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_register(GIMG_Codec * codec) {
   if (!codec || !codec->name) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
+  // A name already registered - the same codec twice, or another under its
+  // name - is the caller's mistake, and the codec stays the caller's.
   for (size_t i = 0; i < gimg_codec_registry_count; i++) {
     if (strcmp(gimg_codec_registry[i]->name, codec->name) == 0) {
-      return GIMG_ERR_INTERNAL; // Duplicate
+      return GIMG_ERR_INVALID;
     }
   }
   if (gimg_codec_registry_count >= gimg_codec_registry_capacity) {
@@ -248,8 +254,8 @@ GIMG_API unsigned int gimg_codec_capabilities(const GIMG_Codec * codec) {
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_probe(
     GIMG_Stream * stream, GIMG_Probe_Result * result) {
-  if (!stream || !result) {
-    return GIMG_ERR_INTERNAL;
+  if (!stream || !result || gimg_stream_is_output(stream)) {
+    return GIMG_ERR_INVALID;
   }
   result->format_name = NULL;
   result->confidence = 0;
@@ -257,7 +263,13 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_probe(
   unsigned char peek_buf[32];
   size_t peeked = 0;
   GIMG_Result r = gimg_stream_peek(stream, peek_buf, sizeof(peek_buf), &peeked);
-  if (r != GIMG_OK || peeked == 0) {
+  // A stream that fails is reported as failing. Until 2026-11 this answered
+  // "no match", so a load from a source with a read error said the format was
+  // unsupported.
+  if (r != GIMG_OK) {
+    return r;
+  }
+  if (peeked == 0) {
     return GIMG_OK; // No match
   }
 
@@ -293,9 +305,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
   if (!stream || !out_doc) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_doc = NULL;
+  if (gimg_stream_is_output(stream)) {
+    return GIMG_ERR_INVALID;
+  }
   // The header first: until it is known to be the caller's initialised
   // struct, no other field of it means anything.
   if ((options &&
@@ -321,7 +336,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
   }
   GIMG_Probe_Result probe = {0};
   r = gimg_probe(stream, &probe);
-  if (r != GIMG_OK || !probe.format_name) {
+  if (r != GIMG_OK) {
+    return r;
+  }
+  if (!probe.format_name) {
     return GIMG_ERR_UNSUPPORTED;
   }
 
@@ -408,6 +426,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
   if (r == GIMG_OK && *out_doc) {
     (*out_doc)->load_limits = limits;
     (*out_doc)->has_load_limits = 1;
+    // Every item the codec made holds coded data it can decode; one the
+    // caller adds afterwards does not (see gimg_item_decode()).
+    (*out_doc)->coded_item_count = (*out_doc)->item_count;
   }
   return r;
 }
@@ -559,8 +580,8 @@ GIMG_NODISCARD static GIMG_Result gimg_doc_save_in_scope(const GIMG_Doc * doc,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Stream * stream,
     const char * format_name, const GIMG_Save_Options * options,
     GIMG_Save_Report * report) {
-  if (!doc || !stream || !format_name) {
-    return GIMG_ERR_INTERNAL;
+  if (!doc || !stream || !format_name || !gimg_stream_is_output(stream)) {
+    return GIMG_ERR_INVALID;
   }
   // The headers first, and before the report is written to: a report that is
   // not the caller's initialised struct is not known to be writable.
@@ -817,7 +838,7 @@ GIMG_NODISCARD GIMG_Result gimg_diag_forward(
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!item || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_raster = NULL;
   if (options &&
@@ -832,8 +853,18 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
   }
 
   const GIMG_Doc * doc = item->doc;
-  if (!doc || !doc->loaded_by_codec) {
-    return GIMG_ERR_UNSUPPORTED;
+  if (!doc) {
+    return GIMG_ERR_INTERNAL; // Every item belongs to a document.
+  }
+  // An item with nothing coded behind it - in a document built in memory or
+  // copied, or added to a loaded one after its load - has nothing to decode,
+  // and asking is the caller's mistake. Until 2026-11 a built document was
+  // GIMG_ERR_UNSUPPORTED, and an added item was GIMG_ERR_INTERNAL from GIF,
+  // ICO and TIFF, GIMG_ERR_UNSUPPORTED from PNG and BMP, and the first item's
+  // picture from JPEG and WebP.
+  if (!doc->loaded_by_codec ||
+      (doc->coded_item_count != 0u && item->index >= doc->coded_item_count)) {
+    return GIMG_ERR_INVALID;
   }
 
   GIMG_Codec * codec = doc->loaded_by_codec;
@@ -935,15 +966,19 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_decoded(
     GIMG_Item * item, const GIMG_Decode_Options * options) {
   if (!item) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   // Refused whether or not a decode is needed, so that the answer does not
-  // depend on what an earlier call left attached.
+  // depend on what an earlier call left attached: the headers, and (until
+  // 2026-11 only when a decode was needed) every field's value.
   if (options &&
       (!GIMG_STRUCT_VALID(
            options, GIMG_Decode_Options, GIMG_DECODE_OPTIONS_MAGIC) ||
           !gimg_limits_valid(options->limits) ||
           !gimg_diagnostics_valid(options->diagnostics))) {
+    return GIMG_ERR_INVALID;
+  }
+  if (!gimg_decode_options_in_range(options)) {
     return GIMG_ERR_INVALID;
   }
   if (item->raster) {

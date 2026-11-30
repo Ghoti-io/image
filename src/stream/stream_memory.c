@@ -50,10 +50,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_with_allocator(
     const GIMG_Allocator * allocator, const void * data, size_t size,
     GIMG_Stream ** out_stream) {
   if (!out_stream) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (data == NULL && size != 0) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Stream * s =
@@ -79,10 +79,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_with_alloc
     const GIMG_Allocator * allocator, const void * data, size_t size,
     GIMG_Stream ** out_stream) {
   if (!out_stream) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (data == NULL && size != 0) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Stream * s =
@@ -115,10 +115,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_chunked_with_alloc
     const GIMG_Allocator * allocator, const void * data, size_t size,
     size_t max_bytes_per_read, GIMG_Stream ** out_stream) {
   if (!out_stream) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (data == NULL && size != 0) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Stream * s =
@@ -151,10 +151,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_no_seek_chunked_wi
     const GIMG_Allocator * allocator, const void * data, size_t size,
     size_t max_bytes_per_read, GIMG_Stream ** out_stream) {
   if (!out_stream) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (data == NULL && size != 0) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Stream * s =
@@ -202,7 +202,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output(
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output_with_allocator(
     const GIMG_Allocator * allocator, GIMG_Stream ** out_stream) {
   if (!out_stream) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   allocator = gimg_alloc_or_default(allocator);
   GIMG_Stream * s =
@@ -304,11 +304,13 @@ GIMG_API void gimg_stream_destroy(GIMG_Stream * stream) {
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
     const void * buffer, size_t size, size_t * out_bytes_written) {
   if (!stream || !out_bytes_written) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   *out_bytes_written = 0;
+  // An input stream handed to a write is the caller's argument being wrong,
+  // not a feature this library lacks (GIMG_ERR_UNSUPPORTED until 2026-11).
   if (!stream->writable) {
-    return GIMG_ERR_UNSUPPORTED;
+    return GIMG_ERR_INVALID;
   }
   if (stream->error != GIMG_OK) {
     return stream->error;
@@ -317,7 +319,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
     return GIMG_OK;
   }
   if (!buffer) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (stream->cb) {
     size_t wrote = 0;
@@ -350,15 +352,17 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read(
     GIMG_Stream * stream, void * buffer, size_t size, size_t * out_bytes_read) {
   if (!stream || !buffer || !out_bytes_read) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
+  }
+  *out_bytes_read = 0;
+  // An output stream has nothing to read. Until 2026-11 this answered an
+  // empty read, as though at the end of a file, so a reader handed the wrong
+  // stream was told the file was short rather than that it was wrong.
+  if (stream->writable) {
+    return GIMG_ERR_INVALID;
   }
   if (stream->error != GIMG_OK) {
-    *out_bytes_read = 0;
     return stream->error;
-  }
-  if (stream->writable) {
-    *out_bytes_read = 0;
-    return GIMG_OK;
   }
   if (stream->cb) {
     // What was peeked comes first; then the source, if the caller wants more.
@@ -415,7 +419,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read(
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read_exact(
     GIMG_Stream * stream, void * buffer, size_t size) {
   if (!stream || !buffer) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   unsigned char * p = (unsigned char *)buffer;
   size_t total = 0;
@@ -437,10 +441,16 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read_exact(
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void * buffer,
     size_t size, size_t * out_bytes_available) {
   if (!stream || !buffer || !out_bytes_available) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
+  }
+  *out_bytes_available = 0;
+  // An output stream has nothing to peek at. Until 2026-11 an output memory
+  // stream answered with the bytes between its write position and its
+  // capacity, which it had never written.
+  if (stream->writable) {
+    return GIMG_ERR_INVALID;
   }
   if (stream->error != GIMG_OK) {
-    *out_bytes_available = 0;
     return stream->error;
   }
   if (stream->cb) {
@@ -487,10 +497,13 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_skip(
     GIMG_Stream * stream, size_t count, size_t * out_bytes_skipped) {
   if (!stream || !out_bytes_skipped) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
+  }
+  *out_bytes_skipped = 0;
+  if (stream->writable) {
+    return GIMG_ERR_INVALID; // Nothing to skip over in an output stream.
   }
   if (stream->error != GIMG_OK) {
-    *out_bytes_skipped = 0;
     return stream->error;
   }
   if (stream->cb) {
@@ -525,7 +538,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_skip(
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_seek(GIMG_Stream * stream, size_t offset) {
   if (!stream) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (!stream->can_seek) {
     return GIMG_ERR_UNSUPPORTED;
@@ -571,6 +584,6 @@ GIMG_API size_t gimg_stream_size(const GIMG_Stream * stream) {
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_error(const GIMG_Stream * stream) {
-  return stream ? stream->error : GIMG_ERR_INTERNAL;
+  return stream ? stream->error : GIMG_ERR_INVALID;
 }
 

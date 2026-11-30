@@ -619,7 +619,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster *
     *out_raster = NULL;
   }
   if (!src || !options || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (!GIMG_STRUCT_VALID(options, GIMG_Color_Transform_Options,
           GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC)) {

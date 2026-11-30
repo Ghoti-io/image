@@ -73,6 +73,16 @@
  * before anything else is read, the limits after the other arguments have been
  * checked; in both cases before anything is allocated or changed.
  *
+ * **Arguments.** Every operation here refuses an argument it cannot use with
+ * GIMG_ERR_INVALID, before it allocates, changes or limits anything: a NULL
+ * raster, out-parameter, format or palette; a zero size; a rectangle that
+ * leaves its raster; an enum value outside its enum; two arguments the
+ * operation needs to agree that do not. An @a out_raster that is not NULL is
+ * set to NULL first. GIMG_ERR_UNSUPPORTED is the answer for a well-formed
+ * request in a pixel format the operation does not handle. Until 2026-11 most
+ * of these arguments were refused with GIMG_ERR_INTERNAL, which says the
+ * library is at fault.
+ *
  * With no limits (a NULL pointer, or an options struct whose `limits` is NULL
  * as gimg_resize_options_default() leaves it) nothing changes: the raster is
  * the size the caller asked for and the working set is whatever the operation
@@ -108,7 +118,12 @@ extern "C" {
  * @brief Apply orientation to raster (from metadata or explicit value).
  * @param raster Raster to transform (in-place).
  * @param orientation Source orientation (e.g. from GIMG_META_COMMON).
- * @return GIMG_OK or GIMG_ERR_UNSUPPORTED for unimplemented orientation.
+ * @return GIMG_OK; GIMG_ERR_UNSUPPORTED for a borrowed raster, whose buffer
+ *   this cannot replace, or a format with no whole-byte pixel;
+ *   GIMG_ERR_LIMIT if the turned buffer's size overflows; GIMG_ERR_OOM; or
+ *   GIMG_ERR_INVALID for a NULL @p raster or an @p orientation outside
+ *   GIMG_Orientation (GIMG_ERR_UNSUPPORTED until 2026-11, though every
+ *   orientation in it is implemented). A refusal leaves the raster as it was.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_apply_orientation(
     GIMG_Raster * raster, GIMG_Orientation orientation);
@@ -138,7 +153,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_apply_orientation_with_limits(
  *
  * All six work in place on any format whose pixel is a whole number of bytes.
  * The four that exchange the axes rebuild the buffer, so the raster's
- * dimensions and stride change while the pointer stays valid.
+ * dimensions and stride change while the pointer stays valid. Each returns
+ * what gimg_ops_apply_orientation() returns for its orientation.
  * @{
  */
 
@@ -213,8 +229,12 @@ typedef enum {
  * @param y Vertical offset of the source's top edge within @p dst.
  * @param op Which combination to perform.
  * @return GIMG_OK (including when the source lies entirely outside);
- *   GIMG_ERR_INTERNAL for a null argument; GIMG_ERR_UNSUPPORTED for
- *   mismatched formats, an unknown operator, or OVER without alpha.
+ *   GIMG_ERR_INVALID for a null argument, @p src and @p dst the same raster,
+ *   rasters of different formats or alpha forms, or an @p op outside
+ *   GIMG_Composite_Op (until 2026-11 GIMG_ERR_INTERNAL, an overlapping copy,
+ *   and GIMG_ERR_UNSUPPORTED for the last two); GIMG_ERR_UNSUPPORTED for a
+ *   format with no whole-byte pixel, or OVER without alpha, at a depth other
+ *   than 8 or 16, or onto a premultiplied destination.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_composite(GIMG_Raster * dst,
     const GIMG_Raster * src, int32_t x, int32_t y, GIMG_Composite_Op op);
@@ -372,10 +392,10 @@ GIMG_API void gimg_resize_options_init(
  * @param options Filter and colour space; NULL means the defaults.
  * @param out_raster On success, a new raster; the caller owns it. Set to NULL
  *   on every failure.
- * @return GIMG_OK; GIMG_ERR_INTERNAL for a null argument or a zero
- *   dimension; GIMG_ERR_INVALID, before anything is read, for @p options not
- *   made by its initialiser or a `filter` or `space` its enum does not
- *   define; GIMG_ERR_UNSUPPORTED for a format outside the above;
+ * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, for a null
+ *   @p src or @p out_raster, a zero dimension (both GIMG_ERR_INTERNAL until
+ *   2026-11), @p options not made by its initialiser, or a `filter` or
+ *   `space` its enum does not define; GIMG_ERR_UNSUPPORTED for a format outside the above;
  *   GIMG_ERR_LIMIT if the coefficient table overflows or @a options->limits
  *   refuses the result or its working set; GIMG_ERR_OOM.
  */
@@ -388,7 +408,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
  *
  * The rectangle is given in pixels from the top-left corner and must lie
  * wholly inside the source; a rectangle that leaves it, or one of zero width
- * or height, returns GIMG_ERR_INTERNAL rather than being clamped to fit.
+ * or height, returns GIMG_ERR_INVALID rather than being clamped to fit (it
+ * returned GIMG_ERR_INTERNAL until 2026-11).
  * Silently returning a smaller image than was asked for is the kind of
  * accommodation that hides an off-by-one in the caller's arithmetic for as
  * long as nobody checks the dimensions.
@@ -411,7 +432,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
  * @param height Height of the rectangle; must be above zero.
  * @param out_raster On success, a new raster holding the rectangle; the
  *   caller owns it. Set to NULL on every failure.
- * @return GIMG_OK; GIMG_ERR_INTERNAL for a null argument or a rectangle that
+ * @return GIMG_OK; GIMG_ERR_INVALID for a null argument or a rectangle that
  *   is empty or does not lie inside the source; GIMG_ERR_UNSUPPORTED for a
  *   format with no whole-byte pixel size; GIMG_ERR_LIMIT if the row length
  *   overflows; GIMG_ERR_OOM.
@@ -422,7 +443,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop(const GIMG_Raster * src, uint3
 /**
  * @brief As gimg_ops_crop(), held to @p limits: the rectangle may not have
  * more than max_decoded_pixels pixels and the call may not hold more than
- * max_memory live. GIMG_ERR_LIMIT, with @a out_raster NULL, when it would.
+ * max_memory live. GIMG_ERR_LIMIT, with @a out_raster NULL, when it would. A
+ * rectangle that is empty or leaves the source is GIMG_ERR_INVALID whatever
+ * the limits say (until 2026-11 one too large for them was GIMG_ERR_LIMIT).
  * @param limits NULL for none, which is gimg_ops_crop().
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster * src,
@@ -474,7 +497,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster 
  * @param out_raster On success, new raster in target format.
  * @return GIMG_OK, or GIMG_ERR_UNSUPPORTED for any other pair of formats, for
  *   a CMYK source with no stated polarity, or for a width change (that is
- *   gimg_ops_convert_bit_depth's job).
+ *   gimg_ops_convert_bit_depth's job); GIMG_ERR_LIMIT; GIMG_ERR_OOM;
+ *   GIMG_ERR_INVALID for a null argument or a @p dst_format that describes
+ *   no raster, refused as gimg_raster_create() refuses it (until 2026-11 the
+ *   first was GIMG_ERR_INTERNAL and the second GIMG_ERR_UNSUPPORTED).
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_pixel_format(const GIMG_Raster * src,
     const GIMG_Pixel_Format * dst_format, GIMG_Raster ** out_raster);
@@ -496,7 +522,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_pixel_format_with_limits(
  * Supported: GRAY, RGBA and CMYK at 8/12/16, and a raster of unnamed channels
  * (GIMG_CHANNEL_UNKNOWN) at any count. Other channel models, a source whose
  * channels are not all the same width, and any depth but 8, 12 or 16 return
- * GIMG_ERR_UNSUPPORTED.
+ * GIMG_ERR_UNSUPPORTED. A null argument, or a @p dst_bits of 0, is
+ * GIMG_ERR_INVALID (GIMG_ERR_INTERNAL and GIMG_ERR_UNSUPPORTED until 2026-11).
  *
  * The result carries the source's GCOL_Color_Info, profile included: a sample
  * restated at a different precision still means what it meant.
@@ -618,7 +645,11 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * @param src Source raster.
  * @param options Destination and intent; NULL is refused (no implied sRGB).
  * @param out_raster On success, a new raster; set to NULL on every failure.
- * @return GIMG_ERR_INVALID, before anything is read, for @p options not made
+ * @return GIMG_OK; GIMG_ERR_UNSUPPORTED as above, and for a source or
+ *   destination description libs/color cannot use; GIMG_ERR_CORRUPT when
+ *   libs/color reports a profile damaged; GIMG_ERR_OOM;
+ *   GIMG_ERR_INVALID, before anything is read, for a NULL @p src, @p options
+ *   or @p out_raster (GIMG_ERR_INTERNAL until 2026-11), @p options not made
  *   by its initialiser, an `intent` past GCOL_INTENT_COUNT or a `flags` bit
  *   other than ::GCOL_TRANSFORM_CLIP, ::GCOL_TRANSFORM_BPC and
  *   ::GCOL_TRANSFORM_TONE_MAP; GIMG_ERR_LIMIT when @a options->limits refuses
@@ -635,7 +666,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster *
  * refused rather than multiplied twice.
  * @param raster RGBA8 raster (in-place).
  * @return GIMG_OK, or GIMG_ERR_UNSUPPORTED if the format is not RGBA8 or the
- *   raster is not straight; the pixels are untouched in that case.
+ *   raster is not straight, or GIMG_ERR_INVALID for a NULL @p raster; the
+ *   pixels are untouched in either case.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster);
 
@@ -646,7 +678,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster)
  * success the form reads GIMG_ALPHA_STRAIGHT.  A straight raster is refused.
  * @param raster RGBA8 raster (in-place).
  * @return GIMG_OK, or GIMG_ERR_UNSUPPORTED if the format is not RGBA8 or the
- *   raster is not premultiplied; the pixels are untouched in that case.
+ *   raster is not premultiplied, or GIMG_ERR_INVALID for a NULL @p raster;
+ *   the pixels are untouched in either case.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_unpremultiply(GIMG_Raster * raster);
 
@@ -813,7 +846,8 @@ GIMG_API void gimg_quantize_options_init(
  * @param out_count Colours found; equal to @a limit when it gave up.
  * @param out_exact Optional: false when it gave up, true when @a out_count is
  *   the whole answer.
- * @return GIMG_OK, GIMG_ERR_UNSUPPORTED for another format, or GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_UNSUPPORTED for another format, GIMG_ERR_OOM, or
+ *   GIMG_ERR_INVALID for a NULL @p src or @p out_count.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_count_colors(const GIMG_Raster * src,
     size_t limit, size_t * out_count, bool * out_exact);
@@ -843,8 +877,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_count_colors_with_limits(const GIMG
  * @param max_colors 1 to 256; 0 means 256.
  * @param out_palette Filled on success.
  * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (too many colours, or another pixel
- *   format), GIMG_ERR_INVALID for a @p max_colors above 256, or
- *   GIMG_ERR_OOM.
+ *   format), GIMG_ERR_INVALID for a NULL @p src or @p out_palette or a
+ *   @p max_colors above 256, or GIMG_ERR_OOM.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster(
     const GIMG_Raster * src, uint16_t max_colors, GIMG_Palette * out_palette);
@@ -879,10 +913,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_from_raster_with_limits(
  * @param options May be NULL for the defaults. Its `limits` hold the
  *   histogram to max_memory; the rasters are the caller's and are not counted.
  * @param out_palette Filled on success.
- * @return GIMG_OK, GIMG_ERR_UNSUPPORTED for an unsupported pixel format or
- *   rasters that disagree about it, GIMG_ERR_INVALID for @a options out of
- *   range (see GIMG_Quantize_Options), GIMG_ERR_OOM, GIMG_ERR_LIMIT when
- *   @a options->limits refuses the histogram, or GIMG_ERR_INTERNAL.
+ * @return GIMG_OK, GIMG_ERR_UNSUPPORTED for a pixel format this does not
+ *   reduce (in any of the rasters), GIMG_ERR_INVALID for a NULL @p src, any
+ *   NULL entry in it, a @p count of 0, a NULL @p out_palette, rasters of two
+ *   supported formats that disagree (GIMG_ERR_UNSUPPORTED until 2026-11), or
+ *   @a options out of range (see GIMG_Quantize_Options), GIMG_ERR_OOM, or
+ *   GIMG_ERR_LIMIT when @a options->limits refuses the histogram.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_build(const GIMG_Raster * const * src,
     size_t count, const GIMG_Quantize_Options * options,
@@ -907,9 +943,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_build(const GIMG_Raster * c
  * @param out_raster On success, a new raster in @a src's format and size;
  *   caller owns it.  It carries @a src's GCOL_Color_Info: rounding a sample to
  *   a nearby one does not change what the samples mean.
- * @return GIMG_OK, GIMG_ERR_UNSUPPORTED, GIMG_ERR_INVALID for a palette
- *   whose `count` is not 1 to 256 or a @p dither its enum does not define,
- *   GIMG_ERR_INTERNAL for a null argument, or GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_UNSUPPORTED (another pixel format, or a GRAY8
+ *   raster and a palette with a colour that is not gray), GIMG_ERR_INVALID
+ *   for a null argument (GIMG_ERR_INTERNAL until 2026-11), a palette whose
+ *   `count` is not 1 to 256 or a @p dither its enum does not define, or
+ *   GIMG_ERR_OOM.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply(const GIMG_Raster * src,
     const GIMG_Palette * palette, GIMG_Dither dither,
@@ -953,8 +991,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply_with_limits(const GIM
  *   call, both steps, to one max_memory and the result to max_decoded_pixels.
  * @param out_raster On success, a new raster; caller owns it.
  * @param out_palette Optional: the table that was chosen.
- * @return GIMG_OK, GIMG_ERR_UNSUPPORTED, GIMG_ERR_INVALID for @a options out
- *   of range (see GIMG_Quantize_Options), GIMG_ERR_OOM, or GIMG_ERR_LIMIT
+ * @return GIMG_OK, GIMG_ERR_UNSUPPORTED, GIMG_ERR_INVALID for a NULL @p src
+ *   or @p out_raster or @a options out of range (see
+ *   GIMG_Quantize_Options), GIMG_ERR_OOM, or GIMG_ERR_LIMIT
  *   when @a options->limits refuses it (@a out_raster is NULL and
  *   @a out_palette is not written).
  */

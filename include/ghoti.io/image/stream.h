@@ -36,7 +36,17 @@
 extern "C" {
 #endif
 
-/** @brief Opaque stream. */
+/**
+ * @brief Opaque stream.
+ *
+ * A stream is made for one direction: an input stream (a memory buffer, or
+ * callbacks with a `read`) is read from, and an output stream (a memory output
+ * stream, or callbacks with a `write`) is written to. Handing one to a call of
+ * the other direction - a read, peek or skip of an output stream, a write to
+ * an input one, gimg_doc_load(), gimg_probe() or gimg_jpeg_tables_load() given
+ * an output stream, gimg_doc_save() an input one - is GIMG_ERR_INVALID, and
+ * the stream is left as it was.
+ */
 typedef struct GIMG_Stream GIMG_Stream;
 
 /**
@@ -45,8 +55,10 @@ typedef struct GIMG_Stream GIMG_Stream;
  * @param buffer Output buffer.
  * @param size Maximum bytes to read.
  * @param out_bytes_read On success, bytes actually read (may be less than
- * size).
- * @return GIMG_OK, GIMG_ERR_IO, or stream's stored error.
+ * size); on a failure of the source, those read before it; otherwise 0.
+ * @return GIMG_OK, GIMG_ERR_IO, or stream's stored error; GIMG_ERR_INVALID
+ *   for a NULL @p stream, @p buffer or @p out_bytes_read, or an output
+ *   @p stream (until 2026-11 an output stream read as empty).
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read(
     GIMG_Stream * stream, void * buffer, size_t size, size_t * out_bytes_read);
@@ -54,7 +66,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read(
 /**
  * @brief Read exactly size bytes, looping on short reads until all bytes are
  * read or an error/EOF occurs. Use with chunked or non-seekable streams.
- * @return GIMG_OK if size bytes read, GIMG_ERR_IO or GIMG_ERR_FORMAT on error/EOF.
+ * @return GIMG_OK if size bytes read, GIMG_ERR_IO or GIMG_ERR_FORMAT on
+ *   error/EOF; GIMG_ERR_INVALID as gimg_stream_read().
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read_exact(
     GIMG_Stream * stream, void * buffer, size_t size);
@@ -64,8 +77,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_read_exact(
  * @param stream Stream (must support write, e.g. memory output stream).
  * @param buffer Input buffer.
  * @param size Bytes to write.
- * @param out_bytes_written On success, bytes actually written.
- * @return GIMG_OK, GIMG_ERR_IO, GIMG_ERR_UNSUPPORTED if stream is read-only.
+ * @param buffer Input buffer; may be NULL only when @p size is 0.
+ * @param out_bytes_written On success, bytes actually written; 0 on failure.
+ * @return GIMG_OK, GIMG_ERR_IO, GIMG_ERR_OOM (a memory stream that could not
+ *   grow), or the stream's stored error; GIMG_ERR_INVALID for a NULL
+ *   @p stream or @p out_bytes_written, a NULL @p buffer with a non-zero
+ *   @p size, or an input @p stream (GIMG_ERR_UNSUPPORTED until 2026-11).
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
     const void * buffer, size_t size, size_t * out_bytes_written);
@@ -75,8 +92,13 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_write(GIMG_Stream * stream,
  * @param stream Stream.
  * @param buffer Output buffer.
  * @param size Maximum bytes to peek.
- * @param out_bytes_available Bytes actually available (may be less than size).
- * @return GIMG_OK or error.
+ * @param out_bytes_available Bytes actually available (may be less than size);
+ *   0 on failure.
+ * @return GIMG_OK; the stream's stored error or the source's; GIMG_ERR_LIMIT
+ *   for more than ::GIMG_STREAM_PEEK_MAX bytes of a callback stream;
+ *   GIMG_ERR_INVALID for a NULL @p stream, @p buffer or
+ *   @p out_bytes_available, or an output @p stream (until 2026-11 an output
+ *   memory stream handed back bytes it had never written).
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void * buffer,
     size_t size, size_t * out_bytes_available);
@@ -85,21 +107,27 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_peek(GIMG_Stream * stream, void 
  * @brief Skip up to count bytes.
  * @param stream Stream.
  * @param count Bytes to skip.
- * @param out_bytes_skipped Bytes actually skipped.
- * @return GIMG_OK or error.
+ * @param out_bytes_skipped Bytes actually skipped; on a failure, those
+ *   skipped before it.
+ * @return GIMG_OK; the stream's stored error or the source's;
+ *   GIMG_ERR_INVALID for a NULL @p stream or @p out_bytes_skipped, or an
+ *   output @p stream.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_skip(
     GIMG_Stream * stream, size_t count, size_t * out_bytes_skipped);
 
 /**
  * @brief Seek to offset (if stream supports seeking).
- * @return GIMG_OK or GIMG_ERR_UNSUPPORTED / GIMG_ERR_IO.
+ * @return GIMG_OK; GIMG_ERR_UNSUPPORTED for a stream that cannot seek;
+ *   GIMG_ERR_IO for an offset past the end of a memory stream, or the
+ *   callback's own error (either is then the stream's stored error);
+ *   GIMG_ERR_INVALID for a NULL @p stream.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_seek(GIMG_Stream * stream, size_t offset);
 
 /**
  * @brief Current position (if stream supports tell).
- * @return Byte offset or (size_t)-1 if not supported.
+ * @return Byte offset or (size_t)-1 if not supported or @p stream is NULL.
  */
 GIMG_API size_t gimg_stream_tell(const GIMG_Stream * stream);
 
@@ -116,12 +144,14 @@ GIMG_API size_t gimg_stream_tell(const GIMG_Stream * stream);
  * take a shortcut that is not available on the source it stands for.
  *
  * Callers must test against ::GIMG_STREAM_SIZE_UNKNOWN. Zero is a length,
- * not an absence: it is what an empty stream is.
+ * not an absence: it is what an empty stream is. A NULL @p stream answers
+ * ::GIMG_STREAM_SIZE_UNKNOWN.
  */
 GIMG_API size_t gimg_stream_size(const GIMG_Stream * stream);
 
 /**
- * @brief Get last error stored on stream.
+ * @brief Get last error stored on stream: GIMG_OK when none is, and
+ * GIMG_ERR_INVALID for a NULL @p stream (GIMG_ERR_INTERNAL until 2026-11).
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_error(const GIMG_Stream * stream);
 
@@ -199,9 +229,9 @@ GIMG_API void gimg_stream_callbacks_init(
 
 /**
  * @brief Create a stream from the caller's callbacks (copied).
- * @return GIMG_OK, GIMG_ERR_INVALID when @p callbacks was not made by its
- *   initialiser or when neither @a read nor @a write is set (or both are), or
- *   GIMG_ERR_OOM.
+ * @return GIMG_OK, GIMG_ERR_INVALID for a NULL @p callbacks or
+ *   @p out_stream, when @p callbacks was not made by its initialiser, or when
+ *   neither @a read nor @a write is set (or both are), or GIMG_ERR_OOM.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks(
     const GIMG_Stream_Callbacks * callbacks, GIMG_Stream ** out_stream);
@@ -214,6 +244,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks_with_allocator(
 /**
  * @brief Create a memory stream from a buffer (borrowed; not freed).
  * Uses default allocator for the stream object.
+ *
+ * Every memory-stream constructor below returns GIMG_OK, GIMG_ERR_OOM, or
+ * GIMG_ERR_INVALID for a NULL @p out_stream or a NULL @p data with a non-zero
+ * @p size (GIMG_ERR_INTERNAL until 2026-11). NULL @p data with a @p size of 0
+ * is an empty stream.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory(
     const void * data, size_t size, GIMG_Stream ** out_stream);
@@ -290,6 +325,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output_with_alloca
  * @brief Get the buffer and size written to a memory output stream.
  * Only valid for streams created with gimg_stream_create_memory_output*.
  * The buffer is owned by the stream and invalid after gimg_stream_destroy.
+ * Any other stream answers NULL and 0. A NULL argument writes nothing.
  */
 GIMG_API void gimg_stream_output_buffer(const GIMG_Stream * stream,
     const void ** out_data, size_t * out_size);

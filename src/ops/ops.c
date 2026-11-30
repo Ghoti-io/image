@@ -185,8 +185,11 @@ static bool format_is_rgba8(const GIMG_Pixel_Format * f) {
 
 GIMG_NODISCARD static GIMG_Result ops_apply_orientation(
     GIMG_Raster * raster, GIMG_Orientation orientation) {
-  if (!raster) {
-    return GIMG_ERR_INTERNAL;
+  // A NULL raster, or an orientation outside the eight of CIPA DC-008 Table 6
+  // and UNKNOWN, is the caller's argument being wrong (GIMG_ERR_INTERNAL and
+  // GIMG_ERR_UNSUPPORTED until 2026-11: every orientation there is, is done).
+  if (!raster || (unsigned)orientation > (unsigned)GIMG_ORIENTATION_ROTATE_90_CCW) {
+    return GIMG_ERR_INVALID;
   }
   if (gimg_raster_ownership(raster) == GIMG_RASTER_BORROWED) {
     return GIMG_ERR_UNSUPPORTED; // In-place transform requires owned buffer
@@ -205,7 +208,7 @@ GIMG_NODISCARD static GIMG_Result ops_apply_orientation(
   case GIMG_ORIENTATION_ROTATE_90_CCW:
     return apply_orientation_remap(raster, orientation);
   default:
-    return GIMG_ERR_UNSUPPORTED;
+    return GIMG_ERR_INTERNAL; // Every value in range is a case above.
   }
 }
 
@@ -573,7 +576,21 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_pixel_format_with_limits(
     const GIMG_Raster * src, const GIMG_Pixel_Format * dst_format,
     GIMG_Raster ** out_raster, const GIMG_Limits * limits) {
   if (!src || !dst_format || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+    if (out_raster) {
+      *out_raster = NULL;
+    }
+    return GIMG_ERR_INVALID;
+  }
+  // A target format that describes nothing is refused as the constructor
+  // refuses it, before it is compared with the source: until 2026-11 one that
+  // differed from the source was GIMG_ERR_UNSUPPORTED, as though the
+  // conversion were merely not written.
+  {
+    const GIMG_Result fr = gimg_pixel_format_check(dst_format, NULL);
+    if (fr == GIMG_ERR_INVALID) {
+      *out_raster = NULL;
+      return fr;
+    }
   }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
@@ -749,8 +766,13 @@ GIMG_NODISCARD static GIMG_Result ops_convert_bit_depth(const GIMG_Raster * src,
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_bit_depth_with_limits(
     const GIMG_Raster * src, uint8_t dst_bits, GIMG_Raster ** out_raster,
     const GIMG_Limits * limits) {
-  if (!src || !out_raster) {
-    return GIMG_ERR_INTERNAL;
+  // A depth of zero bits is no depth (GIMG_ERR_UNSUPPORTED until 2026-11);
+  // another that is not 8, 12 or 16 is one this does not convert to.
+  if (!src || !out_raster || dst_bits == 0u) {
+    if (out_raster) {
+      *out_raster = NULL;
+    }
+    return GIMG_ERR_INVALID;
   }
   gimg_limits_guard_t guard;
   if (gimg_limits_guard_open(&guard, limits) != GIMG_OK) {
@@ -776,7 +798,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_bit_depth(const GIMG_Raster
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster) {
   if (!raster) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (!format_is_rgba8(gimg_raster_format(raster))) {
     return GIMG_ERR_UNSUPPORTED;
@@ -809,7 +831,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_premultiply(GIMG_Raster * raster)
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_unpremultiply(GIMG_Raster * raster) {
   if (!raster) {
-    return GIMG_ERR_INTERNAL;
+    return GIMG_ERR_INVALID;
   }
   if (!format_is_rgba8(gimg_raster_format(raster))) {
     return GIMG_ERR_UNSUPPORTED;

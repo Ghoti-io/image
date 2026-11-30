@@ -777,9 +777,16 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
   GIMG_Raster * raster = gimg_item_raster(item);
   bool raster_owned = false;
   if (!raster) {
+    // The decode's own answer. An item with no pixels and nothing coded
+    // behind it is GIMG_ERR_INVALID from the decode; until 2026-11 that was
+    // GIMG_ERR_UNSUPPORTED, which this turned into GIMG_ERR_FORMAT - and so did
+    // every other UNSUPPORTED decode, which is not a malformed file.
     GIMG_Result dr = gimg_item_decode(item, NULL, &raster);
-    if (dr != GIMG_OK || !raster) {
-      return dr == GIMG_ERR_UNSUPPORTED || dr == GIMG_OK ? GIMG_ERR_FORMAT : dr;
+    if (dr != GIMG_OK) {
+      return dr;
+    }
+    if (!raster) {
+      return GIMG_ERR_INTERNAL; // A decode that succeeds returns a raster.
     }
     raster_owned = true;
   }

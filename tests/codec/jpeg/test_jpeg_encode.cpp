@@ -966,7 +966,7 @@ TEST(JpegEncode, SaveNullDocReturnsError) {
   GIMG_Result r =
       gimg_doc_save(nullptr, out_stream, "jpeg", &save_opts, &report);
   EXPECT_NE(r, GIMG_OK);
-  EXPECT_EQ(r, GIMG_ERR_INTERNAL);
+  EXPECT_EQ(r, GIMG_ERR_INVALID);
   gimg_stream_destroy(out_stream);
 }
 
