@@ -3100,6 +3100,9 @@ struct Frame {
   const char * kind; ///< "VP8 " or "VP8L"
   Bytes bits;
   uint32_t duration_ms;
+  /** The ALPH after the bitstream, out of the order RFC 9649 section 2.7
+   * requires, rather than before it. */
+  bool alph_after = false;
 };
 
 /** An animation of full-canvas frames that replace the canvas. Records where
@@ -3131,7 +3134,7 @@ Bytes animation(const std::vector<Frame> & frames,
     if (anmf_at) {
       anmf_at->push_back(anmf_pos);
     }
-    if (!f.alph.empty()) {
+    if (!f.alph.empty() && !f.alph_after) {
       if (alph_at) {
         alph_at->push_back(anmf_pos + 8u + anmf.size());
       }
@@ -3141,6 +3144,12 @@ Bytes animation(const std::vector<Frame> & frames,
       bits_at->push_back(anmf_pos + 8u + anmf.size() + 8u);
     }
     put_chunk(anmf, f.kind, f.bits);
+    if (!f.alph.empty() && f.alph_after) {
+      if (alph_at) {
+        alph_at->push_back(anmf_pos + 8u + anmf.size());
+      }
+      put_chunk(anmf, "ALPH", f.alph);
+    }
     put_chunk(body, "ANMF", anmf);
   }
   return riff(body);
@@ -3181,37 +3190,155 @@ Bytes clear_alph() {
   return a;
 }
 
-TEST(DecodeDiagWebp, AnAlphBesideVp8lInAFrameIsSetAsideAndReported) {
+/** A strict load of @p file: the result and its diagnostics. */
+void load_strict(const Bytes & file, Loaded & out) {
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  o.strict = 1;
+  load(file, out, &o);
+}
+
+/**
+ * RFC 9649 section 2.7.1.2 says only that a frame containing VP8L "SHOULD
+ * NOT" contain an ALPH, because VP8L carries its own alpha. So a frame that
+ * has one where an ALPH stands - before the bitstream - is valid: the ALPH
+ * is ignored (it used to be applied, and made the frame transparent), and
+ * nothing is reported, strict or not (it used to be reported as damage).
+ */
+TEST(DecodeDiagWebp, AnAlphBeforeVp8lInAFrameIsIgnoredAndNotReported) {
   const Bytes bits = bitstream(4, 0);
-  std::vector<size_t> alph_at;
   const Bytes with = animation(
-      {{clear_alph(), "VP8L", bits, 100}, {{}, "VP8L", bits, 100}}, nullptr,
-      &alph_at);
+      {{clear_alph(), "VP8L", bits, 100}, {{}, "VP8L", bits, 100}});
   const Bytes without =
       animation({{{}, "VP8L", bits, 100}, {{}, "VP8L", bits, 100}});
   Loaded l;
   load(with, l);
-  expect_load_warning(l, {"webp", 0u, GIMG_DIAG_NO_INDEX, alph_at[0], kAlph});
-  const Decoded got = decode_item(l.doc, 0, kDiag);
+  ASSERT_EQ(l.r, GIMG_OK);
+  EXPECT_TRUE(l.diags.empty());
+  const Decoded got = decode_item(l.doc, 0, kStrictDiag);
   ASSERT_EQ(got.r, GIMG_OK);
   EXPECT_TRUE(got.diags.empty());
   const Decoded want = decode(without, 0, kNoOptions);
   ASSERT_EQ(want.r, GIMG_OK);
-  // It used to be applied, and made the frame transparent.
   EXPECT_EQ(got.px, want.px);
   EXPECT_EQ(got.px[3], 255u);
+  Loaded strict;
+  load_strict(with, strict);
+  EXPECT_EQ(strict.r, GIMG_OK);
+  EXPECT_TRUE(strict.diags.empty());
+  // The control: the same frames without the ALPH, the same answers.
+  Loaded control;
+  load_strict(without, control);
+  EXPECT_EQ(control.r, GIMG_OK);
+  EXPECT_TRUE(control.diags.empty());
 }
 
-TEST(DecodeDiagWebp, AStillImagesAlphBesideVp8lIsReported) {
-  Bytes body = {'W', 'E', 'B', 'P'};
-  put_chunk(body, "ALPH", clear_alph());
-  put_chunk(body, "VP8L", bitstream(5, 0));
+/** After the bitstream an ALPH is out of the order section 2.7 requires:
+ * still ignored, and reported as damage, which a strict load refuses. */
+TEST(DecodeDiagWebp, AnAlphAfterVp8lInAFrameIsIgnoredAndReportedAsDamage) {
+  const Bytes bits = bitstream(4, 0);
+  std::vector<size_t> alph_at;
+  Frame late = {clear_alph(), "VP8L", bits, 100};
+  late.alph_after = true;
+  const Bytes file =
+      animation({late, {{}, "VP8L", bits, 100}}, nullptr, &alph_at);
   Loaded l;
-  load(riff(body), l);
-  expect_load_warning(l, {"webp", 0u, GIMG_DIAG_NO_INDEX, 12u, kAlph});
-  const Decoded d = decode_item(l.doc, 0, kStrictDiag);
-  EXPECT_EQ(d.r, GIMG_OK);
-  EXPECT_EQ(d.px[3], 255u);
+  load(file, l);
+  expect_load_warning(l, {"webp", 0u, GIMG_DIAG_NO_INDEX, alph_at[0], kAlph});
+  ASSERT_EQ(l.diags.size(), 1u);
+  EXPECT_EQ(l.diags[0].cause, GIMG_DIAG_CAUSE_DAMAGE);
+  const Decoded got = decode_item(l.doc, 0, kDiag);
+  ASSERT_EQ(got.r, GIMG_OK);
+  EXPECT_EQ(got.px,
+      decode(animation({{{}, "VP8L", bits, 100}, {{}, "VP8L", bits, 100}}), 0,
+          kNoOptions)
+          .px);
+  Loaded strict;
+  load_strict(file, strict);
+  EXPECT_EQ(strict.r, GIMG_ERR_CORRUPT);
+  ASSERT_EQ(strict.diags.size(), 1u);
+  expect_at(strict.diags[0], {"webp", 0u, GIMG_DIAG_NO_INDEX, alph_at[0], kAlph},
+      GIMG_DIAG_ERROR);
+}
+
+/** VP8X (with the alpha flag) at offset 12, for a still image of kW x kH. */
+Bytes still_vp8x() {
+  Bytes vp8x;
+  vp8x.push_back(0x10);
+  le(vp8x, 0, 3);
+  le(vp8x, kW - 1, 3);
+  le(vp8x, kH - 1, 3);
+  return vp8x;
+}
+
+/**
+ * The still image: VP8X, an ALPH, then VP8L is a valid file (SHOULD NOT), and
+ * its ALPH is ignored without a report, strict or not. dwebp 1.5.0 and
+ * image-rs read such a file exactly as they read it without the ALPH
+ * (measured as black boxes, 2026-11-30).
+ */
+TEST(DecodeDiagWebp, AStillImagesAlphBeforeVp8lIsIgnoredAndNotReported) {
+  const Bytes bits = bitstream(5, 0);
+  Bytes body = {'W', 'E', 'B', 'P'};
+  put_chunk(body, "VP8X", still_vp8x());
+  put_chunk(body, "ALPH", clear_alph());
+  put_chunk(body, "VP8L", bits);
+  Bytes control = {'W', 'E', 'B', 'P'};
+  put_chunk(control, "VP8X", still_vp8x());
+  put_chunk(control, "VP8L", bits);
+  for (const Bytes * f : {&body, &control}) {
+    SCOPED_TRACE(f == &body ? "with the ALPH" : "the control");
+    Loaded l;
+    load(riff(*f), l);
+    ASSERT_EQ(l.r, GIMG_OK);
+    EXPECT_TRUE(l.diags.empty());
+    Loaded strict;
+    load_strict(riff(*f), strict);
+    ASSERT_EQ(strict.r, GIMG_OK);
+    EXPECT_TRUE(strict.diags.empty());
+    const Decoded d = decode_item(strict.doc, 0, kStrictDiag);
+    ASSERT_EQ(d.r, GIMG_OK);
+    EXPECT_EQ(d.px, decode(riff(control), 0, kNoOptions).px);
+    EXPECT_EQ(d.px[3], 255u);
+  }
+}
+
+/**
+ * Where an ALPH may not stand beside a VP8L it is still ignored, and is
+ * damage: in a file without VP8X (the simple format has none; dwebp and
+ * image-rs refuse such a file) and after the bitstream.
+ */
+TEST(DecodeDiagWebp, AStillImagesMisplacedAlphBesideVp8lIsReportedAsDamage) {
+  const Bytes bits = bitstream(5, 0);
+  Bytes simple = {'W', 'E', 'B', 'P'};
+  put_chunk(simple, "ALPH", clear_alph());
+  put_chunk(simple, "VP8L", bits);
+  Bytes after = {'W', 'E', 'B', 'P'};
+  put_chunk(after, "VP8X", still_vp8x());
+  put_chunk(after, "VP8L", bits);
+  const size_t after_at = 12u + after.size() - 4u;
+  put_chunk(after, "ALPH", clear_alph());
+  Bytes control = {'W', 'E', 'B', 'P'};
+  put_chunk(control, "VP8X", still_vp8x());
+  put_chunk(control, "VP8L", bits);
+  const std::pair<const Bytes *, size_t> cases[] = {
+      {&simple, 12u}, {&after, after_at}};
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.first == &simple ? "without VP8X" : "after the VP8L");
+    Loaded l;
+    load(riff(*c.first), l);
+    expect_load_warning(l, {"webp", 0u, GIMG_DIAG_NO_INDEX, c.second, kAlph});
+    ASSERT_EQ(l.diags.size(), 1u);
+    EXPECT_EQ(l.diags[0].cause, GIMG_DIAG_CAUSE_DAMAGE);
+    const Decoded d = decode_item(l.doc, 0, kStrictDiag);
+    EXPECT_EQ(d.r, GIMG_OK);
+    EXPECT_EQ(d.px, decode(riff(control), 0, kNoOptions).px);
+    Loaded strict;
+    load_strict(riff(*c.first), strict);
+    EXPECT_EQ(strict.r, GIMG_ERR_CORRUPT);
+    ASSERT_EQ(strict.diags.size(), 1u);
+    expect_at(strict.diags[0],
+        {"webp", 0u, GIMG_DIAG_NO_INDEX, c.second, kAlph}, GIMG_DIAG_ERROR);
+  }
 }
 
 TEST(DecodeDiagWebp, ASecondBitstreamIsIgnoredAndReported) {

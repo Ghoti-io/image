@@ -113,6 +113,32 @@ GIMG_NODISCARD static GIMG_Result webp_push_chunk(gimg_webp_doc_state_t * st, ui
 }
 
 /**
+ * An ALPH chunk beside a VP8L bitstream, in a still image or in a frame.
+ *
+ * RFC 9649 section 2.7.1.2: "A frame containing a 'VP8L' Chunk SHOULD NOT
+ * contain this chunk", because "the transparency information is already part
+ * of the 'VP8L' Chunk". SHOULD NOT, so a file that has one where an ALPH may
+ * stand - after VP8X, before the bitstream - is a valid file, and its ALPH
+ * says nothing the VP8L does not: it is ignored, and nothing is reported,
+ * because nothing was left out and nothing is damaged. Measured as black
+ * boxes (2026-11-30): dwebp 1.5.0 and image-rs's image-webp read such a still
+ * image exactly as they read it without the ALPH, and webpmux takes such a
+ * frame out without it; libwebp's demuxer, behind Pillow and webpinfo,
+ * refuses both, and image-rs refuses the frame, which are no other reading.
+ * (Until 2026-11-30 it was reported as damage, and a strict load refused
+ * it.)
+ *
+ * Where an ALPH may not stand it is still ignored, and is damage: in a file
+ * without VP8X (the simple format has no ALPH; dwebp and image-rs refuse
+ * such a file) or after the bitstream (out of the order section 2.7
+ * requires).
+ */
+static const char webp_msg_alph_misplaced[] =
+    "an ALPH chunk beside a VP8L bitstream, where the container does not "
+    "allow one (without VP8X, or after the bitstream), was ignored; VP8L "
+    "carries its own alpha";
+
+/**
  * List nested bitstream chunks inside an ANMF payload the way webpinfo does:
  * after the 16-byte ANMF header, optional ALPH then VP8 / VP8L.
  * When @a frame is non-NULL, also records payload spans on that frame.
@@ -193,13 +219,16 @@ GIMG_NODISCARD static GIMG_Result webp_walk_anmf_payload(gimg_webp_doc_state_t *
     off += step;
   }
   if (frame && frame->alph_payload_size > 0u && frame->vp8l_payload_size > 0u) {
-    // ALPH is the alpha of a VP8 bitstream; a VP8L one carries its own.  The
-    // still-image path has always set such an ALPH aside, and a frame now
-    // does the same.
-    webp_load_warn(diagnostics, (uint32_t)st->frame_count,
-        frame->alph_payload_off - 8u, GIMG_WEBP_ALPH,
-        "an ALPH chunk beside a VP8L bitstream was ignored; VP8L carries its "
-        "own alpha");
+    // ALPH is the alpha of a VP8 bitstream; a VP8L one carries its own, and
+    // the frame's ALPH is ignored (see webp_msg_alph_misplaced). Where the
+    // container allows one - before the bitstream - that is the whole of
+    // it; after the bitstream it is out of the order RFC 9649 section 2.7
+    // requires, which is damage.
+    if (frame->alph_payload_off > frame->vp8l_payload_off) {
+      webp_load_warn(diagnostics, (uint32_t)st->frame_count,
+          frame->alph_payload_off - 8u, GIMG_WEBP_ALPH,
+          webp_msg_alph_misplaced);
+    }
   }
   return GIMG_OK;
 }
@@ -336,6 +365,9 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
   // ignores: every one after the first of its kind, and an ALPH beside VP8L.
   size_t top_vp8 = 0u, top_vp8l = 0u, top_alph = 0u;
   size_t first_alph_off = 0u;
+  // Whether the first ALPH stood where the container allows one beside a
+  // VP8L: after VP8X and before the bitstream (webp_msg_alph_misplaced).
+  int first_alph_placed = 0;
   int pad_missing = 0;
   while (off + 8u <= riff_end) {
     const unsigned char * p = bytes + off;
@@ -412,6 +444,7 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
       }
       else {
         first_alph_off = off;
+        first_alph_placed = state->has_vp8x && top_vp8l == 0u;
       }
     }
     else if (fourcc == GIMG_WEBP_ANIM) {
@@ -519,10 +552,11 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
         "ignored");
   }
   if (state->frame_count == 0u && top_alph > 0u && top_vp8l > 0u &&
-      top_vp8 == 0u) {
+      top_vp8 == 0u && !first_alph_placed) {
+    // Ignored either way (the decode reads the VP8L alone); reported only
+    // where the ALPH stands somewhere the container does not allow one.
     webp_load_warn(diagnostics, 0u, first_alph_off, GIMG_WEBP_ALPH,
-        "an ALPH chunk beside a VP8L bitstream was ignored; VP8L carries its "
-        "own alpha");
+        webp_msg_alph_misplaced);
   }
 
   if (state->canvas_width == 0u || state->canvas_height == 0u) {

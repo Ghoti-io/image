@@ -169,8 +169,21 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   delay is a 16-bit numerator over 1000, so a duration above 65535 ms is
   clamped to 65535 and the load reports it.
 - **`ALPH` beside `VP8L`.** `ALPH` is the alpha of a VP8 bitstream; a VP8L one
-  carries its own. Beside VP8L it is set aside, in a still image and in an
-  ANMF frame alike (a frame used to apply it), and the load reports it.
+  carries its own. RFC 9649 section 2.7.1.2 says only that a frame containing
+  VP8L "SHOULD NOT" contain an ALPH, so a file with one where an ALPH may
+  stand - after VP8X, before the bitstream - is valid: the ALPH is ignored, in
+  a still image and in an ANMF frame alike (a frame used to apply it), and
+  nothing is reported, strict or not (until 2026-11-30 the load reported it
+  as damage). Where an ALPH may not stand - in a file without VP8X, whose
+  simple format has none, or after the bitstream, out of the order section
+  2.7 requires - it is ignored too, and the load reports it as damage. The
+  references, as black boxes (2026-11-30, a VP8L with alpha and an ALPH of
+  all zeros): dwebp 1.5.0 and image-rs's image-webp read the valid still
+  image exactly as without the ALPH, and webpmux takes such a frame out
+  without it; libwebp's demuxer (behind Pillow, and webpinfo, which calls
+  the frame an error and the still image a warning) refuses both, and
+  image-rs refuses the frame, which are no other reading. dwebp and image-rs
+  refuse the file without VP8X.
 - **VP8L encode** of a still image (first document item): Huffman over
   literals, subtract-green when `webp_effort` ≥ 1, optional `ICCP` / `EXIF` /
   `XMP ` via `VP8X`. See Save.
@@ -411,7 +424,7 @@ chunk's four letters read as a big-endian number (`'ANMF'` is `0x414E4D46`).
 |---|---|---|---|---|
 | Decode | A VP8 partition the bool decoder runs past, by no more than the two bytes it allows (counting the warm-up's bytes a partition under two bytes lacks) | The frame; 0 for the first partition, 1 + *n* for token partition *n* | Where the partition ends | The missing bytes are read as zeros |
 | Load | An ANMF duration above 65535 ms | The frame | The ANMF chunk | Clamped to 65535 ms |
-| Load | `ALPH` beside `VP8L`, in a still image or a frame | The image or frame | The ALPH chunk | Set aside |
+| Load | `ALPH` beside `VP8L` where the container does not allow one (without VP8X, or after the bitstream), in a still image or a frame; one between VP8X and the VP8L is valid and ignored without a report | The image or frame | The ALPH chunk | Set aside |
 | Load | A second `VP8 `, `VP8L` or `ALPH` chunk in a still image | 0 | That chunk | Only the first is used |
 | Load | One to seven bytes at the end of the RIFF payload | none | Where they start | Ignored |
 | Load | An ICCP profile that is not one, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see @ref api_options_color_info) | none | The ICCP payload | Left out of every decoded raster's colour description; kept in the raw blocks, so a WebP save writes it back. Until 2026-11 it was attached |

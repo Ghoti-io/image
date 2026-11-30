@@ -496,10 +496,16 @@ document, the result its **cause** names:
 
 | `GIMG_Diagnostic.cause` | What the recovery was from | Strict returns |
 |---|---|---|
-| `GIMG_DIAG_CAUSE_DAMAGE` | The file breaks its specification: a value it does not define, fields that contradict each other, data that ends early | `GIMG_ERR_CORRUPT` |
+| `GIMG_DIAG_CAUSE_DAMAGE` | The file breaks its specification: a value it does not define, fields that contradict each other, data that ends early, a requirement it does not meet (among them a WebP ALPH beside VP8L where the container does not allow one, without VP8X or after the bitstream) | `GIMG_ERR_CORRUPT` |
 | `GIMG_DIAG_CAUSE_UNREPRESENTABLE` | A valid file stating what the model cannot hold, which was left out: a TIFF pixel aspect ratio whose terms pass 32 bits, a gamma outside 0.01 to 100 (PNG gAMA, a BMP V4 gamma, a profile's curve), a cICP code point the colour library has no description for, samples past a TIFF DotRange (section 16 leaves them to the application), a WebP frame duration past 65535 ms, a second JPEG thumbnail, a TIFF directory in a form this codec does not read, a PNG text longer than the codec reads | `GIMG_ERR_UNSUPPORTED` |
 | `GIMG_DIAG_CAUSE_LIMIT` | A part past the default of `GIMG_Limits.max_metadata_size`, which the caller did not set (it is dropped; with the limit set it is refused outright), or past the call's limits | `GIMG_ERR_LIMIT` |
 | `GIMG_DIAG_CAUSE_MEMORY` | A part whose memory was refused (see "Strict loads and decodes" below) | `GIMG_ERR_OOM` |
+
+What a valid file states that its specification gives no effect is not a
+recovery, and is not reported: nothing is wrong with the file and nothing was
+left out. A WebP ALPH between VP8X and a VP8L bitstream (RFC 9649 says only
+SHOULD NOT; VP8L carries its own alpha) is ignored so, by a strict load too;
+until 2026-11-30 it was reported as damage.
 
 Until 2026-11-30 every recovery was refused as `GIMG_ERR_CORRUPT`, calling a
 valid file the model cannot hold damaged. The two options are independent: a
