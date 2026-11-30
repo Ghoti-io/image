@@ -56,6 +56,7 @@
 #include <map>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "../../oracle_gate.h"
@@ -1744,6 +1745,205 @@ TEST(TiffOracle, APredictorMeansWhatLibtiffReadsItToMeanUnderEveryCompression) {
   std::printf("  %ld predictor copies compared over %zu compressions' files\n",
       compared, sizeof(sources) / sizeof(sources[0]));
   EXPECT_EQ(compared, (long)(2u * (sizeof(sources) / sizeof(sources[0]))));
+}
+
+namespace {
+
+/** A classic little-endian TIFF of one directory: @p ents (tag, type 3 or 4,
+ * values) and @p blocks, whose offsets and byte counts go under
+ * @p offsets_tag and @p counts_tag. */
+std::vector<uint8_t> tiff_of(
+    std::vector<std::pair<uint16_t, std::vector<uint32_t>>> ents,
+    const std::vector<std::vector<uint8_t>> & blocks, uint16_t offsets_tag,
+    uint16_t counts_tag) {
+  std::vector<uint8_t> data;
+  std::vector<uint32_t> offs, counts;
+  for (const std::vector<uint8_t> & b : blocks) {
+    offs.push_back(8u + (uint32_t)data.size());
+    counts.push_back((uint32_t)b.size());
+    data.insert(data.end(), b.begin(), b.end());
+    if (data.size() & 1u) { data.push_back(0); }
+  }
+  ents.push_back({offsets_tag, offs});
+  ents.push_back({counts_tag, counts});
+  std::sort(ents.begin(), ents.end());
+  // SHORT for the tags that take one here, LONG for the rest.
+  auto is_short = [](uint16_t t) {
+    return t == 258 || t == 259 || t == 262 || t == 277 || t == 284 ||
+        t == 530;
+  };
+  auto le = [](std::vector<uint8_t> & b, uint32_t v, int n) {
+    for (int i = 0; i < n; i++) { b.push_back((uint8_t)(v >> (8 * i))); }
+  };
+  std::vector<uint8_t> pool;
+  std::vector<uint32_t> where(ents.size(), 0u);
+  const uint32_t pool_at = 8u + (uint32_t)data.size();
+  for (size_t i = 0; i < ents.size(); i++) {
+    const int n = is_short(ents[i].first) ? 2 : 4;
+    if (ents[i].second.size() * (size_t)n > 4u) {
+      where[i] = pool_at + (uint32_t)pool.size();
+      for (uint32_t v : ents[i].second) { le(pool, v, n); }
+    }
+  }
+  std::vector<uint8_t> f = {'I', 'I', 42, 0};
+  le(f, pool_at + (uint32_t)pool.size(), 4);
+  f.insert(f.end(), data.begin(), data.end());
+  f.insert(f.end(), pool.begin(), pool.end());
+  le(f, (uint32_t)ents.size(), 2);
+  for (size_t i = 0; i < ents.size(); i++) {
+    const bool sh = is_short(ents[i].first);
+    le(f, ents[i].first, 2);
+    le(f, sh ? 3u : 4u, 2);
+    le(f, (uint32_t)ents[i].second.size(), 4);
+    if (where[i]) {
+      le(f, where[i], 4);
+    } else {
+      std::vector<uint8_t> v;
+      for (uint32_t x : ents[i].second) { le(v, x, sh ? 2 : 4); }
+      v.resize(4, 0);
+      f.insert(f.end(), v.begin(), v.end());
+    }
+  }
+  le(f, 0, 4);
+  return f;
+}
+
+/** What this library's default load says, as (tag, severity) pairs. */
+std::vector<std::pair<uint32_t, int>> load_said(const std::vector<uint8_t> & file) {
+  std::vector<std::pair<uint32_t, int>> out;
+  GIMG_Stream * s = nullptr;
+  if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) {
+    return out;
+  }
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Doc * doc = nullptr;
+  (void)gimg_doc_load(s, nullptr, &d, &doc);
+  for (size_t i = 0; i < d.count; i++) {
+    out.push_back({d.items[i].chunk_or_tag_id, (int)d.items[i].severity});
+  }
+  gimg_diagnostics_destroy(&d);
+  if (doc) { gimg_doc_destroy(doc); }
+  gimg_stream_destroy(s);
+  return out;
+}
+
+} // namespace
+
+/**
+ * Tile sizes TIFF 6.0 section 15 does not allow (multiples of 16), and
+ * YCbCr subsampled taller than wide, which section 21 does not allow: this
+ * library reads each as stored, with one load warning, and a strict load
+ * refuses it (test_tiff_photometric_spec.cpp). Here the reading is held to
+ * libtiff's, measured as a black box: libtiff 4.7.0 reads every tile size
+ * ("Nonstandard tile width ..., convert file" is only its warning) and 1x2
+ * YCbCr exactly as this library does, and refuses 1x4 and 2x4 outright,
+ * which is no other reading. The sizes the sections allow are the controls,
+ * and read in silence. Should a later libtiff read 1x4 or 2x4, this says so
+ * rather than leaving the pictures uncompared.
+ */
+TEST(TiffOracle, TileSizesSectionFifteenDoesNotAllowReadAsLibtiffReadsThem) {
+  if (!oracle_gate::reachable("libtiff")) {
+    GTEST_SKIP() << "the sentinel above has already failed the run";
+  }
+  struct File {
+    std::string name;
+    std::vector<uint8_t> bytes;
+    uint32_t warned_tag;   ///< 0 for a file the sections allow.
+    bool libtiff_reads;    ///< As measured.
+  };
+  std::vector<File> files;
+  const uint32_t w = 20, h = 20;
+  const std::pair<uint32_t, uint32_t> tiles[] = {{16, 16}, {32, 16}, {16, 32},
+      {8, 8}, {16, 8}, {8, 16}, {24, 24}, {20, 20}, {12, 20}, {4, 4}, {1, 1}};
+  for (const auto & t : tiles) {
+    std::vector<std::vector<uint8_t>> blocks;
+    for (uint32_t ty = 0; ty < h; ty += t.second) {
+      for (uint32_t tx = 0; tx < w; tx += t.first) {
+        std::vector<uint8_t> b(t.first * t.second, 0u);
+        for (uint32_t y = 0; y < t.second && ty + y < h; y++) {
+          for (uint32_t x = 0; x < t.first && tx + x < w; x++) {
+            b[y * t.first + x] = (uint8_t)((7u * (tx + x) + 13u * (ty + y)) % 251u);
+          }
+        }
+        blocks.push_back(b);
+      }
+    }
+    const bool allowed = t.first % 16u == 0u && t.second % 16u == 0u;
+    files.push_back({"b2-tile-" + std::to_string(t.first) + "x" +
+            std::to_string(t.second) + ".tif",
+        tiff_of({{256, {w}}, {257, {h}}, {258, {8}}, {259, {1}}, {262, {1}},
+                    {277, {1}}, {284, {1}}, {322, {t.first}}, {323, {t.second}}},
+            blocks, 324, 325),
+        allowed ? 0u : (t.first % 16u ? 322u : 323u), true});
+  }
+  const std::pair<uint32_t, uint32_t> subs[] = {
+      {1, 1}, {2, 1}, {2, 2}, {4, 2}, {1, 2}, {1, 4}, {2, 4}};
+  // Two pictures a subsampling: every luma sample a different value with
+  // neutral chroma, so each pixel names the sample it was given; and neutral
+  // luma with each unit's Cb its own, so each pixel names its unit.
+  for (const auto & sub : subs) {
+    for (const bool luma : {true, false}) {
+      const uint32_t hs = sub.first, vs = sub.second, n = 8;
+      std::vector<uint8_t> strip;
+      uint32_t k = 1;
+      for (uint32_t u = 0; u < (n / hs) * (n / vs); u++) {
+        for (uint32_t i = 0; i < hs * vs; i++) {
+          strip.push_back(luma ? (uint8_t)k : 128u);
+          k = k % 254u + 1u;
+        }
+        strip.push_back(luma ? 128u : (uint8_t)(u * 7u % 254u + 1u));
+        strip.push_back(128u);
+      }
+      files.push_back({"b2-ycc-" + std::to_string(hs) + "x" +
+              std::to_string(vs) + (luma ? "-luma" : "-chroma") + ".tif",
+          tiff_of({{256, {n}}, {257, {n}}, {258, {8, 8, 8}}, {259, {1}},
+                      {262, {6}}, {277, {3}}, {278, {n}}, {284, {1}},
+                      {530, {hs, vs}}},
+              {strip}, 273, 279),
+          vs > hs ? 530u : 0u, vs <= hs || hs * vs == 2u});
+    }
+  }
+  const std::string dir = out_dir() + "/batchb2";
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    ASSERT_TRUE(std::filesystem::create_directories(dir, ec)) << dir;
+  }
+  std::vector<std::string> names;
+  for (const File & f : files) {
+    std::ofstream o(dir + "/" + f.name, std::ios::binary);
+    o.write((const char *)f.bytes.data(), (long)f.bytes.size());
+    names.push_back(f.name);
+  }
+  const std::map<std::string, Reference> refs = ask_libtiff(dir, names);
+  size_t compared = 0, refused = 0;
+  for (const File & f : files) {
+    SCOPED_TRACE(f.name);
+    ASSERT_TRUE(refs.count(f.name)) << "libtiff gave no answer";
+    EXPECT_EQ(refs.at(f.name).ok, f.libtiff_reads) << "libtiff, as measured";
+    const Image mine = ours(dir, f.name);
+    ASSERT_TRUE(mine.ok) << "this library reads every one";
+    const std::vector<std::pair<uint32_t, int>> said = load_said(f.bytes);
+    if (f.warned_tag) {
+      ASSERT_EQ(said.size(), 1u);
+      EXPECT_EQ(said[0].first, f.warned_tag);
+      EXPECT_EQ(said[0].second, (int)GIMG_DIAG_WARNING);
+    } else {
+      EXPECT_TRUE(said.empty());
+    }
+    if (!refs.at(f.name).ok) {
+      refused++;
+      continue;
+    }
+    const Image theirs = reference_pixels(f.name);
+    ASSERT_TRUE(theirs.ok);
+    EXPECT_TRUE(mine.rgba == theirs.rgba) << "the pictures differ";
+    compared++;
+  }
+  std::printf("  %zu files compared with libtiff, %zu it refuses\n", compared,
+      refused);
+  EXPECT_EQ(compared + refused, files.size());
+  EXPECT_EQ(refused, 4u);
 }
 
 int main(int argc, char ** argv) {

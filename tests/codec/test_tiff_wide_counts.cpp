@@ -634,7 +634,8 @@ TEST(TiffWideCounts, BlocksAreCountedWithoutAWrappedSum) {
     entry(258, 3, 1, 8);
     entry(262, 3, 1, 1);
     entry(322, 4, 1, 0x80000000u);
-    entry(323, 4, 1, 1);
+    // 16 rows, the least section 15 allows, of which the page uses one.
+    entry(323, 4, 1, 16);
     entry(324, 4, 2, pool);
     entry(325, 4, 2, pool + 8u);
     put32(b, 0);

@@ -119,7 +119,12 @@ tags are not judged, as neither is attached), YCbCrCoefficients or ReferenceBlac
 defaults used), a YCbCr page whose ImageWidth or ImageLength, or TileWidth
 or TileLength, is not a multiple of the subsampling, which section 21 does
 not allow (read padded: see "YCbCr" below; named by tag 530, at the
-directory), JPEG table tags listing more tables than a frame has
+directory), a YCbCr page whose YCbCrSubsampleVert is greater than its
+YCbCrSubsampleHoriz, which section 21 does not allow either (read as stored:
+see "YCbCr" below; tag 530, at the directory), a tiled page whose TileWidth
+or TileLength is not a multiple of 16, which section 15 requires (read as
+stored: see "Storage layout" below; tag 322 when TileWidth is one at fault,
+323 otherwise, at the directory), JPEG table tags listing more tables than a frame has
 components, and a value too large for the field it sets in a tag that does not
 decide how the samples are read (ResolutionUnit, ExtraSamples, Orientation,
 NewSubfileType, JPEGProc, JPEGRestartInterval, InkSet, NumberOfInks;
@@ -158,7 +163,13 @@ zero.
 
 **Storage layout.** Strips and tiles, both assembled into one raster. A tile's
 stored data is the full tile size even where the tile overhangs the right or
-bottom edge; the padding is read and dropped.
+bottom edge; the padding is read and dropped. Section 15 requires TileWidth
+and TileLength to be multiples of 16; a tile of any other size is read as it
+is stored, with a load warning, and a strict load refuses the file. libtiff
+reads such tiles too ("Nonstandard tile width ..., convert file" is its
+warning), and measured against 4.7.0 on 2026-11-30 (8-bit gray, 20x20, tiles
+of 1x1 to 24x24) it reads every one as this codec does, as does image-rs's
+tiff crate.
 
 **Metadata.** The ICC profile (34675) reaches the raster's colour info and is
 written back unchanged - a TIFF is what professional colour work is stored in,
@@ -225,7 +236,16 @@ against 4.7.0 on 2026-11-30 over 376 pictures (2x1, 2x2, 4x1, 4x2 and 4x4,
 widths and heights of whole units and one and several samples short of them,
 one strip and a strip per unit row, distinct samples so that each pixel names
 the sample it came from), every partial unit was read the same way, so there
-is no second reading to offer. The multipliers are computed from the file's own `YCbCrCoefficients`
+is no second reading to offer. Section 21 also says "YCbCrSubsampleVert
+shall always be less than or equal to YCbCrSubsampleHoriz"; a page whose is
+greater (1x2, 1x4, 2x4) is read as stored, with a load warning, and a strict
+load refuses it. Its data units are laid out as at any other subsampling (h*v
+luma samples in rows of h, then Cb and Cr, a unit row spanning v image rows),
+so it has a defined reading; libtiff 4.7.0 reads 1x2 exactly so (measured
+2026-11-30, every luma sample and every unit's chroma distinct) and refuses
+1x4 and 2x4 outright, which is no other reading. Under JPEG compression the
+subsampling read is the JPEG's own, but the field is still one the section
+does not allow. The multipliers are computed from the file's own `YCbCrCoefficients`
 rather than borrowed from JPEG's rounded constants, and the arithmetic is the
 scaled-integer form every implementation uses - which is what makes it agree
 with libtiff sample for sample rather than by one on the green channel. See
@@ -620,7 +640,7 @@ memory was counted nowhere, and a refusal while the LZW options were set was
 | T4Options / T6Options | Two-dimensional coding, end-of-line codes present or absent, fill bits | Uncompressed mode (bit 1 of either) &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Compression (write) | none, PackBits, LZW, Deflate; Predictor 2 with LZW and Deflate | Predictor 2 with none or PackBits &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report: readers undo it under LZW and Deflate only (see the table of differences from libtiff). A `tiff_compression` above 3 or a `tiff_predictor` above 2 &rarr; `GIMG_ERR_INVALID` for every format, with its own error (see @ref api_options_values) |
 | Predictor | Under LZW (5) and Deflate (8, 32946): 1, and 2 (horizontal differencing) at every depth the decoder reads: section 14 defines it for any depth, its worked case being four-bit samples, and the sum wraps at the sample width; under YCbCr at 1x1, where a data unit is one pixel. Under every other compression any value is ignored and the samples are read as stored, as libtiff reads them: 2 and 3 with nothing reported, any value no specification defines with a load warning (tag 317, at its entry); so is an entry that cannot be read (an unknown type, values outside the file, a value past 16 bits), with a warning that says so | Under LZW and Deflate: 3 (floating point) and any other value &rarr; `GIMG_ERR_UNSUPPORTED`; 2 under subsampled YCbCr &rarr; `GIMG_ERR_UNSUPPORTED`, named, because section 14 differences rows of pixels and section 21's data units are not that (see the table of differences from libtiff). Under LZW and Deflate, an entry that cannot be read &rarr; `GIMG_ERR_CORRUPT`, as for any damaged tag that decides how the samples are read. It is judged after the whole directory has been read, since the Compression may come after it, so a refusal the directory makes on its own - another damaged tag that decides how the samples are read, a value past a limit - is the one reported, wherever its entry is, and the warnings of the entries read on the way come first. Under any other compression, a strict load refuses a Predictor no specification defines (not 1, 2 or 3), and one that cannot be read |
-| Photometric | 0, 1, 2, 3, 5 (separated: CMYK8/16 for InkSet 1, a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink for InkSet 2), 6 (YCbCr, any subsampling up to 4x4), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
+| Photometric | 0, 1, 2, 3, 5 (separated: CMYK8/16 for InkSet 1, a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink for InkSet 2), 6 (YCbCr, any subsampling up to 4x4; one taller than wide, which section 21 does not allow, with a load warning and refused by a strict load), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth other than 8 or 16, and Lab at a depth other than 8 or 16, are each refused by name |
 | SamplesPerPixel | 1 for grayscale and palette, 3 or 4 for RGB and for Lab, 1 to 255 for separated (four for CMYK) | Anything else &rarr; `GIMG_ERR_UNSUPPORTED`; ExtraSamples beside a separated page's inks &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Separated (section 16) | InkSet 1 and 2, InkNames into each page's raw metadata (tag 333), NumberOfInks, DotRange (one pair or one per ink, either order) mapped into the raster's 0-is-no-ink coverage | An undefined InkSet, CMYK without four inks, a disagreeing NumberOfInks or InkNames, a malformed DotRange: recovered with a warning, refused under strict |
@@ -629,7 +649,7 @@ memory was counted nowhere, and a refusal while the LZW options were set was
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
 | SampleFormat | 1 (unsigned integer), and 4 ("undefined"), which section 19 says a reader would typically treat as unsigned; not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |
 | Colour tags | ICCProfile (34675) carried unchanged, unless it is not a usable profile (left out at load with a warning); WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut when usable, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut | TransferFunction (301) is a sampled LUT with no home in `GCOL_Transfer` and is not read; a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
-| Geometry | Strips and tiles | A block list whose length disagrees with the geometry &rarr; `GIMG_ERR_CORRUPT`; a block outside the file &rarr; `GIMG_ERR_CORRUPT` |
+| Geometry | Strips and tiles, tiles of any size (one that is not a multiple of 16, which section 15 requires, with a load warning) | A block list whose length disagrees with the geometry &rarr; `GIMG_ERR_CORRUPT`; a block outside the file &rarr; `GIMG_ERR_CORRUPT`; under a strict load, a tile size that is not a multiple of 16 &rarr; `GIMG_ERR_CORRUPT` |
 | Source | A stream that knows its length | A non-seekable stream &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Limits | `max_decoded_pixels`, `max_frame_count` | `max_chunk_size` has no analogue; a TIFF has no chunk structure |
 
@@ -728,7 +748,10 @@ off it, and what is left is in **Not implemented** below.
   the subsampling, which section 21 does not allow, are read with the last
   unit padded and the load's warning, and refused by a strict load, which
   reads the same subsampling at a size the section allows, strips and tiles
-  both.
+  both. Subsamplings taller than wide (1x2, 1x4, 2x4) are read as section
+  21's data units lay them out, checked sample by sample, with the load's
+  warning and a strict refusal; the subsamplings the section allows are the
+  controls.
   Each was seen to fail on a planted decoder defect.
 - **Each page's metadata**, in `tests/codec/test_tiff_page_metadata.cpp`, on a
   six-page file built byte by byte whose pages keep different descriptions,

@@ -168,6 +168,13 @@ static const char tiff_msg_predictor_damaged_ignored[] =
     "outside the file, or a value larger than its field) under a "
     "compression other than LZW or Deflate, where readers apply none (TIFF "
     "6.0 section 14); it was ignored";
+static const char tiff_msg_ycbcr_vert[] =
+    "YCbCrSubsampleVert is greater than YCbCrSubsampleHoriz, which TIFF 6.0 "
+    "section 21 does not allow; the page was read with the subsampling it "
+    "states";
+static const char tiff_msg_tile_size[] =
+    "TileWidth or TileLength is not a multiple of 16, which TIFF 6.0 section "
+    "15 requires; the tiles were read as stored";
 static const char tiff_msg_ycbcr_partial[] =
     "ImageWidth or ImageLength (or a tile's) is not a multiple of the YCbCr "
     "subsampling, which TIFF 6.0 section 21 requires; the last data units "
@@ -1727,6 +1734,29 @@ GIMG_NODISCARD static GIMG_Result tiff_check_separated(const GIMG_Allocator * al
   return GIMG_OK;
 }
 
+/**
+ * "TileWidth must be a multiple of 16" and "TileLength must be a multiple of
+ * 16" (TIFF 6.0 section 15). A tile of any other size is still a rectangle
+ * of pixels at an offset, and is read as it is stored, as libtiff reads it
+ * ("Nonstandard tile width", measured on 4.7.0, which reads every such file
+ * as this codec does); said, as damage, so that a strict load refuses the
+ * file the section does not allow. Once per page, at its directory, naming
+ * TileWidth when that is one of the two at fault and TileLength otherwise.
+ * Called once the page is known to be one this codec reads.
+ */
+static void tiff_check_tile_size(const gimg_tiff_ifd_t * ifd,
+    GIMG_Diagnostics * diag, size_t which) {
+  if (!ifd->tiled) {
+    return;
+  }
+  const bool width_off = (ifd->tile_width % 16u) != 0u;
+  if (width_off || (ifd->tile_height % 16u) != 0u) {
+    tiff_warn(diag, which, (size_t)ifd->at,
+        width_off ? GIMG_TIFF_TAG_TILE_WIDTH : GIMG_TIFF_TAG_TILE_LENGTH,
+        tiff_msg_tile_size);
+  }
+}
+
 GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state_t * st,
     gimg_tiff_ifd_t * ifd, const GIMG_Limits * limits,
     GIMG_Diagnostics * diag, size_t which) {
@@ -1804,6 +1834,7 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
       tiff_diag_page(diag, which, (size_t)ifd->at, why);
       return code;
     }
+    tiff_check_tile_size(ifd, diag, which);
     return tiff_check_blocks(st, ifd, limits, diag, which);
   }
   if (!gimg_tiff_compression_known(ifd->compression)) {
@@ -1973,6 +2004,19 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
         "a YCbCr subsampling the format does not define");
       return GIMG_ERR_CORRUPT;
     }
+    // "YCbCrSubsampleVert shall always be less than or equal to
+    // YCbCrSubsampleHoriz" (section 21). The data units the section lays out
+    // - h*v luma samples, then Cb and Cr, a unit row spanning v image rows -
+    // are as well defined at 1x2 or 2x4 as at 2x1, so such a page is read as
+    // stored, and said, as damage, so that a strict load refuses it. libtiff
+    // 4.7.0, measured, reads 1x2 as this codec does and refuses 1x4 and 2x4
+    // outright ("can not handle image"), which is no other reading. Under
+    // JPEG compression the subsampling read is the JPEG's own, but the field
+    // is still one the section does not allow.
+    if (ifd->ycbcr_v > ifd->ycbcr_h) {
+      tiff_warn(diag, which, (size_t)ifd->at, GIMG_TIFF_TAG_YCBCR_SUBSAMPLING,
+          tiff_msg_ycbcr_vert);
+    }
     // Horizontal differencing is defined over rows of pixels, each sample
     // less the one SamplesPerPixel before it (section 14). Subsampled YCbCr
     // has no such rows: it is stored as data units of h*v luma samples and
@@ -2072,6 +2116,7 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
     return GIMG_ERR_UNSUPPORTED;
   }
 
+  tiff_check_tile_size(ifd, diag, which);
   return tiff_check_blocks(st, ifd, limits, diag, which);
 }
 

@@ -809,7 +809,9 @@ TEST(TiffPhotometricSpec, AStrictLoadRefusesAYCbCrSizeSectionTwentyOneDoesNotAll
     EXPECT_TRUE(strict.ok) << strict.why;
   }
   // Tiles: a TileWidth that is not a multiple of the subsampling is outside
-  // the section too, where the image itself is whole units.
+  // the section too, where the image itself is whole units. (Every such
+  // width is also not a multiple of 16, which section 15 refuses on its own
+  // account, later in the load: the first damage named is this one.)
   for (const bool whole : {true, false}) {
     SCOPED_TRACE(whole ? "tiles of whole units" : "tiles of a part unit");
     const uint32_t tw = whole ? 16u : 18u, tl = 16u, w = 32u, h = 16u;
@@ -826,6 +828,147 @@ TEST(TiffPhotometricSpec, AStrictLoadRefusesAYCbCrSizeSectionTwentyOneDoesNotAll
     } else {
       EXPECT_EQ(strict.result, GIMG_ERR_CORRUPT);
       EXPECT_EQ(strict.first_error, k_ycbcr_partial);
+    }
+  }
+}
+
+namespace {
+
+/** What the load says of YCbCrSubsampleVert greater than ...Horiz. */
+const char k_ycbcr_vert[] =
+    "YCbCrSubsampleVert is greater than YCbCrSubsampleHoriz, which TIFF 6.0 "
+    "section 21 does not allow; the page was read with the subsampling it "
+    "states";
+
+/** What the load says of a tile size section 15 does not allow. */
+const char k_tile_size[] =
+    "TileWidth or TileLength is not a multiple of 16, which TIFF 6.0 section "
+    "15 requires; the tiles were read as stored";
+
+} // namespace
+
+TEST(TiffPhotometricSpec, AYCbCrSubsamplingTallerThanWideIsReadAndRefusedWhenStrict) {
+  // Section 21: "YCbCrSubsampleVert shall always be less than or equal to
+  // YCbCrSubsampleHoriz." Its data units - h*v luma samples in rows of h,
+  // then Cb and Cr, a row of units spanning v image rows - are as defined at
+  // 1x2, 1x4 and 2x4 as at 2x1, so the default load reads them so, with a
+  // warning (tag 530, at the directory); a strict load refuses the file as
+  // damage. Each luma sample is a different value and the chroma is neutral,
+  // so every pixel names the sample the reader put there, which is checked
+  // against the section's layout, computed here. The controls are the
+  // subsamplings the section allows, read in silence and strict.
+  struct Case {
+    uint32_t hs, vs;
+    bool allowed;
+  };
+  const Case cases[] = {{1, 2, false}, {1, 4, false}, {2, 4, false},
+      {1, 1, true}, {2, 1, true}, {2, 2, true}, {4, 2, true}, {4, 4, true}};
+  for (const Case & c : cases) {
+    SCOPED_TRACE(std::to_string(c.hs) + "x" + std::to_string(c.vs));
+    const uint32_t w = 8, h = 8, uw = w / c.hs, uh = h / c.vs;
+    Bytes strip;
+    std::vector<uint32_t> want(w * h, 0u);
+    uint32_t k = 1;
+    for (uint32_t uy = 0; uy < uh; uy++) {
+      for (uint32_t ux = 0; ux < uw; ux++) {
+        for (uint32_t i = 0; i < c.hs * c.vs; i++) {
+          strip.push_back((uint8_t)k);
+          want[(uy * c.vs + i / c.hs) * w + ux * c.hs + i % c.hs] = k;
+          k = k % 254u + 1u;
+        }
+        strip.push_back(128u);
+        strip.push_back(128u);
+      }
+    }
+    std::vector<Ent> e = page(w, h, {8, 8, 8}, 6);
+    e.push_back(shorts(530, {c.hs, c.vs}));
+    const Bytes file = build(e, {strip});
+    const Decoded lenient = decode(file, GIMG_TIFF_NARROW_ROUND, true);
+    ASSERT_TRUE(lenient.ok) << lenient.why;
+    if (c.allowed) {
+      EXPECT_TRUE(lenient.load_said.empty()) << lenient.load_said[0].first;
+    } else {
+      ASSERT_EQ(lenient.load_said.size(), 1u);
+      EXPECT_EQ(lenient.load_said[0].first, k_ycbcr_vert);
+      EXPECT_EQ(lenient.load_said[0].second, 530u);
+    }
+    ASSERT_EQ(lenient.w, w);
+    ASSERT_EQ(lenient.h, h);
+    for (uint32_t i = 0; i < w * h; i++) {
+      for (unsigned ch = 0; ch < 3u; ch++) {
+        ASSERT_EQ(lenient.v[i * 4u + ch], want[i])
+            << "pixel " << i % w << "," << i / w << " channel " << ch;
+      }
+    }
+    const Decoded strict = decode(file, GIMG_TIFF_NARROW_ROUND, false, 1);
+    if (c.allowed) {
+      EXPECT_TRUE(strict.ok) << strict.why;
+    } else {
+      EXPECT_EQ(strict.result, GIMG_ERR_CORRUPT);
+      EXPECT_EQ(strict.first_error, k_ycbcr_vert);
+    }
+  }
+}
+
+TEST(TiffPhotometricSpec, ATileSizeSectionFifteenDoesNotAllowIsReadAndRefusedWhenStrict) {
+  // Section 15: "TileWidth must be a multiple of 16" and "TileLength must be
+  // a multiple of 16". A tile of another size is still a rectangle of pixels
+  // at an offset: the default load reads it as stored, with one warning at
+  // the directory naming TileWidth (322) when that is at fault and
+  // TileLength (323) otherwise, and a strict load refuses the file as damage.
+  // Every tile is checked against the same picture stored in one strip; the
+  // controls are sizes the section allows, read in silence and strict.
+  // libtiff reads every one of these as this codec does
+  // (TiffOracle.TileSizesSectionFifteenDoesNotAllowReadAsLibtiffReadsThem).
+  struct Case {
+    uint32_t tw, tl;
+    uint32_t tag; ///< 0 for a size the section allows.
+  };
+  const Case cases[] = {{16, 16, 0}, {32, 16, 0}, {16, 48, 0}, {8, 8, 322},
+      {16, 8, 323}, {8, 16, 322}, {24, 32, 322}, {20, 20, 322}, {32, 20, 323},
+      {1, 1, 322}};
+  const uint32_t w = 40, h = 36;
+  Bytes picture(w * h);
+  for (uint32_t i = 0; i < w * h; i++) {
+    picture[i] = (uint8_t)((7u * (i % w) + 13u * (i / w)) % 251u);
+  }
+  const Decoded stripped = decode(build(page(w, h, {8}, 1), {picture}));
+  ASSERT_TRUE(stripped.ok) << stripped.why;
+  for (const Case & c : cases) {
+    SCOPED_TRACE(std::to_string(c.tw) + "x" + std::to_string(c.tl));
+    std::vector<Bytes> tiles;
+    for (uint32_t ty = 0; ty < h; ty += c.tl) {
+      for (uint32_t tx = 0; tx < w; tx += c.tw) {
+        Bytes t(c.tw * c.tl, 0u);
+        for (uint32_t y = 0; y < c.tl && ty + y < h; y++) {
+          for (uint32_t x = 0; x < c.tw && tx + x < w; x++) {
+            t[y * c.tw + x] = picture[(ty + y) * w + tx + x];
+          }
+        }
+        tiles.push_back(t);
+      }
+    }
+    const std::vector<Ent> e = {longs(256, {w}), longs(257, {h}), shorts(258, {8}),
+        shorts(259, {1}), shorts(262, {1}), shorts(277, {1}), shorts(284, {1}),
+        longs(322, {c.tw}), longs(323, {c.tl})};
+    const Bytes file = build_tiled(e, tiles);
+    const Decoded lenient = decode(file, GIMG_TIFF_NARROW_ROUND, true);
+    ASSERT_TRUE(lenient.ok) << lenient.why;
+    EXPECT_EQ(lenient.v, stripped.v) << "a tile is a storage layout";
+    if (c.tag == 0u) {
+      EXPECT_TRUE(lenient.load_said.empty()) << lenient.load_said[0].first;
+    } else {
+      ASSERT_EQ(lenient.load_said.size(), 1u);
+      EXPECT_EQ(lenient.load_said[0].first, k_tile_size);
+      EXPECT_EQ(lenient.load_said[0].second, c.tag);
+    }
+    const Decoded strict = decode(file, GIMG_TIFF_NARROW_ROUND, false, 1);
+    if (c.tag == 0u) {
+      EXPECT_TRUE(strict.ok) << strict.why;
+      EXPECT_EQ(strict.v, stripped.v);
+    } else {
+      EXPECT_EQ(strict.result, GIMG_ERR_CORRUPT);
+      EXPECT_EQ(strict.first_error, k_tile_size);
     }
   }
 }
