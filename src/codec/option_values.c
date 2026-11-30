@@ -54,7 +54,8 @@ bool gimg_load_options_in_range(const GIMG_Load_Options * options) {
   }
   return options->strict <= 1u &&
       options->bmp_rgb32_alpha <= GIMG_BMP_RGB32_ALPHA_HEURISTIC &&
-      options->tiff_narrowing <= GIMG_TIFF_NARROW_TRUNCATE;
+      options->tiff_narrowing <= GIMG_TIFF_NARROW_TRUNCATE &&
+      options->webp_late_alph <= GIMG_WEBP_LATE_ALPH_APPLY;
 }
 
 bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {

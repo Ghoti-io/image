@@ -184,6 +184,26 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   the frame an error and the still image a warning) refuses both, and
   image-rs refuses the frame, which are no other reading. dwebp and image-rs
   refuse the file without VP8X.
+- **`ALPH` after `VP8 `.** Section 2.7 orders the chunks of the extended
+  format, ALPH before the bitstream, as a MUST, and the simple format has no
+  ALPH; an ALPH after a VP8 bitstream is damage, which the load reports at
+  the ALPH chunk and a strict load refuses (until 2026-11-30 it was applied
+  without a report). The references read it two ways, measured as black
+  boxes on 2026-11-30 (a VP8 of `cwebp -noalpha`, an uncompressed ALPH whose
+  samples all differ): dwebp 1.5.0 ignores it (the still image is opaque);
+  image-rs's image-webp applies it to a still image whose VP8X declares
+  alpha, and ignores it in a frame, in the simple format and under a VP8X
+  without the alpha flag; libwebp's demuxer (Pillow 11.1) refuses the still
+  image with VP8X and the frame, and reads the simple-format file without
+  the ALPH; webpmux will not take such a frame out, and webpinfo calls every
+  one of them an error. Ignoring it is every reading but image-rs's still
+  image, so it is the default, and `GIMG_Load_Options.webp_late_alph` =
+  `GIMG_WEBP_LATE_ALPH_APPLY` applies it where image-rs does - a still
+  image whose VP8X declares alpha - and nowhere else, since no reference
+  applies one anywhere else. The warning says which was done. An ALPH
+  *before* a VP8 in a file without VP8X, which the simple format does not
+  allow either, is still applied without a report; dwebp, the demuxer and
+  image-rs all refuse that file.
 - **VP8L encode** of a still image (first document item): Huffman over
   literals, subtract-green when `webp_effort` ≥ 1, optional `ICCP` / `EXIF` /
   `XMP ` via `VP8X`. See Save.
@@ -425,6 +445,7 @@ chunk's four letters read as a big-endian number (`'ANMF'` is `0x414E4D46`).
 | Decode | A VP8 partition the bool decoder runs past, by no more than the two bytes it allows (counting the warm-up's bytes a partition under two bytes lacks) | The frame; 0 for the first partition, 1 + *n* for token partition *n* | Where the partition ends | The missing bytes are read as zeros |
 | Load | An ANMF duration above 65535 ms | The frame | The ANMF chunk | Clamped to 65535 ms |
 | Load | `ALPH` beside `VP8L` where the container does not allow one (without VP8X, or after the bitstream), in a still image or a frame; one between VP8X and the VP8L is valid and ignored without a report | The image or frame | The ALPH chunk | Set aside |
+| Load | `ALPH` after a `VP8 ` bitstream, out of the order RFC 9649 section 2.7 requires, in a still image or a frame | The image or frame | The ALPH chunk | Ignored; with `webp_late_alph` = `GIMG_WEBP_LATE_ALPH_APPLY`, applied in a still image whose VP8X declares alpha, and the warning says so |
 | Load | A second `VP8 `, `VP8L` or `ALPH` chunk in a still image | 0 | That chunk | Only the first is used |
 | Load | One to seven bytes at the end of the RIFF payload | none | Where they start | Ignored |
 | Load | An ICCP profile that is not one, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see @ref api_options_color_info) | none | The ICCP payload | Left out of every decoded raster's colour description; kept in the raw blocks, so a WebP save writes it back. Until 2026-11 it was attached |

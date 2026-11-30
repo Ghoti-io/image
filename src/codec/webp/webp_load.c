@@ -139,6 +139,34 @@ static const char webp_msg_alph_misplaced[] =
     "carries its own alpha";
 
 /**
+ * An ALPH chunk after a VP8 (lossy) bitstream, in a still image or a frame.
+ *
+ * RFC 9649 section 2.7 gives the chunks of the extended format in an order
+ * that MUST be kept, ALPH before the bitstream it is the alpha of, and the
+ * simple format has no ALPH at all; one after the bitstream is damage. The
+ * references, run as black boxes (2026-11-30), read it two ways and refuse
+ * it a third:
+ *   - dwebp 1.5.0 ignores it: the still image decodes opaque, as without it;
+ *   - image-rs's image-webp applies it to a still image whose VP8X declares
+ *     alpha, and ignores it in a frame, in the simple format and under a
+ *     VP8X without the alpha flag;
+ *   - libwebp's demuxer (Pillow, webpinfo, webpmux) refuses the still image
+ *     with VP8X and the frame, and ignores it in the simple format.
+ * Every reference that reads such a file ignores the ALPH except image-rs's
+ * still image with VP8X alpha, so ignoring it is the default, and
+ * GIMG_Load_Options.webp_late_alph = GIMG_WEBP_LATE_ALPH_APPLY gives
+ * image-rs's reading there. Either way it is reported as damage, and a
+ * strict load refuses it. (Until 2026-11-30 it was applied everywhere,
+ * without a report.)
+ */
+static const char webp_msg_alph_after_vp8[] =
+    "an ALPH chunk after the VP8 bitstream, out of the order RFC 9649 "
+    "section 2.7 requires, was ignored";
+static const char webp_msg_alph_after_vp8_applied[] =
+    "an ALPH chunk after the VP8 bitstream, out of the order RFC 9649 "
+    "section 2.7 requires, was applied (GIMG_WEBP_LATE_ALPH_APPLY)";
+
+/**
  * List nested bitstream chunks inside an ANMF payload the way webpinfo does:
  * after the 16-byte ANMF header, optional ALPH then VP8 / VP8L.
  * When @a frame is non-NULL, also records payload spans on that frame.
@@ -229,6 +257,17 @@ GIMG_NODISCARD static GIMG_Result webp_walk_anmf_payload(gimg_webp_doc_state_t *
           frame->alph_payload_off - 8u, GIMG_WEBP_ALPH,
           webp_msg_alph_misplaced);
     }
+  }
+  if (frame && frame->alph_payload_size > 0u && frame->vp8_payload_size > 0u &&
+      frame->alph_payload_off > frame->vp8_payload_off) {
+    // Out of order (webp_msg_alph_after_vp8): ignored, under either value of
+    // webp_late_alph, since no reference applies one in a frame. Forgotten
+    // here, so the frame is opaque to every later reader of it, the
+    // keyframe test included, and not only to its decode.
+    webp_load_warn(diagnostics, (uint32_t)st->frame_count,
+        frame->alph_payload_off - 8u, GIMG_WEBP_ALPH, webp_msg_alph_after_vp8);
+    frame->alph_payload_off = 0u;
+    frame->alph_payload_size = 0u;
   }
   return GIMG_OK;
 }
@@ -368,6 +407,8 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
   // Whether the first ALPH stood where the container allows one beside a
   // VP8L: after VP8X and before the bitstream (webp_msg_alph_misplaced).
   int first_alph_placed = 0;
+  // Whether the first ALPH came after the first VP8 (webp_msg_alph_after_vp8).
+  int first_alph_late = 0;
   int pad_missing = 0;
   while (off + 8u <= riff_end) {
     const unsigned char * p = bytes + off;
@@ -445,6 +486,7 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
       else {
         first_alph_off = off;
         first_alph_placed = state->has_vp8x && top_vp8l == 0u;
+        first_alph_late = top_vp8 > 0u;
       }
     }
     else if (fourcc == GIMG_WEBP_ANIM) {
@@ -557,6 +599,16 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
     // where the ALPH stands somewhere the container does not allow one.
     webp_load_warn(diagnostics, 0u, first_alph_off, GIMG_WEBP_ALPH,
         webp_msg_alph_misplaced);
+  }
+  if (state->frame_count == 0u && first_alph_late && top_vp8l == 0u) {
+    // The decode reads the first ALPH only when it comes before the VP8, or
+    // when this is set (webp_msg_alph_after_vp8).
+    state->apply_late_alph = options &&
+        options->webp_late_alph == GIMG_WEBP_LATE_ALPH_APPLY &&
+        state->has_vp8x && (state->vp8x_flags & GIMG_WEBP_VP8X_ALPHA);
+    webp_load_warn(diagnostics, 0u, first_alph_off, GIMG_WEBP_ALPH,
+        state->apply_late_alph ? webp_msg_alph_after_vp8_applied
+                               : webp_msg_alph_after_vp8);
   }
 
   if (state->canvas_width == 0u || state->canvas_height == 0u) {
@@ -838,7 +890,13 @@ GIMG_NODISCARD static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * code
   for (size_t i = 0; i < st->chunk_count; ++i) {
     const gimg_webp_chunk_t * c = &st->chunks[i];
     if (c->fourcc == GIMG_WEBP_ALPH && !alph) {
-      alph = c;
+      // The chunks are in file order, so a VP8 already found means this ALPH
+      // is after it: ignored unless the load asked otherwise
+      // (webp_msg_alph_after_vp8). Any ALPH after that one is after the VP8
+      // too, and is ignored the same way.
+      if (!vp8 || st->apply_late_alph) {
+        alph = c;
+      }
     }
     else if (c->fourcc == GIMG_WEBP_VP8 && !vp8) {
       vp8 = c;

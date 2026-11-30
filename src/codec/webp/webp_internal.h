@@ -160,6 +160,10 @@ typedef struct {
   int is_lossy;       ///< At least one VP8  bitstream present.
   int is_lossless;    ///< At least one VP8L bitstream present.
   int has_anim_chunk;
+  /** A still image's ALPH after its VP8 bitstream is applied rather than
+   * ignored: GIMG_Load_Options.webp_late_alph asked for it and the VP8X
+   * declares alpha (webp_msg_alph_after_vp8 in webp_load.c). */
+  int apply_late_alph;
   uint8_t bgcolor_rgba[4]; ///< From ANIM; meaningful when has_anim_chunk.
   uint16_t loop_count;     ///< From ANIM; 0 = forever.
   const unsigned char * iccp;

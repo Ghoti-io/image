@@ -188,7 +188,8 @@ void gimg_codec_discard(GIMG_Codec * codec);
  * @{
  */
 
-/** GIMG_Load_Options: `strict`, `bmp_rgb32_alpha` and `tiff_narrowing`. */
+/** GIMG_Load_Options: `strict`, `bmp_rgb32_alpha`, `tiff_narrowing` and
+ * `webp_late_alph`. */
 bool gimg_load_options_in_range(const GIMG_Load_Options * options);
 
 /** GIMG_Decode_Options: `strict`, `jpeg_zero_fill_truncated_scans`,

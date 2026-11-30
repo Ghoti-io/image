@@ -259,6 +259,14 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
  * what ImageMagick reads such a file as. */
 #define GIMG_TIFF_NARROW_TRUNCATE 1
 
+/** GIMG_Load_Options.webp_late_alph: a WebP ALPH chunk after the VP8
+ * bitstream it would be the alpha of is ignored. The default. */
+#define GIMG_WEBP_LATE_ALPH_IGNORE 0
+/** Such an ALPH is applied in a still image whose VP8X declares alpha, which
+ * is image-rs's reading; elsewhere it is ignored, as every reference that
+ * reads such a file ignores it. */
+#define GIMG_WEBP_LATE_ALPH_APPLY 1
+
 /**
  * @brief Load options (limits, strict, etc.).
  * @see api_options
@@ -338,7 +346,23 @@ typedef struct {
    * Any other value is refused with GIMG_ERR_INVALID before anything is
    * read, whatever the format. Ignored for non-TIFF. */
   uint8_t tiff_narrowing;
-  uint8_t _reserved[6]; ///< Zero; room to grow.
+  /** WebP: what becomes of an ALPH chunk after the VP8 (lossy) bitstream
+   * it would be the alpha of.
+   *
+   * RFC 9649 section 2.7 orders the chunks of the extended format, ALPH
+   * before the bitstream, as a MUST, so such a file is damaged, and the
+   * load reports the ALPH as damage (a strict load refuses the file) under
+   * either value. The references read it two ways: dwebp ignores it, and
+   * image-rs applies it to a still image whose VP8X declares alpha; libwebp's
+   * demuxer refuses that file. GIMG_WEBP_LATE_ALPH_IGNORE (0, the default)
+   * ignores it, as dwebp does. GIMG_WEBP_LATE_ALPH_APPLY applies it where
+   * image-rs does, a still image whose VP8X declares alpha; in an animation
+   * frame, in the simple format and under a VP8X without the alpha flag every
+   * reference that reads the file ignores it, and so does this, whatever the
+   * option says. Any other value is refused with GIMG_ERR_INVALID before
+   * anything is read, whatever the format. Ignored for non-WebP. */
+  uint8_t webp_late_alph;
+  uint8_t _reserved[5]; ///< Zero; room to grow.
   /** Called when a file names an ICC profile rather than carrying one.
    *
    * BMP's PROFILE_LINKED is the case: the header holds a file path. This
@@ -404,8 +428,8 @@ GIMG_API void gimg_load_options_init(
  *
  * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, when @p options
  *   or its `limits` was not made by its initialiser (see
- *   \ref GIMG_STRUCT_HEADER_INIT) or `strict`, `bmp_rgb32_alpha` or
- *   `tiff_narrowing` holds a
+ *   \ref GIMG_STRUCT_HEADER_INIT) or `strict`, `bmp_rgb32_alpha`,
+ *   `tiff_narrowing` or `webp_late_alph` holds a
  *   value its field does not define, and for @p diagnostics not made by its
  *   initialiser, a NULL @p stream or @p out_doc, or an output @p stream
  *   (the NULL arguments were GIMG_ERR_INTERNAL until 2026-11);

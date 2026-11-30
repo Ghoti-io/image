@@ -153,6 +153,11 @@ TEST(LoadOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                     o->tiff_narrowing = static_cast<uint8_t>(v);
                   }),
         (Values{GIMG_TIFF_NARROW_ROUND, GIMG_TIFF_NARROW_TRUNCATE}));
+    EXPECT_EQ(sweep_load(file,
+                  [](GIMG_Load_Options * o, unsigned v) {
+                    o->webp_late_alph = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_WEBP_LATE_ALPH_IGNORE, GIMG_WEBP_LATE_ALPH_APPLY}));
     files++;
   }
   EXPECT_EQ(files, 6u);
