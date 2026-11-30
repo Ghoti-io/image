@@ -167,6 +167,23 @@ static const char webp_msg_alph_after_vp8_applied[] =
     "section 2.7 requires, was applied (GIMG_WEBP_LATE_ALPH_APPLY)";
 
 /**
+ * An ALPH chunk before the VP8 (lossy) bitstream of a file without VP8X.
+ *
+ * RFC 9649 section 2.5: the simple (lossy) format is the RIFF header and one
+ * 'VP8 ' chunk, and ALPH belongs to the extended format (section 2.7), whose
+ * VP8X says the file has alpha. So an ALPH in a file without VP8X is damage,
+ * wherever it stands. Every reference refuses such a file (measured as black
+ * boxes, 2026-11-30): dwebp 1.5.0, libwebp's demuxer behind Pillow 11.1, and
+ * image-rs's image-webp. A refusal is no other reading, so there is no flag:
+ * it is ignored, as an ALPH after the bitstream is by default, the picture
+ * decodes opaque from the VP8 alone, and it is reported as damage, which a
+ * strict load refuses. (Until 2026-11-30 it was applied without a report.)
+ */
+static const char webp_msg_alph_simple[] =
+    "an ALPH chunk in a file without VP8X (the simple format, which has no "
+    "ALPH) was ignored";
+
+/**
  * List nested bitstream chunks inside an ANMF payload the way webpinfo does:
  * after the 16-byte ANMF header, optional ALPH then VP8 / VP8L.
  * When @a frame is non-NULL, also records payload spans on that frame.
@@ -600,6 +617,13 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
     webp_load_warn(diagnostics, 0u, first_alph_off, GIMG_WEBP_ALPH,
         webp_msg_alph_misplaced);
   }
+  if (state->frame_count == 0u && top_alph > 0u && !first_alph_late &&
+      top_vp8 > 0u && top_vp8l == 0u && !state->has_vp8x) {
+    // The decode applies no ALPH in a file without VP8X
+    // (webp_msg_alph_simple).
+    webp_load_warn(diagnostics, 0u, first_alph_off, GIMG_WEBP_ALPH,
+        webp_msg_alph_simple);
+  }
   if (state->frame_count == 0u && first_alph_late && top_vp8l == 0u) {
     // The decode reads the first ALPH only when it comes before the VP8, or
     // when this is set (webp_msg_alph_after_vp8).
@@ -893,8 +917,9 @@ GIMG_NODISCARD static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * code
       // The chunks are in file order, so a VP8 already found means this ALPH
       // is after it: ignored unless the load asked otherwise
       // (webp_msg_alph_after_vp8). Any ALPH after that one is after the VP8
-      // too, and is ignored the same way.
-      if (!vp8 || st->apply_late_alph) {
+      // too, and is ignored the same way. Without VP8X there is no ALPH to
+      // apply, before the VP8 or after it (webp_msg_alph_simple).
+      if (st->has_vp8x && (!vp8 || st->apply_late_alph)) {
         alph = c;
       }
     }

@@ -200,10 +200,16 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   image, so it is the default, and `GIMG_Load_Options.webp_late_alph` =
   `GIMG_WEBP_LATE_ALPH_APPLY` applies it where image-rs does - a still
   image whose VP8X declares alpha - and nowhere else, since no reference
-  applies one anywhere else. The warning says which was done. An ALPH
-  *before* a VP8 in a file without VP8X, which the simple format does not
-  allow either, is still applied without a report; dwebp, the demuxer and
-  image-rs all refuse that file.
+  applies one anywhere else. The warning says which was done.
+- **`ALPH` before `VP8 ` without `VP8X`.** The simple format (section 2.5)
+  is one VP8 chunk, and ALPH belongs to the extended format, so an ALPH in a
+  file without VP8X is damage wherever it stands. dwebp 1.5.0, libwebp's
+  demuxer (Pillow 11.1) and image-rs all refuse such a file, measured as
+  black boxes on 2026-11-30, and a refusal is no other reading, so there is
+  no option: the ALPH is ignored, as one after the bitstream is by default,
+  the picture is the VP8's alone (opaque), and the load reports the ALPH as
+  damage at its chunk, which a strict load refuses. Until 2026-11-30 it was
+  applied without a report.
 - **VP8L encode** of a still image (first document item): Huffman over
   literals, subtract-green when `webp_effort` ≥ 1, optional `ICCP` / `EXIF` /
   `XMP ` via `VP8X`. See Save.

@@ -3449,6 +3449,70 @@ TEST(DecodeDiagWebp, AStillImagesAlphAfterVp8IsDamageIgnoredUnlessAsked) {
   }
 }
 
+/**
+ * The simple format (RFC 9649 section 2.5) is one VP8 chunk; ALPH belongs to
+ * the extended format, whose VP8X says the file has alpha. So an ALPH before
+ * the VP8 of a file without VP8X is damage too, and every reference refuses
+ * the file (dwebp 1.5.0, libwebp's demuxer behind Pillow 11.1, image-rs;
+ * measured as black boxes, 2026-11-30). A refusal is no other reading: it is
+ * ignored under either value of webp_late_alph, the picture is the VP8's
+ * alone, and it is reported as damage, which a strict load refuses. The
+ * control: the same ALPH and VP8 under a VP8X with the alpha flag, applied and
+ * not reported.
+ */
+TEST(DecodeDiagWebp, AnAlphInTheSimpleFormatIsDamageAndIgnored) {
+  const Bytes bits = bitstream(6, 1);
+  ASSERT_FALSE(bits.empty());
+  Bytes body = {'W', 'E', 'B', 'P'};
+  put_chunk(body, "ALPH", ramp_alph());
+  put_chunk(body, "VP8 ", bits);
+  const Bytes file = riff(body);
+  Bytes control = {'W', 'E', 'B', 'P'};
+  put_chunk(control, "VP8 ", bits);
+  const Decoded opaque = decode(riff(control), 0, kNoOptions);
+  ASSERT_EQ(opaque.r, GIMG_OK);
+  ASSERT_EQ(opaque.px.size(), static_cast<size_t>(kW) * kH * 4u);
+  for (size_t i = 3; i < opaque.px.size(); i += 4) {
+    ASSERT_EQ(opaque.px[i], 255u) << "pixel " << i / 4u;
+  }
+  Bytes extended = {'W', 'E', 'B', 'P'};
+  put_chunk(extended, "VP8X", still_vp8x());
+  put_chunk(extended, "ALPH", ramp_alph());
+  put_chunk(extended, "VP8 ", bits);
+  Loaded valid;
+  load_late(riff(extended), valid, GIMG_WEBP_LATE_ALPH_IGNORE, true);
+  ASSERT_EQ(valid.r, GIMG_OK);
+  EXPECT_TRUE(valid.diags.empty());
+  const Decoded applied = decode_item(valid.doc, 0, kStrictDiag);
+  ASSERT_EQ(applied.r, GIMG_OK);
+  ASSERT_EQ(applied.px.size(), opaque.px.size());
+  EXPECT_NE(applied.px, opaque.px);
+  for (const uint8_t late :
+      {(uint8_t)GIMG_WEBP_LATE_ALPH_IGNORE, (uint8_t)GIMG_WEBP_LATE_ALPH_APPLY}) {
+    SCOPED_TRACE(late == GIMG_WEBP_LATE_ALPH_APPLY ? "asked to apply late ones"
+                                                   : "the default");
+    Loaded l;
+    load_late(file, l, late, false);
+    ASSERT_EQ(l.r, GIMG_OK);
+    ASSERT_EQ(l.diags.size(), 1u);
+    expect_load_warning(l, {"webp", 0u, GIMG_DIAG_NO_INDEX, 12u, kAlph});
+    EXPECT_EQ(l.diags[0].cause, GIMG_DIAG_CAUSE_DAMAGE);
+    EXPECT_FALSE(said_applied(l.diags[0]));
+    ASSERT_NE(l.diags[0].recommended_action, nullptr);
+    EXPECT_NE(std::strstr(l.diags[0].recommended_action, "without VP8X"),
+        nullptr);
+    const Decoded d = decode_item(l.doc, 0, kStrictDiag);
+    ASSERT_EQ(d.r, GIMG_OK);
+    EXPECT_EQ(d.px, opaque.px);
+    Loaded strict;
+    load_late(file, strict, late, true);
+    EXPECT_EQ(strict.r, GIMG_ERR_CORRUPT);
+    ASSERT_EQ(strict.diags.size(), 1u);
+    expect_at(strict.diags[0], {"webp", 0u, GIMG_DIAG_NO_INDEX, 12u, kAlph},
+        GIMG_DIAG_ERROR);
+  }
+}
+
 /** In a frame no reference that reads the file applies an ALPH after the VP8
  * (image-rs ignores it; libwebp's demuxer and webpmux refuse the file), so it
  * is ignored under either value of webp_late_alph, and reported as damage. */
