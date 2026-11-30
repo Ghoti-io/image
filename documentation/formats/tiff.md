@@ -101,7 +101,7 @@ refused; a Predictor's is judged below), an entry with no values, a tag repeated
 is used), metadata larger than any real one (ImageDescription, the ASCII
 information tags, ICCProfile, JPEGTables, XMP; dropped), a RATIONAL with a
 pixel aspect ratio under ResolutionUnit 1 whose lowest terms pass 32 bits
-(ignored), a RATIONAL with a
+(ignored), an XResolution or YResolution of zero, a ResolutionUnit TIFF 6.0 does not define (past 3), or one of XResolution and YResolution without the other (no resolution or ratio is taken from the directory; each was dropped without a word, or became a resolution with that axis at 0, until 2026-11-29), a RATIONAL with a
 zero denominator or a value of the wrong type or count where a resolution,
 StoNits, WhitePoint, PrimaryChromaticities or YCbCrSubSampling is read
 (ignored), YCbCrCoefficients or ReferenceBlackWhite out of range (their

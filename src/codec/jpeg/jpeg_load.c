@@ -2565,7 +2565,22 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         (unsigned char)state->app0_jfif[9]);
     const uint32_t yd = (uint32_t)(((unsigned char)state->app0_jfif[10] << 8) |
         (unsigned char)state->app0_jfif[11]);
-    if (units == 1 || units == 2) {
+    // A density of zero says nothing (JFIF 1.02: Xdensity and Ydensity
+    // "must not be zero"), and units past 2 are none JFIF defines. Each
+    // used to be dropped without a word; each is now a recovery, said, and
+    // refused under strict. Units 0 with equal densities is not one: that is
+    // how JFIF writes "square pixels", below.
+    const size_t jfif_at =
+        state->app0_jfif_offset ? state->app0_jfif_offset - 4u : 0u;
+    const bool unusable = units > 2u || xd == 0u || yd == 0u;
+    if (unusable) {
+      jpeg_load_warn(diagnostics, jfif_at, GIMG_JPEG_MARKER_APP0,
+          units > 2u ? "the JFIF segment names density units other than 0, 1 "
+                       "or 2; no resolution or pixel aspect ratio is reported"
+                     : "the JFIF segment gives a density of zero; no "
+                       "resolution or pixel aspect ratio is reported");
+    }
+    if (!unusable && (units == 1 || units == 2)) {
       r = gimg_doc_ensure_meta_common(doc, &meta_common);
       if (r != GIMG_OK) {
         gimg_doc_destroy(doc);
@@ -2573,7 +2588,10 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       }
     }
     GIMG_Result set = GIMG_OK;
-    if (units == 1) {
+    if (unusable) {
+      // Said above; nothing to set.
+    }
+    else if (units == 1) {
       set = gimg_own_call(gimg_meta_common_set_dpi(meta_common, xd, yd));
     }
     else if (units == 2) {
@@ -2583,7 +2601,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       set = gimg_own_call(gimg_meta_common_set_dpi(meta_common,
           gimg_dots_per_cm_to_dpi(xd, 1u), gimg_dots_per_cm_to_dpi(yd, 1u)));
     }
-    else if (units == 0 && xd > 0u && yd > 0u && xd != yd) {
+    else if (units == 0 && xd != yd) {
       // JFIF 1.02: units 0 means the density fields are not a resolution at
       // all - they are the pixel's aspect ratio, and the file says nothing
       // about how big anything is.  That is exactly what PNG's pHYs unit 0

@@ -381,6 +381,248 @@ TEST(StrictLoad, ATiffWithAZeroDenominatorIsRefused) {
 }
 
 // ---------------------------------------------------------------------------
+// A resolution or pixel aspect ratio the file states and the loader cannot
+// use: a zero term, a unit the format does not define, a negative field, one
+// axis without the other. Each was dropped without a word until 2026-11-29
+// (a PNG pHYs of unit 0 with a zero term, a JFIF density of zero or units
+// past 2, a TIFF resolution of zero, a ResolutionUnit past 3 or one of the
+// two resolutions alone, a BMP's negative or one-axis biXPelsPerMeter), or
+// became a resolution with that axis at 0. Each is now a load warning that
+// strict refuses, and the document states neither.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** What a lenient load of @p file left in the document. */
+struct Stated {
+  bool loaded = false;
+  bool has_dpi = false;
+  uint32_t dpi_x = 0, dpi_y = 0;
+  bool has_aspect = false;
+  uint32_t aspect_num = 0, aspect_den = 0;
+};
+
+Stated stated(const Bytes & file) {
+  Stated out;
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  if (gimg_doc_load(s, nullptr, nullptr, &doc) == GIMG_OK && doc) {
+    out.loaded = true;
+    const GIMG_Meta_Common * m = gimg_doc_meta_common(doc);
+    if (m && gimg_meta_common_dpi(m, &out.dpi_x, &out.dpi_y) == GIMG_OK) {
+      out.has_dpi = out.dpi_x != 0u || out.dpi_y != 0u;
+    }
+    out.has_aspect = gimg_doc_pixel_aspect_ratio(
+                         doc, &out.aspect_num, &out.aspect_den) != 0;
+    gimg_doc_destroy(doc);
+  }
+  gimg_stream_destroy(s);
+  return out;
+}
+
+/** The contract for a file whose resolution cannot be used: strict refuses
+ *  it with the one warning, and a lenient load states neither a resolution
+ *  nor a ratio. */
+void expect_unusable(const Bytes & file, const char * codec, const char * what) {
+  SCOPED_TRACE(what);
+  expect_strict_refuses(file, codec);
+  const Load lenient = load(file, 0);
+  ASSERT_EQ(lenient.diags.size(), 1u) << "one warning, for the resolution";
+  EXPECT_STREQ(lenient.diags[0].codec_name, codec);
+  const Stated st = stated(file);
+  ASSERT_TRUE(st.loaded);
+  EXPECT_FALSE(st.has_dpi) << st.dpi_x << " x " << st.dpi_y;
+  EXPECT_FALSE(st.has_aspect) << st.aspect_num << ":" << st.aspect_den;
+}
+
+Bytes phys(uint32_t x, uint32_t y, uint8_t unit) {
+  Bytes b;
+  be32(b, x);
+  be32(b, y);
+  b.push_back(unit);
+  return b;
+}
+
+/** This library's JPEG with its JFIF APP0's units and densities replaced. */
+Bytes jpeg_jfif(uint8_t units, uint16_t xd, uint16_t yd) {
+  Bytes f = jpeg(16, 16, false);
+  EXPECT_EQ(f[3], 0xE0u);
+  EXPECT_EQ(0, memcmp(&f[6], "JFIF", 5));
+  f[13] = units;
+  f[14] = (uint8_t)(xd >> 8);
+  f[15] = (uint8_t)xd;
+  f[16] = (uint8_t)(yd >> 8);
+  f[17] = (uint8_t)yd;
+  return f;
+}
+
+/** A 1x1 grayscale TIFF. @p x_res and @p y_res are numerators over 1, each
+ *  left out when its @p with_ flag is false; @p unit is ResolutionUnit, left
+ *  out when 0. */
+Bytes tiff_res(bool with_x, uint32_t x_res, bool with_y, uint32_t y_res,
+    uint16_t unit) {
+  struct E {
+    uint16_t tag, type;
+    uint32_t value;
+  };
+  std::vector<E> e = {{256, 3, 1}, {257, 3, 1}, {258, 3, 8}, {259, 3, 1},
+      {262, 3, 1}, {273, 4, 0}, {278, 3, 1}, {279, 4, 1}};
+  if (with_x) {
+    e.push_back({282, 5, 0});
+  }
+  if (with_y) {
+    e.push_back({283, 5, 0});
+  }
+  if (unit != 0u) {
+    e.push_back({296, 3, unit});
+  }
+  const uint32_t n = (uint32_t)e.size();
+  const uint32_t data = 8 + 2 + n * 12 + 4;
+  // Rationals at data and data + 8, the pixel after them.
+  for (E & x : e) {
+    if (x.tag == 273) {
+      x.value = data + 16;
+    }
+    else if (x.tag == 282) {
+      x.value = data;
+    }
+    else if (x.tag == 283) {
+      x.value = data + 8;
+    }
+  }
+  Bytes b = {'I', 'I', 42, 0};
+  le32(b, 8);
+  le16(b, n);
+  for (const E & x : e) {
+    le16(b, x.tag);
+    le16(b, x.type);
+    le32(b, 1);
+    if (x.type == 3) {
+      le16(b, x.value);
+      le16(b, 0);
+    }
+    else {
+      le32(b, x.value);
+    }
+  }
+  le32(b, 0);
+  le32(b, x_res);
+  le32(b, 1);
+  le32(b, y_res);
+  le32(b, 1);
+  b.push_back(0x80);
+  return b;
+}
+
+/** A 1x1 24-bit BMP with the given biXPelsPerMeter and biYPelsPerMeter. */
+Bytes bmp_ppm(int32_t x_ppm, int32_t y_ppm) {
+  Bytes b = {'B', 'M'};
+  le32(b, 14 + 40 + 4);
+  le32(b, 0);
+  le32(b, 14 + 40);
+  le32(b, 40);
+  le32(b, 1);
+  le32(b, 1);
+  le16(b, 1);
+  le16(b, 24);
+  le32(b, 0);
+  le32(b, 4);
+  le32(b, (uint32_t)x_ppm);
+  le32(b, (uint32_t)y_ppm);
+  le32(b, 0);
+  le32(b, 0);
+  b.insert(b.end(), {30, 20, 10, 0});
+  return b;
+}
+
+} // namespace
+
+TEST(UnusableResolution, APngPhysWithAZeroTermIsReported) {
+  expect_unusable(png_rgb({{"pHYs", phys(0, 3, 0)}}), "png", "unit 0, x 0");
+  expect_unusable(png_rgb({{"pHYs", phys(3, 0, 0)}}), "png", "unit 0, y 0");
+  expect_unusable(png_rgb({{"pHYs", phys(0, 0, 0)}}), "png", "unit 0, both 0");
+  expect_unusable(png_rgb({{"pHYs", phys(0, 2835, 1)}}), "png", "unit 1, x 0");
+  expect_unusable(png_rgb({{"pHYs", phys(2835, 0, 1)}}), "png", "unit 1, y 0");
+}
+
+TEST(UnusableResolution, AJfifDensityOfZeroOrAnUndefinedUnitIsReported) {
+  expect_unusable(jpeg_jfif(0, 0, 1), "jpeg", "units 0, x 0");
+  expect_unusable(jpeg_jfif(0, 0, 0), "jpeg", "units 0, both 0");
+  expect_unusable(jpeg_jfif(1, 72, 0), "jpeg", "units 1, y 0");
+  expect_unusable(jpeg_jfif(2, 0, 28), "jpeg", "units 2, x 0");
+  expect_unusable(jpeg_jfif(3, 72, 72), "jpeg", "units 3");
+  expect_unusable(jpeg_jfif(255, 1, 2), "jpeg", "units 255");
+}
+
+TEST(UnusableResolution, ATiffResolutionOfZeroOrHalfOrAnUndefinedUnitIsReported) {
+  expect_unusable(tiff_res(true, 0, true, 72, 2), "tiff", "inches, x 0");
+  expect_unusable(tiff_res(true, 72, true, 0, 3), "tiff", "centimetres, y 0");
+  expect_unusable(tiff_res(true, 0, true, 2, 1), "tiff", "unit 1, x 0");
+  expect_unusable(tiff_res(true, 72, true, 72, 4), "tiff", "unit 4");
+  expect_unusable(tiff_res(true, 1, true, 2, 9), "tiff", "unit 9, a ratio");
+  expect_unusable(tiff_res(true, 72, false, 0, 2), "tiff", "x alone");
+  expect_unusable(tiff_res(false, 0, true, 72, 0), "tiff", "y alone, unit absent");
+}
+
+TEST(UnusableResolution, ABmpNegativeOrOneAxisResolutionIsReported) {
+  expect_unusable(bmp_ppm(-2835, 2835), "bmp", "x negative");
+  expect_unusable(bmp_ppm(2835, -1), "bmp", "y negative");
+  expect_unusable(bmp_ppm(2835, 0), "bmp", "x alone");
+  expect_unusable(bmp_ppm(0, 2835), "bmp", "y alone");
+}
+
+TEST(UnusableResolution, EveryUsableOneLoadsUnderStrictAndIsKept) {
+  // The controls: the same builders, stating something usable, load under
+  // strict without a word and give the value - so the rows above fail on
+  // what they vary and not on the file around it.
+  struct Case {
+    Bytes file;
+    const char * codec;
+    bool dpi;
+    uint32_t a, b;
+  };
+  const Case cases[] = {
+      {png_rgb({{"pHYs", phys(1, 2, 0)}}), "png", false, 2, 1},
+      {png_rgb({{"pHYs", phys(2835, 5670, 1)}}), "png", true, 72, 144},
+      {png_rgb({}), "png", false, 0, 0},
+      {jpeg_jfif(0, 1, 2), "jpeg", false, 2, 1},
+      {jpeg_jfif(0, 1, 1), "jpeg", false, 0, 0},
+      {jpeg_jfif(1, 72, 96), "jpeg", true, 72, 96},
+      {jpeg_jfif(2, 28, 28), "jpeg", true, 71, 71},
+      {tiff_res(true, 72, true, 96, 2), "tiff", true, 72, 96},
+      {tiff_res(true, 72, true, 72, 0), "tiff", true, 72, 72},
+      {tiff_res(true, 1, true, 2, 1), "tiff", false, 2, 1},
+      {tiff_res(false, 0, false, 0, 2), "tiff", false, 0, 0},
+      {bmp_ppm(2835, 5670), "bmp", true, 72, 144},
+      {bmp_ppm(0, 0), "bmp", false, 0, 0},
+  };
+  size_t i = 0;
+  for (const Case & c : cases) {
+    SCOPED_TRACE(std::string(c.codec) + " case " + std::to_string(i++));
+    expect_strict_passes(c.file, c.codec);
+    const Stated st = stated(c.file);
+    ASSERT_TRUE(st.loaded);
+    if (c.dpi) {
+      EXPECT_TRUE(st.has_dpi);
+      EXPECT_EQ(st.dpi_x, c.a);
+      EXPECT_EQ(st.dpi_y, c.b);
+      EXPECT_FALSE(st.has_aspect);
+    }
+    else if (c.a != 0u) {
+      EXPECT_FALSE(st.has_dpi);
+      ASSERT_TRUE(st.has_aspect);
+      EXPECT_EQ(st.aspect_num, c.a);
+      EXPECT_EQ(st.aspect_den, c.b);
+    }
+    else {
+      EXPECT_FALSE(st.has_dpi);
+      EXPECT_FALSE(st.has_aspect);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // JPEG: data left after a scan's last block
 // ---------------------------------------------------------------------------
 

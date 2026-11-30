@@ -1076,15 +1076,21 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
           ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
       const uint32_t y_per_unit = ((uint32_t)p[4] << 24) |
           ((uint32_t)p[5] << 16) | ((uint32_t)p[6] << 8) | (uint32_t)p[7];
-      // A zero is not a ratio, and the setter refuses one; such a chunk says
-      // nothing, as it always has here.
-      if (x_per_unit != 0u && y_per_unit != 0u) {
-        r = gimg_own_call(
-            gimg_doc_set_pixel_aspect_ratio(doc, y_per_unit, x_per_unit));
-        if (r != GIMG_OK) {
-          gimg_doc_destroy(doc);
-          return r;
-        }
+      // A zero is not a ratio, and the setter refuses one. Such a chunk
+      // states something that cannot be used, which is a recovery like the
+      // unit past 1 above: it was dropped without a word until 2026-11-29.
+      if (x_per_unit == 0u || y_per_unit == 0u) {
+        png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+            state->ancillary[i].offset, GIMG_PNG_pHYs,
+            "the pHYs chunk gives an aspect ratio with a zero term; no pixel "
+            "aspect ratio is reported");
+        break;
+      }
+      r = gimg_own_call(
+          gimg_doc_set_pixel_aspect_ratio(doc, y_per_unit, x_per_unit));
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
       }
       break;
     }
@@ -1092,6 +1098,16 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
         ((uint32_t)p[2] << 8) | (uint32_t)p[3];
     uint32_t y_ppm = ((uint32_t)p[4] << 24) | ((uint32_t)p[5] << 16) |
         ((uint32_t)p[6] << 8) | (uint32_t)p[7];
+    // Zero pixels per metre on an axis is no density: a pixel of no size.
+    // It used to become a resolution with that axis at 0, half a statement
+    // that every writer then treats as none; it is now none, and said.
+    if (x_ppm == 0u || y_ppm == 0u) {
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+          state->ancillary[i].offset, GIMG_PNG_pHYs,
+          "the pHYs chunk gives zero pixels per metre on an axis; no "
+          "resolution is reported");
+      break;
+    }
     GIMG_Meta_Common * meta_common = NULL;
     r = gimg_doc_ensure_meta_common(doc, &meta_common);
     if (r != GIMG_OK) {

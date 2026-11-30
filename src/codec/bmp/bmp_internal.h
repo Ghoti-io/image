@@ -174,6 +174,7 @@ typedef struct {
   uint32_t size_image;    ///< biSizeImage as read; untrusted, 0 means unset.
   uint32_t x_ppm;         ///< biXPelsPerMeter; 0 means the file did not say.
   uint32_t y_ppm;         ///< biYPelsPerMeter; 0 means the file did not say.
+  bool ppm_negative;      ///< Either field was negative (x_ppm, y_ppm then 0).
   uint32_t palette_count; ///< Palette entries actually present in the file.
   uint32_t clr_used;      ///< biClrUsed as stated; 0 for a core header.
   bool has_masks;         ///< True when the channel masks below are in use.

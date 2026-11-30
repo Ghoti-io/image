@@ -306,6 +306,16 @@ GIMG_NODISCARD static GIMG_Result bmp_read_dib_header(GIMG_Stream * stream,
     int32_t y_ppm = bmp_read_i32(body + 24);
     out->x_ppm = x_ppm > 0 ? (uint32_t)x_ppm : 0u;
     out->y_ppm = y_ppm > 0 ? (uint32_t)y_ppm : 0u;
+    out->ppm_negative = x_ppm < 0 || y_ppm < 0;
+    // A BITMAPCOREHEADER2 may stop anywhere from 16 bytes, and one that
+    // stops before biYPelsPerMeter (offset 28 of the header) cannot state a
+    // resolution at all: what it holds of biXPelsPerMeter is half of one
+    // the format gave no room to finish, not a file stating one axis.
+    if (header_size < 32u) {
+      out->x_ppm = 0u;
+      out->y_ppm = 0u;
+      out->ppm_negative = false;
+    }
     clr_used = bmp_read_u32(body + 28);
   }
 
@@ -1360,7 +1370,24 @@ GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Str
   //
   // Both axes must be stated.  One alone describes a pixel's shape rather
   // than its size, which is not what dpi means.
-  if (header.x_ppm && header.y_ppm) {
+  //
+  // Zero on both is how a BMP says "no resolution", which nearly every
+  // encoder writes. A negative field, or one axis without the other, states
+  // something that cannot be used: each was dropped without a word until
+  // 2026-11-29, and is now a recovery like the rest. Not for a DIB inside an
+  // ICO entry (height_override): ICO keeps no resolution, so nothing is lost.
+  const size_t ppm_at = header.dib_offset + 24u; // biXPelsPerMeter
+  if (height_override == 0u && header.ppm_negative) {
+    bmp_load_warn(diagnostics, ppm_at,
+        "the header states a negative resolution; no resolution is "
+        "reported");
+  }
+  else if (height_override == 0u && (header.x_ppm == 0u) != (header.y_ppm == 0u)) {
+    bmp_load_warn(diagnostics, ppm_at,
+        "the header states a resolution on one axis only; no resolution is "
+        "reported");
+  }
+  if (header.x_ppm && header.y_ppm && !header.ppm_negative) {
     // The document owns the state by now, so destroying it frees both.
     GIMG_Meta_Common * meta_common = NULL;
     r = gimg_doc_ensure_meta_common(doc, &meta_common);

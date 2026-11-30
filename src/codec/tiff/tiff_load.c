@@ -141,6 +141,15 @@ static const char tiff_msg_ratio_not_kept[] =
 static const char tiff_msg_bad_value[] =
     "a tag's value cannot be read (a zero denominator, the wrong type or "
     "too few values); it was ignored";
+static const char tiff_msg_resolution_zero[] =
+    "XResolution or YResolution is zero, which is no resolution; it was "
+    "ignored";
+static const char tiff_msg_resolution_unit[] =
+    "ResolutionUnit has a value TIFF 6.0 does not define (1, 2 and 3 are); "
+    "no resolution or pixel aspect ratio is reported";
+static const char tiff_msg_resolution_half[] =
+    "only one of XResolution and YResolution is present; no resolution or "
+    "pixel aspect ratio is reported";
 static const char tiff_msg_default[] =
     "a tag's values are out of range; the default was used instead";
 static const char tiff_msg_too_many[] =
@@ -839,6 +848,12 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       break;
     case GIMG_TIFF_TAG_RESOLUTION_UNIT:
       ifd->resolution_unit = (uint16_t)tiff_value(st, &e, 0);
+      // Kept as read: a unit past 3 is none of the three, so neither a
+      // resolution nor a ratio is taken from the directory. Said here, as
+      // the zero and the half resolution are, rather than dropped in silence.
+      if (ifd->resolution_unit < 1u || ifd->resolution_unit > 3u) {
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_resolution_unit);
+      }
       break;
     case GIMG_TIFF_TAG_EXTRA_SAMPLES:
       ifd->extra_samples = (uint16_t)tiff_value(st, &e, 0);
@@ -938,6 +953,13 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       if (!ifd->has_x_res) {
         tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
       }
+      else if (ifd->x_res_num == 0u) {
+        // Zero pixels per unit is a pixel of no size: it used to become a
+        // resolution with that axis at 0, or under ResolutionUnit 1 no ratio,
+        // without a word.
+        ifd->has_x_res = false;
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_resolution_zero);
+      }
       break;
     case GIMG_TIFF_TAG_Y_RESOLUTION:
       if (e.value_bytes >= 8u) {
@@ -947,6 +969,13 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       }
       if (!ifd->has_y_res) {
         tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
+      }
+      else if (ifd->y_res_num == 0u) {
+        // Zero pixels per unit is a pixel of no size: it used to become a
+        // resolution with that axis at 0, or under ResolutionUnit 1 no ratio,
+        // without a word.
+        ifd->has_y_res = false;
+        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_resolution_zero);
       }
       break;
     case GIMG_TIFF_TAG_STONITS:
@@ -1319,6 +1348,21 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
   }
 
   ifd->tiled = have_tile_width && have_tile_height;
+
+  // One of the two resolutions alone is half a statement, which neither a
+  // resolution nor a ratio can be made from. When the other tag is present
+  // and could not be used, that was said where it was read.
+  {
+    const bool saw_x = (seen[GIMG_TIFF_TAG_X_RESOLUTION >> 6] >>
+                           (GIMG_TIFF_TAG_X_RESOLUTION & 63u)) & 1u;
+    const bool saw_y = (seen[GIMG_TIFF_TAG_Y_RESOLUTION >> 6] >>
+                           (GIMG_TIFF_TAG_Y_RESOLUTION & 63u)) & 1u;
+    if (r == GIMG_OK && saw_x != saw_y && (ifd->has_x_res || ifd->has_y_res)) {
+      tiff_warn(diag, page, tiff_diag_at(at),
+          saw_x ? GIMG_TIFF_TAG_X_RESOLUTION : GIMG_TIFF_TAG_Y_RESOLUTION,
+          tiff_msg_resolution_half);
+    }
+  }
 
   if (r == GIMG_OK) {
     // A strip and a tile are the same thing to everything downstream: a block

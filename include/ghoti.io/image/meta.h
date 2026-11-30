@@ -76,8 +76,10 @@ GIMG_API GIMG_Orientation gimg_meta_common_orientation(
 /**
  * @brief DPI (0 = unknown).
  *
- * Either value may be 0 on its own: a file can state a density along one axis
- * only, and a writer then writes none (see each format's page). Every value is
+ * Either value may be 0 on its own, and a writer then writes none (see each
+ * format's page). A loader gives one only for a density so small it rounds
+ * to 0 dpi: a file that states zero along an axis, or one axis only, gives no
+ * resolution and a load warning (a strict load refuses it). Every value is
  * therefore one, and the setter returns GIMG_OK, or GIMG_ERR_INVALID - the
  * metadata then as it was - for a NULL @p meta. The getter returns GIMG_OK, or
  * GIMG_ERR_INVALID - nothing then written - for a NULL @p meta, @p out_x or
