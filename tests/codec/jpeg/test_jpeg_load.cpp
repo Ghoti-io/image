@@ -53,6 +53,7 @@ ORACLE_SENTINEL(JpegLoad, libjpeg)
 #include "../../failing_allocator.h"
 #include "../../../src/codec/codec_internal.h"
 #include "../../../src/meta/exif_internal.h"
+#include "../../../src/meta/meta_internal.h"
 
 namespace {
 
@@ -6858,12 +6859,13 @@ TEST(JpegLoad, JfxxAndXmpAreKeptUnderTheirOwnIds) {
 }
 
 /**
- * A second JFXX or XMP segment replaces the first rather than leaking it.
+ * A second XMP segment replaces the first rather than leaking it, and a
+ * second JFXX segment is kept beside the first.
  *
- * A file may carry the same segment twice - rewriting tools produce these -
- * and the loader keeps the later one, freeing what it already had. That free
- * is the only thing standing between a duplicated segment and a leak, and it
- * had never executed.
+ * A file may carry the same XMP segment twice - rewriting tools produce
+ * these - and the loader keeps the later one, freeing what it already had.
+ * That free is the only thing standing between a duplicated segment and a
+ * leak, and it had never executed.
  *
  * Where the leak shows up is worth knowing before you go looking for it.
  * Removing the free and running this under `make test-asan` leaves the gtest
@@ -6873,10 +6875,11 @@ TEST(JpegLoad, JfxxAndXmpAreKeptUnderTheirOwnIds) {
  * decides pass or fail by grepping for FAILED would call that a pass. Read
  * the exit status.
  *
- * Which segment wins is asserted too, because "the first" and "the last" are
- * both defensible and only one of them is what this code does.
+ * JFXX is not a duplicate: JFIF 1.02 allows several JFXX segments, each with
+ * a thumbnail, so every one is kept, in file order, a raw block each. Until
+ * 2026-11-30 the later one replaced the earlier, as XMP's does.
  */
-TEST(JpegLoad, ADuplicateJfxxOrXmpKeepsTheLastAndFreesTheFirst) {
+TEST(JpegLoad, ADuplicateXmpKeepsTheLastAndEveryJfxxIsKept) {
   const std::vector<uint8_t> jfxx1 = with_prefix("JFXX\0", 5, "first");
   const std::vector<uint8_t> jfxx2 = with_prefix("JFXX\0", 5, "second");
   const std::vector<uint8_t> xmp1 =
@@ -6888,8 +6891,24 @@ TEST(JpegLoad, ADuplicateJfxxOrXmpKeepsTheLastAndFreesTheFirst) {
   ASSERT_TRUE(jpeg_with_apps(
       {{0xE0u, jfxx1}, {0xE0u, jfxx2}, {0xE1u, xmp1}, {0xE1u, xmp2}}, jpeg));
 
-  EXPECT_EQ(raw_block_of(jpeg, kJpegRawApp0Jfxx), jfxx2)
-      << "the later JFXX segment is the one kept";
+  GIMG_Stream * s = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(jpeg.data(), jpeg.size(), &s), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+  gimg_stream_destroy(s);
+  std::vector<std::vector<uint8_t>> jfxx;
+  const GIMG_Meta_Raw * raw = gimg_doc_meta_raw(doc);
+  for (size_t i = 0; raw && i < raw->count; i++) {
+    const gimg_meta_raw_block_t & b = raw->blocks[i];
+    if (b.tag_or_chunk_id == kJpegRawApp0Jfxx) {
+      const uint8_t * d = static_cast<const uint8_t *>(b.data);
+      jfxx.emplace_back(d, d + b.size);
+    }
+  }
+  gimg_doc_destroy(doc);
+  ASSERT_EQ(jfxx.size(), 2u) << "every JFXX segment is kept";
+  EXPECT_EQ(jfxx[0], jfxx1);
+  EXPECT_EQ(jfxx[1], jfxx2);
   EXPECT_EQ(raw_block_of(jpeg, kJpegRawApp1Xmp), xmp2)
       << "the later XMP segment is the one kept";
 }

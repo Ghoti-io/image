@@ -1145,7 +1145,8 @@ GIMG_API void gimg_save_report_init(
  *   not agree. PNG writes them as the frames of an APNG, GIF as the frames
  *   of an animation, and WebP as ANMF frames of the rectangle that
  *   changed; JPEG writes item 1
- *   as the Exif thumbnail and ignores the
+ *   as the Exif thumbnail, a JPEG's JFIF and JFXX thumbnails with the APP0
+ *   segments that hold them, and ignores the
  *   rest; BMP writes item 0 alone and returns GIMG_OK, because the usual way
  *   to ask for one frame of an animation as a BMP is to hand the whole
  *   animation over, and refusing that would be worse than dropping the frames
@@ -1301,7 +1302,7 @@ typedef struct {
    * a misunderstanding that silence does not fix.
    *
    * Applies to every JPEG process - sequential, progressive, lossless and
-   * hierarchical - and to the Exif thumbnail at item 1, so that one document
+   * hierarchical - and to its thumbnail items, so that one document
    * does not hand back two different depths.  Ignored for non-JPEG. */
   uint8_t jpeg_precision;
   /** GIF: what goes where no frame has drawn.

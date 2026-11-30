@@ -827,6 +827,13 @@ typedef struct {
   gimg_jpeg_scan_t scans[GIMG_JPEG_MAX_SCANS];
 } gimg_jpeg_frame_t;
 
+/** One APP segment's payload, kept as the file held it. */
+typedef struct {
+  unsigned char * data;
+  size_t len;
+  size_t offset; ///< File offset of the payload, 0 if unknown.
+} gimg_jpeg_app_segment_t;
+
 /**
  * Codec-private document state for JPEG (baseline or progressive).
  */
@@ -919,16 +926,19 @@ typedef struct gimg_jpeg_doc_state {
   unsigned char * app0_jfif;
   size_t app0_jfif_len;
   size_t app0_jfif_offset; ///< File offset of its payload, 0 if unknown.
-  /** APP0 JFXX (JFIF 1.02 extension) when present; preserved for round-trip. */
-  unsigned char * app0_jfxx;
-  size_t app0_jfxx_len;
-  size_t app0_jfxx_offset; ///< File offset of its payload, 0 if unknown.
+  /** Every APP0 JFXX (JFIF 1.02 extension) segment, in file order: JFIF
+   * 1.02 allows several, each with a thumbnail. Each is a thumbnail item and
+   * a raw block of its own (GIMG_JPEG_RAW_APP0_JFXX). */
+  gimg_jpeg_app_segment_t * app0_jfxx;
+  size_t app0_jfxx_count;
   unsigned char * app1_exif;
   size_t app1_exif_len;
   size_t app1_exif_offset; ///< File offset of its payload, 0 if unknown.
-  /** What decoding the thumbnail (item 1) at load recovered from, reported
-   * again by each decode of item 1. */
-  gimg_recovery_log_t thumb_log;
+  /** What decoding each thumbnail at load recovered from, indexed by its
+   * item's index less one (an item with no entry here, or an empty one,
+   * recovered from nothing), reported again by each decode of that item. */
+  gimg_recovery_log_t * thumb_logs;
+  size_t thumb_log_count;
   unsigned char * app1_xmp;
   size_t app1_xmp_len;
   size_t app1_xmp_offset; ///< File offset of its payload, 0 if unknown.

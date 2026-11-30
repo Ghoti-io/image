@@ -537,8 +537,9 @@ static const message_t messages[GIMG_LOSS_COUNT][W_COUNT] = {
             NULL},
     },
     [GIMG_LOSS_ITEMS] = {
-        [W_JPEG] = {"Items dropped: the JPEG writer writes the first item and "
-                    "at most one Exif thumbnail",
+        [W_JPEG] = {"Items dropped: the JPEG writer writes the first item, "
+                    "one Exif thumbnail and the thumbnails the document's "
+                    "JFIF and JFXX segments hold",
             NULL},
         [W_BMP] = {"Items dropped: the BMP writer writes the first item only",
             NULL},
@@ -1036,6 +1037,50 @@ static bool jpeg_thumbnail_slot_applies(const GIMG_Doc * doc) {
   return true;
 }
 
+/** Whether the document holds a raw "jpeg" block @p id of more than @p min
+ * bytes. */
+static bool jpeg_raw_holds(const GIMG_Doc * doc, uint32_t id, size_t min) {
+  const GIMG_Meta_Raw * raw = gimg_doc_meta_raw(doc);
+  for (size_t i = 0; raw && i < raw->count; i++) {
+    const gimg_meta_raw_block_t * b = &raw->blocks[i];
+    if (b->format_id && strcmp(b->format_id, "jpeg") == 0 &&
+        b->tag_or_chunk_id == id) {
+      return b->size > min; // The writer takes the first.
+    }
+  }
+  return false;
+}
+
+/**
+ * The thumbnails a JPEG save writes with the raw APP0 segments it carries as
+ * they came: the JFIF APP0's own (the writer writes the first APP0 block) and
+ * each JFXX one of an extension code that holds a thumbnail.
+ */
+static size_t jpeg_raw_thumbnails(const GIMG_Doc * doc) {
+  const GIMG_Meta_Raw * raw = gimg_doc_meta_raw(doc);
+  size_t n = 0;
+  bool app0_seen = false;
+  for (size_t i = 0; raw && i < raw->count; i++) {
+    const gimg_meta_raw_block_t * b = &raw->blocks[i];
+    if (!b->format_id || strcmp(b->format_id, "jpeg") != 0 || !b->data) {
+      continue;
+    }
+    const unsigned char * d = (const unsigned char *)b->data;
+    if (b->tag_or_chunk_id == GIMG_JPEG_RAW_APP0 && !app0_seen) {
+      app0_seen = true;
+      if (b->size >= GIMG_JPEG_JFIF_APP0_FIXED_LEN &&
+          memcmp(d, "JFIF\0", 5) == 0 && d[12] != 0u && d[13] != 0u) {
+        n++;
+      }
+    }
+    else if (b->tag_or_chunk_id == GIMG_JPEG_RAW_APP0_JFXX && b->size >= 6u &&
+        (d[5] == 0x10u || d[5] == 0x11u || d[5] == 0x13u)) {
+      n++;
+    }
+  }
+  return n;
+}
+
 /**
  * The item kinds: items with no place in the file, and roles that become
  * something else.  Sets bits in @p out.
@@ -1054,12 +1099,24 @@ static uint32_t item_losses(const GIMG_Doc * doc, writer_t w, int p) {
       break;
     }
     // Item 1 is the thumbnail in a JPEG's own document or one built by hand,
-    // and is written only where the Exif is (the policies that drop APP1 drop
-    // it, which is the caller's request).  Anything past it has no place.
+    // and is written into Exif's IFD1 when the save writes an Exif APP1: the
+    // document has one, or has no APP0 to carry its thumbnail instead (the
+    // policies that drop APP segments drop it, which is the caller's
+    // request). The raw APP0 and JFXX segments, written as they came, carry
+    // the thumbnails they hold, which is where a JPEG's other thumbnail items
+    // came from. Items past what those hold have no place.
     const bool slot = jpeg_thumbnail_slot_applies(doc);
     const bool slot_written = slot && p != P_DROP && p != P_COMMON;
     if (!slot) {
       out |= K(GIMG_LOSS_ITEMS);
+    }
+    else if (slot_written) {
+      const bool exif = jpeg_raw_holds(doc, GIMG_JPEG_RAW_APP1_EXIF, 6u) ||
+          !jpeg_raw_holds(doc, GIMG_JPEG_RAW_APP0, 0u);
+      const size_t carried = (exif ? 1u : 0u) + jpeg_raw_thumbnails(doc);
+      if (n - 1u > carried) {
+        out |= K(GIMG_LOSS_ITEMS);
+      }
     }
     else if (n > 2u) {
       out |= K(GIMG_LOSS_ITEMS);

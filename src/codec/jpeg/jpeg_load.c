@@ -262,7 +262,10 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   }
   const GIMG_Allocator * alloc = state->allocator;
   alloc = gimg_alloc_or_default(alloc);
-  gimg_recovery_log_free(&state->thumb_log, alloc);
+  for (size_t i = 0; i < state->thumb_log_count; i++) {
+    gimg_recovery_log_free(&state->thumb_logs[i], alloc);
+  }
+  gimg_free(alloc, state->thumb_logs);
   for (int i = 0; i < 4; i++) {
     gimg_free(alloc, state->huff_dc[i]);
     gimg_free(alloc, state->huff_ac[i]);
@@ -298,6 +301,9 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
     gimg_free(alloc, f);
   }
   gimg_free(alloc, state->app0_jfif);
+  for (size_t i = 0; i < state->app0_jfxx_count; i++) {
+    gimg_free(alloc, state->app0_jfxx[i].data);
+  }
   gimg_free(alloc, state->app0_jfxx);
   gimg_free(alloc, state->app1_exif);
   gimg_free(alloc, state->app1_xmp);
@@ -603,7 +609,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_st
  * convenience the main image does not depend on, so a lenient load goes on
  * without it; what it must not do is go on silently, since the document then
  * has one item fewer than the file. Every path on which a thumbnail the file
- * holds does not become item 1 ends here, once.
+ * holds does not become an item ends here, once.
  *
  * @p cause says why, and the two kinds are not the same event:
  *
@@ -625,29 +631,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_st
  * @return GIMG_OK, or under strict GIMG_ERR_OOM or GIMG_ERR_LIMIT, which the
  *   caller returns from the load.
  */
-/**
- * Say that a JFIF or JFXX thumbnail at @p at was left out because the
- * document already took an earlier one (it holds one, item 1).
- *
- * A recovery the load goes on from, said in a warning. The file is neither
- * damaged nor past a limit or the memory: what is missing is a document that
- * holds two thumbnails, so its cause is GIMG_DIAG_CAUSE_UNREPRESENTABLE, and
- * a strict load refuses it with GIMG_ERR_UNSUPPORTED - unless the file is
- * also damaged, which is GIMG_ERR_CORRUPT (gimg_recoveries_refused()).
- * Until 2026-11-30 a strict load stopped here, before any later damage.
- * @return GIMG_OK.
- */
-GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_behind(
-    const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
-    size_t at) {
-  (void)options;
-  jpeg_load_warn_as(diagnostics, at, 0u, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
-      "an embedded thumbnail was left out: the document holds one, and an "
-      "earlier one in the file was taken (Exif before JFIF before JFXX); its "
-      "bytes are kept with the APP0 segment");
-  return GIMG_OK;
-}
-
 GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_dropped(
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     size_t at, GIMG_Result cause, int * reported) {
@@ -670,23 +653,53 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_dropped(
 }
 
 /**
- * Attach @p thumb_raster to @p doc as item 1, or say it was dropped when the
- * item cannot be added (the item array is allocated), freeing it then.
- * Sets *@p added when it was attached.
+ * Attach @p thumb_raster to @p doc as a new last item, or say it was dropped
+ * when the item cannot be added (the item array is allocated), freeing it
+ * then. Sets *@p added when it was attached.
  * @return what jpeg_thumbnail_dropped() returns, or GIMG_OK.
  */
 GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_attach(GIMG_Doc * doc,
     GIMG_Raster * thumb_raster, const GIMG_Load_Options * options,
     GIMG_Diagnostics * diagnostics, size_t at, int * added, int * reported) {
   *added = 0;
-  const GIMG_Result r = gimg_doc_set_item_count(doc, 2);
+  const size_t index = gimg_doc_item_count(doc);
+  const GIMG_Result r = gimg_doc_set_item_count(doc, index + 1u);
   if (r != GIMG_OK) {
     gimg_raster_destroy(thumb_raster);
     return jpeg_thumbnail_dropped(options, diagnostics, at, r, reported);
   }
-  gimg_item_adopt_raster(gimg_doc_item(doc, 1), thumb_raster);
+  gimg_item_adopt_raster(gimg_doc_item(doc, index), thumb_raster);
   *added = 1;
   return GIMG_OK;
+}
+
+/**
+ * Keep what decoding the thumbnail that is item @p index recovered from, so
+ * that each decode of that item reports it again: the diagnostics of @p d,
+ * in state->thumb_logs[@p index - 1], the array grown to reach it.
+ * @return GIMG_OK or GIMG_ERR_OOM.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_thumb_log_set(
+    gimg_jpeg_doc_state_t * state, const GIMG_Allocator * alloc, size_t index,
+    const GIMG_Diagnostics * d) {
+  if (index == 0u) {
+    return GIMG_ERR_INTERNAL;
+  }
+  if (index > state->thumb_log_count) {
+    size_t bytes = 0;
+    gimg_recovery_log_t * grown =
+        gcu_safe_mul_size(index, sizeof(gimg_recovery_log_t), &bytes)
+        ? (gimg_recovery_log_t *)gimg_realloc(alloc, state->thumb_logs, bytes)
+        : NULL;
+    if (!grown) {
+      return GIMG_ERR_OOM;
+    }
+    memset(grown + state->thumb_log_count, 0,
+        (index - state->thumb_log_count) * sizeof(gimg_recovery_log_t));
+    state->thumb_logs = grown;
+    state->thumb_log_count = index;
+  }
+  return gimg_recovery_log_set(&state->thumb_logs[index - 1u], alloc, d, 0u);
 }
 
 /**
@@ -713,14 +726,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_raster(
 
 /**
  * Load and decode an embedded JPEG thumbnail of @p len bytes at @p data and
- * attach it to @p doc as item 1, setting *@p added.
+ * attach it to @p doc as a new last item, setting *@p added.
  *
  * A thumbnail is a convenience the main image does not depend on, so one that
  * cannot be read is dropped and the load goes on.  What its load refused is
  * kept in @p diagnostics as warnings, followed by one saying it was dropped;
  * what its decode recovered from is reported as warnings too, and kept in
- * state->thumb_log so that decoding item 1 reports it again (and refuses it
- * under strict).  Every such diagnostic is restated as of item 1 and of
+ * state->thumb_logs so that decoding its item reports it again (and refuses
+ * it under strict).  Every such diagnostic is restated as of that item and of
  * @p at, the file offset where @p data begins: an offset inside a thumbnail
  * becomes one in the file.  A thumbnail assembled from several pieces has no
  * single place in the file; its caller passes the offset of the segment that
@@ -743,6 +756,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
   const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
   *added = 0;
   const size_t mark = diagnostics ? diagnostics->count : 0u;
+  // The item it becomes: the next one.
+  const size_t index = gimg_doc_item_count(doc);
   GIMG_Stream * stream = NULL;
   GIMG_Result r =
       gimg_stream_create_memory_with_allocator(alloc, data, len, &stream);
@@ -778,9 +793,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
         r = GIMG_ERR_OOM;
       }
       if (r == GIMG_OK) {
-        r = gimg_doc_set_item_count(doc, 2);
+        r = gimg_doc_set_item_count(doc, index + 1u);
         if (r == GIMG_OK) {
-          gimg_item_adopt_raster(gimg_doc_item(doc, 1), copy_raster);
+          gimg_item_adopt_raster(gimg_doc_item(doc, index), copy_raster);
           *added = 1;
         }
         else {
@@ -803,16 +818,15 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
     }
   }
   if (*added) {
-    // The decode's recoveries, as of item 1 and the file, kept for item 1's
-    // decodes; a log that cannot be kept drops the thumbnail rather than
-    // let a later strict decode of it pass.
-    gimg_diag_rebase(&recovered, 0u, at, 1u);
-    if (gimg_recovery_log_set(&state->thumb_log, alloc, &recovered, 0u) !=
-        GIMG_OK) {
+    // The decode's recoveries, as of its item and the file, kept for that
+    // item's decodes; a log that cannot be kept drops the thumbnail rather
+    // than let a later strict decode of it pass.
+    gimg_diag_rebase(&recovered, 0u, at, (uint32_t)index);
+    if (jpeg_thumb_log_set(state, alloc, index, &recovered) != GIMG_OK) {
       // Taking the item off again allocates the shorter item array; if that
       // is refused too, a thumbnail without its log would decode under strict
       // as though it had nothing to recover from, so the load fails.
-      const GIMG_Result shrink = gimg_doc_set_item_count(doc, 1);
+      const GIMG_Result shrink = gimg_doc_set_item_count(doc, index);
       if (shrink != GIMG_OK) {
         gimg_diagnostics_destroy(&recovered);
         return shrink;
@@ -822,7 +836,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
     }
   }
   if (diagnostics) {
-    gimg_diag_rebase(diagnostics, mark, at, 1u);
+    gimg_diag_rebase(diagnostics, mark, at, (uint32_t)index);
     if (*added && gimg_diag_forward(diagnostics, &recovered) != GIMG_OK) {
       gimg_budget_note_diag_lost();
     }
@@ -1962,12 +1976,26 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       }
       else if (payload_size >= 6 && payload_buf &&
           memcmp(payload_buf, "JFXX\0", 5) == 0) {
-        if (state->app0_jfxx) {
-          gimg_free(alloc, state->app0_jfxx);
+        // JFIF 1.02 allows several JFXX segments, each with a thumbnail of
+        // its own; every one is kept, in file order. Until 2026-11-30 a later
+        // one replaced the one before it, so a file of two lost the first.
+        size_t grown_bytes = 0;
+        gimg_jpeg_app_segment_t * grown =
+            gcu_safe_mul_size(state->app0_jfxx_count + 1u,
+                sizeof(gimg_jpeg_app_segment_t), &grown_bytes)
+            ? (gimg_jpeg_app_segment_t *)gimg_realloc(
+                  alloc, state->app0_jfxx, grown_bytes)
+            : NULL;
+        if (!grown) {
+          gimg_free(alloc, payload_buf);
+          gimg_jpeg_free_doc_state(codec, state);
+          return GIMG_ERR_OOM;
         }
-        state->app0_jfxx = payload_buf;
-        state->app0_jfxx_len = payload_size;
-        state->app0_jfxx_offset = seg_start ? seg_start + 4u : 0u;
+        state->app0_jfxx = grown;
+        grown[state->app0_jfxx_count].data = payload_buf;
+        grown[state->app0_jfxx_count].len = payload_size;
+        grown[state->app0_jfxx_count].offset = seg_start ? seg_start + 4u : 0u;
+        state->app0_jfxx_count++;
         payload_buf = NULL;
       }
       if (payload_buf) {
@@ -2428,7 +2456,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
   // meta_common.
   GIMG_Meta_Raw * raw = NULL;
   if ((state->app0_jfif && state->app0_jfif_len > 0) ||
-      (state->app0_jfxx && state->app0_jfxx_len > 0) ||
+      state->app0_jfxx_count > 0 ||
       (state->app1_exif && state->app1_exif_len > 0) ||
       (state->app1_xmp && state->app1_xmp_len > 0) ||
       (state->app2_icc && state->app2_icc_len > 0) ||
@@ -2449,9 +2477,11 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         return r;
       }
     }
-    if (state->app0_jfxx && state->app0_jfxx_len > 0) {
+    // One block a segment, in file order: a block of an id already
+    // attached goes beside it.
+    for (size_t k = 0; k < state->app0_jfxx_count; k++) {
       r = gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX,
-          state->app0_jfxx, state->app0_jfxx_len);
+          state->app0_jfxx[k].data, state->app0_jfxx[k].len);
       if (r != GIMG_OK) {
         gimg_doc_destroy(doc);
         return r;
@@ -2896,25 +2926,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
   }
 
-  // A document holds one thumbnail, as item 1, and the first the file gives
-  // is taken: Exif's, then JFIF's, then JFXX's.  A JFIF or JFXX thumbnail
-  // behind one already taken is not item 1 either, and it was left out
-  // without a word.  Its bytes stay in the raw APP0, so a JPEG save writes it
-  // again; what is said is that the document does not show it
-  // (jpeg_thumbnail_behind()).
-  if (!nested && gimg_doc_item_count(doc) == 2 && state->app0_jfif &&
-      state->app0_jfif_len >= GIMG_JPEG_JFIF_APP0_FIXED_LEN &&
-      state->app0_jfif[12] != 0 && state->app0_jfif[13] != 0) {
-    r = jpeg_thumbnail_behind(options, diagnostics, state->app0_jfif_offset);
-    if (r != GIMG_OK) {
-      gimg_doc_destroy(doc);
-      return r;
-    }
-  }
+  // Every thumbnail the file holds is an item of its own, a thumbnail of
+  // item 0: Exif's IFD1 one (above; it comes first, being the one a JPEG save
+  // stores in IFD1), then JFIF's, then each JFXX one in file order. JFIF
+  // 1.02 allows a JFIF thumbnail and any number of JFXX ones together, and
+  // Exif's beside them breaks neither specification. Until 2026-11-30 the
+  // document held one, and every thumbnail behind it was left out with a
+  // warning that a strict load refused as GIMG_ERR_UNSUPPORTED.
 
-  // JFIF embedded thumbnail (APP0 bytes 12-15 = X,Y; offset 16 = pixels).
-  // Only add second item if EXIF did not already provide a thumbnail.
-  if (!nested && gimg_doc_item_count(doc) == 1 && state->app0_jfif &&
+  // JFIF embedded thumbnail (APP0 bytes 12-13 = X,Y; offset 14 = pixels).
+  if (!nested && state->app0_jfif &&
       state->app0_jfif_len >= GIMG_JPEG_JFIF_APP0_FIXED_LEN) {
     // JFIF 1.02: the APP0 payload is "JFIF\0" (5), version (2), units (1),
     // Xdensity (2), Ydensity (2), Xthumbnail (1), Ythumbnail (1) - fourteen
@@ -3009,26 +3030,15 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
   }
 
-  // A JFXX thumbnail behind Exif's or JFIF's, as above.
-  if (!nested && gimg_doc_item_count(doc) == 2 && state->app0_jfxx &&
-      state->app0_jfxx_len >= 6) {
-    r = jpeg_thumbnail_behind(options, diagnostics, state->app0_jfxx_offset);
-    if (r != GIMG_OK) {
-      gimg_doc_destroy(doc);
-      return r;
-    }
-  }
-
-  // JFXX (JFIF 1.02 extension): 0x10 = JPEG thumbnail, 0x11 = 1 BPP, 0x13 = 3
-  // BPP. Only add second item if we do not already have one (EXIF or JFIF
-  // embedded).
-  if (!nested && gimg_doc_item_count(doc) == 1 && state->app0_jfxx &&
-      state->app0_jfxx_len >= 6) {
-    uint8_t ext_code = state->app0_jfxx[5];
-    const unsigned char * jfxx_data = state->app0_jfxx + 6;
-    size_t jfxx_data_len = state->app0_jfxx_len - 6;
+  // Each JFXX thumbnail (JFIF 1.02 extension): 0x10 = JPEG thumbnail, 0x11
+  // = 1 byte a pixel and a palette, 0x13 = 3 bytes a pixel.
+  for (size_t k = 0; !nested && k < state->app0_jfxx_count; k++) {
+    const size_t jfxx_at = state->app0_jfxx[k].offset;
+    uint8_t ext_code = state->app0_jfxx[k].data[5];
+    const unsigned char * jfxx_data = state->app0_jfxx[k].data + 6;
+    size_t jfxx_data_len = state->app0_jfxx[k].len - 6;
     // A JFXX segment exists to carry a thumbnail, so one that does not
-    // become item 1 is a drop and is said: below, by the path that made it,
+    // become an item is a drop and is said: below, by the path that made it,
     // or at the end for the rest (no thumbnail bytes, a size of zero or past
     // the bound, fewer bytes than the pixels need, an extension code JFIF
     // 1.02 does not define, a 1- or 3-byte one without the JFIF APP0 it is
@@ -3040,7 +3050,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       // JPEG thumbnail: decode as full JPEG stream.
       r = jpeg_thumbnail_from_bytes(state, doc, options, diagnostics,
           jfxx_data, jfxx_data_len,
-          state->app0_jfxx_offset ? state->app0_jfxx_offset + 6u : 0u, 1,
+          jfxx_at ? jfxx_at + 6u : 0u, 1,
           &jfxx_added, &jfxx_reported);
       if (r != GIMG_OK) {
         gimg_doc_destroy(doc);
@@ -3075,7 +3085,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
               GIMG_Raster * thumb_raster = NULL;
               r = jpeg_thumbnail_raster(alloc, (uint32_t)tx, (uint32_t)ty,
                   &GIMG_PIXEL_RGBA8, options, diagnostics,
-                  state->app0_jfxx_offset, &thumb_raster, &jfxx_reported);
+                  jfxx_at, &thumb_raster, &jfxx_reported);
               if (r != GIMG_OK) {
                 gimg_doc_destroy(doc);
                 return r;
@@ -3098,7 +3108,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                   }
                 }
                 r = jpeg_thumbnail_attach(doc, thumb_raster, options,
-                    diagnostics, state->app0_jfxx_offset, &jfxx_added,
+                    diagnostics, jfxx_at, &jfxx_added,
                     &jfxx_reported);
                 if (r != GIMG_OK) {
                   gimg_doc_destroy(doc);
@@ -3115,7 +3125,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
               GIMG_Raster * thumb_raster = NULL;
               r = jpeg_thumbnail_raster(alloc, (uint32_t)tx, (uint32_t)ty,
                   &GIMG_PIXEL_RGBA8, options, diagnostics,
-                  state->app0_jfxx_offset, &thumb_raster, &jfxx_reported);
+                  jfxx_at, &thumb_raster, &jfxx_reported);
               if (r != GIMG_OK) {
                 gimg_doc_destroy(doc);
                 return r;
@@ -3135,7 +3145,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                   }
                 }
                 r = jpeg_thumbnail_attach(doc, thumb_raster, options,
-                    diagnostics, state->app0_jfxx_offset, &jfxx_added,
+                    diagnostics, jfxx_at, &jfxx_added,
                     &jfxx_reported);
                 if (r != GIMG_OK) {
                   gimg_doc_destroy(doc);
@@ -3148,7 +3158,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       }
     }
     if (!jfxx_added && !jfxx_reported) {
-      r = jpeg_thumbnail_dropped(options, diagnostics, state->app0_jfxx_offset,
+      r = jpeg_thumbnail_dropped(options, diagnostics, jfxx_at,
           GIMG_ERR_CORRUPT, &jfxx_reported);
       if (r != GIMG_OK) {
         gimg_doc_destroy(doc);
@@ -3157,13 +3167,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
   }
 
-  // A JPEG's second item, when it has one, is the Exif IFD1 thumbnail: seven
-  // places above set the count to two and every one of them means this.
-  // Labelled once here rather than at each, so a path added later cannot
-  // forget to.
-  if (gimg_doc_item_count(doc) > 1u) {
+  // Every item past the first is a thumbnail of it: each place above that
+  // adds an item adds one. Labelled once here rather than at each, so a path
+  // added later cannot forget to.
+  for (size_t i = 1; i < gimg_doc_item_count(doc); i++) {
     r = gimg_own_call(
-        gimg_item_set_role(gimg_doc_item(doc, 1u), GIMG_ITEM_THUMBNAIL, 0u));
+        gimg_item_set_role(gimg_doc_item(doc, i), GIMG_ITEM_THUMBNAIL, 0u));
     if (r != GIMG_OK) {
       gimg_doc_destroy(doc);
       return r;

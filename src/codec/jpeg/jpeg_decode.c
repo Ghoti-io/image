@@ -105,17 +105,20 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode(GIMG_Codec * codec, const GIMG_Item 
     return GIMG_ERR_UNSUPPORTED;
   }
   GIMG_Result r;
-  // Non-primary items (e.g. EXIF thumbnail at index 1) have their raster
-  // attached at load; return a copy so decode yields the thumbnail.
+  // Non-primary items (the thumbnails) have their raster attached at load;
+  // return a copy so decode yields the thumbnail.
   if (item->index != 0 && item->raster) {
     // Decoded at load; what that decode recovered from is reported again
     // here, so that this decode says - and under strict refuses - the same
     // as one that did the work now.
     const gimg_jpeg_doc_state_t * state =
         (const gimg_jpeg_doc_state_t *)doc->codec_private;
-    r = gimg_recovery_log_replay(options, &state->thumb_log, item->index);
-    if (r != GIMG_OK) {
-      return r;
+    if (item->index - 1u < state->thumb_log_count) {
+      r = gimg_recovery_log_replay(options,
+          &state->thumb_logs[item->index - 1u], (uint32_t)item->index);
+      if (r != GIMG_OK) {
+        return r;
+      }
     }
     r = gimg_raster_copy_with_allocator(
         doc->allocator, item->raster, out_raster);

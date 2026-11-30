@@ -33,7 +33,14 @@
  * neither order is damage: a strict load takes both and says nothing, each
  * file being a conforming file of the format whose segment comes first.
  *
- * Every file here is built by hand: SOI, the two segments in the order under
+ * And every thumbnail such a file holds is an item of its own: Exif's IFD1
+ * one, JFIF's, and each JFXX one (JFIF 1.02 allows any number of JFXX
+ * segments behind the JFIF APP0, each with a thumbnail - a JPEG, a palette
+ * and one byte a pixel, or three bytes a pixel). ExifTool lists every one of
+ * them, in that order. Until 2026-11-30 the document held one thumbnail and
+ * left the rest out, which a strict load refused as GIMG_ERR_UNSUPPORTED.
+ *
+ * Every file here is built by hand: SOI, the segments in the order under
  * test, and the rest of a JPEG the library's own writer made, its APP0
  * removed.
  */
@@ -62,7 +69,7 @@ struct Base {
   Bytes soi, rest;
 };
 
-Base base_jpeg() {
+Bytes written_jpeg() {
   GIMG_Raster * r = nullptr;
   EXPECT_EQ(gimg_raster_create(16, 16, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED,
                 nullptr, 0, &r),
@@ -82,6 +89,11 @@ Base base_jpeg() {
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
+  return b;
+}
+
+Base base_jpeg() {
+  const Bytes b = written_jpeg();
   size_t at = 2;
   while (at + 4 <= b.size() && b[at] == 0xFF && b[at + 1] >= 0xE0 &&
          b[at + 1] <= 0xEF) {
@@ -270,6 +282,31 @@ void load(const Bytes & file, bool strict, Loaded & out) {
   gimg_stream_destroy(s);
 }
 
+/** A JFXX APP0 of extension code @p code and @p data. */
+Bytes jfxx(uint8_t code, const Bytes & data) {
+  Bytes p = {'J', 'F', 'X', 'X', 0, code};
+  p.insert(p.end(), data.begin(), data.end());
+  return seg(0xE0, p);
+}
+
+/** An item's raster as read, as RGB triples (gray repeated three times). */
+std::vector<uint32_t> rgb_of(const GIMG_Raster * r) {
+  std::vector<uint32_t> out;
+  const GIMG_Pixel_Format * f = gimg_raster_format(r);
+  const uint32_t w = gimg_raster_width(r), h = gimg_raster_height(r);
+  const uint8_t * px = static_cast<const uint8_t *>(gimg_raster_pixels_const(r));
+  const size_t stride = gimg_raster_stride_bytes(r);
+  const size_t n = f->channel_count;
+  for (uint32_t y = 0; y < h; y++) {
+    for (uint32_t x = 0; x < w; x++) {
+      const uint8_t * p = px + (size_t)y * stride + (size_t)x * n;
+      out.push_back(n >= 3 ? (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2]
+                           : (uint32_t)p[0] * 0x010101u);
+    }
+  }
+  return out;
+}
+
 bool has_raw(const GIMG_Doc * doc, uint32_t id) {
   size_t size = 0;
   return gimg_meta_raw_get(gimg_doc_meta_raw(doc), "jpeg", id, nullptr,
@@ -344,6 +381,254 @@ TEST(JpegJfifExif, EitherOrderIsReadUnderStrictAndSaysNothing) {
         EXPECT_EQ(l.items(), 1u);
       }
     }
+  }
+}
+
+namespace {
+
+/** The thumbnails of the file below, as each segment states them. */
+struct Thumbs {
+  Bytes exif_strip; ///< 4 x 2 RGB
+  Bytes jfif_rgb;   ///< 2 x 2 RGB
+  Bytes jpeg;       ///< a whole 16 x 16 gray JPEG, no APPn
+  Bytes palette;    ///< 256 RGB entries
+  Bytes indices;    ///< 3 x 2
+  Bytes rgb3;       ///< 3 x 2 RGB
+  Thumbs() {
+    for (uint32_t i = 0; i < 24u; i++) {
+      exif_strip.push_back((uint8_t)(17u * i + 3u));
+    }
+    jfif_rgb = {255, 0, 0, 0, 255, 0, 0, 0, 255, 250, 251, 252};
+    const Base b = base_jpeg();
+    jpeg = b.soi;
+    jpeg.insert(jpeg.end(), b.rest.begin(), b.rest.end());
+    for (uint32_t i = 0; i < 256u; i++) {
+      palette.push_back((uint8_t)i);
+      palette.push_back((uint8_t)(255u - i));
+      palette.push_back((uint8_t)(i * 7u));
+    }
+    indices = {0, 1, 2, 250, 251, 252};
+    for (uint32_t i = 0; i < 18u; i++) {
+      rgb3.push_back((uint8_t)(10u * i + 10u));
+    }
+  }
+  Bytes jfif_seg() const { return jfif(72, 72, 2, 2, jfif_rgb); }
+  Bytes jfxx10() const { return jfxx(0x10, jpeg); }
+  Bytes jfxx11() const {
+    Bytes d = {3, 2};
+    d.insert(d.end(), palette.begin(), palette.end());
+    d.insert(d.end(), indices.begin(), indices.end());
+    return jfxx(0x11, d);
+  }
+  Bytes jfxx13() const {
+    Bytes d = {3, 2};
+    d.insert(d.end(), rgb3.begin(), rgb3.end());
+    return jfxx(0x13, d);
+  }
+  Bytes exif_seg() const {
+    return exif(ifd0(1), rgb_ifd1(4, 2), {exif_strip});
+  }
+};
+
+std::vector<uint32_t> triples(const Bytes & b) {
+  std::vector<uint32_t> out;
+  for (size_t i = 0; i + 2 < b.size(); i += 3) {
+    out.push_back((uint32_t)b[i] << 16 | (uint32_t)b[i + 1] << 8 | b[i + 2]);
+  }
+  return out;
+}
+
+/** Each thumbnail item's expected size and pixels; an empty pixel list is
+ * checked for its size only (a JPEG's are its decoder's). */
+struct Want {
+  uint32_t w, h;
+  std::vector<uint32_t> rgb;
+};
+
+void expect_items(const Loaded & l, const std::vector<Want> & want) {
+  ASSERT_EQ(l.items(), want.size() + 1u);
+  for (size_t i = 0; i < want.size(); i++) {
+    SCOPED_TRACE("item " + std::to_string(i + 1));
+    const GIMG_Item * item = gimg_doc_item(l.doc, i + 1);
+    EXPECT_EQ(gimg_item_role(item), GIMG_ITEM_THUMBNAIL);
+    EXPECT_EQ(gimg_item_role_subject(item), 0u);
+    GIMG_Decode_Options o;
+    gimg_decode_options_default(&o);
+    o.strict = 1u;
+    GIMG_Raster * r = nullptr;
+    ASSERT_EQ(gimg_item_decode(item, &o, &r), GIMG_OK);
+    EXPECT_EQ(gimg_raster_width(r), want[i].w);
+    EXPECT_EQ(gimg_raster_height(r), want[i].h);
+    if (!want[i].rgb.empty()) {
+      EXPECT_EQ(rgb_of(r), want[i].rgb);
+    }
+    gimg_raster_destroy(r);
+  }
+}
+
+} // namespace
+
+/**
+ * A JFIF thumbnail, a JFXX one of each of the three forms and an Exif one:
+ * five thumbnails, five items, each a thumbnail of item 0, in the order
+ * Exif, JFIF, then the JFXX ones as the file gives them - with the Exif APP1
+ * first and with it after the JFXX segments. A strict load takes the file and
+ * says nothing, and each item decodes under strict to what its segment
+ * states. The controls take one thumbnail at a time, and a file of JFXX ones
+ * only.
+ */
+TEST(JpegJfifExif, EveryThumbnailIsAnItemOfItsOwn) {
+  const Base base = base_jpeg();
+  const Thumbs t;
+  std::vector<uint32_t> pal;
+  for (uint8_t i : t.indices) {
+    pal.push_back((uint32_t)t.palette[i * 3u] << 16 |
+        (uint32_t)t.palette[i * 3u + 1u] << 8 | t.palette[i * 3u + 2u]);
+  }
+  const Want exif_w = {4, 2, triples(t.exif_strip)};
+  const Want jfif_w = {2, 2, triples(t.jfif_rgb)};
+  const Want jpeg_w = {16, 16, std::vector<uint32_t>(256, 90u * 0x010101u)};
+  const Want pal_w = {3, 2, pal};
+  const Want rgb_w = {3, 2, triples(t.rgb3)};
+  const struct {
+    const char * name;
+    Bytes file;
+    std::vector<Want> want;
+  } cases[] = {
+      {"Exif, JFIF, three JFXX",
+          file_of(base, {t.exif_seg(), t.jfif_seg(), t.jfxx10(), t.jfxx11(),
+                            t.jfxx13()}),
+          {exif_w, jfif_w, jpeg_w, pal_w, rgb_w}},
+      {"JFIF, three JFXX, Exif",
+          file_of(base, {t.jfif_seg(), t.jfxx13(), t.jfxx10(), t.jfxx11(),
+                            t.exif_seg()}),
+          {exif_w, jfif_w, rgb_w, jpeg_w, pal_w}},
+      {"JFIF without a thumbnail, two JFXX",
+          file_of(base, {jfif(72, 72), t.jfxx11(), t.jfxx13()}),
+          {pal_w, rgb_w}},
+      {"JFIF and Exif", file_of(base, {t.jfif_seg(), t.exif_seg()}),
+          {exif_w, jfif_w}},
+      {"control: Exif alone", file_of(base, {t.exif_seg()}), {exif_w}},
+      {"control: JFIF alone", file_of(base, {t.jfif_seg()}), {jfif_w}},
+      {"control: JFXX JPEG alone", file_of(base, {jfif(72, 72), t.jfxx10()}),
+          {jpeg_w}},
+  };
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.name);
+    for (const bool strict : {false, true}) {
+      SCOPED_TRACE(strict ? "strict" : "lenient");
+      Loaded l;
+      load(c.file, strict, l);
+      ASSERT_EQ(l.load, GIMG_OK);
+      EXPECT_TRUE(l.said.empty()) << (l.said.empty() ? "" : l.said[0]);
+      expect_items(l, c.want);
+    }
+  }
+}
+
+/**
+ * A JPEG save of such a document writes every thumbnail again - Exif's into
+ * IFD1 (rebuilt from item 1), and the JFIF and JFXX segments as they came, each JFXX one (a later
+ * JFXX segment used to replace the one before it at load, and only the one
+ * left was written) - so the file read back has the same items, and the
+ * save reports no item dropped.
+ */
+TEST(JpegJfifExif, AJpegSaveWritesEveryThumbnailAgain) {
+  const Base base = base_jpeg();
+  const Thumbs t;
+  const Bytes file = file_of(base,
+      {t.jfif_seg(), t.jfxx13(), t.jfxx11(), t.jfxx10(), t.exif_seg()});
+  Loaded first;
+  load(file, true, first);
+  ASSERT_EQ(first.load, GIMG_OK);
+  ASSERT_EQ(first.items(), 6u);
+
+  GIMG_Stream * out = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+  // Exif's is rebuilt from item 1, uncompressed so it reads back exactly.
+  o.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED;
+  GIMG_Diagnostics said = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  report.diagnostics = &said;
+  ASSERT_EQ(gimg_doc_save(first.doc, out, "jpeg", &o, &report), GIMG_OK);
+  for (size_t i = 0; i < said.count; i++) {
+    const std::string s =
+        said.items[i].recommended_action ? said.items[i].recommended_action : "";
+    EXPECT_EQ(s.find("Items dropped"), std::string::npos) << s;
+  }
+  gimg_diagnostics_destroy(&said);
+  const void * data = nullptr;
+  size_t size = 0;
+  ASSERT_EQ(gimg_stream_output_buffer(out, &data, &size), GIMG_OK);
+  const Bytes again(static_cast<const uint8_t *>(data),
+      static_cast<const uint8_t *>(data) + size);
+  gimg_stream_destroy(out);
+
+  Loaded second;
+  load(again, true, second);
+  ASSERT_EQ(second.load, GIMG_OK);
+  EXPECT_TRUE(second.said.empty());
+  ASSERT_EQ(second.items(), first.items());
+  for (size_t i = 1; i < first.items(); i++) {
+    SCOPED_TRACE("item " + std::to_string(i));
+    GIMG_Raster * a = nullptr;
+    GIMG_Raster * b = nullptr;
+    ASSERT_EQ(gimg_item_decode(gimg_doc_item(first.doc, i), nullptr, &a), GIMG_OK);
+    ASSERT_EQ(gimg_item_decode(gimg_doc_item(second.doc, i), nullptr, &b), GIMG_OK);
+    EXPECT_EQ(rgb_of(a), rgb_of(b));
+    gimg_raster_destroy(a);
+    gimg_raster_destroy(b);
+  }
+}
+
+/**
+ * What a thumbnail's own decode recovered from belongs to that thumbnail's
+ * item. A JFXX JPEG thumbnail with data left after its scan (a decode
+ * recovery) beside a clean Exif one: the load says it once, as of the JFXX
+ * item, and a strict load refuses the file; a lenient load's document then
+ * refuses a strict decode of that item, and of no other.
+ */
+TEST(JpegJfifExif, EachThumbnailReportsItsOwnRecoveries) {
+  const Base base = base_jpeg();
+  const Thumbs t;
+  Bytes damaged = t.jpeg;
+  ASSERT_GE(damaged.size(), 2u);
+  ASSERT_EQ(damaged[damaged.size() - 2], 0xFF);
+  ASSERT_EQ(damaged[damaged.size() - 1], 0xD9);
+  damaged.insert(damaged.end() - 2, {0x55, 0x55, 0x55, 0x55});
+  const Bytes file = file_of(
+      base, {t.jfif_seg(), jfxx(0x10, damaged), t.jfxx13(), t.exif_seg()});
+
+  Loaded strict;
+  load(file, true, strict);
+  EXPECT_EQ(strict.load, GIMG_ERR_CORRUPT);
+
+  Loaded l;
+  load(file, false, l);
+  ASSERT_EQ(l.load, GIMG_OK);
+  ASSERT_EQ(l.items(), 5u) << "Exif's, JFIF's, the damaged JFXX one, JFXX 0x13";
+  ASSERT_EQ(l.said.size(), 1u);
+  for (size_t i = 1; i < l.items(); i++) {
+    SCOPED_TRACE("item " + std::to_string(i));
+    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+    GIMG_Decode_Options o;
+    gimg_decode_options_default(&o);
+    o.strict = 1u;
+    o.diagnostics = &d;
+    GIMG_Raster * r = nullptr;
+    const GIMG_Result got = gimg_item_decode(gimg_doc_item(l.doc, i), &o, &r);
+    gimg_raster_destroy(r);
+    if (i == 3u) {
+      EXPECT_EQ(got, GIMG_ERR_CORRUPT);
+      ASSERT_EQ(d.count, 1u);
+      EXPECT_EQ(d.items[0].item_index, 3u);
+    }
+    else {
+      EXPECT_EQ(got, GIMG_OK);
+      EXPECT_EQ(d.count, 0u);
+    }
+    gimg_diagnostics_destroy(&d);
   }
 }
 

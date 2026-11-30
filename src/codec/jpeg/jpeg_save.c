@@ -48,6 +48,7 @@
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../../meta/md5_internal.h"
+#include "../../meta/meta_internal.h"
 #include "../../meta/meta_loss.h"
 #include "../../meta/xmp_internal.h"
 #include "../../raster/raster_internal.h"
@@ -4090,28 +4091,20 @@ have_scan:;
       }
     }
 
-    // APP0 JFXX (JFIF 1.02 extension): write when preserved in meta_raw.
+    // APP0 JFXX (JFIF 1.02 extension): every one preserved in meta_raw, in
+    // the order they arrived (one raw block a segment; JFIF 1.02 allows
+    // several, each with its own thumbnail). Written from the blocks
+    // themselves, since gimg_meta_raw_get() gives only the first.
     if (policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY &&
         meta_raw) {
-      size_t jfxx_len = 0;
-      if (gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX, NULL,
-              &jfxx_len) == GIMG_OK &&
-          jfxx_len > 0) {
-        unsigned char * jfxx_buf =
-            (unsigned char *)gimg_malloc(alloc, jfxx_len);
-        if (!jfxx_buf) {
-          // A segment the save cannot copy is not left out of the file.
-          r = GIMG_ERR_OOM;
+      for (size_t k = 0; k < meta_raw->count; k++) {
+        const gimg_meta_raw_block_t * b = &meta_raw->blocks[k];
+        if (!b->format_id || strcmp(b->format_id, "jpeg") != 0 ||
+            b->tag_or_chunk_id != GIMG_JPEG_RAW_APP0_JFXX || b->size == 0u) {
+          continue;
         }
-        else {
-          r = gimg_meta_raw_get(
-              meta_raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX, jfxx_buf, &jfxx_len);
-          if (r == GIMG_OK) {
-            r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP0, jfxx_buf,
-                jfxx_len, &report->bytes_written);
-          }
-          gimg_free(alloc, jfxx_buf);
-        }
+        r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP0, b->data,
+            b->size, &report->bytes_written);
         if (r != GIMG_OK) {
           goto done;
         }

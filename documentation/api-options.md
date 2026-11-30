@@ -314,7 +314,7 @@ appear.
 | Frame delays | no | animation | no | animation | yes | no | no |
 | Cursor hotspot | no | no | no | no | no | no | yes |
 | Item roles | thumbnail | no | level | no | no | n/a | n/a |
-| Items | first, plus one Exif thumbnail | all | all | all | all | first only | image and alternate |
+| Items | first, one Exif thumbnail, and the JFIF and JFXX thumbnails of a JPEG's own APP0 segments | all | all | all | all | first only | image and alternate |
 | Item metadata (an item's own, see @ref api_options_item_meta) | no | no | each page's | no | no | no | no |
 | Background color | no | yes (a color the image's bKGD can name) | no | animation | yes (with room in the Global Color Table) | no | no |
 | Pixel aspect ratio | the document's (in the JFIF header, without a resolution) | the document's (without a resolution) | each page's (without a resolution) | no | the document's (16/64 to 270/64) | no | no |
@@ -504,7 +504,7 @@ document, the result its **cause** names:
 | `GIMG_Diagnostic.cause` | What the recovery was from | Strict returns |
 |---|---|---|
 | `GIMG_DIAG_CAUSE_DAMAGE` | The file breaks its specification: a value it does not define, fields that contradict each other, data that ends early, a requirement it does not meet (among them a TIFF tile size that is not a multiple of 16, section 15; TIFF YCbCr subsampled taller than wide, with a subsampling of 3, or at a size that is not whole data units, section 21; a TIFF Predictor of a value no specification defines, or the floating-point Predictor on integer samples (refused outright where a Predictor applies, under LZW and Deflate); a WebP ALPH beside VP8L where the container does not allow one, without VP8X or after the bitstream; a WebP ALPH after a VP8 bitstream, or in a file without VP8X) | `GIMG_ERR_CORRUPT` |
-| `GIMG_DIAG_CAUSE_UNREPRESENTABLE` | A valid file stating what the model cannot hold, which was left out: a TIFF pixel aspect ratio whose terms pass 32 bits, a gamma outside 0.01 to 100 (PNG gAMA, a BMP V4 gamma, a profile's curve), a cICP code point the colour library has no description for, samples past a TIFF DotRange (section 16 leaves them to the application), a WebP frame duration past 65535 ms, a second JPEG thumbnail, a TIFF directory in a form this codec does not read, a PNG text longer than the codec reads | `GIMG_ERR_UNSUPPORTED` |
+| `GIMG_DIAG_CAUSE_UNREPRESENTABLE` | A valid file stating what the model cannot hold, which was left out: a TIFF pixel aspect ratio whose terms pass 32 bits, a gamma outside 0.01 to 100 (PNG gAMA, a BMP V4 gamma, a profile's curve), a cICP code point the colour library has no description for, samples past a TIFF DotRange (section 16 leaves them to the application), a WebP frame duration past 65535 ms, a TIFF directory in a form this codec does not read, a PNG text longer than the codec reads | `GIMG_ERR_UNSUPPORTED` |
 | `GIMG_DIAG_CAUSE_LIMIT` | A part past the default of `GIMG_Limits.max_metadata_size`, which the caller did not set (it is dropped; with the limit set it is refused outright), or past the call's limits | `GIMG_ERR_LIMIT` |
 | `GIMG_DIAG_CAUSE_MEMORY` | A part whose memory was refused (see "Strict loads and decodes" below) | `GIMG_ERR_OOM` |
 
@@ -1222,7 +1222,7 @@ which is the thing a format-independent document model exists to avoid.
 |---|---|---|
 | `GIMG_ITEM_IMAGE` | A picture in its own right: a lone image, or one page of several. The default. | JPEG item 0, BMP item 0, and any single-item document - a still PNG, a one-image GIF, or an APNG whose acTL declares one frame |
 | `GIMG_ITEM_FRAME` | A moment in an animation; the delay, dispose and blend fields describe how it is played. | GIF, APNG and WebP, when the document has more than one item |
-| `GIMG_ITEM_THUMBNAIL` | A small preview of another item. | JPEG item 1, the Exif IFD1 thumbnail |
+| `GIMG_ITEM_THUMBNAIL` | A small preview of another item. | A JPEG's items after the first: Exif's IFD1 thumbnail, then JFIF's, then each JFXX one |
 | `GIMG_ITEM_LEVEL` | A reduced-resolution version of another item — a pyramid level. | TIFF: a reduced-resolution subfile in the main chain, and each SubIFD of a page |
 | `GIMG_ITEM_ALTERNATE` | Another rendering of the same picture, for the caller to choose between. | BMP `BA` array entries after the first; ICO/CUR directory entries after the first |
 
