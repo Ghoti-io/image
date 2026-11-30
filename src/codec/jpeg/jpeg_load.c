@@ -306,7 +306,15 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
     gimg_free(alloc, state->app0_jfxx[i].data);
   }
   gimg_free(alloc, state->app0_jfxx);
+  for (size_t i = 0; i < state->app0_jfif_more_count; i++) {
+    gimg_free(alloc, state->app0_jfif_more[i].data);
+  }
+  gimg_free(alloc, state->app0_jfif_more);
   gimg_free(alloc, state->app1_exif);
+  for (size_t i = 0; i < state->app1_exif_more_count; i++) {
+    gimg_free(alloc, state->app1_exif_more[i].data);
+  }
+  gimg_free(alloc, state->app1_exif_more);
   gimg_free(alloc, state->app1_xmp);
   gimg_free(alloc, state->app2_icc);
   for (unsigned i = 0; i < GIMG_JPEG_MAX_ICC_CHUNKS; i++) {
@@ -903,6 +911,31 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_set_description(GIMG_Doc * doc,
  * and following them made the depth of the recursion the file's to choose,
  * at about twenty-seven bytes a level.
  */
+/**
+ * Append one APP segment's payload (@p data, owned from here on) to the list
+ * at *@p list of *@p count. On GIMG_ERR_OOM @p data is freed and the list is
+ * as it was.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_app_segment_push(
+    const GIMG_Allocator * alloc, gimg_jpeg_app_segment_t ** list,
+    size_t * count, unsigned char * data, size_t len, size_t offset) {
+  size_t bytes = 0;
+  gimg_jpeg_app_segment_t * grown =
+      gcu_safe_mul_size(*count + 1u, sizeof(gimg_jpeg_app_segment_t), &bytes)
+      ? (gimg_jpeg_app_segment_t *)gimg_realloc(alloc, *list, bytes)
+      : NULL;
+  if (!grown) {
+    gimg_free(alloc, data);
+    return GIMG_ERR_OOM;
+  }
+  *list = grown;
+  grown[*count].data = data;
+  grown[*count].len = len;
+  grown[*count].offset = offset;
+  (*count)++;
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc, bool nested) {
@@ -960,6 +993,18 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
   int pending_exp = 0;
   unsigned char pending_exp_h = 0;
   unsigned char pending_exp_v = 0;
+  // Where the APP segments JFIF 1.02 and Exif 2.3 place stand: both put
+  // theirs directly after SOI, and JFIF puts every JFXX segment directly
+  // behind its APP0. Whether a segment other than an APPn has been read (a
+  // JFIF or Exif segment after one is misplaced), whether a scan has (the
+  // readers part over one after that), and whether the segment just read
+  // was a JFIF APP0 or a JFXX standing behind one, and that JFIF's version.
+  bool seen_non_app = false;
+  bool seen_scan = false;
+  bool jfif_chain = false;
+  unsigned jfif_chain_version = 0u;
+  const uint8_t dup_jfif = options ? options->jpeg_duplicate_jfif : 0u;
+  const uint8_t app_after_scan = options ? options->jpeg_app_after_scan : 0u;
 
   for (;;) {
     size_t seg_start = 0;
@@ -1060,6 +1105,19 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         return (r != GIMG_OK) ? r : GIMG_ERR_FORMAT;
       }
     }
+
+    // What came before this segment, then this segment's own mark on it.
+    const bool after_non_app = seen_non_app;
+    const bool after_scan = seen_scan;
+    const bool behind_jfif = jfif_chain;
+    const unsigned behind_jfif_version = jfif_chain_version;
+    if (marker < GIMG_JPEG_MARKER_APP0 || marker > GIMG_JPEG_MARKER_APP15) {
+      seen_non_app = true;
+    }
+    if (marker == GIMG_JPEG_MARKER_SOS) {
+      seen_scan = true;
+    }
+    jfif_chain = false; // reopened below by a JFIF APP0 or a JFXX behind one
 
     switch (marker) {
     // T.81 B.3.2: DHP announces hierarchical mode.  It has the syntax of a
@@ -1967,12 +2025,66 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     case GIMG_JPEG_MARKER_APP0: {
       if (payload_size >= 14 && payload_buf &&
           memcmp(payload_buf, "JFIF\0", 5) == 0) {
-        if (state->app0_jfif) {
-          gimg_free(alloc, state->app0_jfif);
+        const size_t at = seg_start ? seg_start + 4u : 0u;
+        // JFIF 1.02 puts its APP0 "right after the SOI marker"; Exif 2.3
+        // allows an APPn after its APP1, so behind other APP segments it is
+        // read without a word (every reader reads both orders). Behind a
+        // segment that is not an APPn it is misplaced: djpeg, ExifTool,
+        // Pillow and ImageMagick all still read it before the first scan.
+        // After a scan they part: djpeg and ExifTool read it, Pillow and
+        // ImageMagick do not (jpeg_app_after_scan).
+        if (after_scan && app_after_scan == GIMG_JPEG_APP_AFTER_SCAN_IGNORE) {
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              "a JFIF APP0 after a scan, where JFIF does not allow one, was "
+              "left out (jpeg_app_after_scan)");
+          gimg_free(alloc, payload_buf);
+          payload_buf = NULL;
+          break;
         }
-        state->app0_jfif = payload_buf;
-        state->app0_jfif_len = payload_size;
-        state->app0_jfif_offset = seg_start ? seg_start + 4u : 0u;
+        if (after_non_app) {
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              "a JFIF APP0 after a segment that is not an APP segment, where "
+              "JFIF 1.02 puts it directly after SOI; it was read there");
+        }
+        jfif_chain = true;
+        jfif_chain_version =
+            ((unsigned)payload_buf[5] << 8) | (unsigned)payload_buf[6];
+        if (!state->app0_jfif) {
+          state->app0_jfif = payload_buf;
+          state->app0_jfif_len = payload_size;
+          state->app0_jfif_offset = at;
+        }
+        else {
+          // A file has one JFIF APP0. Both are kept, the document's first
+          // among the raw blocks; which is the document's is an option,
+          // because the readers that choose (djpeg, Pillow, ImageMagick) all
+          // take the last, and the first is this library's reading (a
+          // second header cannot take back what the first one said).
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              dup_jfif == GIMG_JPEG_DUPLICATE_JFIF_LAST
+                  ? "a second JFIF APP0, where JFIF has one; the last is the "
+                    "document's, and each earlier one is kept beside it"
+                  : "a second JFIF APP0, where JFIF has one; the first is the "
+                    "document's, and this one is kept beside it");
+          if (dup_jfif == GIMG_JPEG_DUPLICATE_JFIF_LAST) {
+            r = jpeg_app_segment_push(alloc, &state->app0_jfif_more,
+                &state->app0_jfif_more_count, state->app0_jfif,
+                state->app0_jfif_len, state->app0_jfif_offset);
+            state->app0_jfif = payload_buf;
+            state->app0_jfif_len = payload_size;
+            state->app0_jfif_offset = at;
+          }
+          else {
+            r = jpeg_app_segment_push(alloc, &state->app0_jfif_more,
+                &state->app0_jfif_more_count, payload_buf, payload_size, at);
+          }
+          if (r != GIMG_OK) {
+            // The push freed what it was handed; the state holds the other.
+            payload_buf = NULL;
+            gimg_jpeg_free_doc_state(codec, state);
+            return r;
+          }
+        }
         payload_buf = NULL;
       }
       else if (payload_size >= 6 && payload_buf &&
@@ -1980,24 +2092,36 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         // JFIF 1.02 allows several JFXX segments, each with a thumbnail of
         // its own; every one is kept, in file order. Until 2026-11-30 a later
         // one replaced the one before it, so a file of two lost the first.
-        size_t grown_bytes = 0;
-        gimg_jpeg_app_segment_t * grown =
-            gcu_safe_mul_size(state->app0_jfxx_count + 1u,
-                sizeof(gimg_jpeg_app_segment_t), &grown_bytes)
-            ? (gimg_jpeg_app_segment_t *)gimg_realloc(
-                  alloc, state->app0_jfxx, grown_bytes)
-            : NULL;
-        if (!grown) {
-          gimg_free(alloc, payload_buf);
-          gimg_jpeg_free_doc_state(codec, state);
-          return GIMG_ERR_OOM;
+        //
+        // They "must immediately follow the JFIF APP0 marker", and only "for
+        // JFIF version 1.02 and above": one anywhere else, or behind an
+        // older JFIF, is damage. Every reader that reads JFXX (djpeg,
+        // ExifTool) reads it wherever it stands, and so does this.
+        if (!behind_jfif) {
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              state->app0_jfif || state->app0_jfif_more_count > 0u
+                  ? "a JFXX APP0 that does not directly follow the JFIF APP0 "
+                    "(or a JFXX behind it), where JFIF 1.02 puts it; it was "
+                    "read there"
+                  : "a JFXX APP0 with no JFIF APP0 before it, where JFIF 1.02 "
+                    "puts it directly behind one; it was read anyway");
         }
-        state->app0_jfxx = grown;
-        grown[state->app0_jfxx_count].data = payload_buf;
-        grown[state->app0_jfxx_count].len = payload_size;
-        grown[state->app0_jfxx_count].offset = seg_start ? seg_start + 4u : 0u;
-        state->app0_jfxx_count++;
+        else if (behind_jfif_version < 0x0102u) {
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              "a JFXX APP0 behind a JFIF APP0 older than version 1.02, which "
+              "is the version that defines JFXX; it was read anyway");
+        }
+        // A JFXX keeps the run open: the next may stand behind it.
+        jfif_chain = behind_jfif;
+        jfif_chain_version = behind_jfif_version;
+        r = jpeg_app_segment_push(alloc, &state->app0_jfxx,
+            &state->app0_jfxx_count, payload_buf, payload_size,
+            seg_start ? seg_start + 4u : 0u);
         payload_buf = NULL;
+        if (r != GIMG_OK) {
+          gimg_jpeg_free_doc_state(codec, state);
+          return r;
+        }
       }
       if (payload_buf) {
         r = jpeg_append_unknown_app(state, GIMG_JPEG_MARKER_APP0, payload_buf,
@@ -2014,12 +2138,47 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     case GIMG_JPEG_MARKER_APP1: {
       if (payload_size >= 6 && payload_buf &&
           memcmp(payload_buf, "Exif\0\0", 6) == 0) {
-        if (state->app1_exif) {
-          gimg_free(alloc, state->app1_exif);
+        const size_t at = seg_start ? seg_start + 4u : 0u;
+        // Exif 2.3 (4.5.4) puts its APP1 directly after SOI; behind another
+        // APPn (a JFIF APP0) every reader reads it without a word, and so
+        // does this. Behind a segment that is not an APPn it is misplaced:
+        // ExifTool, Pillow and ImageMagick still read it before the first
+        // scan. After a scan ExifTool and ImageMagick read it and Pillow does
+        // not (jpeg_app_after_scan).
+        if (after_scan && app_after_scan == GIMG_JPEG_APP_AFTER_SCAN_IGNORE) {
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              "an Exif APP1 after a scan, where Exif does not allow one, was "
+              "left out (jpeg_app_after_scan)");
+          gimg_free(alloc, payload_buf);
+          payload_buf = NULL;
+          break;
         }
-        state->app1_exif = payload_buf;
-        state->app1_exif_len = payload_size;
-        state->app1_exif_offset = seg_start ? seg_start + 4u : 0u;
+        if (after_non_app) {
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              "an Exif APP1 after a segment that is not an APP segment, where "
+              "Exif 2.3 puts it directly after SOI; it was read there");
+        }
+        if (!state->app1_exif) {
+          state->app1_exif = payload_buf;
+          state->app1_exif_len = payload_size;
+          state->app1_exif_offset = at;
+        }
+        else {
+          // A file has one Exif APP1. The first is the document's - what
+          // Pillow and ImageMagick read; ExifTool lists both and warns -
+          // and this one is kept as a raw block behind it. Until 2026-11-30
+          // the later one replaced the earlier without a word.
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              "a second Exif APP1, where Exif has one; the first is the "
+              "document's, and this one is kept beside it");
+          r = jpeg_app_segment_push(alloc, &state->app1_exif_more,
+              &state->app1_exif_more_count, payload_buf, payload_size, at);
+          if (r != GIMG_OK) {
+            payload_buf = NULL;
+            gimg_jpeg_free_doc_state(codec, state);
+            return r;
+          }
+        }
         payload_buf = NULL;
       }
       else if (payload_size >= 29 && payload_buf &&
@@ -2457,7 +2616,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
   // meta_common.
   GIMG_Meta_Raw * raw = NULL;
   if ((state->app0_jfif && state->app0_jfif_len > 0) ||
-      state->app0_jfxx_count > 0 ||
+      state->app0_jfxx_count > 0 || state->app1_exif_more_count > 0 ||
       (state->app1_exif && state->app1_exif_len > 0) ||
       (state->app1_xmp && state->app1_xmp_len > 0) ||
       (state->app2_icc && state->app2_icc_len > 0) ||
@@ -2478,6 +2637,17 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         return r;
       }
     }
+    // Any other JFIF APP0 (damage, said where it was read), behind the
+    // document's, so gimg_meta_raw_get() answers the document's and
+    // gimg_meta_raw_get_at() reaches the rest in file order.
+    for (size_t k = 0; k < state->app0_jfif_more_count; k++) {
+      r = gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP0,
+          state->app0_jfif_more[k].data, state->app0_jfif_more[k].len);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
+      }
+    }
     // One block a segment, in file order: a block of an id already
     // attached goes beside it.
     for (size_t k = 0; k < state->app0_jfxx_count; k++) {
@@ -2491,6 +2661,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     if (state->app1_exif && state->app1_exif_len > 0) {
       r = gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
           state->app1_exif, state->app1_exif_len);
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
+      }
+    }
+    for (size_t k = 0; k < state->app1_exif_more_count; k++) {
+      r = gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
+          state->app1_exif_more[k].data, state->app1_exif_more[k].len);
       if (r != GIMG_OK) {
         gimg_doc_destroy(doc);
         return r;
@@ -3121,16 +3299,18 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         return r;
       }
     }
-    else if ((ext_code == 0x11 || ext_code == 0x13) && state->app0_jfif &&
-        jfxx_data_len >= 2u) {
+    else if ((ext_code == 0x11 || ext_code == 0x13) && jfxx_data_len >= 2u) {
       // JFIF 1.02: for extension codes 0x11 and 0x13 the extension data opens
       // with its own Xthumbnail and Ythumbnail, a byte each, and the palette
       // or the RGB follows them.  This took the dimensions from the *JFIF*
       // APP0 instead - a different thumbnail entirely, and read there with the
       // same wrong offsets as the JFIF path above.  A file that declares no
       // JFIF thumbnail, which is every file that uses JFXX for one, therefore
-      // gave 0 by 0 and this whole branch quietly did nothing.  A JFIF APP0 is
-      // still required to be present, because 1.02 says JFXX follows one.
+      // gave 0 by 0 and this whole branch quietly did nothing.  Until
+      // 2026-11-30 a JFIF APP0 was also required, and a 1- or 3-byte one
+      // without it was dropped; a misplaced JFXX is now read wherever it
+      // stands, as djpeg and ExifTool read it, and said where it was parsed.
+      // (The JPEG one never needed it.)
       const uint16_t tx = (uint16_t)jfxx_data[0];
       const uint16_t ty = (uint16_t)jfxx_data[1];
       const unsigned char * ext_payload = jfxx_data + 2;

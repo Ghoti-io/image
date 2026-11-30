@@ -97,6 +97,7 @@ extern const unsigned char gimg_jpeg_signature[GIMG_JPEG_SIGNATURE_LEN];
 #define GIMG_JPEG_MARKER_APP2 0xE2
 #define GIMG_JPEG_MARKER_APP13 0xED
 #define GIMG_JPEG_MARKER_APP14 0xEE
+#define GIMG_JPEG_MARKER_APP15 0xEF
 #define GIMG_JPEG_MARKER_COM 0xFE
 
 /** Meta_raw tag IDs for round-trip (format_id "jpeg"). */
@@ -931,9 +932,21 @@ typedef struct gimg_jpeg_doc_state {
    * a raw block of its own (GIMG_JPEG_RAW_APP0_JFXX). */
   gimg_jpeg_app_segment_t * app0_jfxx;
   size_t app0_jfxx_count;
+  /** Every JFIF APP0 but the document's (app0_jfif), in file order: a
+   * second one is damage (JFIF has one, directly after SOI), and both
+   * readings are kept, each a raw block (GIMG_JPEG_RAW_APP0) behind the
+   * document's. GIMG_Load_Options.jpeg_duplicate_jfif says which is the
+   * document's. */
+  gimg_jpeg_app_segment_t * app0_jfif_more;
+  size_t app0_jfif_more_count;
   unsigned char * app1_exif;
   size_t app1_exif_len;
   size_t app1_exif_offset; ///< File offset of its payload, 0 if unknown.
+  /** Every Exif APP1 behind the first (app1_exif, the document's), in
+   * file order: damage (Exif has one), each kept as a raw block
+   * (GIMG_JPEG_RAW_APP1_EXIF) behind the document's. */
+  gimg_jpeg_app_segment_t * app1_exif_more;
+  size_t app1_exif_more_count;
   /** What decoding each thumbnail at load recovered from, indexed by its
    * item's index less one (an item with no entry here, or an empty one,
    * recovered from nothing), reported again by each decode of that item. */

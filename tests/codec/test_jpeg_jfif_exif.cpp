@@ -40,6 +40,11 @@
  * them, in that order. Until 2026-11-30 the document held one thumbnail and
  * left the rest out, which a strict load refused as GIMG_ERR_UNSUPPORTED.
  *
+ * Anywhere else each is damage (JpegSegmentPlacement below): behind a
+ * segment that is not an APP segment, a second of either, a JFXX not
+ * directly behind the JFIF APP0 or behind one older than 1.02. Each is read
+ * as the other readers read it, said, and refused under strict.
+ *
  * Every file here is built by hand: SOI, the segments in the order under
  * test, and the rest of a JPEG the library's own writer made, its APP0
  * removed.
@@ -1075,6 +1080,497 @@ TEST(JpegJfifExif, AJpegSaveWritesTheCommentAfterEveryAppSegment) {
     EXPECT_EQ(again.load, GIMG_OK);
   }
   gimg_doc_destroy(built);
+}
+
+namespace {
+
+/**
+ * Where JFIF 1.02 and Exif 2.3 place their segments, and what this loader
+ * does with one placed elsewhere. Both put theirs directly after SOI
+ * (above: in either order every reader reads both); JFIF puts every JFXX
+ * segment directly behind its APP0, and only for version 1.02 and later.
+ * Each file's segments are built by hand; base.rest is the writer's tables,
+ * frame and one scan.
+ */
+
+/** A JFIF APP0 of version @p major.@p minor, @p dpi dots per inch, and a
+ * thumbnail of @p tw x @p th of @p rgb. */
+Bytes jfif_v(uint8_t major, uint8_t minor, uint16_t dpi, uint8_t tw = 0,
+    uint8_t th = 0, const Bytes & rgb = {}) {
+  Bytes p = {'J', 'F', 'I', 'F', 0, major, minor, 1, (uint8_t)(dpi >> 8),
+      (uint8_t)dpi, (uint8_t)(dpi >> 8), (uint8_t)dpi, tw, th};
+  p.insert(p.end(), rgb.begin(), rgb.end());
+  return seg(0xE0, p);
+}
+
+/** The segments of @p rest (a JPEG after SOI), each with any scan data
+ * behind it, up to and including EOI. */
+std::vector<Bytes> segments_of(const Bytes & rest) {
+  std::vector<Bytes> out;
+  size_t i = 0;
+  while (i + 1 < rest.size()) {
+    EXPECT_EQ(rest[i], 0xFF);
+    const uint8_t m = rest[i + 1];
+    if (m == 0xD9) {
+      out.emplace_back(rest.begin() + (long)i, rest.begin() + (long)i + 2);
+      break;
+    }
+    size_t j = i + 2 + (((size_t)rest[i + 2] << 8) | rest[i + 3]);
+    if (m == 0xDA) {
+      while (j + 1 < rest.size() &&
+             !(rest[j] == 0xFF && rest[j + 1] != 0x00 &&
+                 !(rest[j + 1] >= 0xD0 && rest[j + 1] <= 0xD7))) {
+        j++;
+      }
+    }
+    out.emplace_back(rest.begin() + (long)i, rest.begin() + (long)j);
+    i = j;
+  }
+  return out;
+}
+
+/** SOI, @p head, then base.rest with @p extra placed behind its first
+ * segment of marker @p after (0: none placed). */
+Bytes placed(const Base & base, const std::vector<Bytes> & head, uint8_t after,
+    const Bytes & extra = {}) {
+  Bytes f = base.soi;
+  for (const Bytes & h : head) {
+    f.insert(f.end(), h.begin(), h.end());
+  }
+  bool done = false;
+  for (const Bytes & sg : segments_of(base.rest)) {
+    f.insert(f.end(), sg.begin(), sg.end());
+    if (!done && after != 0 && sg[1] == after) {
+      f.insert(f.end(), extra.begin(), extra.end());
+      done = true;
+    }
+  }
+  EXPECT_TRUE(after == 0 || done) << "no segment of marker " << (int)after;
+  return f;
+}
+
+void load_with(const Bytes & file, const GIMG_Load_Options & opts,
+    Loaded & out) {
+  GIMG_Stream * s = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Load_Options o = opts;
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  out.load = gimg_doc_load(s, &o, &d, &out.doc);
+  for (size_t i = 0; i < d.count; i++) {
+    out.said.push_back(
+        d.items[i].recommended_action ? d.items[i].recommended_action : "");
+    out.cause.push_back(static_cast<GIMG_Diag_Cause>(d.items[i].cause));
+  }
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+}
+
+uint32_t dpi_of(const GIMG_Doc * doc) {
+  uint32_t x = 0, y = 0;
+  const GIMG_Meta_Common * c = gimg_doc_meta_common(doc);
+  return c && gimg_meta_common_dpi(c, &x, &y) == GIMG_OK ? x : 0u;
+}
+
+GIMG_Orientation orientation_of(const GIMG_Doc * doc) {
+  const GIMG_Meta_Common * c = gimg_doc_meta_common(doc);
+  return c ? gimg_meta_common_orientation(c) : GIMG_ORIENTATION_UNKNOWN;
+}
+
+/** Every raw block of @p id, in order. */
+std::vector<Bytes> raw_blocks(const GIMG_Doc * doc, uint32_t id) {
+  std::vector<Bytes> out;
+  const GIMG_Meta_Raw * raw = gimg_doc_meta_raw(doc);
+  for (size_t i = 0; i < gimg_meta_raw_count(raw, "jpeg", id); i++) {
+    size_t n = 0;
+    EXPECT_EQ(gimg_meta_raw_get_at(raw, "jpeg", id, i, nullptr, &n), GIMG_OK);
+    Bytes b(n);
+    EXPECT_EQ(gimg_meta_raw_get_at(raw, "jpeg", id, i, b.data(), &n), GIMG_OK);
+    out.push_back(b);
+  }
+  return out;
+}
+
+/** A segment's payload: what a raw block holds. */
+Bytes payload_of(const Bytes & segment) {
+  return Bytes(segment.begin() + 4, segment.end());
+}
+
+const char * const kJfxxNoJfif =
+    "a JFXX APP0 with no JFIF APP0 before it, where JFIF 1.02 puts it "
+    "directly behind one; it was read anyway";
+const char * const kJfxxNotBehind =
+    "a JFXX APP0 that does not directly follow the JFIF APP0 (or a JFXX "
+    "behind it), where JFIF 1.02 puts it; it was read there";
+const char * const kJfxxOld =
+    "a JFXX APP0 behind a JFIF APP0 older than version 1.02, which is the "
+    "version that defines JFXX; it was read anyway";
+const char * const kJfifTwiceFirst =
+    "a second JFIF APP0, where JFIF has one; the first is the document's, "
+    "and this one is kept beside it";
+const char * const kJfifTwiceLast =
+    "a second JFIF APP0, where JFIF has one; the last is the document's, and "
+    "each earlier one is kept beside it";
+const char * const kExifTwice =
+    "a second Exif APP1, where Exif has one; the first is the document's, "
+    "and this one is kept beside it";
+const char * const kJfifLate =
+    "a JFIF APP0 after a segment that is not an APP segment, where JFIF 1.02 "
+    "puts it directly after SOI; it was read there";
+const char * const kExifLate =
+    "an Exif APP1 after a segment that is not an APP segment, where Exif 2.3 "
+    "puts it directly after SOI; it was read there";
+const char * const kJfifAfterScanOut =
+    "a JFIF APP0 after a scan, where JFIF does not allow one, was left out "
+    "(jpeg_app_after_scan)";
+const char * const kExifAfterScanOut =
+    "an Exif APP1 after a scan, where Exif does not allow one, was left out "
+    "(jpeg_app_after_scan)";
+
+/** A load says exactly @p said (each damage) and keeps going; a strict
+ * load refuses the file as damage naming the first. With @p said empty
+ * the file conforms: nothing said, strict loads it. */
+void expect_said(const Bytes & file, const std::vector<std::string> & said,
+    const GIMG_Load_Options & base_opts) {
+  Loaded l;
+  load_with(file, base_opts, l);
+  ASSERT_EQ(l.load, GIMG_OK);
+  EXPECT_EQ(l.said, said);
+  for (GIMG_Diag_Cause c : l.cause) {
+    EXPECT_EQ(c, GIMG_DIAG_CAUSE_DAMAGE);
+  }
+  GIMG_Load_Options so = base_opts;
+  so.strict = 1;
+  Loaded s;
+  load_with(file, so, s);
+  if (said.empty()) {
+    EXPECT_EQ(s.load, GIMG_OK);
+    EXPECT_TRUE(s.said.empty());
+  }
+  else {
+    EXPECT_EQ(s.load, GIMG_ERR_CORRUPT);
+    ASSERT_EQ(s.said.size(), 1u);
+    EXPECT_EQ(s.said[0], said[0]);
+  }
+}
+
+} // namespace
+
+/**
+ * A JFXX segment with no JFIF APP0, not directly behind one (behind an
+ * Exif APP1, a comment or a table), or behind a JFIF older than 1.02 is
+ * damage: it is read where it stands - djpeg traces it and ExifTool lists
+ * its thumbnail in every one of these files, neither with a word - said,
+ * and refused under strict. Until 2026-11-30 nothing was said, and a 1- or
+ * 3-byte one with no JFIF APP0 at all was dropped. The controls conform:
+ * JFXX directly behind a JFIF 1.02 or 1.03 APP0, and a second JFXX behind
+ * the first.
+ */
+TEST(JpegSegmentPlacement, AMisplacedJfxxIsReadSaidAndRefusedUnderStrict) {
+  const Base base = base_jpeg();
+  const Thumbs t;
+  const Bytes j = jfif_v(1, 2, 72);
+  const Bytes x13 = t.jfxx13();
+  const Bytes x10 = t.jfxx10();
+  const Bytes e = exif(ifd0(1), {});
+  const Bytes com = seg(0xFE, {'h', 'i'});
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  const struct {
+    const char * name;
+    Bytes file;
+    std::vector<std::string> said;
+    size_t items;
+  } cases[] = {
+      {"JFXX 3 bytes a pixel, no JFIF", file_of(base, {x13}), {kJfxxNoJfif}, 2},
+      {"JFXX JPEG, no JFIF", file_of(base, {x10}), {kJfxxNoJfif}, 2},
+      {"JFXX, then JFIF", file_of(base, {x13, j}), {kJfxxNoJfif}, 2},
+      {"JFIF, Exif, JFXX", file_of(base, {j, e, x13}), {kJfxxNotBehind}, 2},
+      {"JFIF, COM, JFXX", file_of(base, {j, com, x13}), {kJfxxNotBehind}, 2},
+      {"JFIF, DQT, JFXX", placed(base, {j}, 0xDB, x13), {kJfxxNotBehind}, 2},
+      {"JFIF 1.01, JFXX", file_of(base, {jfif_v(1, 1, 72), x13}), {kJfxxOld}, 2},
+      {"JFIF 1.00, JFXX, JFXX", file_of(base, {jfif_v(1, 0, 72), x10, x13}),
+          {kJfxxOld, kJfxxOld}, 3},
+      {"control: JFIF 1.02, JFXX, JFXX", file_of(base, {j, x13, x10}), {}, 3},
+      {"control: JFIF 1.03, JFXX", file_of(base, {jfif_v(1, 3, 72), x13}), {}, 2},
+      {"control: JFIF, JFXX, then Exif", file_of(base, {j, x13, e}), {}, 2},
+  };
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.name);
+    expect_said(c.file, c.said, o);
+    Loaded l;
+    load_with(c.file, o, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    EXPECT_EQ(l.items(), c.items) << "each JFXX thumbnail is read";
+    const GIMG_Raster * r = gimg_item_raster(gimg_doc_item(l.doc, 1));
+    ASSERT_NE(r, nullptr);
+  }
+}
+
+/**
+ * A second JFIF APP0 or Exif APP1 is damage (each format has one). Both
+ * readings stay available: every one is a raw block, the document's first
+ * (gimg_meta_raw_get()) and the rest behind it in file order. For Exif the
+ * first is the document's, as Pillow and ImageMagick read it (ExifTool lists
+ * both and warns "Duplicate EXIF"). For JFIF djpeg, Pillow and ImageMagick
+ * all take the last; the first is the default and
+ * GIMG_JPEG_DUPLICATE_JFIF_LAST gives theirs. Until 2026-11-30 the later
+ * segment replaced the earlier without a word, so the first was lost.
+ */
+TEST(JpegSegmentPlacement, ASecondJfifOrExifIsDamageAndBothAreKept) {
+  const Base base = base_jpeg();
+  const Bytes rgb = {9, 8, 7};
+  const Bytes j72 = jfif_v(1, 2, 72);
+  const Bytes j300 = jfif_v(1, 2, 300, 1, 1, rgb);
+  const Bytes e6 = exif(ifd0(6), {});
+  const Bytes e3 = exif(ifd0(3), {});
+  GIMG_Load_Options first = GIMG_LOAD_OPTIONS_INIT;
+  GIMG_Load_Options last = GIMG_LOAD_OPTIONS_INIT;
+  last.jpeg_duplicate_jfif = GIMG_JPEG_DUPLICATE_JFIF_LAST;
+
+  const Bytes jj = file_of(base, {j72, j300});
+  expect_said(jj, {kJfifTwiceFirst}, first);
+  expect_said(jj, {kJfifTwiceLast}, last);
+  {
+    Loaded l;
+    load_with(jj, first, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    EXPECT_EQ(dpi_of(l.doc), 72u) << "the first is the document's";
+    EXPECT_EQ(l.items(), 1u) << "the first holds no thumbnail";
+    EXPECT_EQ(raw_blocks(l.doc, GIMG_JPEG_RAW_APP0),
+        (std::vector<Bytes>{payload_of(j72), payload_of(j300)}));
+  }
+  {
+    Loaded l;
+    load_with(jj, last, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    EXPECT_EQ(dpi_of(l.doc), 300u) << "the last is the document's";
+    ASSERT_EQ(l.items(), 2u) << "the last's thumbnail";
+    EXPECT_EQ(rgb_of(gimg_item_raster(gimg_doc_item(l.doc, 1))),
+        (std::vector<uint32_t>{0x090807u}));
+    EXPECT_EQ(raw_blocks(l.doc, GIMG_JPEG_RAW_APP0),
+        (std::vector<Bytes>{payload_of(j300), payload_of(j72)}))
+        << "the document's first, then the rest in file order";
+  }
+  // Three: the last of them, and the two before it in their order.
+  {
+    const Bytes j150 = jfif_v(1, 2, 150);
+    const Bytes jjj = file_of(base, {j72, j150, j300});
+    expect_said(jjj, {kJfifTwiceLast, kJfifTwiceLast}, last);
+    Loaded l;
+    load_with(jjj, last, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    EXPECT_EQ(dpi_of(l.doc), 300u);
+    EXPECT_EQ(raw_blocks(l.doc, GIMG_JPEG_RAW_APP0),
+        (std::vector<Bytes>{payload_of(j300), payload_of(j72), payload_of(j150)}));
+  }
+
+  const Bytes ee = file_of(base, {e6, e3});
+  for (const GIMG_Load_Options * o : {&first, &last}) {
+    expect_said(ee, {kExifTwice}, *o);
+    Loaded l;
+    load_with(ee, *o, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    EXPECT_EQ(orientation_of(l.doc), GIMG_ORIENTATION_ROTATE_90_CW)
+        << "the first is the document's, whatever the JFIF option";
+    EXPECT_EQ(raw_blocks(l.doc, GIMG_JPEG_RAW_APP1_EXIF),
+        (std::vector<Bytes>{payload_of(e6), payload_of(e3)}));
+  }
+  // The thumbnail is the document's Exif's.
+  {
+    Bytes strip(2u * 2u * 3u, 77);
+    const Bytes et = exif(ifd0(1), rgb_ifd1(2, 2), {strip});
+    const Bytes f = file_of(base, {et, e3});
+    expect_said(f, {kExifTwice}, first);
+    Loaded l;
+    load_with(f, first, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    EXPECT_EQ(orientation_of(l.doc), GIMG_ORIENTATION_NORMAL);
+    EXPECT_EQ(l.items(), 2u);
+  }
+  // Controls: one of each, and a JFIF beside an Exif.
+  expect_said(file_of(base, {j72}), {}, first);
+  expect_said(file_of(base, {j72}), {}, last);
+  expect_said(file_of(base, {e6}), {}, first);
+  expect_said(file_of(base, {j72, e6}), {}, last);
+}
+
+/** What saving @p doc as JPEG said, and the file. */
+std::vector<std::string> save_said(const GIMG_Doc * doc, Bytes * file) {
+  std::vector<std::string> out;
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+  GIMG_Diagnostics said = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  report.diagnostics = &said;
+  EXPECT_EQ(gimg_doc_save(doc, s, "jpeg", &o, &report), GIMG_OK);
+  for (size_t i = 0; i < said.count; i++) {
+    out.push_back(
+        said.items[i].recommended_action ? said.items[i].recommended_action : "");
+  }
+  gimg_diagnostics_destroy(&said);
+  const void * data = nullptr;
+  size_t size = 0;
+  EXPECT_EQ(gimg_stream_output_buffer(s, &data, &size), GIMG_OK);
+  file->assign(static_cast<const uint8_t *>(data),
+      static_cast<const uint8_t *>(data) + size);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+/**
+ * A JPEG has one JFIF APP0 and one Exif APP1, so a save of a document that
+ * kept a damaged file's two writes the document's of each and says the rest
+ * were dropped; the file it writes loads under strict. The control, one of
+ * each, says nothing.
+ */
+TEST(JpegSegmentPlacement, ASaveWritesTheDocumentsJfifAndExifAndSaysTheRest) {
+  const Base base = base_jpeg();
+  const Bytes j72 = jfif_v(1, 2, 72);
+  const Bytes j300 = jfif_v(1, 2, 300);
+  const Bytes e6 = exif(ifd0(6), {});
+  const Bytes e3 = exif(ifd0(3), {});
+  const std::string jfif_dropped =
+      "Format-specific metadata dropped: the document holds more than one "
+      "JFIF APP0, as a damaged file can, and a JPEG has one; the JPEG writer "
+      "writes the document's (the first raw block)";
+  const std::string exif_dropped =
+      "Exif dropped: the document holds more than one Exif APP1, as a damaged "
+      "file can, and a JPEG has one; the JPEG writer writes the document's "
+      "(the first raw block)";
+  GIMG_Load_Options last = GIMG_LOAD_OPTIONS_INIT;
+  last.jpeg_duplicate_jfif = GIMG_JPEG_DUPLICATE_JFIF_LAST;
+  // The control: one of each says nothing, and its Exif as written (a save
+  // writes the orientation it applied as 1) is what the other must write.
+  Bytes control_exif;
+  {
+    Loaded l;
+    load(file_of(base, {j300, e6}), true, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    Bytes file;
+    EXPECT_TRUE(save_said(l.doc, &file).empty());
+    Loaded again;
+    load(file, true, again);
+    const std::vector<Bytes> ex = raw_blocks(again.doc, GIMG_JPEG_RAW_APP1_EXIF);
+    ASSERT_EQ(ex.size(), 1u);
+    control_exif = ex[0];
+  }
+  {
+    Loaded l;
+    load_with(file_of(base, {j72, j300, e6, e3}), last, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    Bytes file;
+    EXPECT_EQ(save_said(l.doc, &file),
+        (std::vector<std::string>{exif_dropped, jfif_dropped}));
+    Loaded again;
+    load(file, true, again);
+    ASSERT_EQ(again.load, GIMG_OK);
+    EXPECT_EQ(dpi_of(again.doc), 300u) << "the document's JFIF";
+    EXPECT_EQ(raw_blocks(again.doc, GIMG_JPEG_RAW_APP0).size(), 1u);
+    const std::vector<Bytes> ex = raw_blocks(again.doc, GIMG_JPEG_RAW_APP1_EXIF);
+    ASSERT_EQ(ex.size(), 1u);
+    EXPECT_EQ(ex[0], control_exif) << "the document's Exif, the first";
+  }
+}
+
+/**
+ * A JFIF APP0 or Exif APP1 after a segment that is not an APPn - a table,
+ * a frame header, a comment - breaks both specifications, which put each
+ * directly after SOI: damage, said and refused under strict. Every reader
+ * still reads it there before the first scan (djpeg, ExifTool, Pillow and
+ * ImageMagick give its density or orientation), and so does this. Until
+ * 2026-11-30 it was read without a word. Behind another APP segment it is
+ * read without a word (the order of JFIF and Exif, above).
+ */
+TEST(JpegSegmentPlacement, AJfifOrExifAfterANonAppSegmentIsReadAndSaid) {
+  const Base base = base_jpeg();
+  const Bytes j = jfif_v(1, 2, 300);
+  const Bytes e = exif(ifd0(6), {});
+  const Bytes com = seg(0xFE, {'h', 'i'});
+  const Bytes icc_like = seg(0xE2, {'X', 'Y', 'Z', 0});
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  const struct {
+    const char * name;
+    Bytes file;
+    std::vector<std::string> said;
+    bool jfif_read, exif_read;
+  } cases[] = {
+      {"DQT, JFIF", placed(base, {}, 0xDB, j), {kJfifLate}, true, false},
+      {"SOF, JFIF", placed(base, {}, 0xC0, j), {kJfifLate}, true, false},
+      {"COM, JFIF", file_of(base, {com, j}), {kJfifLate}, true, false},
+      {"DQT, Exif", placed(base, {}, 0xDB, e), {kExifLate}, false, true},
+      {"SOF, Exif", placed(base, {}, 0xC0, e), {kExifLate}, false, true},
+      {"COM, Exif", file_of(base, {com, e}), {kExifLate}, false, true},
+      {"JFIF, DQT, JFIF: late and a second",
+          placed(base, {jfif_v(1, 2, 72)}, 0xDB, j),
+          {kJfifLate, kJfifTwiceFirst}, false, false},
+      {"control: JFIF, COM", file_of(base, {j, com}), {}, true, false},
+      {"control: APP2, JFIF, Exif", file_of(base, {icc_like, j, e}), {}, true,
+          true},
+      {"control: Exif, APP2, JFIF", file_of(base, {e, icc_like, j}), {}, true,
+          true},
+  };
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.name);
+    expect_said(c.file, c.said, o);
+    Loaded l;
+    load_with(c.file, o, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    if (c.jfif_read) {
+      EXPECT_EQ(dpi_of(l.doc), 300u);
+    }
+    if (c.exif_read) {
+      EXPECT_EQ(orientation_of(l.doc), GIMG_ORIENTATION_ROTATE_90_CW);
+    }
+  }
+  // The JFIF option for a segment after a scan does not reach one before it.
+  GIMG_Load_Options ignore = GIMG_LOAD_OPTIONS_INIT;
+  ignore.jpeg_app_after_scan = GIMG_JPEG_APP_AFTER_SCAN_IGNORE;
+  expect_said(placed(base, {}, 0xC0, j), {kJfifLate}, ignore);
+  Loaded l;
+  load_with(placed(base, {}, 0xC0, j), ignore, l);
+  EXPECT_EQ(dpi_of(l.doc), 300u);
+}
+
+/**
+ * After a scan the readers part: djpeg and ExifTool read a JFIF APP0 there,
+ * ExifTool and ImageMagick an Exif APP1, and Pillow neither (ImageMagick
+ * leaves the JFIF one out). Damage either way. By default it is read; with
+ * GIMG_JPEG_APP_AFTER_SCAN_IGNORE it is left out, said, and kept nowhere.
+ */
+TEST(JpegSegmentPlacement, AJfifOrExifAfterAScanIsReadOrLeftOutAsAsked) {
+  const Base base = base_jpeg();
+  const Bytes j = jfif_v(1, 2, 300);
+  const Bytes e = exif(ifd0(6), {});
+  GIMG_Load_Options read = GIMG_LOAD_OPTIONS_INIT;
+  GIMG_Load_Options ignore = GIMG_LOAD_OPTIONS_INIT;
+  ignore.jpeg_app_after_scan = GIMG_JPEG_APP_AFTER_SCAN_IGNORE;
+  const Bytes fj = placed(base, {}, 0xDA, j);
+  const Bytes fe = placed(base, {}, 0xDA, e);
+  expect_said(fj, {kJfifLate}, read);
+  expect_said(fe, {kExifLate}, read);
+  expect_said(fj, {kJfifAfterScanOut}, ignore);
+  expect_said(fe, {kExifAfterScanOut}, ignore);
+  {
+    Loaded l;
+    load_with(fj, read, l);
+    EXPECT_EQ(dpi_of(l.doc), 300u);
+    EXPECT_EQ(raw_blocks(l.doc, GIMG_JPEG_RAW_APP0).size(), 1u);
+    Loaded i;
+    load_with(fj, ignore, i);
+    EXPECT_EQ(dpi_of(i.doc), 0u);
+    EXPECT_TRUE(raw_blocks(i.doc, GIMG_JPEG_RAW_APP0).empty());
+  }
+  {
+    Loaded l;
+    load_with(fe, read, l);
+    EXPECT_EQ(orientation_of(l.doc), GIMG_ORIENTATION_ROTATE_90_CW);
+    Loaded i;
+    load_with(fe, ignore, i);
+    EXPECT_NE(orientation_of(i.doc), GIMG_ORIENTATION_ROTATE_90_CW);
+    EXPECT_TRUE(raw_blocks(i.doc, GIMG_JPEG_RAW_APP1_EXIF).empty());
+  }
+  // The same segments before the frame: read, nothing said, either way.
+  expect_said(file_of(base, {j, e}), {}, ignore);
 }
 
 int main(int argc, char ** argv) {

@@ -158,6 +158,16 @@ TEST(LoadOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                     o->webp_late_alph = static_cast<uint8_t>(v);
                   }),
         (Values{GIMG_WEBP_LATE_ALPH_IGNORE, GIMG_WEBP_LATE_ALPH_APPLY}));
+    EXPECT_EQ(sweep_load(file,
+                  [](GIMG_Load_Options * o, unsigned v) {
+                    o->jpeg_duplicate_jfif = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_JPEG_DUPLICATE_JFIF_FIRST, GIMG_JPEG_DUPLICATE_JFIF_LAST}));
+    EXPECT_EQ(sweep_load(file,
+                  [](GIMG_Load_Options * o, unsigned v) {
+                    o->jpeg_app_after_scan = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_JPEG_APP_AFTER_SCAN_READ, GIMG_JPEG_APP_AFTER_SCAN_IGNORE}));
     files++;
   }
   EXPECT_EQ(files, 6u);

@@ -4066,6 +4066,26 @@ have_scan:;
       }
     }
 
+    // A damaged file's second JFIF APP0 or Exif APP1 is kept among the raw
+    // blocks behind the document's (the loader said so). A JPEG holds one of
+    // each, and the writer writes the document's - the first block - so the
+    // rest are not written, and that is said.
+    if (policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY &&
+        meta_raw) {
+      if (gimg_meta_raw_count(meta_raw, "jpeg", GIMG_JPEG_RAW_APP0) > 1u) {
+        gimg_save_loss_note_reason(GIMG_LOSS_NATIVE,
+            "Format-specific metadata dropped: the document holds more than "
+            "one JFIF APP0, as a damaged file can, and a JPEG has one; the "
+            "JPEG writer writes the document's (the first raw block)");
+      }
+      if (gimg_meta_raw_count(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF) > 1u) {
+        gimg_save_loss_note_reason(GIMG_LOSS_EXIF,
+            "Exif dropped: the document holds more than one Exif APP1, as a "
+            "damaged file can, and a JPEG has one; the JPEG writer writes the "
+            "document's (the first raw block)");
+      }
+    }
+
     // APP0 JFXX (JFIF 1.02 extension): every one preserved in meta_raw, in
     // the order they arrived (one raw block a segment; JFIF 1.02 allows
     // several, each with its own thumbnail). Written from the blocks

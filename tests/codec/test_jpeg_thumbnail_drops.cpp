@@ -77,23 +77,36 @@ Bytes base_jpeg() {
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
+  // Its JFIF APP0 made version 1.02, the one that defines JFXX, so a JFXX
+  // segment added behind it stands where JFIF 1.02 puts one.
+  EXPECT_TRUE(b.size() > 11 && b[2] == 0xFF && b[3] == 0xE0 &&
+      memcmp(&b[6], "JFIF", 5) == 0);
+  if (b.size() > 12) {
+    b[11] = 1;
+    b[12] = 2;
+  }
   return b;
 }
 
 /**
  * @p jpeg with an APPn segment of @p payload added after the segments it
- * opens with (SOI, then its APP0s), so that a JFIF APP0 added here is the
- * last one the loader sees and the one it keeps.
+ * opens with (SOI, then its APP0s): a JFXX segment so lands directly behind
+ * the JFIF APP0, where JFIF 1.02 puts it. A JFIF APP0 replaces the one the
+ * file opens with: a second would be damage of its own (since 2026-11-30;
+ * until then the last one replaced the first).
  */
 Bytes with_segment(const Bytes & jpeg, uint8_t marker, const Bytes & payload) {
+  const bool jfif = marker == 0xE0 && payload.size() >= 5 &&
+      memcmp(payload.data(), "JFIF", 5) == 0;
   size_t at = 2;
+  size_t keep_from = 2;
   while (at + 4 <= jpeg.size() && jpeg[at] == 0xFF && jpeg[at + 1] == 0xE0) {
     at += 2 + (((size_t)jpeg[at + 2] << 8) | jpeg[at + 3]);
   }
   Bytes seg = {0xFF, marker, (uint8_t)((payload.size() + 2) >> 8),
       (uint8_t)(payload.size() + 2)};
   seg.insert(seg.end(), payload.begin(), payload.end());
-  Bytes out(jpeg.begin(), jpeg.begin() + (long)at);
+  Bytes out(jpeg.begin(), jpeg.begin() + (long)(jfif ? keep_from : at));
   out.insert(out.end(), seg.begin(), seg.end());
   out.insert(out.end(), jpeg.begin() + (long)at, jpeg.end());
   return out;

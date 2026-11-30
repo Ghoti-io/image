@@ -267,6 +267,21 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
  * reads such a file ignores it. */
 #define GIMG_WEBP_LATE_ALPH_APPLY 1
 
+/** GIMG_Load_Options.jpeg_duplicate_jfif: of several JFIF APP0 segments
+ * (damage: JFIF has one), the first is the document's. The default. */
+#define GIMG_JPEG_DUPLICATE_JFIF_FIRST 0
+/** The last is the document's, which is what djpeg, Pillow and ImageMagick
+ * read such a file as. */
+#define GIMG_JPEG_DUPLICATE_JFIF_LAST 1
+
+/** GIMG_Load_Options.jpeg_app_after_scan: a JFIF APP0 or Exif APP1 after a
+ * scan (damage: both put theirs directly after SOI) is read, as djpeg and
+ * ExifTool read it. The default. */
+#define GIMG_JPEG_APP_AFTER_SCAN_READ 0
+/** Such a segment is left out, as Pillow leaves both out (ImageMagick leaves
+ * out the JFIF one and reads the Exif one). */
+#define GIMG_JPEG_APP_AFTER_SCAN_IGNORE 1
+
 /**
  * @brief Load options (limits, strict, etc.).
  * @see api_options
@@ -362,9 +377,35 @@ typedef struct {
    * option says. Any other value is refused with GIMG_ERR_INVALID before
    * anything is read, whatever the format. Ignored for non-WebP. */
   uint8_t webp_late_alph;
+  /** JPEG: which of several JFIF APP0 segments is the document's.
+   *
+   * JFIF 1.02 has one, "right after the SOI marker", so a second is damage
+   * under either value: the load reports it (a strict load refuses the
+   * file), and keeps every one as a raw block of id GIMG_JPEG_RAW_APP0, the
+   * document's first and the others behind it in file order
+   * (gimg_meta_raw_get_at()). The document's gives the density and the JFIF
+   * thumbnail. GIMG_JPEG_DUPLICATE_JFIF_FIRST (0, the default) takes the
+   * first; GIMG_JPEG_DUPLICATE_JFIF_LAST takes the last, which is what
+   * djpeg, Pillow and ImageMagick read (ExifTool lists every one). A second
+   * Exif APP1 is not affected: the first is the document's, as Pillow and
+   * ImageMagick read it. Any other value is refused with GIMG_ERR_INVALID
+   * before anything is read, whatever the format. Ignored for non-JPEG. */
+  uint8_t jpeg_duplicate_jfif;
+  /** JPEG: what becomes of a JFIF APP0 or an Exif APP1 after a scan.
+   *
+   * JFIF 1.02 and Exif 2.3 both put theirs directly after SOI, so one after
+   * any segment that is not an APP segment is damage, reported (a strict
+   * load refuses the file); before the first scan every reader reads it, and
+   * so does this. After a scan the readers part: djpeg and ExifTool read a
+   * JFIF one, ExifTool and ImageMagick an Exif one, and Pillow neither.
+   * GIMG_JPEG_APP_AFTER_SCAN_READ (0, the default) reads it;
+   * GIMG_JPEG_APP_AFTER_SCAN_IGNORE leaves it out, as Pillow does. Any other
+   * value is refused with GIMG_ERR_INVALID before anything is read, whatever
+   * the format. Ignored for non-JPEG. */
+  uint8_t jpeg_app_after_scan;
   /** Zero; room to grow. A byte other than zero is refused with
    * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
-  uint8_t _reserved[5];
+  uint8_t _reserved[3];
   /** Called when a file names an ICC profile rather than carrying one.
    *
    * BMP's PROFILE_LINKED is the case: the header holds a file path. This
@@ -431,7 +472,8 @@ GIMG_API void gimg_load_options_init(
  * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, when @p options
  *   or its `limits` was not made by its initialiser (see
  *   \ref GIMG_STRUCT_HEADER_INIT) or `strict`, `bmp_rgb32_alpha`,
- *   `tiff_narrowing` or `webp_late_alph` holds a
+ *   `tiff_narrowing`, `webp_late_alph`, `jpeg_duplicate_jfif` or
+ *   `jpeg_app_after_scan` holds a
  *   value its field does not define, and for @p diagnostics not made by its
  *   initialiser, a NULL @p stream or @p out_doc, or an output @p stream
  *   (the NULL arguments were GIMG_ERR_INTERNAL until 2026-11);
