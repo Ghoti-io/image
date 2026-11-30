@@ -221,6 +221,11 @@ TEST(DecodeOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
         (Values{0u, 1u}));
     EXPECT_EQ(sweep_decode(file,
                   [](GIMG_Decode_Options * o, unsigned v) {
+                    o->jpeg_hierarchical_unclamped = static_cast<uint8_t>(v);
+                  }),
+        (Values{0u, 1u}));
+    EXPECT_EQ(sweep_decode(file,
+                  [](GIMG_Decode_Options * o, unsigned v) {
                     o->jpeg_chroma_upsampling = static_cast<uint8_t>(v);
                   }),
         (Values{GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT,

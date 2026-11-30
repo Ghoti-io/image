@@ -1344,7 +1344,27 @@ typedef struct {
    * that would be filled fails the decode.  Any value other than 0 or 1 is
    * refused with GIMG_ERR_INVALID.  Ignored for non-JPEG. */
   uint8_t jpeg_zero_fill_truncated_scans;
-  uint8_t _reserved[3]; ///< Zero; room to grow.
+  /** JPEG, hierarchical: whether a non-differential DCT frame is clamped
+   * before it becomes the reference the frames after it are added to.
+   *
+   * 0 (default) clamps it to 0..2^P - 1, as T.81 says: Annex J decodes a
+   * non-differential frame by Annex F or G, and A.3.1 and F.2.1.5 end that
+   * decoding with "an inverse level shift ... and clamping the results to
+   * the range 0 to 2^P - 1".
+   *
+   * 1 keeps the reconstruction unclamped until the sequence is complete,
+   * which is what the ISO reference codec (the only other implementation of
+   * Annex J at hand) does, and what its encoder differences against: where
+   * its base frame undershoots to -9, the two readings of the same file end
+   * nine apart. Files that codec wrote decode as it decodes them only with
+   * 1, where a base frame leaves the sample range.
+   *
+   * Nothing else differs, and a sequence whose non-differential DCT frames
+   * stay within range decodes the same either way. Any value other than 0
+   * or 1 is refused with GIMG_ERR_INVALID, before anything is decoded and
+   * whatever the format. Ignored for non-JPEG and for every other JPEG. */
+  uint8_t jpeg_hierarchical_unclamped;
+  uint8_t _reserved[2]; ///< Zero; room to grow.
   /** Where the decode reports what it recovered from, or NULL for nothing.
    *
    * When set it must point to a GIMG_Diagnostics the caller has initialized,

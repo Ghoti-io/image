@@ -193,7 +193,8 @@ void gimg_codec_discard(GIMG_Codec * codec);
 bool gimg_load_options_in_range(const GIMG_Load_Options * options);
 
 /** GIMG_Decode_Options: `strict`, `jpeg_zero_fill_truncated_scans`,
- * `jpeg_chroma_upsampling`, `jpeg_precision` and `gif_background`. */
+ * `jpeg_hierarchical_unclamped`, `jpeg_chroma_upsampling`, `jpeg_precision`
+ * and `gif_background`. */
 bool gimg_decode_options_in_range(const GIMG_Decode_Options * options);
 
 /**

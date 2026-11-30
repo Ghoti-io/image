@@ -1660,6 +1660,86 @@ TEST(JpegEncode, EveryHierarchicalWidthTheWriterAcceptsIsReadBack) {
   EXPECT_EQ(exact, 8);
 }
 
+// The writer differences each frame against the reference a decoder holds,
+// and T.81 has a decoder clamp a non-differential DCT frame to 0..255 (A.3.1,
+// F.2.1.5) before it is that reference. At quality 100 every quantizer is 1,
+// so a differential frame codes the difference it is given to within one,
+// and the decode is within one of the source - provided the difference was
+// taken against the decoder's reference. Hard black and white stripes make
+// the half-size base overshoot the range, and a writer that differenced
+// against the unclamped base put the gap back into the picture (two away).
+TEST(JpegEncode, AHierarchicalWriterDifferencesAgainstTheClampedBase) {
+  const uint32_t w = 64, h = 48;
+  for (int arith : {0, 1}) {
+    SCOPED_TRACE(arith ? "arithmetic" : "Huffman");
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
+    GIMG_Raster * raster = nullptr;
+    ASSERT_EQ(gimg_raster_create(w, h, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED,
+                  NULL, 0, &raster),
+        GIMG_OK);
+    auto * px = (unsigned char *)gimg_raster_pixels(raster);
+    const size_t stride = gimg_raster_stride_bytes(raster);
+    std::vector<int> src((size_t)w * h, 0);
+    for (uint32_t y = 0; y < h; y++) {
+      for (uint32_t x = 0; x < w; x++) {
+        const int v = ((x / 5u + y / 3u) % 2u) ? 255 : 0;
+        src[(size_t)y * w + x] = v;
+        px[y * stride + x] = (unsigned char)v;
+      }
+    }
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
+    GIMG_Stream * os = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
+    GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
+    so.metadata_policy = GIMG_META_DROP_ALL;
+    so.jpeg_quality = 100;
+    so.jpeg_hierarchical_levels = 1;
+    so.jpeg_arithmetic = (uint8_t)arith;
+    ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &so, nullptr), GIMG_OK);
+    const void * buf = nullptr;
+    size_t bn = 0;
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &bn));
+    const std::vector<uint8_t> file(
+        (const uint8_t *)buf, (const uint8_t *)buf + bn);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(os);
+
+    int worst = 0;
+    size_t readings_differ = 0;
+    std::vector<int> t81;
+    for (int unclamped : {0, 1}) {
+      DocStreamGuard in;
+      ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in.s),
+          GIMG_OK);
+      ASSERT_EQ(gimg_doc_load(in.s, nullptr, nullptr, &in.d), GIMG_OK);
+      GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+      o.jpeg_hierarchical_unclamped = (uint8_t)unclamped;
+      RasterGuard got;
+      ASSERT_EQ(gimg_item_decode(gimg_doc_item(in.d, 0), &o, &got.r), GIMG_OK);
+      const auto * gp = (const unsigned char *)gimg_raster_pixels_const(got.r);
+      const size_t gs = gimg_raster_stride_bytes(got.r);
+      for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+          const int v = gp[(size_t)y * gs + x];
+          if (!unclamped) {
+            t81.push_back(v);
+            const int e = v - src[(size_t)y * w + x];
+            worst = std::max(worst, e < 0 ? -e : e);
+          }
+          else if (v != t81[(size_t)y * w + x]) {
+            readings_differ++;
+          }
+        }
+      }
+    }
+    EXPECT_LE(worst, 1) << "the differences were not taken against T.81's base";
+    // The control: the base did leave 0..255, or both references would be
+    // one and the same and this would test nothing.
+    EXPECT_GT(readings_differ, 0u) << "the base never left the range";
+  }
+}
+
 TEST(JpegEncode, HierarchicalRefusesASequenceWiderThanAScan) {
   for (int n : {5, 8}) {
     SCOPED_TRACE("channels " + std::to_string(n));

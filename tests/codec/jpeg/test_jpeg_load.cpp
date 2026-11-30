@@ -1601,8 +1601,14 @@ TEST(JpegLoad, ThreeComponentColorSpaceFollowsTheMarkers) {
 // rounding a pyramid adds.  A tolerance of 8 on a 4:2:0 fixture is not
 // slackness about hierarchical decoding - it is the same 8 the single-frame
 // 4:2:0 control needs, and every structural mistake this test is here to catch
-// (ignoring the EXP, dropping the differential frame, clamping the reference
-// between frames, adding without the level shift) moves pixels by far more.
+// (ignoring the EXP, dropping the differential frame, adding without the level
+// shift) moves pixels by far more.
+//
+// That codec keeps a non-differential DCT frame unclamped while it is a
+// reference, where T.81's A.3.1 clamps it, and its encoder differences
+// against the unclamped one; so its files are decoded here the way it reads
+// them, with jpeg_hierarchical_unclamped. Where the two readings part on
+// these fixtures is pinned by the test after this one.
 //
 // See tests/data/jpeg/README.md for the commands that produced each fixture.
 TEST(JpegLoad, DecodeHierarchicalMatchesReferenceCodec) {
@@ -1671,8 +1677,9 @@ TEST(JpegLoad, DecodeHierarchicalMatchesReferenceCodec) {
     ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
     ASSERT_NE(doc, nullptr);
     GIMG_Raster * raster = nullptr;
-    ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &raster),
-        GIMG_OK);
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+    o.jpeg_hierarchical_unclamped = 1;
+    ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &o, &raster), GIMG_OK);
     ASSERT_NE(raster, nullptr);
 
     // The DHP segment declares the size of the completed image (B.3.2), and
@@ -1713,6 +1720,67 @@ TEST(JpegLoad, DecodeHierarchicalMatchesReferenceCodec) {
     gimg_raster_destroy(raster);
     gimg_doc_destroy(doc);
     gimg_stream_destroy(s);
+  }
+}
+
+// Where T.81 and the ISO reference codec part on its own fixtures. The
+// hier_gray_noexp base frame undershoots to -9 at one near-black sample, and
+// the lossless frame after it was differenced against the -9: the codec
+// decodes 5 there. T.81 clamps the base to 0 first (A.3.1), so the same file
+// decodes nine higher. Elsewhere the base passes 0..255 by a little, and the
+// two readings part by one. Read with jpeg_hierarchical_unclamped the files
+// are within one of that codec's decode (its IDCT is not this library's);
+// read as T.81 says, they part from it by nine at that one sample and by at
+// most two everywhere else.
+TEST(JpegLoad, AHierarchicalBaseIsClampedAsT81SaysUnlessAskedOtherwise) {
+  for (const char * name : {"hier_gray_noexp", "hier_gray_noexp_arith"}) {
+    SCOPED_TRACE(name);
+    uint32_t rw = 0, rh = 0;
+    int rchan = 0, rbits = 0;
+    std::vector<uint32_t> ref;
+    ASSERT_TRUE(jpeg_test::load_pnm_file(
+        (std::string(name) + "_ref.pgm").c_str(), &rw, &rh, &rchan, &rbits, ref));
+    std::vector<uint8_t> jpeg;
+    ASSERT_TRUE(jpeg_test::load_jpeg_file((std::string(name) + ".jpg").c_str(), jpeg));
+    for (int unclamped : {0, 1}) {
+      GIMG_Stream * s = nullptr;
+      ASSERT_EQ(gimg_stream_create_memory(jpeg.data(), jpeg.size(), &s), GIMG_OK);
+      GIMG_Doc * doc = nullptr;
+      ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+      GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+      o.jpeg_hierarchical_unclamped = (uint8_t)unclamped;
+      GIMG_Raster * r = nullptr;
+      ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &o, &r), GIMG_OK);
+      const auto * px = (const unsigned char *)gimg_raster_pixels_const(r);
+      const size_t stride = gimg_raster_stride_bytes(r);
+      // The codec's IDCT is not this library's, so a sample may be one apart
+      // whatever the reading (the tolerance of the test above).
+      size_t past_two = 0;
+      int worst = 0, at_9_0 = 0;
+      for (uint32_t y = 0; y < rh; y++) {
+        for (uint32_t x = 0; x < rw; x++) {
+          const int d = std::abs((int)px[(size_t)y * stride + x] - (int)ref[(size_t)y * rw + x]);
+          worst = std::max(worst, d);
+          if (x == 9u && y == 0u) {
+            at_9_0 = d;
+          }
+          else if (d > 2) {
+            past_two++;
+          }
+        }
+      }
+      if (unclamped) {
+        EXPECT_LE(worst, 1);
+      }
+      else {
+        EXPECT_GE(at_9_0, 8) << "the base's -9 there was not clamped";
+        EXPECT_LE(at_9_0, 10);
+        EXPECT_EQ(past_two, 0u);
+      }
+      gimg_raster_destroy(r);
+      gimg_doc_destroy(doc);
+      gimg_stream_destroy(s);
+    }
   }
 }
 

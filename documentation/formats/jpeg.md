@@ -42,7 +42,7 @@ All fourteen frame headers of T.81 Table B.1 are read: sequential (SOF0, SOF1), 
   decoding, and is the reason the tests assert that a progressive sequence
   decodes to exactly what the sequential one does.
 - **Lossless (SOF3):** read and written. T.81 Annex H is a separate coding process — each sample is predicted from its neighbors and the difference entropy-coded, so the reconstruction is exact. All seven predictors (Table H.1), the point transform, restart intervals, grayscale and RGB, both entropy coders — SOF11 is the arithmetic form, and Thomas Richter's codec is the only other implementation of it available here, so it is the oracle. Non-interleaved scans too (A.2.3), each carrying its own predictor and point transform, which is a property of the scan and not of the frame. This is also the only place a JPEG may carry a precision other than 8 or 12: Table B.2 allows P from 2 to 16, so **a 16-bit raster survives a lossless JPEG round trip unchanged** — the DCT-based writers narrow one to 12 bits because a 16-bit DCT frame does not exist. Any component count from 1 to 255, read and written: Annex H has no color concept of its own and B.2.2 counts components the same way it does for a DCT frame, so a lossless CMYK file - an ordinary thing in prepress - is as legal as a lossless RGB one. B.2.3 still caps a scan at 4, so a frame wider than that is written as one scan per component, each with the Huffman table its own differences generated (B.2.4.2 lets a table at the same destination stand until redefined). Select it with `GIMG_Save_Options.jpeg_lossless_predictor`; the encoder generates a Huffman table from the actual difference statistics (Annex K.2), because the fixed tables of Annex K stop at category 11 and a lossless difference reaches 16.
-- **Reference components are not clamped between frames.** J.2.1 adds a differential frame to its reference modulo 2^16, which would be pointless if the intermediate were first clipped to the sample range; the range of A.3.1 is imposed once, on the finished components. `hier_gray_noexp.jpg` is the fixture that settles it — a base frame undershoots to -9 at a near-black pixel and the frame after it corrects by +13, which is unreachable if the -9 was flattened to 0.
+- **A non-differential DCT frame is clamped before it is a reference; nothing else is.** Annex J decodes a non-differential frame by Annex F or G, and A.3.1 (and F.2.1.5) end that decoding by clamping to 0..2^P - 1, so a hierarchical base is a reference only after that clamp; the encoder of J.1.1 reconstructs "using matching decoder process", so this library's writer differences against the clamped base too. A differential frame's output is a difference, without the level shift (J.2.3.1), and is not clamped. The ISO reference codec, the only other implementation of Annex J at hand, keeps the base unclamped and differences its own frames against that: its `hier_gray_noexp.jpg` has a base that undershoots to -9 at a near-black sample and a lossless frame that adds the difference from -9, so that codec decodes the sample nine lower than T.81 does. `GIMG_Decode_Options.jpeg_hierarchical_unclamped` reads such files that codec's way; the default is T.81's. The two readings differ only where a non-differential DCT frame leaves the sample range.
 - **Component count:** T.81 B.2.2 gives Nf as 1 to 255, and every count is read and written. One, three and four have color conventions attached from outside the standard (JFIF, the Adobe APP14 marker, the component identifiers) and are decoded through them; every other count carries no meaning and its samples pass through unchanged, into a raster of model **GIMG_CHANNEL_UNKNOWN** (libjpeg calls the same thing JCS_UNKNOWN). B.2.3 Table B.3 caps one *scan* at 4 components whatever Nf is, and A.2.2 caps an interleaved MCU at ten data units, so a frame of five or more cannot be interleaved at all: it is written as one non-interleaved scan per component (A.2.3) whether or not `jpeg_non_interleaved` asked, and a progressive one splits its DC scan the same way. Both limits are checked at the scan header, where they belong; checking the MCU limit against the frame refused every wide frame outright. libjpeg cannot read a frame wider than four back — its decoder matches a scan's Cs against only the first MAX_COMPS_IN_SCAN components (`jdmarker.c` `get_sos`) — so the fixtures for those are assembled from files it did write; see `tests/data/jpeg/mk_wide.py`.
 - **Abbreviated formats (B.4):** both, read and written. B.4 describes two
   streams that are not complete JPEGs and only mean anything as a pair: one of
@@ -358,7 +358,7 @@ Implementation follows ISO 10918-1 baseline and progressive for 8-bit and 12-bit
   reset at a restart.
 - **Arithmetic-coded frames written by T.81 itself**, in
   `tests/codec/test_jpeg_arith_spec.cpp`: the Annex D coder with the F.1.4
-  and H.1.4 models, for SOF9 at 8 and 12 bits (conditioning tables with
+  and H.1.2.3 models, for SOF9 at 8 and 12 bits (conditioning tables with
   other L, U and Kx than the defaults, restart intervals, one and three
   components, interleaved and not) against the reconstruction above, and
   SOF11 at precisions 2, 8, 12 and 16, every predictor, point transforms,
@@ -369,13 +369,37 @@ Implementation follows ISO 10918-1 baseline and progressive for 8-bit and 12-bit
   other encoders wrote - the reference codec's SOF11 files decode to its
   decodes exactly and code back to its bytes, and libjpeg-turbo's SOF9
   files decode to coefficients this library's decode reconstructs exactly
-  and code back to its bytes. The reference codec's files do not
-  distinguish two readings of H.1.4.3's magnitude contexts (taken at 129
-  when the difference above is large, or when it is nonzero); this library
-  and the test both take "large", and the fixtures here do distinguish the
-  two. Each part was seen to fail on a planted decoder defect: the Kx
+  and code back to its bytes. The magnitude contexts of a lossless
+  difference start at X1_Context(Db), which H.1.2.3.2 sets at 100 when the
+  difference above is zero or small and at 129 when it is large (positive
+  or negative); this library and the test take exactly that (the reference
+  codec's files cannot tell it from 129 for any nonzero Db, and the fixtures
+  here can). Each part was seen to fail on a planted decoder defect: the Kx
   boundary moved, one Qe value changed, and the lossless magnitude contexts
   chosen on a nonzero difference above.
+- **Hierarchical sequences written by T.81 itself**, in
+  `tests/codec/test_jpeg_hier_spec.cpp`, with the two coders above: a DHP
+  segment (B.3.2), non-differential frames SOF1, SOF2, SOF3, SOF9, SOF10 and
+  SOF11, every differential frame (SOF5, SOF6, SOF7, SOF13, SOF14, SOF15,
+  progressive ones as spectral bands), EXP asking for both expansions, for
+  either alone, and for none (a frame refining at the same resolution,
+  B.3.3), 8, 12 and 16 bits, gray and three components (4:4:4, 2x2 and 2x1
+  first components), a frame of one component of three, restart intervals,
+  point transforms in differential lossless frames, and Table J.2's AC
+  category 15. The expected components are T.81's, computed in the test
+  (A.3.3 in double precision; A.3.1's clamp of a non-differential frame;
+  J.2.3's differential models; J.1.1.2's expansion), within one per DCT frame in the sequence and exact for lossless
+  sequences and for a DC-only base whose transform any decoder computes
+  exactly - which is what pins the clamp, and that
+  `jpeg_hierarchical_unclamped` gives the other reading of the same file.
+  Seen to fail: the parent of the clamp (every DCT sequence and the DC-only
+  base), and the writer's base reconstructed unclamped. **What is not covered without T.83:** its
+  compliance bitstreams and their decodes (the conformance test data of
+  T.83's three diskettes), so no file another encoder wrote to the
+  compliance rules is decoded here except the ISO reference codec's; and
+  whatever T.83 says that T.81 does not - in particular how a sum outside
+  0..2^P - 1 between frames is represented, and the accuracy a compliant hierarchical decoder must
+  reach, for which the per-frame IEEE 1180 tolerance above stands in.
 
 Each oracle has a reach, and past it the tests say so rather than
 pretending.  libjpeg cannot read a frame of more than four components back

@@ -644,18 +644,26 @@ that is what the `plain_*` controls in the test are for: the hierarchical
 fixtures are held to the same numbers their single-frame counterparts need,
 plus the one extra frame of rounding a pyramid adds.
 
-### What it settled: the reference components are not clamped
+### What it shows: this codec does not clamp a base frame, and T.81 does
 
-J.2.1 has the differential components "added, modulo 2^16, to the upsampled
-reference components".  The modulo is the clue: it would be pointless if the
-intermediate were clipped to 0..2^P-1 first, and A.3.1's sample range is a rule
-about *output*, not about the running reconstruction.
+`hier_gray_noexp.jpg`'s base frame undershoots to -9 at a near-black pixel,
+and the differential lossless frame after it was differenced against that -9:
+the codec's own decode puts the pixel nine below what clamping the base first
+would give. So this codec keeps a non-differential DCT frame unclamped while
+it is a reference.
 
-`hier_gray_noexp.jpg` is what proved it.  Its base frame undershoots to -9 at a
-near-black pixel and the differential lossless frame corrects it by +13, for a
-final value of 4 - which is unreachable if the -9 was flattened to 0 on the way.
-Clipping between frames leaves that pixel at 13, nine too high, and it is the
-only pixel in the whole fixture set that says so.
+T.81 does not: Annex J decodes a non-differential frame by Annex F or G, and
+A.3.1 (with F.2.1.5) ends that decoding by clamping to 0..2^P - 1. (This file
+used to say the opposite, reading J.2.1's "modulo 2^16" as a sign that
+nothing is clamped between frames; that modulo is J.1.1's rule for 16-bit
+lossless sequences, and says nothing of a DCT base.) The library decodes as
+T.81 says by default and as this codec does with
+`GIMG_Decode_Options.jpeg_hierarchical_unclamped`, which is how
+`JpegLoad.DecodeHierarchicalMatchesReferenceCodec` reads these fixtures;
+`JpegLoad.AHierarchicalBaseIsClampedAsT81SaysUnlessAskedOtherwise` pins where
+the two readings part on them (that one pixel by nine, every other by at most
+two). Sequences written from T.81 itself, with the clamp, are in
+`tests/codec/test_jpeg_hier_spec.cpp`.
 
 ### Our own hierarchical output (`hier_ours_*.jpg`)
 

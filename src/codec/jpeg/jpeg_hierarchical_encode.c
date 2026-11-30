@@ -251,11 +251,14 @@ static void henc_reconstruct_block(const int16_t * coef_zig,
  * Reconstruct a whole frame from the coefficients that were written.
  *
  * @p add non-zero accumulates into the planes (a differential frame, J.2.1)
- * rather than replacing them (a non-differential one).
+ * rather than replacing them (a non-differential one).  A non-differential
+ * frame's samples are clamped to 0..@p top, as A.3.1 ends the decoding of
+ * one and as the decoder therefore holds them (hier_clamps() in
+ * jpeg_hierarchical.c); a differential frame's are differences and are not.
  */
 static void henc_reconstruct_frame(const int16_t * coef, int num_components,
     const uint16_t * quant_luma, const uint16_t * quant_chroma,
-    int32_t level_shift, int add, henc_plane_t * planes) {
+    int32_t level_shift, int add, int32_t top, henc_plane_t * planes) {
   uint32_t blocks_w = (planes[0].w + 7u) / 8u;
   uint32_t blocks_h = (planes[0].h + 7u) / 8u;
   int32_t block[64];
@@ -277,7 +280,13 @@ static void henc_reconstruct_frame(const int16_t * coef, int num_components,
               break;
             }
             int32_t * dst = &planes[c].s[(size_t)y * planes[c].w + x];
-            *dst = add ? (*dst + block[row * 8 + col]) : block[row * 8 + col];
+            int32_t v = block[row * 8 + col];
+            if (!add) {
+              *dst = v < 0 ? 0 : (v > top ? top : v);
+            }
+            else {
+              *dst += v;
+            }
           }
         }
       }
@@ -861,7 +870,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_encode_hierarchical(const GIMG_Allocator * 
       }
     }
     henc_reconstruct_frame(
-        coef, num_components, quant_luma, quant_chroma, 128, 0, ref);
+        coef, num_components, quant_luma, quant_chroma, 128, 0, 255, ref);
     gimg_free(alloc, coef);
     coef = NULL;
   }
@@ -1002,7 +1011,7 @@ differential_frames:
         : (arithmetic ? GIMG_JPEG_MARKER_SOF13 : GIMG_JPEG_MARKER_SOF5);
     // J.2.1: the reference for the next frame is this one added to it.
     henc_reconstruct_frame(
-        coef, num_components, quant_luma, quant_chroma, 0, 1, ref);
+        coef, num_components, quant_luma, quant_chroma, 0, 1, 255, ref);
     gimg_free(alloc, coef);
     coef = NULL;
     *out_num_frames = (unsigned)(k + 1);

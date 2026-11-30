@@ -98,6 +98,38 @@ GIMG_NODISCARD static GIMG_Result hier_plane_alloc(
 }
 
 /**
+ * Whether a DCT frame's reconstruction is clamped to 0..2^P-1 before it joins
+ * the reference components.
+ *
+ * T.81 says so of a non-differential frame: Annex J decodes one by Annex F or
+ * G, and A.3.1 ends that decoding with "an inverse level shift ... and
+ * clamping the results to the range 0 to 2^P - 1" (F.2.1.5 says the same).
+ * A differential frame's output is a difference, with no level shift
+ * (J.2.3.1), and is never clamped.  GIMG_Decode_Options's
+ * jpeg_hierarchical_unclamped keeps a non-differential frame unclamped too,
+ * which is what the ISO reference codec does; the files it writes are
+ * differenced against that, and decode exactly only that way.
+ */
+static int hier_clamps(const GIMG_Decode_Options * options,
+    const gimg_jpeg_frame_t * f) {
+  return !f->is_differential &&
+      !(options && options->jpeg_hierarchical_unclamped != 0u);
+}
+
+/** A reconstructed sample @p v, clamped to 0..@p top when @p clamp is set. */
+static int32_t hier_sample(int32_t v, int32_t top, int clamp) {
+  if (clamp) {
+    if (v < 0) {
+      return 0;
+    }
+    if (v > top) {
+      return top;
+    }
+  }
+  return v;
+}
+
+/**
  * Expand a reference component by two (T.81 J.1.1.2).
  *
  * "Px = (Ra + Rb) / 2 ... The division indicates truncation, not rounding.
@@ -110,9 +142,10 @@ GIMG_NODISCARD static GIMG_Result hier_plane_alloc(
  * first the horizontal expansion and then the vertical."
  *
  * So output column 2i is input column i, and output column 2i+1 is the mean of
- * input columns i and i+1 (i+1 clamped to the last column).  Truncation of a
- * sum of two non-negative samples is a plain shift; a reference component is
- * always a reconstructed sample and so never negative.
+ * input columns i and i+1 (i+1 clamped to the last column).  The division
+ * truncates toward zero: a reference component below 16 bits may hold a
+ * negative sum a differential DCT frame left (see the caller), and T.81's
+ * "truncation" of its mean is that.
  */
 GIMG_NODISCARD static GIMG_Result hier_expand(
     const GIMG_Allocator * alloc, hier_plane_t * p, int do_h, int do_v) {
@@ -346,18 +379,12 @@ GIMG_NODISCARD static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_stat
 
   // A.3.1's level shift, which a differential frame does not apply: J.2.3.1 -
   // "the IDCT of the differential output is calculated without the level
-  // shift".
-  //
-  // Neither case clamps to 0..2^P-1 here.  A frame's output is about to become
-  // a reference component that a later differential frame is added to, and
-  // J.2.1 makes that addition modulo 2^16 - a rule that would be pointless if
-  // the intermediate were clipped to the sample range first.  It is the
-  // clipping that is wrong: a sample that the DCT undershoots to -9 at black
-  // and a differential frame then corrects by +13 must end at 4, which it
-  // cannot do if the -9 was flattened to 0 on the way.  The range of A.3.1 is
-  // imposed once, on the finished components, in hier_emit_raster.
+  // shift".  A non-differential frame's samples are clamped as A.3.1 ends
+  // (hier_clamps()); a differential frame's are differences and are not.
   const int32_t level_shift =
       f->is_differential ? 0 : ((int32_t)1 << (precision - 1));
+  const int32_t top = ((int32_t)1 << precision) - 1;
+  const int clamp = hier_clamps(options, f);
   const int pass1_bits = (precision == 12) ? 1 : 2;
   const uint16_t restart_interval = scan->restart_interval;
 
@@ -453,8 +480,8 @@ GIMG_NODISCARD static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_stat
                 if (x >= cw[ci]) {
                   break;
                 }
-                out[ci].s[(size_t)y * cw[ci] + x] =
-                    block_idct[dy * 8 + dx] + level_shift;
+                out[ci].s[(size_t)y * cw[ci] + x] = hier_sample(
+                    block_idct[dy * 8 + dx] + level_shift, top, clamp);
               }
             }
           }
@@ -892,6 +919,8 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
   {
     const int32_t level_shift =
         f->is_differential ? 0 : ((int32_t)1 << (precision - 1));
+    const int32_t top = ((int32_t)1 << precision) - 1;
+    const int clamp = hier_clamps(options, f);
     const int pass1_bits = (precision == 12) ? 1 : 2;
     int16_t block_rz[64];
     int32_t block_q[64], block_idct[64];
@@ -919,10 +948,10 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
               if (x >= cw[ci]) {
                 break;
               }
-              // Unclamped, as in the sequential path: the bound of A.3.1 is
-              // imposed once, on the finished components.
-              out[ci].s[(size_t)y * cw[ci] + x] =
-                  block_idct[dy * 8 + dx] + level_shift;
+              // As in the sequential path: clamped by A.3.1 when the frame
+              // is not differential (hier_clamps()).
+              out[ci].s[(size_t)y * cw[ci] + x] = hier_sample(
+                  block_idct[dy * 8 + dx] + level_shift, top, clamp);
             }
           }
         }
