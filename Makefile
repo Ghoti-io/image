@@ -1194,6 +1194,18 @@ $(ORACLE_INPUTS_STAMP): $(ORACLE_INPUT_SOURCES)
 
 .PHONY: test-inputs
 
+# The targets that list test-inputs beside $(TEST_GATES). Prerequisites have no
+# order under -j, so in a fresh clone `make -j8 test` ran check-vp8-tables
+# before tools/webp/fetch.sh had written third_party/rfc6386/rfc6386.txt, and
+# the gate failed with "RFC 6386 is not here" while the fetch was still in
+# flight. Order-only, and only for these goals: `make test-build` or a gate
+# asked for by name still reads what is there and refuses, rather than
+# fetching.
+TEST_INPUTS_FIRST_GOALS := test test-quiet test-valgrind test-valgrind-quiet
+ifneq ($(filter $(TEST_INPUTS_FIRST_GOALS),$(MAKECMDGOALS)),)
+$(TEST_GATES): | test-inputs
+endif
+
 # The three oracle tools used to have a target each here, building them
 # against this machine's headers into the same directories `oracle-tools` now
 # writes to. They are gone rather than kept beside it, because a binary in
