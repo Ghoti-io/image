@@ -115,6 +115,7 @@
 #include <ghoti.io/image/stream.h>
 #include <gtest/gtest.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -170,9 +171,11 @@ Ent rationals(uint16_t tag, const std::vector<std::pair<uint32_t, uint32_t>> & v
   return e;
 }
 
-/** A classic TIFF of one directory and these strips, little-endian ("II") or
- * big-endian ("MM"), with StripOffsets and StripByteCounts filled in. */
-Bytes build(std::vector<Ent> ents, const std::vector<Bytes> & strips, bool be = false) {
+/** A classic TIFF of one directory and these blocks, little-endian ("II") or
+ * big-endian ("MM"), with the blocks' offsets and byte counts filled in under
+ * @p offsets_tag and @p counts_tag. */
+Bytes build_blocks(std::vector<Ent> ents, const std::vector<Bytes> & strips, bool be,
+    uint16_t offsets_tag, uint16_t counts_tag) {
   std::vector<uint32_t> offsets, counts;
   Bytes data;
   for (const Bytes & s : strips) {
@@ -181,8 +184,8 @@ Bytes build(std::vector<Ent> ents, const std::vector<Bytes> & strips, bool be = 
     data.insert(data.end(), s.begin(), s.end());
     if (data.size() & 1u) { data.push_back(0); }
   }
-  ents.push_back(longs(273, offsets));
-  ents.push_back(longs(279, counts));
+  ents.push_back(longs(offsets_tag, offsets));
+  ents.push_back(longs(counts_tag, counts));
   std::sort(ents.begin(), ents.end(), [](const Ent & a, const Ent & b) { return a.tag < b.tag; });
   Bytes pool;
   std::vector<uint32_t> where(ents.size(), 0u);
@@ -215,6 +218,16 @@ Bytes build(std::vector<Ent> ents, const std::vector<Bytes> & strips, bool be = 
   }
   put32(f, 0, be);
   return f;
+}
+
+/** build_blocks() with StripOffsets and StripByteCounts. */
+Bytes build(std::vector<Ent> ents, const std::vector<Bytes> & strips, bool be = false) {
+  return build_blocks(std::move(ents), strips, be, 273, 279);
+}
+
+/** build_blocks() with TileOffsets and TileByteCounts. */
+Bytes build_tiled(std::vector<Ent> ents, const std::vector<Bytes> & tiles, bool be = false) {
+  return build_blocks(std::move(ents), tiles, be, 324, 325);
 }
 
 /** Rows of n-bit samples, each row starting on a byte (section 3's rule for
@@ -307,12 +320,16 @@ struct Decoded {
   std::string why;
   GIMG_Result result = GIMG_OK;  ///< Of the load, or of the decode after it.
   std::string first_error;       ///< The first GIMG_DIAG_ERROR's text, if any.
+  /** The load's diagnostics, when the caller said it expects some: text and
+   * tag of each. */
+  std::vector<std::pair<std::string, uint32_t>> load_said;
   uint32_t w = 0, h = 0, channels = 0, bits = 0;
   GIMG_Channel_Model model = GIMG_CHANNEL_UNKNOWN;
   std::vector<uint32_t> v;
 };
 
-Decoded decode(const Bytes & file, uint8_t narrowing = GIMG_TIFF_NARROW_ROUND) {
+Decoded decode(const Bytes & file, uint8_t narrowing = GIMG_TIFF_NARROW_ROUND,
+    bool load_may_warn = false, uint8_t strict = 0) {
   Decoded d;
   GIMG_Stream * s = nullptr;
   if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) {
@@ -323,7 +340,13 @@ Decoded decode(const Bytes & file, uint8_t narrowing = GIMG_TIFF_NARROW_ROUND) {
   GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT, dd = GIMG_DIAGNOSTICS_INIT;
   GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
   lo.tiff_narrowing = narrowing;
+  lo.strict = strict;
   GIMG_Result r = gimg_doc_load(s, &lo, &ld, &doc);
+  for (size_t i = 0; i < ld.count; i++) {
+    d.load_said.emplace_back(
+        ld.items[i].recommended_action ? ld.items[i].recommended_action : "?",
+        ld.items[i].chunk_or_tag_id);
+  }
   GIMG_Raster * raster = nullptr;
   if (r == GIMG_OK) {
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
@@ -340,7 +363,7 @@ Decoded decode(const Bytes & file, uint8_t narrowing = GIMG_TIFF_NARROW_ROUND) {
   }
   if (r != GIMG_OK) {
     d.why = gimg_result_string(r);
-  } else if (ld.count || dd.count) {
+  } else if ((ld.count && !load_may_warn) || dd.count) {
     d.why = std::string("a diagnostic: ") +
         ((ld.count ? ld.items[0] : dd.items[0]).recommended_action
                 ? (ld.count ? ld.items[0] : dd.items[0]).recommended_action
@@ -610,6 +633,12 @@ struct YccCount {
  * of @p row bytes. Declared here, defined with the predictor's tests. */
 Bytes difference8(const Bytes & b, size_t row, size_t stride);
 
+/** What the load says of a YCbCr size section 21 does not allow. */
+const char k_ycbcr_partial[] =
+    "ImageWidth or ImageLength (or a tile's) is not a multiple of the YCbCr "
+    "subsampling, which TIFF 6.0 section 21 requires; the last data units "
+    "were read padded";
+
 /** With @p predictor 2 the strip is differenced along rows of 3 * w bytes at
  * a stride of three and stored as Compression 8, which is section 14 as
  * written only when a data unit is one pixel (1x1). */
@@ -650,8 +679,17 @@ void ycbcr_case(const Luma & l, const RefBlackWhite & rbw, uint32_t hs, uint32_t
     e.push_back(shorts(317, {2}));
     strip = zlib_stored(difference8(strip, (size_t)w * 3u, 3u));
   }
-  const Decoded d = decode(build(e, {strip}));
+  const Decoded d = decode(build(e, {strip}), GIMG_TIFF_NARROW_ROUND, true);
   ASSERT_TRUE(d.ok) << d.why;
+  // A size section 21 does not allow is read, padded, and said; one it
+  // allows is read in silence.
+  if (w % hs != 0u || h % vs != 0u) {
+    ASSERT_EQ(d.load_said.size(), 1u);
+    EXPECT_EQ(d.load_said[0].first, k_ycbcr_partial);
+    EXPECT_EQ(d.load_said[0].second, 530u);
+  } else {
+    EXPECT_TRUE(d.load_said.empty()) << d.load_said[0].first;
+  }
   ASSERT_EQ(d.w, w);
   ASSERT_EQ(d.h, h);
   ASSERT_EQ(d.channels, 4u);
@@ -703,6 +741,92 @@ TEST(TiffPhotometricSpec, YCbCrAtEverySubsampling) {
       "formula (ceiling 1%%)\n", count.off_by_one, count.samples);
   EXPECT_LE(count.off_by_one * 100u, count.samples)
       << "more samples one away than the multipliers' error allows";
+}
+
+TEST(TiffPhotometricSpec, AStrictLoadRefusesAYCbCrSizeSectionTwentyOneDoesNotAllow) {
+  // Section 21: "ImageWidth and ImageLength are constrained to be integer
+  // multiples of YCbCrSubsampleHoriz and YCbCrSubsampleVert respectively.
+  // TileWidth and TileLength have the same constraints." The default load
+  // reads such a file padded, with a warning (above); a strict load refuses
+  // it as a file the section does not allow, and reads every size it does.
+  struct Case {
+    uint32_t hs, vs, w, h;
+    bool allowed;
+  };
+  const Case cases[] = {{2, 1, 13, 7, false}, {2, 1, 14, 7, true},
+      {2, 2, 14, 7, false}, {2, 2, 14, 8, true}, {4, 2, 30, 8, false},
+      {4, 4, 32, 15, false}, {4, 4, 32, 16, true}, {1, 1, 13, 7, true}};
+  for (const Case & c : cases) {
+    SCOPED_TRACE(std::to_string(c.hs) + "x" + std::to_string(c.vs) + " at " +
+        std::to_string(c.w) + "x" + std::to_string(c.h));
+    const uint32_t uw = (c.w + c.hs - 1u) / c.hs, uh = (c.h + c.vs - 1u) / c.vs;
+    const Bytes strip((size_t)uw * uh * (c.hs * c.vs + 2u), 128u);
+    std::vector<Ent> e = page(c.w, c.h, {8, 8, 8}, 6);
+    e[6] = longs(278, {uh * c.vs});
+    e.push_back(shorts(530, {c.hs, c.vs}));
+    const Bytes file = build(e, {strip});
+    const Decoded lenient = decode(file, GIMG_TIFF_NARROW_ROUND, true);
+    ASSERT_TRUE(lenient.ok) << lenient.why;
+    EXPECT_EQ(lenient.load_said.size(), c.allowed ? 0u : 1u);
+    const Decoded strict = decode(file, GIMG_TIFF_NARROW_ROUND, false, 1);
+    if (c.allowed) {
+      EXPECT_TRUE(strict.ok) << strict.why;
+    } else {
+      EXPECT_EQ(strict.result, GIMG_ERR_CORRUPT);
+      EXPECT_EQ(strict.first_error, k_ycbcr_partial);
+    }
+  }
+  // JPEG compression is not judged: the subsampling there is the JPEG's own,
+  // and a JPEG frame of any size is whole. A 13x7 picture saved by this
+  // library's JPEG writer, as one compression-7 strip of a YCbCr page.
+  {
+    SCOPED_TRACE("compression 7");
+    GIMG_Raster * r = nullptr;
+    ASSERT_EQ(gimg_raster_create(13, 7, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,
+                  nullptr, 0, &r),
+        GIMG_OK);
+    uint8_t * px = (uint8_t *)gimg_raster_pixels(r);
+    for (size_t i = 0; i < gimg_raster_stride_bytes(r) * 7u; i++) {
+      px[i] = (i % 4u) == 3u ? 255u : 0x60u; // Opaque: the writer keeps no alpha.
+    }
+    GIMG_Doc * jd = nullptr;
+    ASSERT_EQ(gimg_doc_from_raster(r, &jd), GIMG_OK);
+    gimg_raster_destroy(r);
+    GIMG_Stream * out = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+    ASSERT_EQ(gimg_doc_save(jd, out, "jpeg", nullptr, nullptr), GIMG_OK);
+    const void * buf = nullptr;
+    size_t size = 0;
+    ASSERT_EQ(gimg_stream_output_buffer(out, &buf, &size), GIMG_OK);
+    const Bytes jpeg((const uint8_t *)buf, (const uint8_t *)buf + size);
+    gimg_stream_destroy(out);
+    gimg_doc_destroy(jd);
+    std::vector<Ent> e = page(13, 7, {8, 8, 8}, 6);
+    e[3] = shorts(259, {7});
+    e.push_back(shorts(530, {2, 2}));
+    const Decoded strict = decode(build(e, {jpeg}), GIMG_TIFF_NARROW_ROUND, false, 1);
+    EXPECT_TRUE(strict.ok) << strict.why;
+  }
+  // Tiles: a TileWidth that is not a multiple of the subsampling is outside
+  // the section too, where the image itself is whole units.
+  for (const bool whole : {true, false}) {
+    SCOPED_TRACE(whole ? "tiles of whole units" : "tiles of a part unit");
+    const uint32_t tw = whole ? 16u : 18u, tl = 16u, w = 32u, h = 16u;
+    const uint32_t across = (w + tw - 1u) / tw;
+    // At 4x2 a data unit is four luma samples wide: 18 holds four and a half.
+    const Bytes tile((size_t)((tw + 3u) / 4u) * (tl / 2u) * 10u, 128u);
+    std::vector<Ent> e = {longs(256, {w}), longs(257, {h}), shorts(258, {8, 8, 8}),
+        shorts(259, {1}), shorts(262, {6}), shorts(277, {3}), shorts(284, {1}),
+        longs(322, {tw}), longs(323, {tl}), shorts(530, {4, 2})};
+    const Decoded strict = decode(build_tiled(e, std::vector<Bytes>(across, tile)),
+        GIMG_TIFF_NARROW_ROUND, false, 1);
+    if (whole) {
+      EXPECT_TRUE(strict.ok) << strict.why;
+    } else {
+      EXPECT_EQ(strict.result, GIMG_ERR_CORRUPT);
+      EXPECT_EQ(strict.first_error, k_ycbcr_partial);
+    }
+  }
 }
 
 TEST(TiffPhotometricSpec, YCbCrWithHeadroomAndFootroom) {

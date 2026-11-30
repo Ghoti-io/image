@@ -162,6 +162,10 @@ static const char tiff_msg_predictor_damaged_ignored[] =
     "outside the file, or a value larger than its field) under a "
     "compression other than LZW or Deflate, where readers apply none (TIFF "
     "6.0 section 14); it was ignored";
+static const char tiff_msg_ycbcr_partial[] =
+    "ImageWidth or ImageLength (or a tile's) is not a multiple of the YCbCr "
+    "subsampling, which TIFF 6.0 section 21 requires; the last data units "
+    "were read padded";
 /** @} */
 
 /** @name What the loader says when it refuses a tag that decides how the
@@ -1965,6 +1969,24 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
       tiff_diag_page(diag, which, (size_t)ifd->at,
           "RowsPerStrip does not hold whole YCbCr subsampling units");
       return GIMG_ERR_CORRUPT;
+    }
+    // "ImageWidth and ImageLength are constrained to be integer multiples of
+    // YCbCrSubsampleHoriz and YCbCrSubsampleVert respectively. TileWidth and
+    // TileLength have the same constraints." (section 21). A size that is
+    // not is read as it is stored, the last data unit of a row or column
+    // holding samples for pixels past the edge, which are dropped: the
+    // padded reading every writer of such files means, and libtiff's (it
+    // reads every such file this probe built as this codec does). Said, so
+    // that a strict load refuses the file the section does not allow. Not
+    // for JPEG compression, whose subsampling is the JPEG's own.
+    if (ifd->compression != GIMG_TIFF_COMPRESSION_JPEG &&
+        ifd->compression != GIMG_TIFF_COMPRESSION_JPEG_OLD &&
+        ((ifd->width % ifd->ycbcr_h) != 0u ||
+            (ifd->height % ifd->ycbcr_v) != 0u ||
+            (ifd->tiled && ((ifd->tile_width % ifd->ycbcr_h) != 0u ||
+                               (ifd->tile_height % ifd->ycbcr_v) != 0u)))) {
+      tiff_warn(diag, which, (size_t)ifd->at, GIMG_TIFF_TAG_YCBCR_SUBSAMPLING,
+          tiff_msg_ycbcr_partial);
     }
     break;
   case GIMG_TIFF_PHOTOMETRIC_CIELAB:
