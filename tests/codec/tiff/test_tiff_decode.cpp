@@ -50,15 +50,18 @@ std::vector<uint8_t> slurp(const std::string & name) {
 /** A loaded document that cleans up after itself. */
 class Loaded {
 public:
-  GIMG_Result load(const std::string & name) {
+  GIMG_Result load(const std::string & name,
+      const GIMG_Load_Options * options = nullptr) {
     bytes_ = slurp(name);
     if (bytes_.empty()) { return GIMG_ERR_IO; }
     if (gimg_stream_create_memory(bytes_.data(), bytes_.size(), &stream_) !=
         GIMG_OK) {
       return GIMG_ERR_INTERNAL;
     }
-    return gimg_doc_load(stream_, nullptr, &diag_, &doc_);
+    return gimg_doc_load(stream_, options, &diag_, &doc_);
   }
+  /** What the load said. */
+  const GIMG_Diagnostics & diagnostics() const { return diag_; }
   ~Loaded() {
     if (raster_) { gimg_raster_destroy(raster_); }
     gimg_diagnostics_destroy(&diag_);
@@ -170,6 +173,28 @@ TEST(TiffDecode, ATiledImageAndAStrippedOneAgree) {
   EXPECT_EQ(t, gray_ramp(6, 6));
   EXPECT_EQ(gimg_raster_width(tiled.raster()), 6u);
   EXPECT_EQ(gimg_raster_height(tiled.raster()), 6u);
+  // Four-pixel tiles are not the multiple of 16 TIFF 6.0 section 15
+  // requires, so the tiled file is read as stored and says so, once, as
+  // damage at the directory naming TileWidth (322), and a strict load
+  // refuses it; the stripped one says nothing and a strict load reads it.
+  const GIMG_Diagnostics & said = tiled.diagnostics();
+  ASSERT_EQ(said.count, 1u) << tiled.reasons();
+  EXPECT_EQ(said.items[0].severity, GIMG_DIAG_WARNING);
+  EXPECT_EQ(said.items[0].cause, GIMG_DIAG_CAUSE_DAMAGE);
+  EXPECT_EQ(said.items[0].chunk_or_tag_id, 322u);
+  EXPECT_TRUE(tiled.said("TileWidth or TileLength is not a multiple of 16"))
+      << tiled.reasons();
+  EXPECT_EQ(stripped.diagnostics().count, 0u) << stripped.reasons();
+  GIMG_Load_Options strict = GIMG_LOAD_OPTIONS_INIT;
+  strict.strict = 1;
+  Loaded tiled_strict, stripped_strict;
+  EXPECT_EQ(tiled_strict.load("tiff_6x6_tiled.tif", &strict),
+      GIMG_ERR_CORRUPT);
+  EXPECT_TRUE(
+      tiled_strict.said("TileWidth or TileLength is not a multiple of 16"))
+      << tiled_strict.reasons();
+  EXPECT_EQ(stripped_strict.load("tiff_6x6_stripped.tif", &strict), GIMG_OK)
+      << stripped_strict.reasons();
 }
 
 TEST(TiffDecode, SeveralStripsCarryOnePicture) {
