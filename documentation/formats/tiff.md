@@ -150,6 +150,10 @@ bottom edge; the padding is read and dropped.
 **Metadata.** The ICC profile (34675) reaches the raster's colour info and is
 written back unchanged - a TIFF is what professional colour work is stored in,
 and a profile dropped in passing makes a file's colours mean something else.
+A tag whose bytes are not a usable profile is left out at load with a warning
+and, since the codec keeps no raw copy of the tag, is not written back by a
+TIFF save either: bytes that are not a profile are never reported or written
+as one.
 WhitePoint (318) and PrimaryChromaticities (319) reach the same place as the
 raster's gamut: TIFF states both as RATIONALs, so what arrives is exact and
 `gcol_gamut_identify()` names it if it has a name. The two tags are separate

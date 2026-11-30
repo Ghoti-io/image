@@ -340,6 +340,73 @@ TEST(ColorDescriptionLoad, NoCommittedFixtureTransformsAsTheCallersMistake) {
   EXPECT_TRUE(wrong.empty()) << list;
 }
 
+// Bytes a file holds that are not a profile are never reported as one, and
+// stay where the format keeps its raw segments: a JPEG's APP2 and a WebP's
+// ICCP raw blocks, a PNG's chunk list, each written back by a save into the
+// same format. TIFF and BMP keep no raw copy, so their saves write none.
+// Read back, none of the saved files reports a profile either.
+TEST(ColorDescriptionLoad, BytesThatAreNotAProfileAreKeptOnlyAsTheFilesOwn) {
+  // generate.py's JUNK_ICC after its four size bytes; deflated in a PNG, so
+  // there the chunk type is looked for instead.
+  Bytes junk;
+  for (int i = 4; i < 200; i++) {
+    junk.push_back((uint8_t)((i * 37 + 11) & 0xFF));
+  }
+  const Bytes iccp = {'i', 'C', 'C', 'P'};
+  const struct {
+    const char * file;
+    const char * format;
+    bool kept;
+  } rows[] = {{"jpeg_profile_not_a_profile.jpg", "jpeg", true},
+      {"webp_profile_not_a_profile.webp", "webp", true},
+      {"png_iccp_not_a_profile.png", "png", true},
+      {"tiff_icc_not_a_profile.tif", "tiff", false},
+      {"bmp_profile_not_a_profile.bmp", "bmp", false}};
+  for (const auto & row : rows) {
+    SCOPED_TRACE(row.file);
+    const Bytes file = fixture(row.file);
+    ASSERT_FALSE(file.empty());
+    const Bytes & marker = std::string(row.format) == "png" ? iccp : junk;
+    ASSERT_NE(std::search(file.begin(), file.end(), marker.begin(),
+                  marker.end()),
+        file.end())
+        << "the fixture holds the bytes";
+    const Read first = read(file, 0);
+    ASSERT_EQ(first.load, GIMG_OK);
+    EXPECT_EQ(kept(first).icc, false) << "reported as a profile at load";
+
+    GIMG_Stream * in = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in),
+        GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
+    GIMG_Stream * out = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+    GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
+    so.metadata_policy = GIMG_META_PRESERVE_ALL;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+    ASSERT_EQ(gimg_doc_save(doc, out, row.format, &so, &report), GIMG_OK);
+    const void * buffer = nullptr;
+    size_t size = 0;
+    ASSERT_EQ(gimg_stream_output_buffer(out, &buffer, &size), GIMG_OK);
+    const Bytes saved(static_cast<const uint8_t *>(buffer),
+        static_cast<const uint8_t *>(buffer) + size);
+    gimg_stream_destroy(out);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(in);
+
+    EXPECT_EQ(std::search(saved.begin(), saved.end(), marker.begin(),
+                  marker.end()) != saved.end(),
+        row.kept)
+        << "the file's own bytes, written back where the format keeps them";
+    const Read again = read(saved, 0);
+    ASSERT_EQ(again.load, GIMG_OK);
+    ASSERT_EQ(again.decode, GIMG_OK);
+    EXPECT_EQ(kept(again).icc, false) << "reported as a profile after a save";
+    EXPECT_NE(again.transform, GIMG_ERR_INVALID);
+  }
+}
+
 // A PNG gAMA states the encoding exponent and a description's gamma_value
 // the decoding one: png_control_chrm.png's gAMA of 45455 is 1/2.2, so its
 // pixels are already in the space of Adobe RGB primaries under a decoding

@@ -54,7 +54,10 @@ and iCCP in the same file and gAMA is redundant beside either.
 carried sRGB, iCCP, gAMA, cHRM or cICP has that chunk preserved verbatim, and
 nothing is added from the raster's `GCOL_Color_Info` on top of it - preserving
 what was actually there and then restating it would put two color chunks in
-one file.
+one file. That holds for a chunk the decoder left out of the raster's colour
+description (an iCCP that is not a profile, a cHRM or gAMA it cannot use; see
+the recovery table): the chunk is the file's, and stays in the document as the
+file held it, while the raster never reports it as the image's colour.
 
 **A document that brought no color chunk gets one from its raster.** That is
 the case for anything that did not arrive as a PNG. It is chosen in this
@@ -338,9 +341,9 @@ whether the warning is asked for or not.
 | Decode | iCCP whose profile does not inflate, with no `max_metadata_size` set | The image is left without a colour description (with the cap set this is `GIMG_ERR_LIMIT`, as before) | The item decoded | iCCP |
 | Decode | iCCP with no memory to inflate into | The image is left without a colour description, with a warning. Not damage in the file, so not refused as one: a strict decode fails with `GIMG_ERR_OOM` (with `GIMG_ERR_LIMIT` when `max_memory` is what refused the allocation), the warning's sentence its `GIMG_DIAG_ERROR`. It was `GIMG_ERR_CORRUPT` under strict until 2026-11-29 | The item decoded | iCCP |
 | Decode | gAMA of zero | Ignored | The item decoded | gAMA |
-| Decode | gAMA outside 1000 to 10000000, a gamma outside 0.01 to 100: libpng applies none there, and past 2^31 - 1 it is not a PNG four-byte integer (5.1) (see @ref api_options_color_info) | Ignored; a cHRM beside it is kept. Until 2026-11 any gAMA above zero was kept | The item decoded | gAMA |
-| Decode | cHRM whose white point and primaries are not usable: a y of zero, three primaries on one line, or a white on the line through two (see @ref api_options_color_info) | The chunk is ignored; a gAMA still speaks. It used to be kept, and a colour transform of the raster called the caller's argument invalid | The item decoded | cHRM |
-| Decode | iCCP whose profile, inflated, is not one (too short, no `acsp`), is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable | The chunk is ignored; cHRM and gAMA speak instead, as for a malformed iCCP. It used to be attached | The item decoded | iCCP |
+| Decode | gAMA outside 1000 to 10000000, a gamma outside 0.01 to 100: libpng applies none there, and past 2^31 - 1 it is not a PNG four-byte integer (5.1) (see @ref api_options_color_info) | Ignored; a cHRM beside it is kept. Until 2026-11 any gAMA above zero was kept. The chunk stays in the document, so a PNG save writes it back | The item decoded | gAMA |
+| Decode | cHRM whose white point and primaries are not usable: a y of zero, three primaries on one line, or a white on the line through two (see @ref api_options_color_info) | The chunk is ignored; a gAMA still speaks. It used to be kept, and a colour transform of the raster called the caller's argument invalid. The chunk stays in the document, so a PNG save writes it back | The item decoded | cHRM |
+| Decode | iCCP whose profile, inflated, is not one (too short, no `acsp`), is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable | The chunk is ignored; cHRM and gAMA speak instead, as for a malformed iCCP. It used to be attached. The chunk stays in the document as the file held it, so a PNG save writes it back | The item decoded | iCCP |
 | Decode | iCCP with no memory to read the profile once inflated | As for no memory to inflate it: left out with a warning, and a strict decode fails with `GIMG_ERR_OOM` | The item decoded | iCCP |
 | Load | eXIf that is not valid Exif | Kept for round trip; its orientation is not applied | `GIMG_DIAG_NO_INDEX` | eXIf |
 | Load | bKGD that does not fit the colour type or palette | No background colour is reported | `GIMG_DIAG_NO_INDEX` | bKGD |

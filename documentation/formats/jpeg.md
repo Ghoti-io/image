@@ -290,7 +290,12 @@ than a rounding of them.
 
 **The segments the file came with win.** A document loaded from a JPEG that
 carried APP2 ICC has those segments written back verbatim, single or
-multi-part, and nothing is synthesized on top of them.
+multi-part, and nothing is synthesized on top of them. That includes segments
+whose payload the loader left out of the raster's colour description because
+it is not a usable profile (see the recovery table): the raw blocks (tag
+`0xE2`, and `0xE201` for how the file split them) are the file's segments as
+it held them, and do not say their bytes are a profile; only the raster's
+colour info reports one.
 
 **A document that brought none gets one from its raster.** That is the case
 for anything that did not arrive as a JPEG. The profile on the raster's

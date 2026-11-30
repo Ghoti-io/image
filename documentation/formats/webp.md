@@ -68,7 +68,10 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   parseable. The `ICCP` profile is also put on every raster the decoder
   returns (a still's, or each animation canvas), as the PNG, JPEG and TIFF
   decoders do theirs, so a loaded WebP saved as JPEG, PNG, TIFF or BMP carries
-  it; the raw block stays, which is what a WebP save reads.
+  it; the raw block stays, which is what a WebP save reads. An `ICCP` payload
+  that is not a usable profile is put on no raster (see the recovery table)
+  and still stays in the raw block, as the file held it: the raw block is the
+  chunk, and does not say its bytes are a profile.
 - `max_decoded_pixels` applied to the canvas product at load.
 - `max_chunk_size` applied to every chunk's declared payload, in
   `webp_push_chunk()` - the one function both the top-level RIFF walk and the
