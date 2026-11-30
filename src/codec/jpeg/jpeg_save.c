@@ -393,6 +393,31 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
   return r;
 }
 
+/** The save report's sentence for a color model stated on a raster whose
+ * frame is not three components (gimg_save_loss_note_reason() keeps the
+ * pointer, so these are literals). */
+#define GIMG_JPEG_MODEL_NOT_RGB                                               \
+  "Color description dropped: a JPEG states color only as an ICC profile, "   \
+  "and the JPEG writer builds one only for a three-component frame"
+
+/** ... and for a three-component frame whose model no profile was built
+ * for. */
+#define GIMG_JPEG_MODEL_NO_PROFILE                                            \
+  "Color description dropped: a JPEG states color only as an ICC profile, "   \
+  "and none could be built from what the raster states of its gamut and "    \
+  "transfer function"
+
+/**
+ * Whether @p info states any part of a color model a profile would carry: a
+ * gamut (its primaries or its white) or a transfer function. Asked of the
+ * description itself, so that a builder answering "nothing" is never taken
+ * for the raster having said nothing.
+ */
+static bool jpeg_info_states_model(const GCOL_Color_Info * info) {
+  return info->primaries_stated || info->white_stated ||
+      info->transfer != GCOL_TRANSFER_UNKNOWN;
+}
+
 /**
  * Write the raster's ICC profile as APP2 ICC_PROFILE segment(s).
  *
@@ -417,15 +442,26 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
  * matrix profile describes; a gray or CMYK frame would need a different kind
  * of profile and gets none.
  *
+ * A stated model that does not become a profile is reported as dropped, never
+ * left out in silence: a gray or CMYK frame, and every model libs/color builds
+ * no profile for.  gcol_icc_write() answers GCOL_OK with no bytes both for a
+ * model it declines by design (half a model, a gamma its curve cannot hold)
+ * and for one it cannot build (a gamut without tabulated colorants: Display
+ * P3, BT.2020 and ProPhoto as of 2026-11-30), so "OK and nothing" is read here
+ * as "no profile", whatever the reason, and never as "nothing to say": what
+ * the raster says is asked of the raster, not of the answer.
+ *
  * @param stream Destination.
  * @param info The raster's color info; nothing is written when it has neither
- *   a profile nor a color model complete enough to state.
+ *   a profile nor a color model complete enough to state, and a model that is
+ *   stated but not written is noted as a GIMG_LOSS_ICC loss.
  * @param num_components Components in the frame being written.
  * @param alloc Allocator for the one segment-sized staging buffer.
  * @param report Byte count is added to.
  * @return GIMG_OK, or a write error.  A profile too large for the format is
- *   skipped rather than fatal: the picture is not wrong because its color
- *   annotation could not be carried.
+ *   skipped rather than fatal, and so is a model no profile could be built
+ *   for: the picture is not wrong because its color annotation could not be
+ *   carried, and the save report says it was not.
  */
 GIMG_NODISCARD static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
     const GCOL_Color_Info * info, int num_components,
@@ -437,14 +473,23 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
   size_t icc_size = info->icc_size;
   void * synthesized = NULL;
   if (!src || icc_size == 0) {
+    if (!jpeg_info_states_model(info)) {
+      return GIMG_OK; // Nothing stated, so nothing to carry or to lose.
+    }
     if (num_components != 3) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_JPEG_MODEL_NOT_RGB);
       return GIMG_OK;
     }
+    icc_size = 0;
     GCOL_Result sr = gcol_icc_write(alloc, info, &synthesized, &icc_size);
     if (sr != GCOL_OK) {
+      gimg_free(alloc, synthesized);
       return sr == GCOL_ERR_OOM ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
     }
-    if (!synthesized) {
+    if (!synthesized || icc_size == 0) {
+      // OK with nothing: no profile, so the model the raster states is lost.
+      gimg_free(alloc, synthesized);
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_JPEG_MODEL_NO_PROFILE);
       return GIMG_OK;
     }
     src = (const unsigned char *)synthesized;

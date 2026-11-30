@@ -390,7 +390,13 @@ ratio; a JPEG resolution with a term past the 16 bits of a JFIF density field
 is left out (it used to be written cut to 16 bits); a description longer than the 65,533 bytes of one JPEG comment segment
 is left out (it is not split, because a reader takes the first comment as the
 description); a profile past the 255 APP2 segments a JPEG can split one across,
-or past the 4 MiB the BMP writer embeds, is left out; a comment block (JPEG or
+or past the 4 MiB the BMP writer embeds, is left out; a color model a raster
+states without a profile, which a JPEG can state only as an ICC profile built
+for it, is reported under the ICC profile row when no profile is built: on a
+gray or CMYK frame, for half a model (a gamut without a transfer function, or
+the reverse, or a white point alone), and for a gamut libs/color builds no
+profile for (Display P3, BT.2020 and ProPhoto as of 2026-11-30; until then each
+of these was left out without a word); a comment block (JPEG or
 GIF, as built by hand) whose lengths run past its end is written up to that
 point. What a format holds without a limit is written whole: a GIF comment of
 any length goes out as a chain of sub-blocks, and a JPEG profile is split
@@ -1050,7 +1056,7 @@ Turning one into an integer raster is a tone-mapping decision, and this library 
 
 **GCOL_Color_Info** (see `ghoti.io/image/color.h`) is attached to a raster and describes how to interpret color: the gamut, transfer, rendering intent, optional ICC profile, and (for CMYK rasters) channel polarity. Load and save **describe and carry** colour; they do not remap samples. Remapping is `gimg_ops_transform_color`, which parses `icc_bytes` (or uses stated gamut+transfer) through libs/color. Its refusals keep libs/color's meaning: a destination that does not state a usable space (no profile and no primaries, white and transfer; a CMYK profile with no polarity), or a destination description that cannot be one, is the caller's `GIMG_ERR_INVALID`; `GIMG_ERR_UNSUPPORTED` is kept for what libs/color does not implement (perceptual or saturation intent without the tables) and for a source that states no description, which is refused rather than guessed. Until 2026-11 all of these were `GIMG_ERR_UNSUPPORTED`.
 
-**`gimg_raster_set_color_info` refuses a description that cannot be one** with `GIMG_ERR_INVALID`, and the raster keeps the description it had. It judges by the same rule as the transform, the profile included (it parses one to find out; one libs/color parses but does not implement, or one past libs/color's default limits, is kept). So a raster never holds such a description, from a caller or from a decoder, and every operation's check of a raster's description is an invariant: the transform's source side, `gimg_ops_resize` under `GIMG_RESAMPLE_SPACE_LINEAR` and `gimg_ops_convert_pixel_format` from CMYK keep their checks as defence, and a failure there is `GIMG_ERR_INTERNAL`. Until 2026-11-30 the setter stored any description, those three answered `GIMG_ERR_INVALID` for one, and the writers wrote it (a synthesized JPEG or WebP profile, PNG and TIFF chunks). The linked profile path is not judged: it is bytes as a file stored them.
+**`gimg_raster_set_color_info` refuses a description that cannot be one** with `GIMG_ERR_INVALID`, and the raster keeps the description it had. It judges by the same rule as the transform, the profile included (it parses one to find out; one libs/color parses but does not implement, or one past libs/color's default limits, is kept). So a raster never holds such a description, from a caller or from a decoder, and every operation's check of a raster's description is an invariant: the transform's source side, `gimg_ops_resize` under `GIMG_RESAMPLE_SPACE_LINEAR` and `gimg_ops_convert_pixel_format` from CMYK keep their checks as defence, and a failure there is `GIMG_ERR_INTERNAL`. Until 2026-11-30 the setter stored any description, those three answered `GIMG_ERR_INVALID` for one, and the writers wrote it (a JPEG profile synthesized from it, the profile bytes in a WebP or TIFF, PNG chunks). The linked profile path is not judged: it is bytes as a file stored them.
 
 A description that cannot be one is the same thing wherever it is judged: a white point or primary whose y is not above zero or whose coordinates are not finite; three primaries on one line, or a white on the line through two of them (the gamut then has no inverse); a `GCOL_TRANSFER_GAMMA` exponent, or a `GCOL_TRANSFER_PARAMETRIC` curve's exponent, outside 0.01 to 100 (libs/color would apply no curve at all for a gamma of zero; libpng applies none outside that range, and the range is symmetric under the reciprocal, so a PNG `gAMA` is held to the same chunk values whichever exponent it is read as; until 2026-11 any exponent above zero was used); any number in the description that is not finite, whether or not the conversion reads it (an unstated white point, the parametric terms beside a gamma); a transfer, reference, sample scale, rendering intent or CMYK polarity past its enum, whether or not the conversion reads it (until 2026-11 only the transfer was judged, and a polarity only on a CMYK path); an `icc_size` with no `icc_bytes`, or bytes with no size; a white or black luminance that is negative, or a stated black luminance that is not below a stated white; profile bytes that are not an ICC profile (libs/color's `GCOL_ERR_FORMAT`, which was `GIMG_ERR_UNSUPPORTED` until 2026-11); a damaged profile, one whose size or a tag does not fit (libs/color's `GCOL_ERR_CORRUPT`, which was `GIMG_ERR_CORRUPT` until 2026-11: the bytes are the caller's argument, and a damaged profile in a file is left out at load, so it never reaches a transform); and a matrix/TRC profile whose white point, colorants or curves are any of these. A profile libs/color parses but does not implement, or that is past its limits, stays `GIMG_ERR_UNSUPPORTED` or `GIMG_ERR_LIMIT`. The two other operations that read a raster's description judge it by the same rule, as defence (above): `gimg_ops_resize` under `GIMG_RESAMPLE_SPACE_LINEAR` (an unusable transfer was `GIMG_ERR_UNSUPPORTED` until 2026-11, then `GIMG_ERR_INVALID` until 2026-11-30) and `gimg_ops_convert_pixel_format` from CMYK (a polarity past its enum read as unstated, `GIMG_ERR_UNSUPPORTED`, until 2026-11, then `GIMG_ERR_INVALID`).
 
@@ -1109,7 +1115,10 @@ JPEG is the one that manufactures rather than repeats, because APP2 is the
 only place the format can name a colour space — there is no `gAMA` or `cHRM`
 equivalent. A profile the raster already carries is always written unchanged
 in preference to a built one; a model missing either half is written as
-nothing; and only a three-component frame gets one. See
+nothing; and only a three-component frame gets one. A model that is stated but
+gets no profile - either of those, or a gamut libs/color builds none for - is
+reported in the save report (@ref api_options_save_loss), under the ICC profile
+row; a raster that states no model has nothing to lose and gets no warning. See
 \ref format_jpeg "JPEG"'s *Color on save*.
 
 **GCOL_CMYK_Polarity** (see `ghoti.io/image/color.h`):

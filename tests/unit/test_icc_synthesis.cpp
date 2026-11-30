@@ -683,6 +683,296 @@ TEST(JpegSynthesizedIcc, ACalibratedBmpReachesAJpegStillSayingSo) {
       << "and must still be Adobe RGB when it gets there";
 }
 
+// ---------------------------------------------------------------------------
+// A stated model that does not become a profile is reported, never dropped in
+// silence
+//
+// gcol_icc_write() answers GCOL_OK with no bytes when it builds no profile:
+// by design for half a model or a gamma its curve cannot hold, and today also
+// for a gamut whose colorants libs/color does not tabulate - Display P3,
+// BT.2020 and ProPhoto as of 2026-11-30 (libs/color writes 976 bytes for sRGB
+// and nothing for those). The JPEG writer took that answer as "nothing to
+// say" and wrote an untagged file with no word in the save report. These
+// assert the save report instead, and ask libs/color first: a case whose
+// premise - that libs/color writes nothing for it - no longer holds skips,
+// saying so, rather than failing, so a libs/color that learns to write P3
+// turns these into skips and the guard stays.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** The sentence the JPEG writer reports for a model it could not build a
+ * profile for, and for one on a frame that is not three components. */
+constexpr const char * kNoProfile = "Color description dropped: a JPEG states "
+                                    "color only as an ICC profile, and none "
+                                    "could be built";
+constexpr const char * kNotRgb = "Color description dropped: a JPEG states "
+                                 "color only as an ICC profile, and the JPEG "
+                                 "writer builds one only for a three-component "
+                                 "frame";
+
+/** save_as() that also hands back the save report's sentences. */
+::testing::AssertionResult save_reporting(GIMG_Raster * raster,
+    const char * format, std::vector<uint8_t> & out,
+    std::vector<std::string> & said,
+    GIMG_Meta_Policy policy = GIMG_META_PRESERVE_ALL) {
+  said.clear();
+  GIMG_Doc * doc = nullptr;
+  if (gimg_doc_create(&doc) != GIMG_OK || !doc) {
+    gimg_raster_destroy(raster);
+    return ::testing::AssertionFailure() << "gimg_doc_create";
+  }
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
+  GIMG_Stream * stream = nullptr;
+  if (gimg_stream_create_memory_output(&stream) != GIMG_OK) {
+    gimg_doc_destroy(doc);
+    return ::testing::AssertionFailure() << "gimg_stream_create_memory_output";
+  }
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = policy;
+  GIMG_Diagnostics diags = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  report.diagnostics = &diags;
+  GIMG_Result r = gimg_doc_save(doc, stream, format, &opts, &report);
+  if (r == GIMG_OK) {
+    const void * bytes = nullptr;
+    size_t size = 0;
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
+    out.assign(static_cast<const uint8_t *>(bytes),
+        static_cast<const uint8_t *>(bytes) + size);
+  }
+  for (size_t i = 0; i < diags.count; i++) {
+    said.emplace_back(diags.items[i].recommended_action
+            ? diags.items[i].recommended_action
+            : "");
+  }
+  gimg_diagnostics_destroy(&diags);
+  gimg_stream_destroy(stream);
+  gimg_doc_destroy(doc);
+  return r == GIMG_OK
+      ? ::testing::AssertionSuccess()
+      : ::testing::AssertionFailure() << "save as " << format << ": " << r;
+}
+
+/** How many of @p said begin with @p sentence. */
+size_t count_said(const std::vector<std::string> & said, const char * sentence) {
+  size_t n = 0;
+  for (const std::string & s : said) {
+    n += s.rfind(sentence, 0) == 0 ? 1u : 0u;
+  }
+  return n;
+}
+
+/** Any sentence about color or a profile at all. */
+size_t count_color_said(const std::vector<std::string> & said) {
+  size_t n = 0;
+  for (const std::string & s : said) {
+    n += (s.find("Color") != std::string::npos ||
+             s.find("ICC") != std::string::npos)
+        ? 1u
+        : 0u;
+  }
+  return n;
+}
+
+/** The bytes libs/color builds for a description, asked directly: the
+ * premise of each case below. */
+size_t libcolor_profile_size(GCOL_Primaries primaries, GCOL_Transfer transfer,
+    double gamma) {
+  GCOL_Color_Info ci;
+  gcol_color_info_default(&ci);
+  if (primaries != GCOL_PRIMARIES_UNKNOWN) {
+    (void)gcol_color_info_set_gamut(&ci, primaries);
+  }
+  ci.transfer = transfer;
+  ci.gamma_value = gamma;
+  void * bytes = nullptr;
+  size_t n = 0;
+  const GCOL_Result r = gcol_icc_write(nullptr, &ci, &bytes, &n);
+  gcol_icc_bytes_free(nullptr, bytes);
+  return r == GCOL_OK && bytes ? n : 0u;
+}
+
+} // namespace
+
+/**
+ * The named defect: a Display P3 raster saved as a JPEG.
+ *
+ * libs/color returns GCOL_OK and no bytes for Display P3 (sRGB primaries and
+ * transfer give 976). Before, the JPEG writer took that as success and wrote
+ * the file untagged, with nothing in the save report: the one thing the
+ * raster said about its color was gone and nobody was told. The sRGB raster
+ * is the control - the same save, a profile written and nothing reported -
+ * without which "a warning appears" would also pass if every save warned.
+ */
+TEST(JpegSynthesizedIcc, ADisplayP3ModelWithNoProfileIsReportedDropped) {
+  std::vector<uint8_t> jpeg;
+  std::vector<std::string> said;
+  ASSERT_TRUE(save_reporting(
+      stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB, 0.0), "jpeg", jpeg,
+      said));
+  EXPECT_EQ(profile_in(jpeg).size(), 976u) << "the sRGB control is tagged";
+  EXPECT_EQ(count_color_said(said), 0u) << "and nothing is reported lost";
+
+  if (libcolor_profile_size(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_SRGB,
+          0.0) != 0u) {
+    GTEST_SKIP() << "libs/color now writes a profile for Display P3, so this "
+                    "case no longer reaches the writer's no-profile arm; "
+                    "HalfAModelIsReportedDropped still does";
+  }
+  for (GIMG_Meta_Policy policy :
+      {GIMG_META_PRESERVE_ALL, GIMG_META_KEEP_COMMON_ONLY}) {
+    // The two policies reach the profile writer from its two call sites.
+    SCOPED_TRACE(policy == GIMG_META_PRESERVE_ALL ? "PRESERVE_ALL"
+                                                  : "KEEP_COMMON_ONLY");
+    ASSERT_TRUE(save_reporting(
+        stating(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_SRGB, 0.0), "jpeg",
+        jpeg, said, policy));
+    EXPECT_TRUE(profile_in(jpeg).empty())
+        << "no profile was built, and none is written";
+    EXPECT_EQ(count_said(said, kNoProfile), 1u)
+        << "the P3 description is reported dropped, once";
+  }
+}
+
+/**
+ * Every gamut libs/color builds no profile for is reported the same way, by a
+ * guard that does not know which they are. Each is asked of libs/color
+ * first; one it has learnt to write is left out, and if none is left the
+ * test skips, saying so.
+ */
+TEST(JpegSynthesizedIcc, EveryGamutWithoutAProfileIsReportedDropped) {
+  struct Case {
+    GCOL_Primaries primaries;
+    GCOL_Transfer transfer;
+    double gamma;
+    const char * what;
+  };
+  static const Case cases[] = {
+      {GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_GAMMA, 2.2, "P3, gamma 2.2"},
+      {GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_LINEAR, 0.0, "P3, linear"},
+      {GCOL_PRIMARIES_BT2020, GCOL_TRANSFER_SRGB, 0.0, "BT.2020"},
+      {GCOL_PRIMARIES_PROPHOTO, GCOL_TRANSFER_GAMMA, 1.8, "ProPhoto"},
+  };
+  size_t asked = 0;
+  for (const Case & c : cases) {
+    SCOPED_TRACE(c.what);
+    if (libcolor_profile_size(c.primaries, c.transfer, c.gamma) != 0u) {
+      continue; // libs/color writes this one now; the premise is gone.
+    }
+    asked++;
+    std::vector<uint8_t> jpeg;
+    std::vector<std::string> said;
+    ASSERT_TRUE(save_reporting(
+        stating(c.primaries, c.transfer, c.gamma), "jpeg", jpeg, said));
+    EXPECT_TRUE(profile_in(jpeg).empty());
+    EXPECT_EQ(count_said(said, kNoProfile), 1u);
+  }
+  // The control: Adobe RGB, which libs/color writes, is tagged and silent.
+  std::vector<uint8_t> jpeg;
+  std::vector<std::string> said;
+  ASSERT_TRUE(save_reporting(
+      stating(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA, 2.2), "jpeg", jpeg,
+      said));
+  EXPECT_EQ(profile_in(jpeg).size(), 492u);
+  EXPECT_EQ(count_color_said(said), 0u);
+  if (asked == 0u) {
+    GTEST_SKIP() << "libs/color now writes a profile for every gamut this "
+                    "test names; HalfAModelIsReportedDropped still reaches "
+                    "the no-profile arm";
+  }
+}
+
+/**
+ * Half a model, the case libs/color declines by design (its documentation:
+ * "NULL when info does not state enough"), takes the same arm, and does not
+ * depend on which gamuts libs/color tabulates - so this is the case that keeps
+ * the guard seen to work after libs/color writes Display P3. A raster that
+ * states nothing at all is the control: no profile and nothing reported,
+ * because there was nothing to lose.
+ */
+TEST(JpegSynthesizedIcc, HalfAModelIsReportedDropped) {
+  struct Case {
+    const char * what;
+    GCOL_Primaries primaries;
+    GCOL_Transfer transfer;
+    size_t expect;
+  };
+  static const Case cases[] = {
+      {"a gamut with no curve", GCOL_PRIMARIES_ADOBE_RGB,
+          GCOL_TRANSFER_UNKNOWN, 1u},
+      {"a curve with no gamut", GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_SRGB,
+          1u},
+      {"neither", GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_UNKNOWN, 0u},
+  };
+  for (const Case & c : cases) {
+    SCOPED_TRACE(c.what);
+    ASSERT_EQ(libcolor_profile_size(c.primaries, c.transfer, 2.2), 0u)
+        << "libs/color documents that it builds nothing for half a model";
+    std::vector<uint8_t> jpeg;
+    std::vector<std::string> said;
+    ASSERT_TRUE(save_reporting(
+        stating(c.primaries, c.transfer, 2.2), "jpeg", jpeg, said));
+    EXPECT_TRUE(profile_in(jpeg).empty());
+    EXPECT_EQ(count_said(said, kNoProfile), c.expect);
+    EXPECT_EQ(count_color_said(said), c.expect);
+  }
+
+  // A white point alone is a statement too (a TIFF may carry WhitePoint and
+  // no PrimaryChromaticities).
+  GIMG_Raster * raster =
+      stating(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_UNKNOWN, 2.2);
+  ASSERT_NE(raster, nullptr);
+  GCOL_Color_Info ci = *gimg_raster_color_info_const(raster);
+  ci.gamut.white = {0.3127, 0.3290};
+  ci.white_stated = true;
+  ASSERT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_OK);
+  std::vector<uint8_t> jpeg;
+  std::vector<std::string> said;
+  ASSERT_TRUE(save_reporting(raster, "jpeg", jpeg, said));
+  EXPECT_TRUE(profile_in(jpeg).empty());
+  EXPECT_EQ(count_said(said, kNoProfile), 1u) << "a white point alone";
+}
+
+/**
+ * A gray frame gets no RGB profile (AGrayFrameGetsNoRgbProfile), and the
+ * model it stated is reported dropped rather than left out in silence. A gray
+ * raster stating nothing is the control.
+ */
+TEST(JpegSynthesizedIcc, AGrayFramesModelIsReportedDropped) {
+  std::vector<uint8_t> jpeg;
+  std::vector<std::string> said;
+  ASSERT_TRUE(save_reporting(stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB,
+                                 0.0, &GIMG_PIXEL_GRAY8),
+      "jpeg", jpeg, said));
+  EXPECT_TRUE(profile_in(jpeg).empty());
+  EXPECT_EQ(count_said(said, kNotRgb), 1u);
+  EXPECT_EQ(count_color_said(said), 1u);
+
+  ASSERT_TRUE(save_reporting(stating(GCOL_PRIMARIES_UNKNOWN,
+                                 GCOL_TRANSFER_UNKNOWN, 0.0, &GIMG_PIXEL_GRAY8),
+      "jpeg", jpeg, said));
+  EXPECT_EQ(count_color_said(said), 0u) << "a gray raster that states nothing";
+}
+
+/**
+ * The policies that write no profile do not report one dropped: DROP_ALL and
+ * KEEP_RAW_ONLY remove the color read from the raster, which is what was
+ * asked for (ThePolicyDecidesWhetherOneIsBuilt).
+ */
+TEST(JpegSynthesizedIcc, APolicyThatWritesNoProfileReportsNoneDropped) {
+  for (GIMG_Meta_Policy policy :
+      {GIMG_META_DROP_ALL, GIMG_META_KEEP_RAW_ONLY}) {
+    std::vector<uint8_t> jpeg;
+    std::vector<std::string> said;
+    ASSERT_TRUE(save_reporting(
+        stating(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_UNKNOWN, 0.0), "jpeg",
+        jpeg, said, policy));
+    EXPECT_TRUE(profile_in(jpeg).empty());
+    EXPECT_EQ(count_color_said(said), 0u) << (int)policy;
+  }
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
