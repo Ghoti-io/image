@@ -1367,6 +1367,22 @@ void run_sweep(Sweep sw) {
   std::string stale;
   for (const Allowed & a : allowed) {
     if (a.reference != sw.reference || a.format != sw.format) { continue; }
+    // An entry whose pattern cannot name a file under this sweep's
+    // directories is about another sweep of the same reference and format
+    // (the written files' sweep beside the fixtures'). Judged by the
+    // pattern's literal head, not by the files found, so an entry whose
+    // files were removed from a swept directory is still reported.
+    const std::string head = a.files.substr(0, a.files.find_first_of("*?["));
+    bool about_this_sweep = false;
+    for (const auto & d : sw.dirs) {
+      const std::string dir = d.first + "/";
+      if (head.compare(0, dir.size(), dir) == 0 ||
+          dir.compare(0, head.size(), head) == 0) {
+        about_this_sweep = true;
+        break;
+      }
+    }
+    if (!about_this_sweep) { continue; }
     if (a.seen != a.count) {
       stale += "\n  line " + std::to_string(a.line) + " (" + a.files + ", " +
           a.outcome + "): listed for " + std::to_string(a.count) +
@@ -1597,6 +1613,60 @@ TEST(SecondReference, IcoAgreesWithImageRs) {
       {".ico", ".cur"}, Items::All, 8);
   sw.match_by_size = true;
   run_sweep(sw);
+}
+
+// What this library writes of a grayscale APNG whose canvas the extension
+// leaves transparent, read back by image-rs: colour type 4 (gray with alpha)
+// for png_apng_ct0_canvas.png, and colour type 0 with a tRNS key for the
+// same frames with their one opaque black made 1 (tests/codec/png's
+// PngEncode tests say why each). image-rs composes both as this library
+// decodes them, every frame (written 2026-11-30, when the decoder first gave
+// such a file its alpha and the writer first kept it).
+TEST(SecondReference, GrayApngsThisLibraryWritesAgreeWithImageRs) {
+  const std::string rel = "tests/out/second-ref-written-png";
+  const std::string dir = repo() + "/" + rel;
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  ASSERT_TRUE(std::filesystem::create_directories(dir, ec)) << dir;
+  const std::vector<uint8_t> src =
+      slurp(repo() + "/tests/data/png/png_apng_ct0_canvas.png");
+  ASSERT_FALSE(src.empty());
+  for (bool keyed : {false, true}) {
+    GIMG_Stream * in = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(src.data(), src.size(), &in), GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
+    gimg_stream_destroy(in);
+    for (size_t i = 0; keyed && i < gimg_doc_item_count(doc); i++) {
+      GIMG_Raster * r = nullptr;
+      ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, i), nullptr, &r), GIMG_OK);
+      for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+        uint8_t * p = (uint8_t *)gimg_raster_pixels(r) +
+            (size_t)y * gimg_raster_stride_bytes(r);
+        for (uint32_t x = 0; x < gimg_raster_width(r); x++, p += 4) {
+          if (p[3] == 255u && p[0] == 0u) {
+            p[0] = p[1] = p[2] = 1u;
+          }
+        }
+      }
+      ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(doc, i), r), GIMG_OK);
+    }
+    GIMG_Stream * out = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+    ASSERT_EQ(gimg_doc_save(doc, out, "png", nullptr, nullptr), GIMG_OK);
+    const void * b = nullptr;
+    size_t n = 0;
+    ASSERT_EQ(gimg_stream_output_buffer(out, &b, &n), GIMG_OK);
+    ASSERT_GT(n, 26u);
+    EXPECT_EQ(((const uint8_t *)b)[25], keyed ? 0u : 4u) << "IHDR colour type";
+    std::ofstream(dir + (keyed ? "/gray_trns_apng.png" : "/gray_alpha_apng.png"),
+        std::ios::binary)
+        .write((const char *)b, (std::streamsize)n);
+    gimg_stream_destroy(out);
+    gimg_doc_destroy(doc);
+  }
+  run_sweep(lossless_sweep("imagers", "ref-image-rs", "png",
+      {{rel, false}}, {".png"}, Items::All, 2));
 }
 
 TEST(SecondReference, WebpAgreesWithImageWebp) {

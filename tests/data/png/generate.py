@@ -456,6 +456,7 @@ def main() -> None:
     _write_grayalpha_fixtures()
     _write_16bit_trns_fixtures()
     _write_apng_blend_fixtures()
+    _write_apng_gray_canvas_fixtures()
     _write_zlib_integrity_fixtures()
     _write_suggested_palette_fixtures()
     _write_filter_fixtures()
@@ -810,6 +811,91 @@ def _write_apng_blend_fixtures() -> None:
 
     apng_pair("ct4", None, 8, 4, b"",
               ga_raw(ga0), ga_raw(ga1), gray_rgba(ga0), gray_rgba(ga1))
+
+
+def _write_apng_gray_canvas_fixtures() -> None:
+    """A colour-type-0 APNG whose canvas is left transparent in places.
+
+    The APNG extension composes every frame onto an output buffer that starts
+    fully transparent black, and dispose_op BACKGROUND clears a frame's region
+    to it again; the colour type of the frames does not change that, and PNG
+    has a grayscale-with-alpha colour type (4) to hold such a canvas. Every
+    other grayscale APNG here has frames that cover the canvas, so a decoder
+    that composes a gray APNG on a canvas with no alpha passed them all and
+    showed this file's transparent pixels as opaque black.
+
+    Four by two, three frames: frame 0 covers the canvas and is disposed to
+    the background; frame 1 is two pixels at (1, 1), one of them black, so a
+    tRNS key of black could not stand for the transparency; frame 2 is a
+    column at (3, 0) blended OVER (a gray frame has no alpha, so it replaces).
+    Each is paired with an RGBA file holding the same frames expanded, so the
+    test is a differential that needs no hand-written expectation. At 8 and
+    16 bits.
+    """
+    signature = b"\x89PNG\r\n\x1a\n"
+    w, h = 4, 2
+    # (x, y, width, height, dispose, blend, rows of gray levels 0..255)
+    frames = [
+        (0, 0, 4, 2, 1, 0, [[10, 60, 110, 160], [210, 255, 90, 30]]),
+        (1, 1, 2, 1, 0, 0, [[0, 200]]),
+        (3, 0, 1, 2, 0, 1, [[128], [77]]),
+    ]
+
+    def fctl(seq, fx, fy, fw, fh, dispose, blend):
+        return struct.pack(">IIIIIHHBB", seq, fw, fh, fx, fy, 1, 10,
+                           dispose, blend)
+
+    def build(depth, colour_type, raw_of):
+        out = (signature
+               + png_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, depth,
+                                                colour_type, 0, 0, 0))
+               + png_chunk(b"acTL", struct.pack(">II", len(frames), 0)))
+        seq = 0
+        for i, (fx, fy, fw, fh, dispose, blend, rows) in enumerate(frames):
+            out += png_chunk(b"fcTL", fctl(seq, fx, fy, fw, fh, dispose, blend))
+            seq += 1
+            data = idat_zlib(raw_of(rows))
+            if i == 0:
+                out += png_chunk(b"IDAT", data)
+            else:
+                out += png_chunk(b"fdAT", struct.pack(">I", seq) + data)
+                seq += 1
+        return out + png_chunk(b"IEND", b"")
+
+    def gray8(rows):
+        return b"".join(b"\x00" + bytes(row) for row in rows)
+
+    def gray16(rows):
+        return b"".join(b"\x00" + b"".join(struct.pack(">H", g * 257)
+                                           for g in row) for row in rows)
+
+    def rgba8(rows):
+        return b"".join(b"\x00" + b"".join(struct.pack("BBBB", g, g, g, 255)
+                                           for g in row) for row in rows)
+
+    def rgba16(rows):
+        return b"".join(b"\x00" + b"".join(
+            struct.pack(">HHHH", g * 257, g * 257, g * 257, 65535)
+            for g in row) for row in rows)
+
+    write_png("png_apng_ct0_canvas.png", build(8, 0, gray8))
+    write_png("png_apng_ct0_canvas_rgba.png", build(8, 6, rgba8))
+    write_png("png_apng_ct0_canvas16.png", build(16, 0, gray16))
+    write_png("png_apng_ct0_canvas16_rgba.png", build(16, 6, rgba16))
+
+    # The transparency a PREVIOUS brings back: frame 0 covers the canvas and is
+    # disposed to the background, frame 1 covers it again (so no output so
+    # far shows anything transparent) and is disposed to the previous
+    # content - the cleared canvas - and frame 2 draws one pixel of the four.
+    # A decoder that judged each disposal against the next frame alone would
+    # call this file opaque.
+    frames[:] = [
+        (0, 0, 4, 2, 1, 0, [[10, 60, 110, 160], [210, 255, 90, 30]]),
+        (0, 0, 4, 2, 2, 0, [[0, 40, 80, 120], [160, 200, 240, 20]]),
+        (1, 0, 1, 1, 0, 0, [[99]]),
+    ]
+    write_png("png_apng_ct0_previous.png", build(8, 0, gray8))
+    write_png("png_apng_ct0_previous_rgba.png", build(8, 6, rgba8))
 
 
 def _write_16bit_trns_fixtures() -> None:

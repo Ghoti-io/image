@@ -1297,6 +1297,18 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
 #define GIMG_ANIM_BACKWARD_WINDOW 1u
 /** @} */
 
+/** @name The canvas of a grayscale APNG (GIMG_Decode_Options.png_gray_canvas)
+ * @{ */
+/** Gray with alpha (RGBA rasters, every channel the gray) for a file whose
+ * frames can leave the canvas transparent, as the APNG extension composes:
+ * the output buffer starts transparent black and dispose_op BACKGROUND
+ * clears to it. The default; image-rs's reading. */
+#define GIMG_PNG_GRAY_CANVAS_ALPHA 0u
+/** Gray with no alpha (GRAY8/GRAY16): where the extension leaves the canvas
+ * transparent it reads opaque black. Pillow's reading. */
+#define GIMG_PNG_GRAY_CANVAS_OPAQUE 1u
+/** @} */
+
 /**
  * @brief Decode options.
  * @see api_options
@@ -1461,12 +1473,29 @@ typedef struct {
    * Any other value is refused with GIMG_ERR_INVALID before anything is
    * decoded, whatever the format.  Ignored for other formats. */
   uint8_t anim_backward;
+  /** APNG: the canvas a grayscale animation (colour type 0 without tRNS) is
+   * composed on when its frames can leave it transparent - the first frame
+   * does not cover it, a frame before the last is disposed to the
+   * background, or the first is disposed to the previous content - since the
+   * APNG extension's output buffer starts fully transparent black and those
+   * show it. ::GIMG_PNG_GRAY_CANVAS_ALPHA (0, default) composes such a file
+   * with alpha, so each frame is an RGBA raster whose three colour channels
+   * are the gray (PNG's gray with alpha, colour type 4, is what the writer
+   * gives it back as); image-rs reads it so. ::GIMG_PNG_GRAY_CANVAS_OPAQUE
+   * composes it on a GRAY8 or GRAY16 canvas, where those pixels read opaque
+   * black, which is Pillow's reading (the two references disagree, so both
+   * are offered). A grayscale animation whose frames always cover the
+   * canvas is GRAY8 or GRAY16 under either; a file with tRNS, a still image
+   * and every other colour type are not affected. Any other value is refused
+   * with GIMG_ERR_INVALID before anything is decoded, whatever the format.
+   * Until 2026-11-30 the opaque canvas was the only reading. */
+  uint8_t png_gray_canvas;
   /** Zero; room to grow.  The two animation fields took the last two bytes
    * of the old reserve, so it was made eight again (the struct grew by
-   * eight bytes, which its struct_size header carries). A byte other than
-   * zero is refused with GIMG_ERR_INVALID (until 2026-11-30 it was
-   * ignored). */
-  uint8_t _reserved[8];
+   * eight bytes, which its struct_size header carries); png_gray_canvas
+   * took one of those. A byte other than zero is refused with
+   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[7];
   /** Where the decode reports what it recovered from, or NULL for nothing.
    *
    * When set it must point to a GIMG_Diagnostics the caller has initialized,

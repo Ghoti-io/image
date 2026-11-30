@@ -657,6 +657,61 @@ static void apng_clip(const gimg_png_fctl_t * fctl, uint32_t canvas_w,
   }
 }
 
+/** Whether frame @p b's clipped rectangle holds all of frame @p a's. */
+static bool apng_rect_covers(const gimg_png_doc_state_t * state, size_t b,
+    size_t a) {
+  uint32_t ax, ay, aw, ah, bx, by, bw, bh;
+  apng_clip(&state->frames[a].fctl, state->ihdr.width, state->ihdr.height,
+      &ax, &ay, &aw, &ah);
+  apng_clip(&state->frames[b].fctl, state->ihdr.width, state->ihdr.height,
+      &bx, &by, &bw, &bh);
+  if (aw == 0u || ah == 0u) {
+    return true;
+  }
+  return bx <= ax && by <= ay && (uint64_t)bx + bw >= (uint64_t)ax + aw &&
+      (uint64_t)by + bh >= (uint64_t)ay + ah;
+}
+
+/**
+ * Whether some frame of the animation can show the transparent black the
+ * APNG extension's output buffer starts as. In a colour type with no alpha a
+ * frame's own rectangle is opaque, so transparency enters only where the
+ * first frame does not cover the canvas, where a frame before the last is
+ * disposed to the background, and where one is disposed to the previous
+ * content while that content can hold some: the first frame's (the empty
+ * buffer), or one after a frame disposed to the background or the previous
+ * content. The last two show only where the next frame does not draw over
+ * the disposed rectangle; when it does, the canvas is opaque again, which is
+ * why each is judged against the next frame alone. A PREVIOUS after a frame
+ * disposed to NONE restores what that frame drew over an opaque canvas.
+ * Decided from the frame control blocks alone, so every frame of one file is
+ * one format; it can say a file may show transparency that a PREVIOUS then
+ * restores as opaque (such a file decodes to opaque RGBA), never the reverse.
+ */
+static bool apng_canvas_can_be_transparent(const gimg_png_doc_state_t * state) {
+  const size_t n = state->frame_count;
+  if (!state->frames || n == 0u) {
+    return false;
+  }
+  uint32_t x, y, w, h;
+  apng_clip(&state->frames[0].fctl, state->ihdr.width, state->ihdr.height, &x,
+      &y, &w, &h);
+  if (x != 0u || y != 0u || w != state->ihdr.width ||
+      h != state->ihdr.height) {
+    return true;
+  }
+  for (size_t i = 0; i + 1u < n; i++) {
+    const uint8_t d = state->frames[i].fctl.dispose_op;
+    const uint8_t before = i > 0u ? state->frames[i - 1u].fctl.dispose_op : 0u;
+    const bool clears = d == 1u ||
+        (d == 2u && (i == 0u || before == 1u || before == 2u));
+    if (clears && !apng_rect_covers(state, i + 1u, i)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Draw APNG frames up to @p index on @p view's canvas: from the latest canvas
  * the cache holds at or below it, or from transparent black.  `view->aux` is
@@ -817,12 +872,24 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
         return GIMG_ERR_LIMIT;
       }
       bool use_trns = (state->trns && state->trns_size > 0);
+      // The APNG extension's output buffer starts fully transparent black,
+      // and dispose_op BACKGROUND clears to it, whatever the colour type: a
+      // grayscale animation whose frames can leave the canvas transparent is
+      // gray with alpha, which this library holds as RGBA
+      // (apng_canvas_can_be_transparent). GIMG_PNG_GRAY_CANVAS_OPAQUE keeps
+      // Pillow's reading, a canvas with no alpha. A tRNS key already gives
+      // the frames alpha, and one whose frames always cover the canvas stays
+      // gray.
+      const bool gray_opaque = (options &&
+              options->png_gray_canvas == GIMG_PNG_GRAY_CANVAS_OPAQUE) ||
+          !apng_canvas_can_be_transparent(state);
       const GIMG_Pixel_Format * fmt = NULL;
       switch (ihdr->color_type) {
       case 0:
         fmt = (ihdr->bit_depth <= 8)
-            ? (use_trns ? &GIMG_PIXEL_RGBA8 : &GIMG_PIXEL_GRAY8)
-            : (use_trns ? &GIMG_PIXEL_RGBA16 : &GIMG_PIXEL_GRAY16);
+            ? (use_trns || !gray_opaque ? &GIMG_PIXEL_RGBA8 : &GIMG_PIXEL_GRAY8)
+            : (use_trns || !gray_opaque ? &GIMG_PIXEL_RGBA16
+                                        : &GIMG_PIXEL_GRAY16);
         break;
       case 2:
         fmt = (ihdr->bit_depth <= 8) ? &GIMG_PIXEL_RGBA8 : &GIMG_PIXEL_RGBA16;
@@ -897,8 +964,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
           ar = GIMG_ERR_OOM;
         }
         else {
+          // The key keeps a canvas kept under one reading of a gray file
+          // from starting a decode under the other.
           const gimg_anim_view_t v = {canvas, canvas_bytes, canvas_stride,
-              prev_rect, 0u, NULL, NULL};
+              prev_rect, fmt == &GIMG_PIXEL_GRAY8 || fmt == &GIMG_PIXEL_GRAY16
+                  ? 1u
+                  : 0u,
+              NULL, NULL};
           view = v;
           ar = apng_draw(state, &pass, a, lim, item->index, fmt, bpp_out,
               &view, &lopt);

@@ -329,6 +329,12 @@ tests/data/png/png_apng_3frame.png | gamut=no white=no named=- transfer=- refere
 tests/data/png/png_apng_3plays.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_apng_blend_over_partial.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_apng_blend_over_partial16.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_apng_ct0_canvas.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_apng_ct0_canvas16.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_apng_ct0_canvas16_rgba.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_apng_ct0_canvas_rgba.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_apng_ct0_previous.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_apng_ct0_previous_rgba.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_apng_ct2_trns.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_apng_ct2_trns_rgba.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_apng_ct3_trns.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no

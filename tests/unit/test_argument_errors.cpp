@@ -581,7 +581,7 @@ std::vector<Row> Rows() {
   // it (StructReserved below); until 2026-11-30 it was not read.
   add("doc_load", "options_reserved_set", [](Scratch & s) { GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT; o._reserved[0] = 1; return gimg_doc_load(s.Input(), &o, nullptr, &g_doc); });
   add("doc_load", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT; o.limits = &l; return gimg_doc_load(s.Input(), &o, nullptr, &g_doc); });
-  add("item_decode", "options_reserved_set", [](Scratch & s) { GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT; o._reserved[7] = 1; return gimg_item_decode(gimg_doc_item(s.Loaded("png"), 0), &o, &g_out); });
+  add("item_decode", "options_reserved_set", [](Scratch & s) { GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT; o._reserved[sizeof o._reserved - 1u] = 1; return gimg_item_decode(gimg_doc_item(s.Loaded("png"), 0), &o, &g_out); });
   add("item_decode", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT; o.limits = &l; return gimg_item_decode(gimg_doc_item(s.Loaded("png"), 0), &o, &g_out); });
   add("doc_save", "options_reserved_set", [](Scratch & s) { GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT; o._reserved[sizeof o._reserved - 1u] = 1; return gimg_doc_save(s.Doc(), s.Output(), "png", &o, nullptr); });
   add("doc_save", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT; o.limits = &l; return gimg_doc_save(s.Doc(), s.Output(), "png", &o, nullptr); });

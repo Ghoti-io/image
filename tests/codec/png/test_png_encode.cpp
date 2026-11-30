@@ -25,12 +25,16 @@
 #include "../../icc_profile.h"
 #include "../../raster_backdoor.h"
 #include "../../exif_test_utils.h"
+#include "../../oracle_gate.h"
 
 // Reaches gimg_png_retarget_ancillary(), which is internal: the rules it
 // encodes are per-color-type and there are more of them than an end-to-end
 // fixture per case would be a sensible way to cover.
 #include "../../../src/codec/png/png_internal.h"
+#include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <sstream>
 #include <set>
 #include <algorithm>
 #include <string>
@@ -4149,8 +4153,30 @@ namespace {
     r = gimg_raster_create(gimg_raster_width(gray), gimg_raster_height(gray),
         recolor_to, GIMG_RASTER_OWNED, nullptr, 0, &rgba);
     if (r == GIMG_OK) {
-      memset(gimg_raster_pixels(rgba), 0x40,
-          gimg_raster_stride_bytes(rgba) * gimg_raster_height(rgba));
+      // Opaque, and a colour rather than a gray: a gray raster with alpha is
+      // written as gray with alpha (colour type 4) since 2026-11-30, and
+      // what the callers here want is a frame that changes colour type to
+      // truecolour. (This filled every byte with 0x40, a gray at a quarter
+      // alpha, which went to colour type 6 only because the writer had no
+      // gray with alpha to offer.)
+      const GIMG_Pixel_Format * f = gimg_raster_format(rgba);
+      const bool wide = f->bits_per_channel[0] == 16;
+      for (uint32_t y = 0; y < gimg_raster_height(rgba); y++) {
+        uint8_t * p = (uint8_t *)gimg_raster_pixels(rgba) +
+            (size_t)y * gimg_raster_stride_bytes(rgba);
+        for (uint32_t x = 0; x < gimg_raster_width(rgba); x++) {
+          const uint16_t px[4] = {0x40u, 0x50u, 0x60u, (uint16_t)(wide ? 0xFFFFu : 0xFFu)};
+          for (int c = 0; c < 4; c++) {
+            if (wide) {
+              const uint16_t v = c < 3 ? (uint16_t)(px[c] * 257u) : px[c];
+              std::memcpy(p + ((size_t)x * 4u + (size_t)c) * 2u, &v, 2u);
+            }
+            else {
+              p[(size_t)x * 4u + (size_t)c] = (uint8_t)px[c];
+            }
+          }
+        }
+      }
       EXPECT_EQ(GIMG_OK, gimg_item_set_raster(item, rgba));
     }
     gimg_raster_destroy(gray);
@@ -4654,6 +4680,10 @@ TEST(PngEncode, AnEditThatBreaksTheTrnsRuleStopsTheNarrowing) {
     return false;
   };
 
+  // A grayscale frame whose transparency no key can hold stays grayscale,
+  // with an alpha channel: colour type 4, which PNG gives gray with alpha
+  // (it was 6 until 2026-11-30, when the writer had no gray with alpha to
+  // offer a frame that arrived as colour type 0).
   const std::vector<Case> cases = {
       {"png_gray16_trns_4x2.png", "one pixel half transparent",
           [](GIMG_Raster * r) {
@@ -4662,7 +4692,7 @@ TEST(PngEncode, AnEditThatBreaksTheTrnsRuleStopsTheNarrowing) {
             v[3] = 0x8000u;
             narrow_put(r, 0, 0, v);
           },
-          6},
+          4},
       {"png_rgb16_trns_4x2.png", "one pixel half transparent",
           [](GIMG_Raster * r) {
             uint16_t v[4];
@@ -4685,7 +4715,7 @@ TEST(PngEncode, AnEditThatBreaksTheTrnsRuleStopsTheNarrowing) {
             const uint16_t v[4] = {key[0], key[1], key[2], 0x8000u};
             narrow_put(r, 1, 0, v);
           },
-          6},
+          4},
       {"png_rgb16_trns_4x2.png", "the key pixel made half transparent",
           [key_of](GIMG_Raster * r) {
             uint16_t key[4];
@@ -4699,7 +4729,7 @@ TEST(PngEncode, AnEditThatBreaksTheTrnsRuleStopsTheNarrowing) {
             const uint16_t v[4] = {0x7777u, 0x7777u, 0x7777u, 0};
             narrow_put(r, 3, 1, v);
           },
-          6},
+          4},
       {"png_rgb16_trns_4x2.png", "a second transparent colour",
           [](GIMG_Raster * r) {
             const uint16_t v[4] = {0x7777u, 0x8888u, 0x9999u, 0};
@@ -4713,7 +4743,7 @@ TEST(PngEncode, AnEditThatBreaksTheTrnsRuleStopsTheNarrowing) {
             const uint16_t v[4] = {key[0], key[1], key[2], OPAQUE16};
             narrow_put(r, 2, 0, v);
           },
-          6},
+          4},
       {"png_rgb16_trns_4x2.png", "an opaque pixel wearing the key",
           [key_of](GIMG_Raster * r) {
             uint16_t key[4];
@@ -5262,4 +5292,258 @@ TEST(PngEncode, APaletteAnimationCompositingHasLeftIsStillSaved) {
   ASSERT_TRUE(resave_with(src, &keep, &r, refused));
   EXPECT_EQ(r, GIMG_ERR_UNSUPPORTED);
   EXPECT_EQ(refused.size(), 0u);
+}
+
+// ---------------------------------------------------------------------------
+// Grayscale APNGs with alpha, and one colour type for every frame
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** A document loaded from @p bytes, which it keeps. */
+struct GrayDoc {
+  std::vector<uint8_t> bytes;
+  GIMG_Doc * doc = nullptr;
+  explicit GrayDoc(std::vector<uint8_t> b) : bytes(std::move(b)) {
+    GIMG_Stream * s = nullptr;
+    EXPECT_EQ(gimg_stream_create_memory(bytes.data(), bytes.size(), &s),
+        GIMG_OK);
+    EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+    gimg_stream_destroy(s);
+  }
+  GrayDoc(const GrayDoc &) = delete;
+  GrayDoc & operator=(const GrayDoc &) = delete;
+  ~GrayDoc() { gimg_doc_destroy(doc); }
+};
+
+/** Each frame of @p doc, decoded with the defaults, as its bytes row by row. */
+std::vector<std::vector<uint8_t>> frames_of(GIMG_Doc * doc) {
+  std::vector<std::vector<uint8_t>> out;
+  for (size_t i = 0; doc && i < gimg_doc_item_count(doc); i++) {
+    GIMG_Raster * r = nullptr;
+    EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, i), nullptr, &r), GIMG_OK);
+    if (!r) {
+      continue;
+    }
+    const size_t row = gimg_raster_bytes_per_pixel(gimg_raster_format(r)) *
+        gimg_raster_width(r);
+    std::vector<uint8_t> v;
+    for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+      const uint8_t * p = (const uint8_t *)gimg_raster_pixels_const(r) +
+          (size_t)y * gimg_raster_stride_bytes(r);
+      v.insert(v.end(), p, p + row);
+    }
+    out.push_back(v);
+    gimg_raster_destroy(r);
+  }
+  return out;
+}
+
+/** @p doc saved as PNG with the defaults. */
+std::vector<uint8_t> saved_png(const GIMG_Doc * doc) {
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
+  EXPECT_EQ(gimg_doc_save(doc, s, "png", nullptr, nullptr), GIMG_OK);
+  const void * b = nullptr;
+  size_t n = 0;
+  EXPECT_EQ(gimg_stream_output_buffer(s, &b, &n), GIMG_OK);
+  std::vector<uint8_t> out((const uint8_t *)b, (const uint8_t *)b + n);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+} // namespace
+
+// A grayscale APNG whose canvas the extension leaves transparent in places
+// decodes to gray with alpha, and is written back as gray with alpha, colour
+// type 4, at its own depth: a tRNS key cannot stand for its transparency,
+// because frame 1 holds an opaque black and the cleared canvas is
+// transparent black. The reload is the same frames. Before 2026-11-30 the
+// decoder gave the file no alpha, so it went back as colour type 0, opaque.
+// tests/codec/test_second_reference.cpp asks image-rs, Pillow and libpng
+// (through ImageMagick) about the written file.
+TEST(PngEncode, AGrayscaleApngWithTransparencyIsWrittenAsGrayWithAlpha) {
+  for (const char * name : {"png_apng_ct0_canvas.png", "png_apng_ct0_canvas16.png"}) {
+    SCOPED_TRACE(name);
+    std::vector<uint8_t> file;
+    ASSERT_TRUE(png_test::load_png_file(name, file));
+    GrayDoc src(file);
+    ASSERT_NE(src.doc, nullptr);
+    const std::vector<uint8_t> out = saved_png(src.doc);
+    const PngHead h = png_head(out);
+    EXPECT_EQ(h.color_type, 4);
+    EXPECT_EQ(h.bit_depth, std::string(name).find("16") != std::string::npos ? 16 : 8);
+    EXPECT_EQ(h.trns_size, -1);
+    GrayDoc back(out);
+    EXPECT_EQ(frames_of(back.doc), frames_of(src.doc));
+  }
+}
+
+// Three readers that are not this library, asked about the gray-with-alpha
+// APNG the writer makes of png_apng_ct0_canvas.png: libpng (through
+// ImageMagick's PNG coder, which reads with it and reports the IHDR it
+// read) that it is colour type 4 at 8 bits, and Pillow that its frames are
+// the frames this library decoded from the source. image-rs is asked too,
+// by SecondReference.GrayApngsThisLibraryWritesAgreeWithImageRs.
+ORACLE_SENTINEL(PngEncodeGrayAlpha, pillow)
+ORACLE_SENTINEL(PngEncodeGrayAlpha, imagemagick)
+
+TEST(PngEncodeGrayAlpha, LibpngAndPillowReadTheWrittenFileAsItsFrames) {
+  if (!oracle_gate::reachable("pillow") ||
+      !oracle_gate::reachable("imagemagick")) {
+    GTEST_SKIP() << "the sentinels above have already failed the run";
+  }
+  std::vector<uint8_t> file;
+  ASSERT_TRUE(png_test::load_png_file("png_apng_ct0_canvas.png", file));
+  GrayDoc src(file);
+  ASSERT_NE(src.doc, nullptr);
+  const std::vector<uint8_t> out = saved_png(src.doc);
+  ASSERT_EQ(png_head(out).color_type, 4);
+  const std::string dir =
+      oracle_gate::repo_root() + "/tests/out/png-gray-alpha";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  const std::string path = dir + "/gray_alpha_apng.png";
+  std::ofstream(path, std::ios::binary)
+      .write((const char *)out.data(), (std::streamsize)out.size());
+
+  auto ask = [&](const char * reference, std::vector<std::string> argv,
+                 const std::string & answer) {
+    oracle_gate::Call call;
+    call.reference = reference;
+    call.scratch = {dir};
+    call.argv = std::move(argv);
+    call.inputs = {path};
+    call.stdout_path = answer;
+    EXPECT_EQ(oracle_gate::run(call), 0) << reference;
+    std::ifstream f(answer);
+    return std::string((std::istreambuf_iterator<char>(f)),
+        std::istreambuf_iterator<char>());
+  };
+  const std::string im = ask("imagemagick",
+      {"magick", "identify", "-verbose", path}, dir + "/identify.out");
+  EXPECT_NE(im.find("png:IHDR.color_type: 4 (GrayAlpha)"), std::string::npos)
+      << im.substr(0, 400);
+  EXPECT_NE(im.find("png:IHDR.bit_depth: 8"), std::string::npos);
+  EXPECT_EQ(im.find("rror"), std::string::npos) << "libpng objected";
+
+  const std::string pil = ask("pillow",
+      {"python3", std::string(GIMG_TEST_DATA_PNG) + "/read_apng_frames.py",
+          path},
+      dir + "/pillow.out");
+  const std::vector<std::vector<uint8_t>> mine = frames_of(src.doc);
+  std::istringstream lines(pil);
+  std::string line;
+  size_t k = 0;
+  while (std::getline(lines, line)) {
+    std::istringstream w(line);
+    size_t index = 0, width = 0, height = 0;
+    std::string mode, hex;
+    w >> index >> mode >> width >> height >> hex;
+    ASSERT_LT(k, mine.size()) << "Pillow read more frames than were written";
+    EXPECT_EQ(index, k);
+    EXPECT_EQ(mode, "LA") << "frame " << k;
+    std::vector<uint8_t> v;
+    for (size_t i = 0; i + 1u < hex.size(); i += 2u) {
+      v.push_back((uint8_t)std::stoul(hex.substr(i, 2), nullptr, 16));
+    }
+    EXPECT_EQ(v, mine[k]) << "frame " << k;
+    k++;
+  }
+  EXPECT_EQ(k, mine.size()) << pil;
+}
+
+// A grayscale APNG whose frames cover the canvas has no transparency, and is
+// written back as it came, colour type 0 with no tRNS.
+TEST(PngEncode, AnOpaqueGrayscaleApngIsWrittenBackAsGray) {
+  std::vector<uint8_t> file;
+  ASSERT_TRUE(png_test::load_png_file("png_apng_2frame_gray16.png", file));
+  GrayDoc src(file);
+  ASSERT_NE(src.doc, nullptr);
+  const std::vector<uint8_t> out = saved_png(src.doc);
+  const PngHead h = png_head(out);
+  EXPECT_EQ(h.color_type, 0);
+  EXPECT_EQ(h.bit_depth, 16);
+  EXPECT_EQ(h.trns_size, -1);
+  GrayDoc back(out);
+  EXPECT_EQ(frames_of(back.doc), frames_of(src.doc));
+}
+
+// One IHDR and one tRNS govern every frame, so the colour type comes from all
+// of them. Here frame 0 is opaque and frames 1 and 2 are transparent where the
+// canvas was cleared, with no opaque black anywhere: one tRNS key (black)
+// holds it all, so colour type 0 with a two-byte tRNS. Until 2026-11-30
+// frame 0 alone decided - colour type 0 and no tRNS - and the later frames'
+// transparency was written as opaque black without a word.
+TEST(PngEncode, EveryFrameOfAnApngDecidesItsColourTypeAndItsTrns) {
+  std::vector<uint8_t> file;
+  ASSERT_TRUE(png_test::load_png_file("png_apng_ct0_canvas.png", file));
+  GrayDoc src(file);
+  ASSERT_NE(src.doc, nullptr);
+  const size_t n = gimg_doc_item_count(src.doc);
+  ASSERT_EQ(n, 3u);
+  // Each frame as a raster of its own, its one opaque black made 1. What the
+  // reload must give back is these rasters (an item's own raster is what a
+  // save writes; a decode of the item reads the file).
+  std::vector<std::vector<uint8_t>> want;
+  for (size_t i = 0; i < n; i++) {
+    GIMG_Raster * r = nullptr;
+    ASSERT_EQ(gimg_item_decode(gimg_doc_item(src.doc, i), nullptr, &r), GIMG_OK);
+    ASSERT_EQ(gimg_raster_format(r)->channel_model, GIMG_CHANNEL_RGBA);
+    for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+      uint8_t * p = (uint8_t *)gimg_raster_pixels(r) +
+          (size_t)y * gimg_raster_stride_bytes(r);
+      for (uint32_t x = 0; x < gimg_raster_width(r); x++, p += 4) {
+        if (p[3] == 255u && p[0] == 0u) {
+          p[0] = p[1] = p[2] = 1u;
+        }
+      }
+    }
+    std::vector<uint8_t> v;
+    for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+      const uint8_t * p = (const uint8_t *)gimg_raster_pixels_const(r) +
+          (size_t)y * gimg_raster_stride_bytes(r);
+      v.insert(v.end(), p, p + 4u * gimg_raster_width(r));
+    }
+    want.push_back(v);
+    ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(src.doc, i), r), GIMG_OK);
+  }
+  const std::vector<uint8_t> out = saved_png(src.doc);
+  const PngHead h = png_head(out);
+  EXPECT_EQ(h.color_type, 0);
+  EXPECT_EQ(h.trns_size, 2);
+  GrayDoc back(out);
+  EXPECT_EQ(frames_of(back.doc), want)
+      << "the later frames' transparency came back";
+}
+
+// A frame that arrived as gray with alpha and has gained colour is written as
+// truecolour with alpha: colour type 4 holds one sample, and keeping it wrote
+// the red channel as the gray. Before 2026-11-30 the writer kept colour
+// type 4 whatever the pixels held.
+TEST(PngEncode, AGrayAlphaFrameThatGainedColourIsWrittenInColour) {
+  std::vector<uint8_t> file;
+  ASSERT_TRUE(png_test::load_png_file("png_apng_ct4.png", file));
+  GrayDoc src(file);
+  ASSERT_NE(src.doc, nullptr);
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(gimg_item_decode(gimg_doc_item(src.doc, 0), nullptr, &r), GIMG_OK);
+  uint8_t * p = (uint8_t *)gimg_raster_pixels(r);
+  p[0] = 200u;
+  p[1] = 10u;
+  p[2] = 90u;
+  p[3] = 255u;
+  std::vector<std::vector<uint8_t>> want = frames_of(src.doc);
+  ASSERT_FALSE(want.empty());
+  for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+    std::memcpy(want[0].data() + (size_t)y * 4u * gimg_raster_width(r),
+        (const uint8_t *)gimg_raster_pixels_const(r) +
+            (size_t)y * gimg_raster_stride_bytes(r),
+        4u * gimg_raster_width(r));
+  }
+  ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(src.doc, 0), r), GIMG_OK);
+  const std::vector<uint8_t> out = saved_png(src.doc);
+  EXPECT_EQ(png_head(out).color_type, 6);
+  GrayDoc back(out);
+  EXPECT_EQ(frames_of(back.doc), want) << "the colour came back";
 }

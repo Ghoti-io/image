@@ -257,6 +257,11 @@ TEST(DecodeOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                     o->anim_backward = static_cast<uint8_t>(v);
                   }),
         (Values{GIMG_ANIM_BACKWARD_BOUNDED, GIMG_ANIM_BACKWARD_WINDOW}));
+    EXPECT_EQ(sweep_decode(file,
+                  [](GIMG_Decode_Options * o, unsigned v) {
+                    o->png_gray_canvas = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_PNG_GRAY_CANVAS_ALPHA, GIMG_PNG_GRAY_CANVAS_OPAQUE}));
     files++;
   }
   EXPECT_EQ(files, 6u);

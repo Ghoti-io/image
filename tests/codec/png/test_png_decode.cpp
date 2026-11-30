@@ -551,6 +551,131 @@ TEST(PngDecode, ApngInvalidSignatureRejected) {
  * alpha, so OVER replaces, and reading frame 1 back as frame 1's own values
  * rather than frame 0's is what says the copy ran.
  */
+namespace {
+
+/** Every frame of the APNG @p name decoded with @p gray_canvas, as each
+ * frame's format and its samples (16-bit as they are, 8-bit widened). */
+struct DecodedFrames {
+  std::vector<const GIMG_Pixel_Format *> formats;
+  std::vector<std::vector<uint32_t>> samples;
+};
+
+DecodedFrames decode_every_frame(const char * name, uint8_t gray_canvas) {
+  DecodedFrames out;
+  std::vector<uint8_t> buf;
+  EXPECT_TRUE(png_test::load_png_file(name, buf)) << name;
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory(buf.data(), buf.size(), &s), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+  gimg_stream_destroy(s);
+  if (!doc) {
+    return out;
+  }
+  GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+  o.png_gray_canvas = gray_canvas;
+  for (size_t i = 0; i < gimg_doc_item_count(doc); i++) {
+    GIMG_Raster * r = nullptr;
+    EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, i), &o, &r), GIMG_OK)
+        << name << " frame " << i;
+    if (!r) {
+      continue;
+    }
+    const GIMG_Pixel_Format * f = gimg_raster_format(r);
+    out.formats.push_back(f->channel_model == GIMG_CHANNEL_RGBA
+            ? (f->bits_per_channel[0] == 16 ? &GIMG_PIXEL_RGBA16
+                                            : &GIMG_PIXEL_RGBA8)
+            : (f->bits_per_channel[0] == 16 ? &GIMG_PIXEL_GRAY16
+                                            : &GIMG_PIXEL_GRAY8));
+    std::vector<uint32_t> v;
+    const bool wide = f->bits_per_channel[0] == 16;
+    const size_t n = (size_t)gimg_raster_width(r) * f->channel_count;
+    for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+      const uint8_t * row = (const uint8_t *)gimg_raster_pixels_const(r) +
+          (size_t)y * gimg_raster_stride_bytes(r);
+      for (size_t k = 0; k < n; k++) {
+        if (wide) {
+          uint16_t x;
+          std::memcpy(&x, row + k * 2u, sizeof x);
+          v.push_back(x);
+        }
+        else {
+          v.push_back(row[k]);
+        }
+      }
+    }
+    out.samples.push_back(v);
+    gimg_raster_destroy(r);
+  }
+  gimg_doc_destroy(doc);
+  return out;
+}
+
+} // namespace
+
+// A grayscale APNG's frames are composed on a canvas with alpha, as the APNG
+// extension's output buffer starts fully transparent black and dispose_op
+// BACKGROUND clears to it: each frame is the same RGBA picture as the file
+// holding the frames already expanded to RGBA (tests/data/png/generate.py,
+// _write_apng_gray_canvas_fixtures), at 8 and 16 bits. image-rs reads the
+// 8-bit file so too (SecondReference.PngAgreesWithImageRs). Until 2026-11-30
+// the canvas had no alpha, and those pixels decoded opaque black.
+TEST(PngDecode, AGrayscaleApngIsComposedWithAlpha) {
+  // png_apng_ct0_previous's transparency is brought back by a PREVIOUS after
+  // a BACKGROUND, with every disposal drawn over by the next frame.
+  for (const char * name : {"png_apng_ct0_canvas", "png_apng_ct0_canvas16",
+           "png_apng_ct0_previous"}) {
+    SCOPED_TRACE(name);
+    const DecodedFrames gray = decode_every_frame(
+        (std::string(name) + ".png").c_str(), GIMG_PNG_GRAY_CANVAS_ALPHA);
+    const DecodedFrames rgba = decode_every_frame(
+        (std::string(name) + "_rgba.png").c_str(), GIMG_PNG_GRAY_CANVAS_ALPHA);
+    ASSERT_EQ(gray.samples.size(), 3u);
+    ASSERT_EQ(rgba.samples.size(), 3u);
+    for (size_t i = 0; i < 3; i++) {
+      SCOPED_TRACE(i);
+      EXPECT_EQ(gray.formats[i], rgba.formats[i]);
+      EXPECT_EQ(gray.samples[i], rgba.samples[i]);
+    }
+    // The transparency shows: in the canvas files frame 1's first pixel is
+    // cleared and pixel (1, 1) is its opaque black; in the PREVIOUS file
+    // frame 2's first pixel is the cleared canvas brought back.
+    const bool previous = std::string(name).find("previous") != std::string::npos;
+    EXPECT_EQ(gray.samples[previous ? 2 : 1][3], 0u)
+        << "pixel (0, 0) is transparent";
+    if (!previous) {
+      EXPECT_NE(gray.samples[1][4 * 5 + 3], 0u) << "pixel (1, 1) is opaque";
+    }
+  }
+}
+
+// GIMG_PNG_GRAY_CANVAS_OPAQUE is Pillow's reading of the same file: a canvas
+// with no alpha, where the transparent pixels read black (Pillow 11.1 gives
+// mode L frames with 0 there). Every pixel the extension leaves opaque is the
+// same gray as under the default.
+TEST(PngDecode, TheOpaqueGrayCanvasIsPillowsReading) {
+  for (const char * name : {"png_apng_ct0_canvas.png", "png_apng_ct0_canvas16.png"}) {
+    SCOPED_TRACE(name);
+    const DecodedFrames opaque =
+        decode_every_frame(name, GIMG_PNG_GRAY_CANVAS_OPAQUE);
+    const DecodedFrames alpha =
+        decode_every_frame(name, GIMG_PNG_GRAY_CANVAS_ALPHA);
+    ASSERT_EQ(opaque.samples.size(), 3u);
+    ASSERT_EQ(alpha.samples.size(), 3u);
+    for (size_t i = 0; i < 3; i++) {
+      SCOPED_TRACE(i);
+      EXPECT_TRUE(opaque.formats[i] == &GIMG_PIXEL_GRAY8 ||
+          opaque.formats[i] == &GIMG_PIXEL_GRAY16);
+      ASSERT_EQ(opaque.samples[i].size() * 4u, alpha.samples[i].size());
+      for (size_t p = 0; p < opaque.samples[i].size(); p++) {
+        const bool clear = alpha.samples[i][p * 4u + 3u] == 0u;
+        EXPECT_EQ(opaque.samples[i][p], clear ? 0u : alpha.samples[i][p * 4u])
+            << "pixel " << p;
+      }
+    }
+  }
+}
+
 TEST(PngDecode, ASixteenBitGrayscaleApngCompositesAtTwoBytesPerPixel) {
   std::vector<uint8_t> buf;
   ASSERT_TRUE(png_test::load_png_file("png_apng_2frame_gray16.png", buf));
@@ -563,25 +688,34 @@ TEST(PngDecode, ASixteenBitGrayscaleApngCompositesAtTwoBytesPerPixel) {
   ASSERT_NE(doc, nullptr);
   ASSERT_EQ(gimg_doc_item_count(doc), 2u);
 
+  // Its frames cover the canvas, so it is GRAY16 under either reading of a
+  // grayscale canvas (GIMG_Decode_Options.png_gray_canvas): nothing of the
+  // transparent output buffer shows.
   const uint16_t expected[2][2] = {{0x1234, 0x5678}, {0x9ABC, 0xDEF0}};
-  for (size_t i = 0; i < 2; i++) {
-    GIMG_Raster * raster = nullptr;
-    ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, i), nullptr, &raster),
-        GIMG_OK)
-        << "frame " << i;
-    ASSERT_NE(raster, nullptr);
-    const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
-    EXPECT_EQ(fmt->channel_count, 1) << "frame " << i << " is grayscale";
-    EXPECT_EQ(fmt->bits_per_channel[0], 16) << "frame " << i << " is 16-bit";
-    EXPECT_EQ(gimg_raster_width(raster), 2u);
-    const uint16_t * px =
-        (const uint16_t *)gimg_raster_pixels_const(raster);
-    EXPECT_EQ(px[0], expected[i][0]) << "frame " << i << " pixel 0";
-    EXPECT_EQ(px[1], expected[i][1])
-        << "frame " << i
-        << " pixel 1 - a row copy measured in pixels rather than bytes leaves "
-           "this one untouched";
-    gimg_raster_destroy(raster);
+  for (uint8_t canvas :
+      {(uint8_t)GIMG_PNG_GRAY_CANVAS_ALPHA, (uint8_t)GIMG_PNG_GRAY_CANVAS_OPAQUE}) {
+    SCOPED_TRACE((int)canvas);
+    const size_t step = 1u;
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+    o.png_gray_canvas = canvas;
+    for (size_t i = 0; i < 2; i++) {
+      GIMG_Raster * raster = nullptr;
+      ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, i), &o, &raster), GIMG_OK)
+          << "frame " << i;
+      ASSERT_NE(raster, nullptr);
+      const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
+      EXPECT_EQ(fmt->channel_count, step) << "frame " << i;
+      EXPECT_EQ(fmt->bits_per_channel[0], 16) << "frame " << i << " is 16-bit";
+      EXPECT_EQ(gimg_raster_width(raster), 2u);
+      const uint16_t * px =
+          (const uint16_t *)gimg_raster_pixels_const(raster);
+      EXPECT_EQ(px[0], expected[i][0]) << "frame " << i << " pixel 0";
+      EXPECT_EQ(px[step], expected[i][1])
+          << "frame " << i
+          << " pixel 1 - a row copy measured in pixels rather than bytes "
+             "leaves this one untouched";
+      gimg_raster_destroy(raster);
+    }
   }
   gimg_doc_destroy(doc);
 }

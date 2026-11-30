@@ -166,112 +166,149 @@ static bool gimg_png_gray_fits_depth(
   return true;
 }
 
+/** One RGBA pixel's four samples at @p bit_depth (8 or 16). */
+static void gimg_png_rgba_at(const unsigned char * row, uint32_t x,
+    uint8_t bit_depth, uint16_t c[4]) {
+  if (bit_depth == 16) {
+    const unsigned char * p = row + (size_t)x * 8u;
+    c[0] = gimg_png_ld16(p);
+    c[1] = gimg_png_ld16(p + 2);
+    c[2] = gimg_png_ld16(p + 4);
+    c[3] = gimg_png_ld16(p + 6);
+  }
+  else {
+    const unsigned char * p = row + (size_t)x * 4u;
+    c[0] = p[0];
+    c[1] = p[1];
+    c[2] = p[2];
+    c[3] = p[3];
+  }
+}
+
 /**
- * Can this raster's transparency be expressed by a tRNS chunk beside a
- * color type 2 image?
+ * What the color types without an alpha channel would need to hold one or
+ * more RGBA rasters - every frame of an APNG, which one IHDR governs.
  *
- * PNG 11.3.2.1: for color type 2, tRNS holds one RGB triple, and pixels of
- * exactly that color are fully transparent while all others are fully opaque.
- * So the alpha channel qualifies only when every pixel is either fully opaque
- * or fully transparent, every fully transparent pixel shares one color, and
- * no opaque pixel wears that same color - otherwise writing the chunk would
- * make opaque pixels vanish.
- *
- * On success @a out_trns receives the six-byte payload (three 16-bit samples,
- * big-endian, as the chunk stores them at either bit depth).
+ * `gray`: every pixel's three colour samples agree, so color types 0 and 4
+ * hold the colour. `alpha`: 0 when every pixel is opaque; 1 when every pixel
+ * is opaque or fully transparent and the transparent ones share one colour,
+ * `key` (PNG 11.3.2.1: a tRNS beside color type 0 or 2 makes pixels of
+ * exactly that value fully transparent and every other pixel opaque); 2
+ * otherwise, which needs an alpha channel. A key is usable only when no
+ * opaque pixel of any frame has its value (gimg_png_key_clear()).
  */
-static bool gimg_png_alpha_fits_trns(const GIMG_Raster * raster,
-    uint8_t color_type, uint8_t bit_depth, unsigned char * out_trns,
-    size_t * out_trns_size) {
-  uint32_t w = gimg_raster_width(raster);
-  uint32_t h = gimg_raster_height(raster);
-  size_t stride = gimg_raster_stride_bytes(raster);
+typedef struct {
+  bool gray;
+  int alpha;
+  uint16_t key[3];
+} gimg_png_alpha_survey_t;
+
+static void gimg_png_survey_init(gimg_png_alpha_survey_t * s) {
+  s->gray = true;
+  s->alpha = 0;
+  s->key[0] = s->key[1] = s->key[2] = 0u;
+}
+
+/** Add @p raster (RGBA at @p bit_depth) to @p s. */
+static void gimg_png_survey_add(gimg_png_alpha_survey_t * s,
+    const GIMG_Raster * raster, uint8_t bit_depth) {
+  const uint32_t w = gimg_raster_width(raster);
+  const uint32_t h = gimg_raster_height(raster);
+  const size_t stride = gimg_raster_stride_bytes(raster);
   const unsigned char * pixels =
       (const unsigned char *)gimg_raster_pixels_const(raster);
-  unsigned int opaque = (bit_depth == 16) ? 65535u : 255u;
-  int have_key = 0;
-  uint16_t key[3] = {0, 0, 0};
-
-  // First pass: every pixel must be wholly opaque or wholly transparent, and
-  // the transparent ones must agree on a color.
+  const unsigned int opaque = (bit_depth == 16) ? 65535u : 255u;
   for (uint32_t y = 0; y < h; y++) {
     const unsigned char * row = pixels + (size_t)y * stride;
     for (uint32_t x = 0; x < w; x++) {
       uint16_t c[4];
-      if (bit_depth == 16) {
-        const unsigned char * p = row + (size_t)x * 8u;
-        c[0] = gimg_png_ld16(p);
-        c[1] = gimg_png_ld16(p + 2);
-        c[2] = gimg_png_ld16(p + 4);
-        c[3] = gimg_png_ld16(p + 6);
+      gimg_png_rgba_at(row, x, bit_depth, c);
+      if (c[0] != c[1] || c[1] != c[2]) {
+        s->gray = false;
       }
-      else {
-        const unsigned char * p = row + (size_t)x * 4u;
-        c[0] = p[0];
-        c[1] = p[1];
-        c[2] = p[2];
-        c[3] = p[3];
-      }
-      // Color type 0 stores one sample, so the three color channels must
-      // agree for every pixel, transparent or not.
-      if (color_type == 0 && (c[0] != c[1] || c[1] != c[2])) {
-        return false;
-      }
-      if (c[3] == opaque) {
+      if (c[3] == opaque || s->alpha == 2) {
         continue;
       }
-      if (c[3] != 0) {
-        return false;  // partial transparency needs a real alpha channel
+      if (c[3] != 0u) {
+        s->alpha = 2; // partial transparency needs a real alpha channel
       }
-      if (!have_key) {
-        key[0] = c[0];
-        key[1] = c[1];
-        key[2] = c[2];
-        have_key = 1;
+      else if (s->alpha == 0) {
+        s->alpha = 1;
+        s->key[0] = c[0];
+        s->key[1] = c[1];
+        s->key[2] = c[2];
       }
-      else if (c[0] != key[0] || c[1] != key[1] || c[2] != key[2]) {
-        return false;  // more than one transparent color
+      else if (c[0] != s->key[0] || c[1] != s->key[1] || c[2] != s->key[2]) {
+        s->alpha = 2; // more than one transparent colour
       }
     }
   }
-  if (!have_key) {
-    *out_trns_size = 0;  // nothing transparent: color type 2 needs no tRNS
-    return true;
-  }
-  // Second pass: no opaque pixel may share the key color.
+}
+
+/** No opaque pixel of @p raster (RGBA at @p bit_depth) has the colour
+ * @p key, which a tRNS chunk would make transparent. */
+static bool gimg_png_key_clear(const GIMG_Raster * raster, uint8_t bit_depth,
+    const uint16_t key[3]) {
+  const uint32_t w = gimg_raster_width(raster);
+  const uint32_t h = gimg_raster_height(raster);
+  const size_t stride = gimg_raster_stride_bytes(raster);
+  const unsigned char * pixels =
+      (const unsigned char *)gimg_raster_pixels_const(raster);
+  const unsigned int opaque = (bit_depth == 16) ? 65535u : 255u;
   for (uint32_t y = 0; y < h; y++) {
     const unsigned char * row = pixels + (size_t)y * stride;
     for (uint32_t x = 0; x < w; x++) {
       uint16_t c[4];
-      if (bit_depth == 16) {
-        const unsigned char * p = row + (size_t)x * 8u;
-        c[0] = gimg_png_ld16(p);
-        c[1] = gimg_png_ld16(p + 2);
-        c[2] = gimg_png_ld16(p + 4);
-        c[3] = gimg_png_ld16(p + 6);
-      }
-      else {
-        const unsigned char * p = row + (size_t)x * 4u;
-        c[0] = p[0];
-        c[1] = p[1];
-        c[2] = p[2];
-        c[3] = p[3];
-      }
+      gimg_png_rgba_at(row, x, bit_depth, c);
       if (c[3] == opaque && c[0] == key[0] && c[1] == key[1] &&
           c[2] == key[2]) {
         return false;
       }
     }
   }
-  // PNG 11.3.2.1 stores each sample as two bytes whatever the bit depth: one
-  // sample for color type 0, three for color type 2.
-  int samples = (color_type == 0) ? 1 : 3;
-  for (int i = 0; i < samples; i++) {
-    out_trns[i * 2] = (unsigned char)(key[i] >> 8);
-    out_trns[i * 2 + 1] = (unsigned char)(key[i] & 0xFFu);
-  }
-  *out_trns_size = (size_t)samples * 2u;
   return true;
+}
+
+/**
+ * The color type for RGBA rasters a @p survey describes, given the color
+ * type and depth they arrived as (@p state, NULL for none) and whether the
+ * survey's key is clear of every opaque pixel; and the tRNS payload when one
+ * is needed (PNG 11.3.2.1 stores each sample as two bytes whatever the
+ * depth: one for color type 0, three for 2).
+ *
+ * A frame keeps the form it arrived in when that form still holds it:
+ * grayscale (0) while the colour channels agree and the transparency is one
+ * key or none, and otherwise grayscale with alpha (4) while they agree - the
+ * form the PNG specification gives gray with alpha, and the one a grayscale
+ * APNG's canvas needs, since the extension's output buffer starts
+ * transparent; a frame that arrived as 4 stays 4 while they agree; and
+ * truecolour (2) stays 2 while the transparency is one key or none.
+ * Anything else, and every raster with no PNG history, is truecolour with
+ * alpha (6), which holds everything.
+ */
+static uint8_t gimg_png_rgba_color_type(const gimg_png_alpha_survey_t * s,
+    bool key_clear, const gimg_png_doc_state_t * state, uint8_t bit_depth,
+    unsigned char * out_trns, size_t * out_trns_size) {
+  *out_trns_size = 0;
+  const bool key_ok = s->alpha == 0 || (s->alpha == 1 && key_clear);
+  const bool same_depth = state && state->ihdr.bit_depth == bit_depth;
+  const uint8_t arrived = state ? state->ihdr.color_type : 255u;
+  uint8_t ct = 6;
+  if (same_depth && (arrived == 0 || arrived == 4) && s->gray) {
+    ct = (arrived == 0 && key_ok) ? 0 : 4;
+  }
+  else if (same_depth && arrived == 2 && key_ok) {
+    ct = 2;
+  }
+  if ((ct == 0 || ct == 2) && s->alpha == 1) {
+    const int samples = (ct == 0) ? 1 : 3;
+    for (int i = 0; i < samples; i++) {
+      out_trns[i * 2] = (unsigned char)(s->key[i] >> 8);
+      out_trns[i * 2 + 1] = (unsigned char)(s->key[i] & 0xFFu);
+    }
+    *out_trns_size = (size_t)samples * 2u;
+  }
+  return ct;
 }
 
 static bool gimg_png_raster_to_ihdr(const GIMG_Raster * raster,
@@ -322,34 +359,19 @@ static bool gimg_png_raster_to_ihdr(const GIMG_Raster * raster,
     else {
       return false;
     }
-    // A grayscale frame decodes to RGBA once tRNS gives it an alpha channel.
-    // It can go back the way it came when the color channels still agree and
-    // the transparency is still one key value (PNG 11.3.2.1).
-    if (state && state->ihdr.color_type == 0 && state->ihdr.bit_depth == bd) {
-      if (gimg_png_alpha_fits_trns(raster, 0, bd, out_trns, out_trns_size)) {
-        *color_type = 0;
-        *bit_depth = bd;
-        return true;
-      }
-    }
-    // Color type 4 carries alpha of its own, so keeping it loses nothing.
-    if (state && state->ihdr.color_type == 4 && state->ihdr.bit_depth == bd) {
-      *color_type = 4;
-      *bit_depth = bd;
-      return true;
-    }
-    // Color type 2 has no alpha channel. PNG 11.3.2.1 lets a tRNS chunk name
-    // one fully transparent color beside it, and nothing more: every other
-    // pixel is opaque. Keeping color type 2 for a raster whose alpha does not
-    // fit that shape would drop transparency silently, so the alpha decides.
-    if (state && state->ihdr.color_type == 2 && state->ihdr.bit_depth == bd) {
-      if (gimg_png_alpha_fits_trns(raster, 2, bd, out_trns, out_trns_size)) {
-        *color_type = 2;
-        *bit_depth = bd;
-        return true;
-      }
-    }
-    *color_type = 6;
+    // A grayscale frame decodes to RGBA once tRNS gives it an alpha channel,
+    // and a grayscale APNG's frames always do (its canvas starts
+    // transparent); a truecolour one with tRNS too. Each goes back in the
+    // form the pixels still fit (gimg_png_rgba_color_type()). Color type 4
+    // used to be kept whatever the pixels held, which wrote the red channel
+    // of a frame that had gained colour as its gray.
+    gimg_png_alpha_survey_t survey;
+    gimg_png_survey_init(&survey);
+    gimg_png_survey_add(&survey, raster, bd);
+    const bool key_clear =
+        survey.alpha != 1 || gimg_png_key_clear(raster, bd, survey.key);
+    *color_type = gimg_png_rgba_color_type(
+        &survey, key_clear, state, bd, out_trns, out_trns_size);
     *bit_depth = bd;
     return true;
   }
@@ -1845,6 +1867,75 @@ static bool gimg_png_raster_fits_palette(const GIMG_Raster * raster,
 }
 
 /**
+ * The color type for an APNG whose frames are RGBA at @p bit_depth, from
+ * every frame and not frame 0 alone: one IHDR governs them all, and one tRNS.
+ * Frame 0 is @p frame0; the rest are the document's items, decoded where no
+ * raster is attached (their reading of a decode that gives nothing is the
+ * frame loop's). A frame of another format is left for the frame loop to
+ * refuse. Until 2026-11-30 frame 0 decided alone, so a later frame with
+ * transparency where frame 0 had none was written without it, and one that
+ * needed another color type refused the save.
+ */
+GIMG_NODISCARD static GIMG_Result gimg_png_doc_rgba_color_type(
+    const GIMG_Doc * doc, const GIMG_Raster * frame0,
+    const gimg_png_doc_state_t * state, uint8_t bit_depth,
+    uint8_t * out_color_type, unsigned char * out_trns,
+    size_t * out_trns_size) {
+  const GIMG_Pixel_Format * f0 = gimg_raster_format(frame0);
+  const size_t count = gimg_doc_item_count(doc);
+  gimg_png_alpha_survey_t survey;
+  gimg_png_survey_init(&survey);
+  bool key_clear = true;
+  // Two passes over the frames: the survey, and when it found one
+  // transparent colour, whether any opaque pixel of any frame has it.
+  for (int pass = 0; pass < 2; pass++) {
+    if (pass == 1 && survey.alpha != 1) {
+      break;
+    }
+    for (size_t i = 0; i < count && key_clear; i++) {
+      GIMG_Raster * owned = NULL;
+      const GIMG_Raster * r = frame0;
+      if (i > 0) {
+        GIMG_Item * item = gimg_doc_item((GIMG_Doc *)doc, i);
+        if (!item) {
+          return GIMG_ERR_INTERNAL;
+        }
+        r = gimg_item_raster(item);
+        if (!r) {
+          const GIMG_Result dr = gimg_item_decode(item, NULL, &owned);
+          if (dr != GIMG_OK) {
+            return dr;
+          }
+          if (!owned) {
+            return GIMG_ERR_INTERNAL; // A decode that succeeds returns one.
+          }
+          r = owned;
+        }
+      }
+      const GIMG_Pixel_Format * f = gimg_raster_format(r);
+      const bool same = f && f->channel_model == f0->channel_model &&
+          f->channel_count == f0->channel_count &&
+          f->bits_per_channel[0] == f0->bits_per_channel[0] &&
+          f->layout == f0->layout &&
+          gimg_raster_width(r) == gimg_raster_width(frame0) &&
+          gimg_raster_height(r) == gimg_raster_height(frame0);
+      if (same) {
+        if (pass == 0) {
+          gimg_png_survey_add(&survey, r, bit_depth);
+        }
+        else {
+          key_clear = gimg_png_key_clear(r, bit_depth, survey.key);
+        }
+      }
+      gimg_raster_destroy(owned);
+    }
+  }
+  *out_color_type = gimg_png_rgba_color_type(
+      &survey, key_clear, state, bit_depth, out_trns, out_trns_size);
+  return GIMG_OK;
+}
+
+/**
  * Whether the palette the file arrived with still describes every frame.
  *
  * Frame 0 is passed in because the caller already holds it; the rest are asked
@@ -2194,6 +2285,20 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   int do_interlaced = options && options->png_interlaced;
   size_t num_items = gimg_doc_item_count(doc);
   int is_apng = (num_items > 1);
+  // An APNG of RGBA frames takes the color type every frame fits, not frame
+  // 0's alone (gimg_png_doc_rgba_color_type).
+  const bool rgba_frames = !use_palette &&
+      gimg_raster_format(raster)->channel_model == GIMG_CHANNEL_RGBA;
+  if (is_apng && rgba_frames) {
+    const GIMG_Result cr = gimg_png_doc_rgba_color_type(doc, raster, state,
+        bit_depth, &color_type, derived_trns, &derived_trns_size);
+    if (cr != GIMG_OK) {
+      if (raster_owned) {
+        gimg_raster_destroy(raster);
+      }
+      return cr;
+    }
+  }
   // Frames that cannot share the canvas are refused before a byte is written:
   // found after frame 0, this left a truncated APNG on the caller's stream
   // with an error after it.  Only rasters already attached can be measured
@@ -3159,9 +3264,17 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       uint8_t bd = 0;
       unsigned char frame_trns[6];
       size_t frame_trns_size = 0;
-      if (!gimg_png_raster_to_ihdr(
-              frame_raster, state, &ct, &bd, frame_trns, &frame_trns_size) ||
-          ct != color_type || bd != bit_depth) {
+      // RGBA frames share the color type chosen from all of them above, so
+      // only their format is checked here; a frame of another model must
+      // come out in frame 0's form.
+      const GIMG_Pixel_Format * ff = gimg_raster_format(frame_raster);
+      const bool fits = rgba_frames
+          ? ff->channel_model == GIMG_CHANNEL_RGBA && ff->channel_count == 4u &&
+              ff->bits_per_channel[0] == bit_depth
+          : gimg_png_raster_to_ihdr(frame_raster, state, &ct, &bd,
+                frame_trns, &frame_trns_size) &&
+              ct == color_type && bd == bit_depth;
+      if (!fits) {
         gimg_save_refuse_color_model(gimg_raster_format(frame_raster));
         if (frame_raster_owned) {
           gimg_raster_destroy(frame_raster);
