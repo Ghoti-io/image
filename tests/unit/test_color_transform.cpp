@@ -64,6 +64,38 @@ std::vector<uint8_t> zero_red(std::vector<uint8_t> icc) {
   return icc;
 }
 
+/** @p icc cut to 300 bytes: its header still says the whole size, so
+ * libs/color finds fewer bytes than the profile states (GCOL_ERR_CORRUPT). */
+std::vector<uint8_t> cut_short(std::vector<uint8_t> icc) {
+  if (icc.size() > 300u) {
+    icc.resize(300u);
+  }
+  return icc;
+}
+
+/** @p icc with its rTRC curve's count set to 2, which needs 16 bytes in a
+ * 14-byte tag: a tag that does not fit (GCOL_ERR_CORRUPT). */
+std::vector<uint8_t> curve_past_its_tag(std::vector<uint8_t> icc) {
+  if (icc.size() < 132u) {
+    return icc;
+  }
+  auto be32 = [&](size_t at) {
+    return ((uint32_t)icc[at] << 24) | ((uint32_t)icc[at + 1] << 16) |
+        ((uint32_t)icc[at + 2] << 8) | (uint32_t)icc[at + 3];
+  };
+  const uint32_t count = be32(128);
+  for (uint32_t i = 0; i < count && 144u + 12u * i <= icc.size(); i++) {
+    const size_t e = 132u + 12u * i;
+    if (std::memcmp(icc.data() + e, "rTRC", 4) == 0) {
+      const size_t off = be32(e + 4);
+      if (be32(e + 8) == 14u && off + 14u <= icc.size()) {
+        icc[off + 11] = 2u;
+      }
+    }
+  }
+  return icc;
+}
+
 GIMG_Raster * make_rgba8(uint32_t w, uint32_t h) {
   GIMG_Raster * r = nullptr;
   if (gimg_raster_create(w, h, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0,
@@ -845,6 +877,24 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
             o.dest.icc_bytes = junk;
             o.dest.icc_size = sizeof junk;
           }},
+      // GCOL_ERR_CORRUPT, which was GIMG_ERR_CORRUPT until 2026-11: libs/color
+      // reads the header's size and finds fewer bytes. The bytes are the
+      // caller's argument, and a file's damaged profile is left out at load.
+      {"a destination profile cut short",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            static std::vector<uint8_t> p = cut_short(load_icc("srgb_g22.icc"));
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = p.data();
+            o.dest.icc_size = p.size();
+          }},
+      {"a destination profile whose curve tag runs past its end",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            static std::vector<uint8_t> p =
+                curve_past_its_tag(load_icc("srgb_g22.icc"));
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = p.data();
+            o.dest.icc_size = p.size();
+          }},
       {"a destination matrix profile whose red colorant is zero",
           [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
             static std::vector<uint8_t> p = zero_red(load_icc("srgb_g22.icc"));
@@ -919,6 +969,19 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
             c.icc_bytes = junk;
             c.icc_size = sizeof junk;
           }},
+      {"a source profile cut short",
+          [](GCOL_Color_Info & c) {
+            static std::vector<uint8_t> p = cut_short(load_icc("srgb_g22.icc"));
+            c.icc_bytes = p.data();
+            c.icc_size = p.size();
+          }},
+      {"a source profile whose curve tag runs past its end",
+          [](GCOL_Color_Info & c) {
+            static std::vector<uint8_t> p =
+                curve_past_its_tag(load_icc("srgb_g22.icc"));
+            c.icc_bytes = p.data();
+            c.icc_size = p.size();
+          }},
   };
   for (const auto & row : sources) {
     SCOPED_TRACE(row.what);
@@ -961,21 +1024,6 @@ TEST(ColorTransform, WhatLibsColorDoesNotImplementStaysUnsupported) {
     EXPECT_EQ(out, nullptr);
   }
   o.intent = GCOL_INTENT_RELATIVE_COLORIMETRIC;
-
-  // A destination profile cut short is a damaged one, and says so: libs/color
-  // reads its header's size and finds fewer bytes.
-  {
-    std::vector<uint8_t> cut = load_icc("srgb_g22.icc");
-    ASSERT_GT(cut.size(), 300u);
-    cut.resize(300u);
-    GIMG_Color_Transform_Options d;
-    gimg_color_transform_options_default(&d);
-    d.dest.icc_bytes = cut.data();
-    d.dest.icc_size = cut.size();
-    out = (GIMG_Raster *)0x1;
-    EXPECT_EQ(gimg_ops_transform_color(src, &d, &out), GIMG_ERR_CORRUPT);
-    EXPECT_EQ(out, nullptr);
-  }
 
   // An untagged source has no description to convert from.
   gimg_raster_destroy(src);

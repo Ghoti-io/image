@@ -653,22 +653,22 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * GAMMA exponent that is zero, negative or not finite, a PARAMETRIC curve
  * with a term that is not finite or an exponent that is not above zero, a
  * ::GCOL_Transfer or ::GCOL_CMYK_Polarity past its enum, a luminance that is
- * negative or not finite, profile bytes that are not a profile, and a
- * matrix/TRC profile whose white, colorants or curve are any of those. In
+ * negative or not finite, profile bytes that are not a profile, a damaged
+ * profile (a size or a tag that does not fit), and a matrix/TRC profile whose
+ * white, colorants or curve are any of those. In
  * @a options->dest that is the caller's mistake, and in the source raster's
  * colour info it is the raster's, which the caller handed over: the decoders
  * leave such a description out of what they load, with a recovery
  * (\ref api_options_color_info), so a raster carries one only when the caller
- * set it. Until 2026-11 these were GIMG_ERR_UNSUPPORTED, or for a gamma of
- * zero a conversion that applied no curve.
+ * set it. Until 2026-11 these were GIMG_ERR_UNSUPPORTED, a damaged profile
+ * GIMG_ERR_CORRUPT, and a gamma of zero a conversion that applied no curve.
  *
  * @param src Source raster.
  * @param options Destination and intent; NULL is refused (no implied sRGB).
  * @param out_raster On success, a new raster; set to NULL on every failure.
  * @return GIMG_OK; GIMG_ERR_UNSUPPORTED as above, for a source that states
  *   no usable description (an untagged raster), and for a conversion
- *   libs/color does not implement; GIMG_ERR_CORRUPT when libs/color reports a
- *   profile damaged; GIMG_ERR_OOM;
+ *   libs/color does not implement; GIMG_ERR_OOM;
  *   GIMG_ERR_INVALID, before anything is read, for a NULL @p src, @p options
  *   or @p out_raster (GIMG_ERR_INTERNAL until 2026-11), @p options not made
  *   by its initialiser, an `intent` past GCOL_INTENT_COUNT or a `flags` bit
