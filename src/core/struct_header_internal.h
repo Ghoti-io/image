@@ -69,10 +69,18 @@ static inline bool gimg_diagnostics_valid(const GIMG_Diagnostics * d) {
 /**
  * The body of every public `_init` function: when @p given is the size of the
  * layout this build knows (@p size), zero the struct and write its header and
- * return true; otherwise zero the two header fields if the caller's struct
- * has room for them, so that the struct is refused where it is used, and
- * return false. Every struct with a header has it at offsets 0 and 4
- * (checked where the structs' initialisers are defined).
+ * return true; otherwise zero the two header fields, so that the struct is
+ * refused where it is used, and return false. Every struct with a header has
+ * it at offsets 0 and 4 (checked where the structs' initialisers are
+ * defined).
+ *
+ * The header is zeroed whatever @p given says, a size under the header's 8
+ * bytes included. Every layout of every one of these structs, past and to
+ * come, begins with the header (a field is only ever appended), so the eight
+ * bytes are inside any object of the type, and @p given can only be smaller
+ * when it is wrong. Leaving the header alone for such a size, as this did
+ * until 2026-11-29, left a struct that had been initialised before looking
+ * initialised after an initialiser refused it.
  */
 static inline bool gimg_struct_init(
     void * p, size_t given, size_t size, uint32_t magic) {
@@ -80,9 +88,7 @@ static inline bool gimg_struct_init(
     return false;
   }
   if (given != size) {
-    if (given >= 2u * sizeof(uint32_t)) {
-      memset(p, 0, 2u * sizeof(uint32_t));
-    }
+    memset(p, 0, 2u * sizeof(uint32_t));
     return false;
   }
   memset(p, 0, size);

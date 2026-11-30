@@ -133,9 +133,11 @@ typedef enum {
  * The initialiser functions take the size the caller compiled (the
  * `gimg_..._default()` macros pass `sizeof *(p)`), so a library newer than
  * its caller never writes past the caller's struct. Given a size it does not
- * know, an initialiser writes zero into the two header fields, when the struct
- * has room for them, and nothing else, so that the struct is refused where it
- * is used.
+ * know, an initialiser writes zero into the two header fields and nothing
+ * else, so that the struct is refused where it is used, even when it held a
+ * valid header before. That holds for a size smaller than the header too:
+ * every layout of the struct begins with the header, so its eight bytes are
+ * the struct's whatever size is passed.
  *
  * In C the macro is a designated initialiser and in C++ a constant
  * expression, so that neither leaves a field to `-Wmissing-field-initializers`.

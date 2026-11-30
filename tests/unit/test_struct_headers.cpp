@@ -298,12 +298,16 @@ TEST(StructHeaders, AnInitialiserGivenAnUnknownSizeLeavesAStructThatIsRefused) {
       GIMG_ERR_INVALID);
   EXPECT_EQ(r, nullptr);
 
-  // Too small to hold even the header: nothing is written at all.
-  uint8_t tiny[8];
-  std::memset(tiny, 0x5A, sizeof tiny);
-  gimg_save_options_init(reinterpret_cast<GIMG_Save_Options *>(tiny), 7u);
-  for (uint8_t b : tiny) {
-    EXPECT_EQ(b, 0x5Au);
+  // A size under the header's eight bytes is wrong too, and refused the same
+  // way: the header is zeroed, and nothing past it is written.
+  GIMG_Save_Options tiny;
+  std::memset(&tiny, 0x5A, sizeof tiny);
+  gimg_save_options_init(&tiny, 7u);
+  EXPECT_EQ(tiny.struct_size, 0u);
+  EXPECT_EQ(tiny.struct_magic, 0u);
+  const uint8_t * tp = reinterpret_cast<const uint8_t *>(&tiny);
+  for (size_t i = 2 * sizeof(uint32_t); i < sizeof tiny; i++) {
+    ASSERT_EQ(tp[i], 0x5Au) << "byte " << i << " past the header was written";
   }
 
   // NULL is nothing to do, at the right size or any other.
@@ -346,6 +350,71 @@ TEST(StructHeaders, EveryInitialiserRefusesASizeItDoesNotKnow) {
   GIMG_Stream_Callbacks cb;
   gimg_stream_callbacks_init(&cb, sizeof cb + 8u);
   EXPECT_EQ(cb.struct_magic, 0u);
+}
+
+namespace {
+
+/**
+ * Start from a struct its initialiser made, then hand @p init each size it
+ * does not know - every size under the header's eight bytes, the header
+ * alone, one under and one over the struct - and expect the header zeroed
+ * each time. A refusal that left the old header in place would leave a
+ * struct that still reads as initialised.
+ */
+template <typename T>
+void expect_every_refusal_unmakes(
+    void (*init)(T *, size_t), uint32_t magic, const char * what) {
+  std::vector<size_t> sizes;
+  for (size_t n = 0; n <= 2u * sizeof(uint32_t); n++) {
+    sizes.push_back(n);
+  }
+  sizes.push_back(sizeof(T) - 1u);
+  sizes.push_back(sizeof(T) + 1u);
+  for (size_t n : sizes) {
+    T v;
+    init(&v, sizeof v);
+    ASSERT_EQ(v.struct_magic, magic) << what;
+    init(&v, n);
+    EXPECT_EQ(v.struct_size, 0u) << what << ", size " << n;
+    EXPECT_EQ(v.struct_magic, 0u) << what << ", size " << n;
+  }
+}
+
+} // namespace
+
+TEST(StructHeaders, ARefusedInitialiserUnmakesAStructThatWasValid) {
+  expect_every_refusal_unmakes(
+      gimg_limits_init, GIMG_LIMITS_MAGIC, "limits");
+  expect_every_refusal_unmakes(
+      gimg_load_options_init, GIMG_LOAD_OPTIONS_MAGIC, "load options");
+  expect_every_refusal_unmakes(
+      gimg_decode_options_init, GIMG_DECODE_OPTIONS_MAGIC, "decode options");
+  expect_every_refusal_unmakes(
+      gimg_save_options_init, GIMG_SAVE_OPTIONS_MAGIC, "save options");
+  expect_every_refusal_unmakes(
+      gimg_save_report_init, GIMG_SAVE_REPORT_MAGIC, "save report");
+  expect_every_refusal_unmakes(
+      gimg_resize_options_init, GIMG_RESIZE_OPTIONS_MAGIC, "resize options");
+  expect_every_refusal_unmakes(gimg_quantize_options_init,
+      GIMG_QUANTIZE_OPTIONS_MAGIC, "quantize options");
+  expect_every_refusal_unmakes(gimg_color_transform_options_init,
+      GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC, "colour transform options");
+  expect_every_refusal_unmakes(gimg_color_transform_options_init_srgb,
+      GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC, "colour transform options, sRGB");
+  expect_every_refusal_unmakes(
+      gimg_diagnostics_init, GIMG_DIAGNOSTICS_MAGIC, "diagnostics");
+  expect_every_refusal_unmakes(gimg_stream_callbacks_init,
+      GIMG_STREAM_CALLBACKS_MAGIC, "stream callbacks");
+
+  // And the struct is then refused where it is used.
+  GIMG_Limits l;
+  gimg_limits_init(&l, sizeof l);
+  gimg_limits_init(&l, 4u);
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_raster_create_with_limits(
+                &l, 4, 4, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r),
+      GIMG_ERR_INVALID);
+  EXPECT_EQ(r, nullptr);
 }
 
 // ------------------------------------------------------------- load / decode
