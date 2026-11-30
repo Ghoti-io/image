@@ -3936,8 +3936,10 @@ have_scan:;
   }
   report->bytes_written += written;
 
-  // APP segments per metadata policy (order: COM, APP0, APP1 EXIF, APP1 XMP,
-  // APP2 ICC). COM and APP segments before SOF.
+  // APP segments per metadata policy (order: APP0, APP1 EXIF, APP1 XMP,
+  // APP2 ICC, APP13, APP14, the rest), then COM, all before SOF. JFIF 1.02
+  // and Exif 2.3 each put their segment directly after SOI; until 2026-11-30
+  // the comment came first, so every file with a description broke both.
   {
     GIMG_Meta_Policy policy =
         options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
@@ -3948,79 +3950,6 @@ have_scan:;
       x_dpi = y_dpi = 0u; // No common metadata, no resolution.
     }
     GIMG_Meta_Raw * meta_raw = gimg_doc_meta_raw(doc);
-
-    // COM segment(s): when policy preserves metadata, write from meta_raw if
-    // present; else from meta_common description if set (programmatic case).
-    if (policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY) {
-      size_t com_size = 0;
-      bool have_com_raw = meta_raw &&
-          gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_COM, NULL,
-              &com_size) == GIMG_OK &&
-          com_size > 0;
-      if (have_com_raw) {
-        unsigned char * com_buf = (unsigned char *)gimg_malloc(alloc, com_size);
-        if (!com_buf) {
-          // A segment the save cannot copy is not left out of the file.
-          r = GIMG_ERR_OOM;
-        }
-        else {
-          r = gimg_meta_raw_get(
-              meta_raw, "jpeg", GIMG_JPEG_RAW_COM, com_buf, &com_size);
-          if (r == GIMG_OK) {
-            size_t offset = 0;
-            while (offset + 2 <= com_size) {
-              uint16_t plen =
-                  (uint16_t)((com_buf[offset] << 8) | com_buf[offset + 1]);
-              offset += 2;
-              if (offset + plen > com_size) {
-                // A block whose framing does not add up (one built by hand)
-                // is not this writer's to guess at; what was written stays.
-                gimg_save_loss_note_reason(GIMG_LOSS_COMMENTS,
-                    "Additional comments dropped: the JPEG comment block's "
-                    "lengths run past its end, so the rest of it was not "
-                    "written");
-                break;
-              }
-              r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_COM,
-                  com_buf + offset, plen, &report->bytes_written);
-              if (r != GIMG_OK) {
-                gimg_free(alloc, com_buf);
-                goto done;
-              }
-              offset += plen;
-            }
-          }
-          gimg_free(alloc, com_buf);
-        }
-        if (r != GIMG_OK) {
-          goto done;
-        }
-      }
-      else if (meta_common) {
-        const char * desc = gimg_meta_common_description(meta_common);
-        if (desc) {
-          size_t dlen = strlen(desc);
-          // One COM segment holds 65,533 bytes. The check used to be against
-          // 65,535, so a description of 65,534 or 65,535 bytes failed the
-          // whole save with GIMG_ERR_LIMIT and a longer one was left out
-          // without a word. Splitting it across segments is not the answer:
-          // a reader takes the first comment as the description, and would
-          // get the first piece of this one. It is left out, and said so.
-          if (dlen <= GIMG_JPEG_MAX_APP_PAYLOAD) {
-            r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_COM,
-                (const unsigned char *)desc, dlen, &report->bytes_written);
-            if (r != GIMG_OK) {
-              goto done;
-            }
-          }
-          else {
-            gimg_save_loss_note_reason(GIMG_LOSS_DESCRIPTION,
-                "Description dropped: longer than the 65,533 bytes one JPEG "
-                "comment segment holds");
-          }
-        }
-      }
-    }
 
     // APP0: from meta_raw when preserving and present, else minimal (JFIF).
     //
@@ -4813,6 +4742,87 @@ have_scan:;
     if (r != GIMG_OK) {
       goto done;
     }
+  }
+
+  // COM, after every APP segment: see the order above.
+  {
+    const GIMG_Meta_Policy policy =
+        options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
+    GIMG_Meta_Raw * meta_raw = gimg_doc_meta_raw(doc);
+    GIMG_Meta_Common * meta_common = gimg_doc_meta_common(doc);
+    // COM segment(s): when policy preserves metadata, write from meta_raw if
+    // present; else from meta_common description if set (programmatic case).
+    if (policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY) {
+      size_t com_size = 0;
+      bool have_com_raw = meta_raw &&
+          gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_COM, NULL,
+              &com_size) == GIMG_OK &&
+          com_size > 0;
+      if (have_com_raw) {
+        unsigned char * com_buf = (unsigned char *)gimg_malloc(alloc, com_size);
+        if (!com_buf) {
+          // A segment the save cannot copy is not left out of the file.
+          r = GIMG_ERR_OOM;
+        }
+        else {
+          r = gimg_meta_raw_get(
+              meta_raw, "jpeg", GIMG_JPEG_RAW_COM, com_buf, &com_size);
+          if (r == GIMG_OK) {
+            size_t offset = 0;
+            while (offset + 2 <= com_size) {
+              uint16_t plen =
+                  (uint16_t)((com_buf[offset] << 8) | com_buf[offset + 1]);
+              offset += 2;
+              if (offset + plen > com_size) {
+                // A block whose framing does not add up (one built by hand)
+                // is not this writer's to guess at; what was written stays.
+                gimg_save_loss_note_reason(GIMG_LOSS_COMMENTS,
+                    "Additional comments dropped: the JPEG comment block's "
+                    "lengths run past its end, so the rest of it was not "
+                    "written");
+                break;
+              }
+              r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_COM,
+                  com_buf + offset, plen, &report->bytes_written);
+              if (r != GIMG_OK) {
+                gimg_free(alloc, com_buf);
+                goto done;
+              }
+              offset += plen;
+            }
+          }
+          gimg_free(alloc, com_buf);
+        }
+        if (r != GIMG_OK) {
+          goto done;
+        }
+      }
+      else if (meta_common) {
+        const char * desc = gimg_meta_common_description(meta_common);
+        if (desc) {
+          size_t dlen = strlen(desc);
+          // One COM segment holds 65,533 bytes. The check used to be against
+          // 65,535, so a description of 65,534 or 65,535 bytes failed the
+          // whole save with GIMG_ERR_LIMIT and a longer one was left out
+          // without a word. Splitting it across segments is not the answer:
+          // a reader takes the first comment as the description, and would
+          // get the first piece of this one. It is left out, and said so.
+          if (dlen <= GIMG_JPEG_MAX_APP_PAYLOAD) {
+            r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_COM,
+                (const unsigned char *)desc, dlen, &report->bytes_written);
+            if (r != GIMG_OK) {
+              goto done;
+            }
+          }
+          else {
+            gimg_save_loss_note_reason(GIMG_LOSS_DESCRIPTION,
+                "Description dropped: longer than the 65,533 bytes one JPEG "
+                "comment segment holds");
+          }
+        }
+      }
+    }
+
   }
 
   if (use_progressive_body) {

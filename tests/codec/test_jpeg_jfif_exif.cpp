@@ -1006,6 +1006,77 @@ TEST(JpegJfifExif, AYcbcrThumbnailOffItsRulesIsReadAndSaid) {
   }
 }
 
+/** The markers of @p file's segments before its first frame header. */
+std::vector<uint8_t> markers_before_frame(const Bytes & file) {
+  std::vector<uint8_t> out;
+  size_t i = 2;
+  while (i + 4 <= file.size() && file[i] == 0xFF) {
+    const uint8_t m = file[i + 1];
+    if ((m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) ||
+        m == 0xDA) {
+      break;
+    }
+    out.push_back(m);
+    i += 2 + (((size_t)file[i + 2] << 8) | file[i + 3]);
+  }
+  return out;
+}
+
+/**
+ * A JPEG save writes its JFIF APP0 and Exif APP1 directly after SOI, as JFIF
+ * 1.02 and Exif 2.3 each require (one of the two first, the other behind it,
+ * which every reader takes), and a comment after every APP segment. Until
+ * 2026-11-30 the comment came first, so every file the writer gave a
+ * description broke both placement rules.
+ */
+TEST(JpegJfifExif, AJpegSaveWritesTheCommentAfterEveryAppSegment) {
+  const Base base = base_jpeg();
+  const Bytes com = seg(0xFE, {'a', ' ', 'n', 'o', 't', 'e'});
+  const Bytes loaded = file_of(base, {jfif(72, 72), exif(ifd0(1), {}), com});
+  Loaded l;
+  load(loaded, true, l);
+  ASSERT_EQ(l.load, GIMG_OK);
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(gimg_raster_create(8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED,
+                nullptr, 0, &r),
+      GIMG_OK);
+  memset(gimg_raster_pixels(r), 40, gimg_raster_stride_bytes(r) * 8u);
+  GIMG_Doc * built = nullptr;
+  ASSERT_EQ(gimg_doc_from_raster(r, &built), GIMG_OK);
+  gimg_raster_destroy(r);
+  GIMG_Meta_Common * common = nullptr;
+  ASSERT_EQ(gimg_doc_ensure_meta_common(built, &common), GIMG_OK);
+  ASSERT_EQ(gimg_meta_common_set_description(common, "a description"), GIMG_OK);
+  for (const GIMG_Doc * doc : {(const GIMG_Doc *)l.doc, (const GIMG_Doc *)built}) {
+    GIMG_Stream * out = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &o, nullptr), GIMG_OK);
+    const void * data = nullptr;
+    size_t size = 0;
+    ASSERT_EQ(gimg_stream_output_buffer(out, &data, &size), GIMG_OK);
+    const Bytes file(static_cast<const uint8_t *>(data),
+        static_cast<const uint8_t *>(data) + size);
+    gimg_stream_destroy(out);
+    const std::vector<uint8_t> m = markers_before_frame(file);
+    ASSERT_FALSE(m.empty());
+    EXPECT_EQ(m[0], 0xE0) << "the JFIF APP0 directly after SOI";
+    const auto com_at = std::find(m.begin(), m.end(), 0xFE);
+    ASSERT_NE(com_at, m.end()) << "the comment is written";
+    for (auto it = com_at; it != m.end(); ++it) {
+      EXPECT_FALSE(*it >= 0xE0 && *it <= 0xEF) << "an APP segment after COM";
+    }
+    if (doc == l.doc) {
+      ASSERT_GE(m.size(), 2u);
+      EXPECT_EQ(m[1], 0xE1) << "the Exif APP1 directly behind it";
+    }
+    Loaded again;
+    load(file, true, again);
+    EXPECT_EQ(again.load, GIMG_OK);
+  }
+  gimg_doc_destroy(built);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
