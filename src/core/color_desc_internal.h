@@ -143,6 +143,20 @@ GIMG_NODISCARD GIMG_Result gimg_color_profile_check(
     const GIMG_Allocator * allocator, const void * bytes, size_t size,
     const char ** out_why);
 
+/**
+ * Whether @p info is a description a raster may hold: gimg_color_info_usable(),
+ * and, when it carries profile bytes, a profile gimg_color_profile_check()
+ * finds nothing wrong with. This is what gimg_raster_set_color_info() asks,
+ * and so what every consumer of a raster's description may take as given.
+ *
+ * @return GIMG_OK with *@p out_ok set; GIMG_ERR_OOM when the memory to parse
+ *   the profile was refused (*@p out_ok is then false and says nothing);
+ *   GIMG_ERR_INTERNAL as gimg_color_profile_check() returns it.
+ */
+GIMG_NODISCARD GIMG_Result gimg_color_info_check(
+    const GIMG_Allocator * allocator, const GCOL_Color_Info * info,
+    bool * out_ok);
+
 /** @name What a decoder says when it leaves a stated part out
  * @{ */
 /** A white point that is not usable (gimg_color_white_usable). */

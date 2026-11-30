@@ -36,6 +36,8 @@
 #include <string>
 #include <vector>
 
+#include "../raster_backdoor.h"
+
 namespace {
 
 constexpr double kS15Fixed16 = 65536.0;
@@ -74,6 +76,24 @@ GIMG_Raster * stating(GCOL_Primaries primaries, GCOL_Transfer transfer,
     gimg_raster_destroy(raster);
     return nullptr;
   }
+  return raster;
+}
+
+/** stating() for a description gimg_raster_set_color_info() refuses: it must
+ * refuse it, and the description is then put on the raster behind its back,
+ * to see what the writer's own check (defence) does with one. */
+GIMG_Raster * stating_refused(GCOL_Primaries primaries, GCOL_Transfer transfer,
+    double gamma, const GIMG_Pixel_Format * format = &GIMG_PIXEL_RGBA8,
+    GCOL_Rendering_Intent intent = GCOL_INTENT_PERCEPTUAL) {
+  GIMG_Raster * raster = stating(primaries, transfer, 2.2, format);
+  if (!raster) {
+    return nullptr;
+  }
+  GCOL_Color_Info ci = *gimg_raster_color_info_const(raster);
+  ci.gamma_value = gamma;
+  ci.intent = intent;
+  EXPECT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_ERR_INVALID);
+  store_color_info_unchecked(raster, ci);
   return raster;
 }
 
@@ -422,9 +442,10 @@ TEST(JpegSynthesizedIcc, AGammaTheCurveTypeCannotHoldProducesNoProfile) {
   for (const Case & c : cases) {
     SCOPED_TRACE(c.what);
     std::vector<uint8_t> jpeg;
+    // The setter refuses each of these, so this is the writer's defence.
     ASSERT_TRUE(save_as(
-        stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_GAMMA, c.gamma), "jpeg",
-        jpeg));
+        stating_refused(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_GAMMA, c.gamma),
+        "jpeg", jpeg));
     EXPECT_TRUE(profile_in(jpeg).empty())
         << "a gamma outside (0, 256) must produce no profile, not a wrong one";
   }
@@ -449,9 +470,10 @@ TEST(JpegSynthesizedIcc, AGammaTheCurveTypeCannotHoldProducesNoProfile) {
  */
 TEST(JpegSynthesizedIcc, AGammaAtTheTopOfTheRangeIsClamped) {
   std::vector<uint8_t> jpeg;
+  // Past 100, so the setter refuses it and this is the writer's defence.
   ASSERT_TRUE(save_as(
-      stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_GAMMA, 255.999), "jpeg",
-      jpeg));
+      stating_refused(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_GAMMA, 255.999),
+      "jpeg", jpeg));
   std::vector<uint8_t> profile = profile_in(jpeg);
   ASSERT_FALSE(profile.empty()) << "255.999 is inside the range the gate admits";
   auto [off, size] = tag_in(profile, "rTRC");
@@ -559,8 +581,10 @@ TEST(JpegSynthesizedIcc, TheStatedRenderingIntentReachesTheHeader) {
   // gives four legal values must not carry a fifth.  That fold had never run.
   for (uint32_t bad : {(uint32_t)GCOL_INTENT_COUNT, 7u, 0xFFFFFFFFu}) {
     std::vector<uint8_t> jpeg;
-    ASSERT_TRUE(save_as(stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_GAMMA, 2.2,
-                            &GIMG_PIXEL_RGBA8, (GCOL_Rendering_Intent)bad),
+    // The setter refuses an intent past its enum: the writer's defence.
+    ASSERT_TRUE(save_as(stating_refused(GCOL_PRIMARIES_SRGB,
+                            GCOL_TRANSFER_GAMMA, 2.2, &GIMG_PIXEL_RGBA8,
+                            (GCOL_Rendering_Intent)bad),
         "jpeg", jpeg));
     std::vector<uint8_t> profile = profile_in(jpeg);
     ASSERT_GE(profile.size(), 128u);

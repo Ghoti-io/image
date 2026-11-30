@@ -13,6 +13,7 @@
 #include <cstring>
 #include <gtest/gtest.h>
 #include <vector>
+#include "../icc_profile.h"
 
 namespace {
 
@@ -189,13 +190,14 @@ TEST(Crop, NullArgumentsAreRefused) {
 TEST(Crop, TheColourDescriptionSurvives) {
   GIMG_Raster * src = make_positional_rgba8(6, 6);
   ASSERT_NE(src, nullptr);
-  const unsigned char profile[] = {0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02};
+  // A real profile: the setter refuses bytes that are not one.
+  const std::vector<uint8_t> profile = test_icc_profile();
   GCOL_Color_Info ci;
   gcol_color_info_default(&ci);
   ci.transfer = GCOL_TRANSFER_SRGB;
   ci.intent = GCOL_INTENT_SATURATION;
-  ci.icc_bytes = profile;
-  ci.icc_size = sizeof(profile);
+  ci.icc_bytes = profile.data();
+  ci.icc_size = profile.size();
   ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
 
   GIMG_Raster * dst = nullptr;
@@ -204,11 +206,11 @@ TEST(Crop, TheColourDescriptionSurvives) {
   ASSERT_NE(got, nullptr);
   EXPECT_EQ(got->transfer, GCOL_TRANSFER_SRGB);
   EXPECT_EQ(got->intent, GCOL_INTENT_SATURATION);
-  ASSERT_EQ(got->icc_size, sizeof(profile));
+  ASSERT_EQ(got->icc_size, profile.size());
   ASSERT_NE(got->icc_bytes, nullptr);
-  EXPECT_EQ(memcmp(got->icc_bytes, profile, sizeof(profile)), 0);
+  EXPECT_EQ(memcmp(got->icc_bytes, profile.data(), profile.size()), 0);
   // Deep-copied, so destroying the source leaves the crop's profile valid.
-  EXPECT_NE(got->icc_bytes, profile);
+  EXPECT_NE(got->icc_bytes, static_cast<const void *>(profile.data()));
 
   gimg_raster_destroy(dst);
   gimg_raster_destroy(src);

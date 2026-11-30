@@ -310,12 +310,14 @@ typedef enum {
    * assertion of sRGB; GCOL_Color_Info is not consulted to *infer* one, for
    * the same reason the CMYK conversion refuses to guess a polarity.
    *
-   * A raster whose GCOL_Color_Info cannot be a description - GAMMA without a
-   * positive gamma_value, PARAMETRIC without a positive g term, or anything
-   * else ::gimg_ops_transform_color refuses as one - is refused with
-   * GIMG_ERR_INVALID rather than treated as identity: the decoders leave such
-   * a description out of what they load, so only the caller can have set it
-   * (an unusable transfer was GIMG_ERR_UNSUPPORTED until 2026-11). A channel
+   * A raster cannot hold a GCOL_Color_Info that cannot be a description -
+   * GAMMA without a positive gamma_value, PARAMETRIC without a positive g
+   * term, or anything else ::gimg_ops_transform_color refuses as one:
+   * ::gimg_raster_set_color_info refuses it with GIMG_ERR_INVALID and the
+   * decoders leave it out of what they load. The resize checks it again as
+   * defence, and finding one is GIMG_ERR_INTERNAL (an unusable transfer was
+   * GIMG_ERR_UNSUPPORTED until 2026-11, then GIMG_ERR_INVALID until the
+   * setter judged descriptions on 2026-11-30). A channel
    * model that is not light (CMYK, UNKNOWN) is refused with
    * GIMG_ERR_UNSUPPORTED: the curve says something about display-referred
    * colour and those samples are not that.
@@ -488,10 +490,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_crop_with_limits(const GIMG_Raster 
  * GCOL_CMYK_POLARITY_UNKNOWN returns GIMG_ERR_UNSUPPORTED rather than a
  * guess, because the two readings are negatives of each other and the wrong
  * one gives a plausible but inverted picture. The JPEG decoder always states
- * it. A source whose GCOL_Color_Info cannot be a description (a polarity past
- * its enum, or anything else ::gimg_ops_transform_color refuses as one) is
- * GIMG_ERR_INVALID: only the caller can have set it (a polarity past the enum
- * was GIMG_ERR_UNSUPPORTED, as unstated, until 2026-11).
+ * it. A source cannot hold a GCOL_Color_Info that cannot be a description (a
+ * polarity past its enum, or anything else ::gimg_ops_transform_color refuses
+ * as one): ::gimg_raster_set_color_info refuses it. The conversion checks it
+ * again as defence, and finding one is GIMG_ERR_INTERNAL (a polarity past the
+ * enum was GIMG_ERR_UNSUPPORTED, as unstated, until 2026-11, then
+ * GIMG_ERR_INVALID until 2026-11-30).
  *
  * The result is **opaque** and carries **no** GCOL_Color_Info: what the source
  * said described four ink amounts, and none of it - an embedded profile least
@@ -672,11 +676,13 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * bytes that are not a profile, a damaged
  * profile (a size or a tag that does not fit), and a matrix/TRC profile whose
  * white, colorants or curve are any of those. In
- * @a options->dest that is the caller's mistake, and in the source raster's
- * colour info it is the raster's, which the caller handed over: the decoders
- * leave such a description out of what they load, with a recovery
- * (\ref api_options_color_info), so a raster carries one only when the caller
- * set it. Until 2026-11 these were GIMG_ERR_UNSUPPORTED, a damaged profile
+ * @a options->dest that is the caller's mistake, GIMG_ERR_INVALID. The source
+ * raster cannot hold one: ::gimg_raster_set_color_info refuses it with
+ * GIMG_ERR_INVALID and the decoders leave it out of what they load, with a
+ * recovery (\ref api_options_color_info). The transform checks the source
+ * again as defence, and finding one there is GIMG_ERR_INTERNAL (it was
+ * GIMG_ERR_INVALID until the setter judged descriptions, 2026-11-30). Until
+ * 2026-11 these were GIMG_ERR_UNSUPPORTED, a damaged profile
  * GIMG_ERR_CORRUPT, and a gamma of zero a conversion that applied no curve.
  *
  * @param src Source raster.
@@ -693,8 +699,10 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  *   not state a usable one (neither a profile nor primaries, white and
  *   transfer, or for gray a white and a transfer; a CMYK profile with
  *   ::GCOL_CMYK_POLARITY_UNKNOWN; all
- *   GIMG_ERR_UNSUPPORTED until 2026-11) and for a description, on either
- *   side, that cannot be one, as above; GIMG_ERR_LIMIT when @a options->limits
+ *   GIMG_ERR_UNSUPPORTED until 2026-11) and for a destination description
+ *   that cannot be one, as above; GIMG_ERR_INTERNAL for a source description
+ *   that cannot be one, which the raster's setter makes impossible;
+ *   GIMG_ERR_LIMIT when @a options->limits
  *   refuses the result or its working set.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,

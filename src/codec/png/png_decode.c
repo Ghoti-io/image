@@ -923,7 +923,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
               // As for a still image: a canvas whose description could not
               // be attached (the profile's copy refused) is not returned
               // without it.
-              ar = gimg_raster_set_color_info(*out_raster, &color_info);
+              ar = gimg_raster_set_color_info_own(*out_raster, &color_info);
               if (icc_owned) {
                 gimg_free(a, icc_owned);
               }
@@ -1076,7 +1076,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
     if (gimg_png_fill_color_info_from_ancillary(state, alloc, limits,
             &color_info, &icc_owned, &icc_size, &icc_refused, NULL, options,
             0u, &cr)) {
-      r = gimg_raster_set_color_info(*out_raster, &color_info);
+      r = gimg_raster_set_color_info_own(*out_raster, &color_info);
       if (icc_owned) {
         gimg_free(alloc, icc_owned);
       }

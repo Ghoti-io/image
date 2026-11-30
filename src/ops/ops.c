@@ -326,10 +326,11 @@ GIMG_NODISCARD static GIMG_Result ops_cmyk_to_rgba(const GIMG_Raster * src,
 
   const GCOL_Color_Info * ci = gimg_raster_color_info_const(src);
   if (ci && !gimg_color_info_usable(ci)) {
-    // A description that cannot be one, which only the caller can have set
-    // (the decoders leave one out of what they load): a polarity past its
-    // enum among them, which until 2026-11 read as one not stated.
-    return GIMG_ERR_INVALID;
+    // A description that cannot be one, which gimg_raster_set_color_info()
+    // refuses, so a raster cannot hold one: a broken invariant, kept as
+    // defence. (A polarity past its enum read as one not stated until
+    // 2026-11, and was GIMG_ERR_INVALID until the setter judged it.)
+    return GIMG_ERR_INTERNAL;
   }
   GCOL_CMYK_Polarity polarity =
       ci ? ci->cmyk_polarity : GCOL_CMYK_POLARITY_UNKNOWN;
@@ -425,16 +426,12 @@ GIMG_NODISCARD static GIMG_Result ops_cmyk_to_rgba(const GIMG_Raster * src,
  * conversion.  gimg_raster_copy has carried color across all along; the
  * conversions here had not.
  *
- * The profile is deep-copied by gimg_raster_set_color_info, so the result
+ * The profile is deep-copied by gimg_raster_copy_color_info, so the result
  * does not point into the source.
  */
 GIMG_NODISCARD GIMG_Result gimg_ops_carry_color(
     const GIMG_Raster * src, GIMG_Raster * dst) {
-  const GCOL_Color_Info * ci = gimg_raster_color_info_const(src);
-  if (!ci) {
-    return GIMG_OK;
-  }
-  return gimg_raster_set_color_info(dst, ci);
+  return gimg_raster_copy_color_info(dst, src);
 }
 
 /**
@@ -484,7 +481,7 @@ GIMG_NODISCARD static GIMG_Result ops_gray_to_rgba(const GIMG_Raster * src,
   }
   const GCOL_Color_Info * ci = gimg_raster_color_info_const(src);
   if (ci && !(ci->icc_bytes && ci->icc_size > 0u) && !ci->icc_linked_path) {
-    r = gimg_raster_set_color_info(*out_raster, ci);
+    r = gimg_raster_copy_color_info(*out_raster, src);
     if (r != GIMG_OK) {
       gimg_raster_destroy(*out_raster);
       *out_raster = NULL;

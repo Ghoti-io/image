@@ -410,8 +410,26 @@ GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
 /**
  * @brief Set color info on the raster. If @a info->icc_size > 0, the library
  * copies the ICC bytes and owns them (freed with the raster).
- * @return GIMG_OK; GIMG_ERR_OOM, the raster's description then as it was; or
- *   GIMG_ERR_INVALID for a NULL @p raster or @p info.
+ *
+ * **A description that cannot be one is refused**, by the rule every
+ * operation reads a raster's description with (see ::gimg_ops_transform_color
+ * and \ref api_options_color_info): a chromaticity with y not above zero or
+ * not finite, three primaries on one line, a white on the line through two, a
+ * GAMMA or PARAMETRIC exponent outside 0.01 to 100, any number that is not
+ * finite, an enum past its values, an `icc_size` with no `icc_bytes` or bytes
+ * with no size, a negative luminance or a stated black not below a stated
+ * white; and profile bytes that are not an ICC profile, a damaged profile, or
+ * a matrix/TRC profile whose white, colorants or curves are any of those (the
+ * profile is parsed to find out; one libs/color parses but does not
+ * implement, or one past its default limits, is kept). The linked path is not
+ * judged. So a raster never holds such a description, and every operation's
+ * own check of one is an invariant. Until 2026-11-30 any description was
+ * stored, and the operations that read it answered GIMG_ERR_INVALID.
+ *
+ * @return GIMG_OK; GIMG_ERR_OOM (the profile's copy, or the memory to parse
+ *   it), the raster's description then as it was; or GIMG_ERR_INVALID for a
+ *   NULL @p raster or @p info and for a description that cannot be one, the
+ *   raster's description then as it was.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
     const GCOL_Color_Info * info);

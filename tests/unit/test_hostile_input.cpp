@@ -47,6 +47,7 @@
 #include "../../src/meta/exif_internal.h"
 #include "../../src/codec/bmp/bmp_internal.h"
 #include "../../src/codec/jpeg/jpeg_internal.h"
+#include "../icc_profile.h"
 
 namespace {
 
@@ -160,10 +161,9 @@ TEST(HostileInput, SettingARastersOwnColourInfoBackDoesNotReadFreedBytes) {
   ASSERT_EQ(gimg_raster_create(
                 1, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r),
       GIMG_OK);
-  Bytes icc(4096);
-  for (size_t i = 0; i < icc.size(); i++) {
-    icc[i] = (uint8_t)(i * 7u + 3u);
-  }
+  // A real profile, padded to 4096 bytes: the setter refuses bytes that are
+  // not one.
+  const Bytes icc = test_icc_profile(4096u);
   GCOL_Color_Info ci;
   gcol_color_info_default(&ci);
   ci.icc_bytes = icc.data();

@@ -38,6 +38,7 @@
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../meta/exif_internal.h"
+#include "../../raster/raster_internal.h"
 #include "../codec_internal.h"
 #include "webp_internal.h"
 #include "../../core/result_internal.h"
@@ -852,7 +853,7 @@ GIMG_NODISCARD static GIMG_Result webp_attach_profile(
   }
   info.icc_bytes = st->iccp;
   info.icc_size = st->iccp_size;
-  return gimg_raster_set_color_info(raster, &info);
+  return gimg_raster_set_color_info_own(raster, &info);
 }
 
 GIMG_NODISCARD GIMG_Result gimg_webp_decode(GIMG_Codec * codec, const GIMG_Item * item,

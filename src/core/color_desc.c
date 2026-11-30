@@ -299,6 +299,27 @@ bool gimg_color_info_usable(const GCOL_Color_Info * info) {
       info->black_luminance < info->white_luminance;
 }
 
+GIMG_NODISCARD GIMG_Result gimg_color_info_check(
+    const GIMG_Allocator * allocator, const GCOL_Color_Info * info,
+    bool * out_ok) {
+  *out_ok = false;
+  if (!gimg_color_info_usable(info)) {
+    return GIMG_OK;
+  }
+  if (!info->icc_bytes) {
+    *out_ok = true;
+    return GIMG_OK;
+  }
+  const char * why = NULL;
+  const GIMG_Result r = gimg_color_profile_check(
+      allocator, info->icc_bytes, info->icc_size, &why);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  *out_ok = why == NULL;
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_color_profile_check(
     const GIMG_Allocator * allocator, const void * bytes, size_t size,
     const char ** out_why) {

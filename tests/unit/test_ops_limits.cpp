@@ -59,6 +59,7 @@
 #include <utility>
 #include <vector>
 
+#include "../icc_profile.h"
 #include "../../src/core/budget_internal.h"
 
 namespace {
@@ -955,12 +956,13 @@ TEST(RasterLimits, ADefaultLimitsRefusesAHugeRasterWithoutAllocatingIt) {
 TEST(RasterLimits, CopyIsHeldToMemoryAndPixelsAndCarriesItsProfile) {
   Track t;
   GIMG_Raster * src = make_raster(t, 40, 30);
-  const unsigned char profile[300] = {1, 2, 3};
+  // A real profile: the setter refuses bytes that are not one.
+  const std::vector<uint8_t> profile = test_icc_profile();
   GCOL_Color_Info ci;
   gcol_color_info_default(&ci);
   ci.transfer = GCOL_TRANSFER_SRGB;
-  ci.icc_bytes = profile;
-  ci.icc_size = sizeof(profile);
+  ci.icc_bytes = profile.data();
+  ci.icc_size = profile.size();
   ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
   sweep("copy_with_allocator_and_limits",
       [&](Track & tr, const GIMG_Limits * l, void ** out) {

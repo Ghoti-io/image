@@ -21,6 +21,7 @@
 
 #include "bmp_test_utils.h"
 #include "../../icc_profile.h"
+#include "../../raster_backdoor.h"
 
 extern "C" {
 #include "../../../src/core/limits_internal.h"
@@ -1318,9 +1319,7 @@ TEST(BmpEncode, NarrowingKeepsTheProfileTheDeepRasterCarried) {
   GIMG_Raster * raster =
       make_deep_raster(4, 1, &GIMG_PIXEL_GRAY16, samples);
   ASSERT_NE(raster, nullptr);
-  std::vector<uint8_t> profile(128, 0);
-  profile[3] = 128;
-  std::memcpy(profile.data() + 36, "acsp", 4);
+  const std::vector<uint8_t> profile = test_icc_profile();
   GCOL_Color_Info ci;
   gcol_color_info_default(&ci);
   ci.icc_bytes = profile.data();
@@ -1384,6 +1383,19 @@ GIMG_Raster * colored_raster(const GCOL_Color_Info & color) {
     gimg_raster_destroy(raster);
     return nullptr;
   }
+  return raster;
+}
+
+/** colored_raster() for a description gimg_raster_set_color_info() refuses:
+ * it must refuse it, and the description is then put on the raster behind
+ * its back, to see what the writer's own check (defence) does with one. */
+GIMG_Raster * colored_raster_refused(const GCOL_Color_Info & color) {
+  GIMG_Raster * raster = make_raster(4, 2, opaque_gradient);
+  if (!raster) {
+    return nullptr;
+  }
+  EXPECT_EQ(gimg_raster_set_color_info(raster, &color), GIMG_ERR_INVALID);
+  store_color_info_unchecked(raster, color);
   return raster;
 }
 
@@ -1602,12 +1614,13 @@ TEST(BmpEncode, AGammaTheFieldCannotHoldGoesUnsaid) {
   // bV4Gamma is 16.16 fixed point, so it states nothing above 65535.  A value
   // past that is left out rather than converted, which for the same reason as
   // PNG's gAMA would be undefined behaviour and not a large number (and it is
-  // past 100, which the next test leaves out on its own).
+  // past 100, which the next test leaves out on its own). The setter refuses
+  // such a gamma, so this is the writer's defence.
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   color.transfer = GCOL_TRANSFER_GAMMA;
   color.gamma_value = 1e9;
-  GIMG_Raster * raster = colored_raster(color);
+  GIMG_Raster * raster = colored_raster_refused(color);
   ASSERT_NE(raster, nullptr);
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_raster(raster, bytes), GIMG_OK);
@@ -1618,7 +1631,9 @@ TEST(BmpEncode, AGammaTheFieldCannotHoldGoesUnsaid) {
 // A gamma outside 0.01 to 100 is one the reader leaves out of what it loads,
 // so it goes unsaid here too; each end is written. Until 2026-11 a gamma of
 // 150 was written into a V4 header. 0.01 is not a 16.16 value, and is
-// written as the nearest one inside the range, which reads back.
+// written as the nearest one inside the range, which reads back. The setter
+// refuses a gamma outside the range, so for those rows the description is put
+// there behind its back and the writer's check is defence.
 TEST(BmpEncode, AGammaOutsideWhatATransformAppliesGoesUnsaid) {
   const struct {
     double gamma;
@@ -1631,7 +1646,9 @@ TEST(BmpEncode, AGammaOutsideWhatATransformAppliesGoesUnsaid) {
     gcol_color_info_default(&color);
     color.transfer = GCOL_TRANSFER_GAMMA;
     color.gamma_value = row.gamma;
-    GIMG_Raster * raster = colored_raster(color);
+    const bool in_range = row.gamma >= 0.01 && row.gamma <= 100.0;
+    GIMG_Raster * raster =
+        in_range ? colored_raster(color) : colored_raster_refused(color);
     ASSERT_NE(raster, nullptr);
     std::vector<uint8_t> bytes;
     ASSERT_EQ(save_raster(raster, bytes), GIMG_OK);
@@ -1673,9 +1690,10 @@ TEST(BmpEncode, AProfilePastWhatThisCodecReadsIsNotEmbedded) {
   // does, so it never produces a file this codec would refuse to read whole -
   // and a raster whose only colour is an over-large profile gets the smallest
   // header, not a V5 one pointing at nothing.
-  std::vector<uint8_t> profile(GIMG_METADATA_SIZE_DEFAULT + 1u, 0);
-  profile[3] = 0;
-  std::memcpy(profile.data() + 36, "acsp", 4);
+  // A real profile padded past the ceiling: the setter refuses bytes that are
+  // not one.
+  const std::vector<uint8_t> profile =
+      test_icc_profile(GIMG_METADATA_SIZE_DEFAULT + 1u);
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   color.icc_bytes = profile.data();
@@ -1691,8 +1709,8 @@ TEST(BmpEncode, AProfilePastWhatThisCodecReadsIsNotEmbedded) {
 TEST(BmpEncode, AnOverLargeProfileDoesNotSuppressTheRestOfTheColor) {
   // The rendering intent is what pushes a header to V5 when there is no
   // profile, and it used to drag an over-large profile along with it.
-  std::vector<uint8_t> profile(GIMG_METADATA_SIZE_DEFAULT + 1u, 0);
-  std::memcpy(profile.data() + 36, "acsp", 4);
+  const std::vector<uint8_t> profile =
+      test_icc_profile(GIMG_METADATA_SIZE_DEFAULT + 1u);
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   color.transfer = GCOL_TRANSFER_SRGB;

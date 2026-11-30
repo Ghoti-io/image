@@ -23,6 +23,7 @@
 
 #include "png_test_utils.h"
 #include "../../icc_profile.h"
+#include "../../raster_backdoor.h"
 #include "../../exif_test_utils.h"
 
 // Reaches gimg_png_retarget_ancillary(), which is internal: the rules it
@@ -3294,6 +3295,22 @@ GIMG_Raster * raster_with_color(const GCOL_Color_Info & color) {
   return raster;
 }
 
+/** raster_with_color() for a description gimg_raster_set_color_info()
+ * refuses: it must refuse it, and the description is then put on the raster
+ * behind its back, to see what the writer's own check (defence) does with
+ * one. Profile bytes it points at must outlive the raster. */
+GIMG_Raster * raster_with_refused_color(const GCOL_Color_Info & color) {
+  GCOL_Color_Info none;
+  gcol_color_info_default(&none);
+  GIMG_Raster * raster = raster_with_color(none);
+  if (!raster) {
+    return nullptr;
+  }
+  EXPECT_EQ(gimg_raster_set_color_info(raster, &color), GIMG_ERR_INVALID);
+  store_color_info_unchecked(raster, color);
+  return raster;
+}
+
 /** Save a raster the document takes ownership of, as PNG. */
 GIMG_Result save_png(GIMG_Raster * raster, GIMG_Meta_Policy policy,
     std::vector<uint8_t> & out) {
@@ -3465,13 +3482,14 @@ TEST(PngEncode, AGammaGamaCannotHoldGoesUnsaid) {
   // than a large number - UBSan caught it at 4.98588e+09 while fuzzing the
   // PNG round trip.  Such a gamma is now left unsaid, which is what this
   // writer does with everything else it cannot state; it is past 100 as
-  // well, which the writer leaves unsaid for the reason below.
+  // well, which the writer leaves unsaid for the reason below. The setter
+  // now refuses such a gamma, so this is the writer's defence.
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   color.transfer = GCOL_TRANSFER_GAMMA;
   color.gamma_value = 65535.9;
 
-  GIMG_Raster * raster = raster_with_color(color);
+  GIMG_Raster * raster = raster_with_refused_color(color);
   ASSERT_NE(raster, nullptr);
 
   std::vector<uint8_t> png;
@@ -3482,7 +3500,9 @@ TEST(PngEncode, AGammaGamaCannotHoldGoesUnsaid) {
 // A gamma outside 0.01 to 100 is one the reader leaves out of what it loads,
 // so the writer leaves it unsaid rather than write a gAMA its own reader
 // drops; each end of the range is written. Until 2026-11 a gamma of 150 was
-// written as gAMA 15000000.
+// written as gAMA 15000000. The setter refuses one outside the range, so for
+// those rows the description is put there behind its back and the writer's
+// check is defence.
 TEST(PngEncode, AGammaOutsideWhatATransformAppliesGoesUnsaid) {
   const struct {
     double gamma;
@@ -3495,7 +3515,9 @@ TEST(PngEncode, AGammaOutsideWhatATransformAppliesGoesUnsaid) {
     gcol_color_info_default(&color);
     color.transfer = GCOL_TRANSFER_GAMMA;
     color.gamma_value = row.gamma;
-    GIMG_Raster * raster = raster_with_color(color);
+    const bool in_range = row.gamma >= 0.01 && row.gamma <= 100.0;
+    GIMG_Raster * raster = in_range ? raster_with_color(color)
+                                    : raster_with_refused_color(color);
     ASSERT_NE(raster, nullptr);
     std::vector<uint8_t> png;
     ASSERT_EQ(save_png(raster, GIMG_META_PRESERVE_ALL, png), GIMG_OK);
@@ -3742,8 +3764,7 @@ TEST(PngEncode, AWhitePointWithNoPrimariesWritesNoChrm) {
 TEST(PngEncode, ChrmIsNotWrittenBesideAProfile) {
   // The profile is the more specific statement and supersedes it; 11.3.3.3
   // does not want the two of them disagreeing in one file.
-  std::vector<uint8_t> profile(128, 0);
-  std::memcpy(&profile[36], "acsp", 4);
+  const std::vector<uint8_t> profile = test_icc_profile();
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   (void)gcol_color_info_set_gamut(&color, GCOL_PRIMARIES_ADOBE_RGB);

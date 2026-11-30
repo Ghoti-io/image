@@ -21,6 +21,9 @@
 #include <gtest/gtest.h>
 #include <vector>
 
+#include "../icc_profile.h"
+#include "../raster_backdoor.h"
+
 namespace {
 
 const GIMG_Resample_Filter kAveragingFilters[] = {GIMG_FILTER_BOX,
@@ -828,13 +831,14 @@ TEST(Resize, WhatIsRefused) {
 TEST(Resize, TheColourDescriptionSurvives) {
   GIMG_Raster * src = make_noise_gray8(10, 10, 5u);
   ASSERT_NE(src, nullptr);
-  const unsigned char profile[] = {0x01, 0x02, 0x03, 0x04};
+  // A real profile: the setter refuses bytes that are not one.
+  const std::vector<uint8_t> profile = test_icc_profile();
   GCOL_Color_Info ci;
   gcol_color_info_default(&ci);
   ci.transfer = GCOL_TRANSFER_SRGB;
   ci.intent = GCOL_INTENT_SATURATION;
-  ci.icc_bytes = profile;
-  ci.icc_size = sizeof(profile);
+  ci.icc_bytes = profile.data();
+  ci.icc_size = profile.size();
   ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
   for (GIMG_Resample_Filter f : kAllFilters) {
     GIMG_Raster * dst = nullptr;
@@ -843,8 +847,8 @@ TEST(Resize, TheColourDescriptionSurvives) {
     ASSERT_NE(got, nullptr);
     EXPECT_EQ(got->transfer, GCOL_TRANSFER_SRGB) << filter_name(f);
     EXPECT_EQ(got->intent, GCOL_INTENT_SATURATION) << filter_name(f);
-    ASSERT_EQ(got->icc_size, sizeof(profile));
-    EXPECT_EQ(memcmp(got->icc_bytes, profile, sizeof(profile)), 0);
+    ASSERT_EQ(got->icc_size, profile.size());
+    EXPECT_EQ(memcmp(got->icc_bytes, profile.data(), profile.size()), 0);
     gimg_raster_destroy(dst);
   }
   gimg_raster_destroy(src);
@@ -910,10 +914,11 @@ TEST(Resize, LinearHonoursTheStatedTransfer) {
 /**
  * An incomplete GAMMA or PARAMETRIC is refused rather than treated as the
  * identity: color would decode those as a no-op, and a no-op under LINEAR
- * would silently darken the same way ENCODED does. The raster's description
- * is the caller's (the decoders leave one that cannot be one out of what they
- * load), so it is GIMG_ERR_INVALID, as for a colour transform; it was
- * GIMG_ERR_UNSUPPORTED until 2026-11.
+ * would silently darken the same way ENCODED does. gimg_raster_set_color_info()
+ * refuses such a description with GIMG_ERR_INVALID, so a raster cannot hold
+ * one, and the resize's own check is defence: one put there behind the
+ * setter's back is GIMG_ERR_INTERNAL. It was GIMG_ERR_UNSUPPORTED until
+ * 2026-11, then GIMG_ERR_INVALID until the setter judged descriptions.
  */
 TEST(Resize, LinearRefusesAnIncompleteTransfer) {
   GIMG_Raster * src = make_raster(8, 8, &GIMG_PIXEL_GRAY8);
@@ -923,18 +928,22 @@ TEST(Resize, LinearRefusesAnIncompleteTransfer) {
   gcol_color_info_default(&info);
   info.transfer = GCOL_TRANSFER_GAMMA;
   info.gamma_value = 0.0;
-  ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
+  EXPECT_EQ(gimg_raster_set_color_info(src, &info), GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_raster_color_info_const(src)->transfer,
+      GCOL_TRANSFER_UNKNOWN);
+  store_color_info_unchecked(src, info);
   GIMG_Raster * out = nullptr;
   EXPECT_EQ(resize_linear(src, 4, 4, GIMG_FILTER_BOX, &out),
-      GIMG_ERR_INVALID);
+      GIMG_ERR_INTERNAL);
   EXPECT_EQ(out, nullptr);
 
   gcol_color_info_default(&info);
   info.transfer = GCOL_TRANSFER_PARAMETRIC;
-  ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
+  EXPECT_EQ(gimg_raster_set_color_info(src, &info), GIMG_ERR_INVALID);
+  store_color_info_unchecked(src, info);
   out = nullptr;
   EXPECT_EQ(resize_linear(src, 4, 4, GIMG_FILTER_BOX, &out),
-      GIMG_ERR_INVALID);
+      GIMG_ERR_INTERNAL);
   EXPECT_EQ(out, nullptr);
 
   gimg_raster_destroy(src);
@@ -943,7 +952,8 @@ TEST(Resize, LinearRefusesAnIncompleteTransfer) {
 /**
  * The rest of the description is judged too, though linearisation reads only
  * the transfer: a field holding a value it cannot have is no description.
- * Each row has a control that resizes.
+ * The setter refuses each, and the resize, handed one behind its back,
+ * answers GIMG_ERR_INTERNAL. Each row has a control that resizes.
  */
 TEST(Resize, LinearRefusesADescriptionThatCannotBeOne) {
   const struct {
@@ -977,10 +987,11 @@ TEST(Resize, LinearRefusesADescriptionThatCannotBeOne) {
         << "control";
     gimg_raster_destroy(out);
     row.spoil(info);
-    ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
+    EXPECT_EQ(gimg_raster_set_color_info(src, &info), GIMG_ERR_INVALID);
+    store_color_info_unchecked(src, info);
     out = reinterpret_cast<GIMG_Raster *>(0x1);
     EXPECT_EQ(resize_linear(src, 4, 4, GIMG_FILTER_BOX, &out),
-        GIMG_ERR_INVALID);
+        GIMG_ERR_INTERNAL);
     EXPECT_EQ(out, nullptr);
     gimg_raster_destroy(src);
   }

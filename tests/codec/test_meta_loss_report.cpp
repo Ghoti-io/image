@@ -61,6 +61,7 @@
 #include "tiff_walk.h"
 
 #include "../icc_profile.h"
+#include "../raster_backdoor.h"
 
 namespace {
 
@@ -144,14 +145,19 @@ Bytes profile_bytes() { return test_icc_profile(); }
 
 /** The 128-byte stand-in every document here carried until 2026-11, which is
  * not a profile: a writer carries what the raster holds, so it is still what
- * the recorded bytes below were written with. */
-Bytes stub_profile_bytes() {
-  Bytes p(128, 0);
-  p[3] = 128;
-  std::memcpy(p.data() + 36, "acsp", 4);
-  for (size_t i = 40; i < p.size(); i++) {
-    p[i] = static_cast<uint8_t>((i * 7u) & 0xFFu);
-  }
+ * the recorded bytes below were written with. gimg_raster_set_color_info()
+ * refuses it, so make_raster() puts it on the raster behind the setter's back
+ * (raster_backdoor.h), and it lives as long as the program. */
+const Bytes & stub_profile_bytes() {
+  static const Bytes p = [] {
+    Bytes b(128, 0);
+    b[3] = 128;
+    std::memcpy(b.data() + 36, "acsp", 4);
+    for (size_t i = 40; i < b.size(); i++) {
+      b[i] = static_cast<uint8_t>((i * 7u) & 0xFFu);
+    }
+    return b;
+  }();
   return p;
 }
 
@@ -175,7 +181,13 @@ GIMG_Raster * make_raster(const Bytes & prof) {
   gcol_color_info_default(&ci);
   ci.icc_bytes = prof.data();
   ci.icc_size = prof.size();
-  EXPECT_EQ(gimg_raster_set_color_info(r, &ci), GIMG_OK);
+  if (&prof == &stub_profile_bytes()) {
+    EXPECT_EQ(gimg_raster_set_color_info(r, &ci), GIMG_ERR_INVALID);
+    store_color_info_unchecked(r, ci);
+  }
+  else {
+    EXPECT_EQ(gimg_raster_set_color_info(r, &ci), GIMG_OK);
+  }
   return r;
 }
 
@@ -256,7 +268,8 @@ GIMG_Doc * make_doc(const Spec & s) {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, s.animated ? 2 : 1), GIMG_OK);
-  const Bytes prof = s.stub_profile ? stub_profile_bytes() : profile_bytes();
+  const Bytes real = profile_bytes();
+  const Bytes & prof = s.stub_profile ? stub_profile_bytes() : real;
   EXPECT_EQ(GIMG_OK,
       gimg_item_set_raster(gimg_doc_item(doc, 0), make_raster(prof)));
   if (s.animated) {

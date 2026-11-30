@@ -58,7 +58,11 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_attach_color(
     return GIMG_OK;
   }
   // A profile the load found unusable stays in the raw blocks only.
-  bool have_icc = state && state->app2_icc && state->app2_icc_len > 0u &&
+  // A single segment's profile follows its 14-byte header, and one with
+  // nothing after the header is no profile (the load judged only the bytes
+  // after it, and there were none).
+  bool have_icc = state && state->app2_icc &&
+      state->app2_icc_len > (state->app2_icc_num_chunks > 0 ? 0u : 14u) &&
       !state->app2_icc_unusable;
   if (num_comp != 4u && !have_icc) {
     return GIMG_OK;
@@ -82,7 +86,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_attach_color(
       color_info.icc_size = state->app2_icc_len - 14u;
     }
   }
-  return gimg_raster_set_color_info(raster, &color_info);
+  return gimg_raster_set_color_info_own(raster, &color_info);
 }
 
 GIMG_NODISCARD GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
@@ -143,7 +147,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
   // which describes the same ink amounts either way round.
   GCOL_Color_Info flipped = *ci;
   flipped.cmyk_polarity = GCOL_CMYK_POLARITY_INK;
-  r = gimg_raster_set_color_info(*out_raster, &flipped);
+  r = gimg_raster_set_color_info_own(*out_raster, &flipped);
   if (r != GIMG_OK) {
     gimg_raster_destroy(*out_raster);
     *out_raster = NULL;

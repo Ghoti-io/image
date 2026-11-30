@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "../core/alloc_internal.h"
+#include "../core/color_desc_internal.h"
 #include "../core/limits_guard_internal.h"
 #include "../core/safe_math_internal.h"
 #include "raster_internal.h"
@@ -604,12 +605,28 @@ GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
   return raster ? &raster->color_info : NULL;
 }
 
-GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
-    const GCOL_Color_Info * info) {
-  if (!raster || !info) {
-    return GIMG_ERR_INVALID;
-  }
+/**
+ * The one way a description reaches a raster. It is judged first by the rule
+ * every consumer reads a raster's description with (gimg_color_info_check()):
+ * one that cannot be a description is refused with @p refusal and the raster
+ * keeps the one it had. The caller's setter refuses with GIMG_ERR_INVALID; the
+ * library's own callers - the decoders, which leave such a description out of
+ * what they load, and the operations, which copy one a raster already holds -
+ * with GIMG_ERR_INTERNAL, since for them it is a broken invariant.
+ */
+GIMG_NODISCARD static GIMG_Result raster_set_color_info(GIMG_Raster * raster,
+    const GCOL_Color_Info * info, GIMG_Result refusal, bool judge) {
   const GIMG_Allocator * alloc = raster->allocator;
+  if (judge) {
+    bool ok = false;
+    const GIMG_Result cr = gimg_color_info_check(alloc, info, &ok);
+    if (cr != GIMG_OK) {
+      return cr;
+    }
+    if (!ok) {
+      return refusal;
+    }
+  }
   // Both copies are made before anything the raster holds is released.
   // `info` may be this raster's own description, copied out and edited, in
   // which case its profile and path pointers are the blocks about to be
@@ -648,6 +665,34 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * ras
   raster->color_icc_linked_path_owned = path_copy;
   raster->color_info = next;
   return GIMG_OK;
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info(GIMG_Raster * raster,
+    const GCOL_Color_Info * info) {
+  if (!raster || !info) {
+    return GIMG_ERR_INVALID;
+  }
+  return raster_set_color_info(raster, info, GIMG_ERR_INVALID, true);
+}
+
+GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info_own(
+    GIMG_Raster * raster, const GCOL_Color_Info * info) {
+  if (!raster || !info) {
+    return GIMG_ERR_INTERNAL;
+  }
+  return raster_set_color_info(raster, info, GIMG_ERR_INTERNAL, true);
+}
+
+GIMG_NODISCARD GIMG_Result gimg_raster_copy_color_info(
+    GIMG_Raster * dst, const GIMG_Raster * src) {
+  if (!dst || !src) {
+    return GIMG_ERR_INTERNAL;
+  }
+  // The source's description passed the setter, so it is copied as it is:
+  // judging it again would parse its profile on every operation, and spend
+  // memory a limit counts, to learn what the source's setter already did.
+  return raster_set_color_info(dst, &src->color_info, GIMG_ERR_INTERNAL,
+      false);
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_copy(const GIMG_Raster * src,
@@ -689,9 +734,8 @@ GIMG_NODISCARD static GIMG_Result raster_copy(const GIMG_Allocator * allocator,
     sp += src_stride;
     dp += dst_stride;
   }
-  const GCOL_Color_Info * ci = gimg_raster_color_info_const(src);
-  if (ci) {
-    r = gimg_raster_set_color_info(*out_raster, ci);
+  {
+    r = gimg_raster_copy_color_info(*out_raster, src);
     if (r != GIMG_OK) {
       gimg_raster_destroy(*out_raster);
       *out_raster = NULL;

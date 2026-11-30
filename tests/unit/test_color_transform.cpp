@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../oracle_gate.h"
+#include "../raster_backdoor.h"
 
 namespace {
 
@@ -814,9 +815,10 @@ TEST(ColorTransform, ResolverSuppliedBytesBehaveLikeEmbedded) {
 }
 
 // What libs/color calls an invalid argument is a description that cannot be
-// one, and the descriptions are the caller's: the destination they asked for,
-// and the colour info of the raster they handed over. Each is
-// GIMG_ERR_INVALID. Until 2026-11 every one was GIMG_ERR_UNSUPPORTED, as was
+// one. The destination is the caller's argument, and each is
+// GIMG_ERR_INVALID; the raster's is refused by its setter, and the
+// transform's check of it is defence (GIMG_ERR_INTERNAL, below). Until
+// 2026-11 every one was GIMG_ERR_UNSUPPORTED, as was
 // a destination stating too little to be one, so a caller's mistake read as a
 // conversion this library lacks. Each row is checked against a control that
 // converts, so a pass is not the transform refusing everything.
@@ -1055,9 +1057,13 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
     gimg_raster_destroy(out);
   }
 
-  // The source's description, which the caller handed over with the raster.
-  // The decoders leave such a description out of what they load
-  // (tests/codec/test_color_description_load.cpp), so only a caller sets one.
+  // The source's description. gimg_raster_set_color_info() refuses each of
+  // these with GIMG_ERR_INVALID and leaves the raster's as it was, and the
+  // decoders leave them out of what they load
+  // (tests/codec/test_color_description_load.cpp), so a raster cannot hold
+  // one: the transform's own check is defence, and one put there behind the
+  // setter's back is GIMG_ERR_INTERNAL (it was GIMG_ERR_INVALID until the
+  // setter judged descriptions).
   const GCOL_Color_Info tagged = *gimg_raster_color_info_const(src);
   static const uint8_t junk[200] = {0, 0, 0, 200}; // its size, no acsp
   const struct {
@@ -1092,6 +1098,16 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
             c.icc_bytes = p.data();
             c.icc_size = p.size();
           }},
+      {"a source profile length with no bytes",
+          [](GCOL_Color_Info & c) {
+            c.icc_bytes = nullptr;
+            c.icc_size = 532u;
+          }},
+      {"a source black luminance not below its white",
+          [](GCOL_Color_Info & c) {
+            c.white_luminance = 80.0;
+            c.black_luminance = 80.0;
+          }},
       {"a source profile whose curve tag runs past its end",
           [](GCOL_Color_Info & c) {
             static std::vector<uint8_t> p =
@@ -1104,17 +1120,39 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
     SCOPED_TRACE(row.what);
     GCOL_Color_Info ci = tagged;
     row.spoil(ci);
-    ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
+    EXPECT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_ERR_INVALID);
+    EXPECT_TRUE(same_color_info(*gimg_raster_color_info_const(src), tagged))
+        << "a refused description left the raster's changed";
     GIMG_Color_Transform_Options o;
     gimg_color_transform_options_srgb(&o);
-    GIMG_Raster * out = (GIMG_Raster *)0x1;
-    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_INVALID);
-    EXPECT_EQ(out, nullptr);
-    ASSERT_EQ(gimg_raster_set_color_info(src, &tagged), GIMG_OK);
-    out = nullptr;
+    GIMG_Raster * out = nullptr;
     EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK) << "control";
     gimg_raster_destroy(out);
+    const GCOL_Color_Info kept = *gimg_raster_color_info_const(src);
+    store_color_info_unchecked(src, ci);
+    out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_INTERNAL);
+    EXPECT_EQ(out, nullptr);
+    store_color_info_unchecked(src, kept);
   }
+  gimg_raster_destroy(src);
+}
+
+// The setter keeps what the rule keeps: a profile that is a profile, whether
+// or not this library can apply it to the raster (a CMYK LUT profile on an
+// RGBA raster), and a description that states nothing at all.
+TEST(ColorTransform, TheRasterSetterKeepsEveryDescriptionTheRuleKeeps) {
+  GIMG_Raster * src = make_rgba8(1, 1);
+  ASSERT_NE(src, nullptr);
+  const std::vector<uint8_t> cmyk = load_icc("cmyk_mft2.icc");
+  ASSERT_FALSE(cmyk.empty());
+  GCOL_Color_Info ci;
+  gcol_color_info_default(&ci);
+  EXPECT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK) << "nothing stated";
+  ci.icc_bytes = cmyk.data();
+  ci.icc_size = cmyk.size();
+  EXPECT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK) << "a LUT profile";
+  EXPECT_EQ(gimg_raster_color_info_const(src)->icc_size, cmyk.size());
   gimg_raster_destroy(src);
 }
 

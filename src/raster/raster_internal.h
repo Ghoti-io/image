@@ -87,6 +87,27 @@ GIMG_NODISCARD GIMG_Result gimg_pixel_format_check(
     const GIMG_Pixel_Format * format, GIMG_Pixel_Format * out_resolved);
 
 /**
+ * gimg_raster_set_color_info() for the library's own callers: the same rule
+ * and the same copy, but a description the rule refuses is GIMG_ERR_INTERNAL
+ * rather than GIMG_ERR_INVALID. A decoder leaves such a description out of
+ * what it loads, and an operation copies one a raster already holds, so for
+ * either it is a broken invariant and not a caller's mistake. A NULL argument
+ * is GIMG_ERR_INTERNAL too.
+ */
+GIMG_NODISCARD GIMG_Result gimg_raster_set_color_info_own(
+    GIMG_Raster * raster, const GCOL_Color_Info * info);
+
+/**
+ * Copy @p src's colour description, profile and linked path included, onto
+ * @p dst, deep. Not judged again: a raster's description passed
+ * gimg_raster_set_color_info() or gimg_raster_set_color_info_own() on the way
+ * in. GIMG_OK, GIMG_ERR_OOM (@p dst then keeps its own), or GIMG_ERR_INTERNAL
+ * for a NULL argument.
+ */
+GIMG_NODISCARD GIMG_Result gimg_raster_copy_color_info(
+    GIMG_Raster * dst, const GIMG_Raster * src);
+
+/**
  * @brief Replace an owned raster's pixel buffer, dimensions and stride.
  *
  * Frees the buffer the raster held and takes ownership of @a pixels, which

@@ -65,6 +65,7 @@
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../../raster/raster_internal.h"
 #include "../codec_internal.h"
 #include "bmp_internal.h"
 
@@ -570,7 +571,7 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_decode(GIMG_Codec * codec, const GIMG_Item *
   if (state->color.primaries_stated || state->color.white_stated ||
       state->color.transfer != GCOL_TRANSFER_UNKNOWN || state->color.icc_size ||
       state->color.icc_linked_path) {
-    r = gimg_raster_set_color_info(raster, &state->color);
+    r = gimg_raster_set_color_info_own(raster, &state->color);
     if (r != GIMG_OK) {
       gimg_raster_destroy(raster);
       return r;

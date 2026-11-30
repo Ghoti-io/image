@@ -136,13 +136,15 @@ static void gimg_color_endpoint_clear(gimg_color_endpoint * e) {
  * GIMG_ERR_INVALID. A source that states too little is a picture with no
  * description, which is refused rather than guessed: GIMG_ERR_UNSUPPORTED.
  *
- * What either states that cannot be used (gimg_color_info_usable(): a white
- * or primary with y of zero, three primaries on one line, a gamma of zero, an
- * intent or polarity past its enum, a number that is not finite),
+ * What the destination states that cannot be used (gimg_color_info_usable():
+ * a white or primary with y of zero, three primaries on one line, a gamma of
+ * zero, an intent or polarity past its enum, a number that is not finite),
  * profile bytes that are not a profile, and a damaged profile, are
- * GIMG_ERR_INVALID on both sides. The destination is the caller's argument, and so is the raster: a
- * decoder leaves such a description out of what it loads, with a recovery,
- * so the source can carry one only when the caller set it.
+ * GIMG_ERR_INVALID: the destination is the caller's argument. The source is a
+ * raster's description, which only gimg_raster_set_color_info() sets and
+ * which refuses all of these, so on that side they are a broken invariant,
+ * GIMG_ERR_INTERNAL; the checks stay as defence. (Until 2026-11-30 the setter
+ * took any description and the source side was GIMG_ERR_INVALID too.)
  */
 GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
     const GIMG_Allocator * allocator, const GCOL_Color_Info * in,
@@ -154,8 +156,10 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
   // The whole description first, profile or not: an intent, a reference, a
   // polarity past its enum, a number that is not finite, a profile length
   // with no bytes, are no description whichever path below reads them.
+  const GIMG_Result cannot_be_one =
+      is_dest ? GIMG_ERR_INVALID : GIMG_ERR_INTERNAL;
   if (!gimg_color_info_usable(in)) {
-    return GIMG_ERR_INVALID;
+    return cannot_be_one;
   }
   if (in->icc_bytes && in->icc_size > 0u) {
     // libs/color's parser answers GCOL_ERR_INVALID only for a NULL argument,
@@ -167,7 +171,7 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
     GCOL_Result cr =
         gcol_icc_parse(allocator, NULL, in->icc_bytes, in->icc_size, &out->icc);
     if (cr == GCOL_ERR_FORMAT || cr == GCOL_ERR_CORRUPT) {
-      return GIMG_ERR_INVALID;
+      return cannot_be_one;
     }
     if (cr != GCOL_OK) {
       return gimg_map_gcol_result(cr, GIMG_ERR_INTERNAL);
@@ -178,7 +182,7 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
       if (cr != GCOL_OK) {
         gimg_color_endpoint_clear(out);
         if (cr == GCOL_ERR_CORRUPT) {
-          return GIMG_ERR_INVALID; // A damaged profile, as above.
+          return cannot_be_one; // A damaged profile, as above.
         }
         return gimg_map_gcol_result(cr, GIMG_ERR_INTERNAL);
       }
@@ -186,7 +190,7 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
         // A matrix/TRC profile whose white, colorants or curve cannot be
         // used: what libs/color would refuse, or apply as no curve at all.
         gimg_color_endpoint_clear(out);
-        return GIMG_ERR_INVALID;
+        return cannot_be_one;
       }
       /* Polarity (and any CMYK-only fields) stay with the caller's info. */
       out->info.cmyk_polarity = in->cmyk_polarity;
@@ -630,7 +634,7 @@ GIMG_NODISCARD static GIMG_Result ops_transform_color(const GIMG_Raster * src,
   }
 
   /* Result means what the caller asked for as dest. */
-  r = gimg_raster_set_color_info(out, &options->dest);
+  r = gimg_raster_set_color_info_own(out, &options->dest);
   if (r != GIMG_OK) {
     gimg_raster_destroy(out);
     return r;

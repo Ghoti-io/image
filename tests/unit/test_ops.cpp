@@ -15,6 +15,9 @@
 #include <gtest/gtest.h>
 #include <vector>
 
+#include "../icc_profile.h"
+#include "../raster_backdoor.h"
+
 TEST(Ops, ApplyOrientationIdentity) {
   GIMG_Raster * r = nullptr;
   EXPECT_EQ(gimg_raster_create(
@@ -781,9 +784,8 @@ static GIMG_Raster * tagged_raster(const GIMG_Pixel_Format * fmt,
   }
   std::memset(gimg_raster_pixels(r), 0x20,
       gimg_raster_stride_bytes(r) * 4u);
-  profile_out.assign(128, 0);
-  profile_out[3] = 128;
-  std::memcpy(profile_out.data() + 36, "acsp", 4);
+  // A real profile: the setter refuses bytes that are not one.
+  profile_out = test_icc_profile();
   GCOL_Color_Info ci;
   gcol_color_info_default(&ci);
   (void)gcol_color_info_set_gamut(&ci, GCOL_PRIMARIES_ADOBE_RGB);
@@ -1012,10 +1014,13 @@ TEST(Ops, CmykWithNoStatedPolarityIsRefusedRatherThanGuessed) {
 }
 
 // A polarity past its enum is not one that was left unstated, and a
-// description that cannot be one is the caller's: the decoders leave such a
-// description out of what they load. Until 2026-11 the polarity read as
-// unstated (GIMG_ERR_UNSUPPORTED) and the rest was not looked at.
-TEST(Ops, CmykWhoseDescriptionCannotBeOneIsTheCallersMistake) {
+// description that cannot be one is refused by gimg_raster_set_color_info()
+// (GIMG_ERR_INVALID), so a raster cannot hold one; the conversion's own check
+// is defence, and one put there behind the setter's back is
+// GIMG_ERR_INTERNAL. Until 2026-11 the polarity read as unstated
+// (GIMG_ERR_UNSUPPORTED) and the rest was not looked at; then the conversion
+// answered GIMG_ERR_INVALID until the setter judged descriptions.
+TEST(Ops, CmykWhoseDescriptionCannotBeOneIsRefusedByTheSetter) {
   const struct {
     const char * what;
     void (*spoil)(GCOL_Color_Info &);
@@ -1047,10 +1052,14 @@ TEST(Ops, CmykWhoseDescriptionCannotBeOneIsTheCallersMistake) {
     gimg_raster_destroy(dst);
     GCOL_Color_Info ci = *gimg_raster_color_info_const(src);
     row.spoil(ci);
-    ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
+    EXPECT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_ERR_INVALID);
+    EXPECT_EQ(gimg_raster_color_info_const(src)->cmyk_polarity,
+        GCOL_CMYK_POLARITY_INK)
+        << "a refused description left the raster's changed";
+    store_color_info_unchecked(src, ci);
     dst = reinterpret_cast<GIMG_Raster *>(0x1);
     EXPECT_EQ(gimg_ops_convert_pixel_format(src, &GIMG_PIXEL_RGBA8, &dst),
-        GIMG_ERR_INVALID);
+        GIMG_ERR_INTERNAL);
     EXPECT_EQ(dst, nullptr);
     gimg_raster_destroy(src);
   }
@@ -1061,8 +1070,8 @@ TEST(Ops, CmykToRgbCarriesNoColorInfo) {
   // none of it - an embedded profile least of all - is true of the
   // three-channel result.  Copying a CMYK profile onto RGB pixels would
   // label them with a space they are not in.
-  std::vector<uint8_t> profile(128, 0);
-  std::memcpy(profile.data() + 36, "acsp", 4);
+  const std::vector<uint8_t> profile = test_icc_file("cmyk_mft2.icc");
+  ASSERT_FALSE(profile.empty());
   GIMG_Raster * src =
       one_cmyk_pixel(100, 110, 120, 130, GCOL_CMYK_POLARITY_INK);
   ASSERT_NE(src, nullptr);

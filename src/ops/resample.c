@@ -783,10 +783,11 @@ GIMG_NODISCARD static GIMG_Result ops_resize(const GIMG_Raster * src, uint32_t d
   if (options->space == GIMG_RESAMPLE_SPACE_LINEAR) {
     const GCOL_Color_Info * info = gimg_raster_color_info_const(src);
     if (info && !gimg_color_info_usable(info)) {
-      // The raster's description is the caller's, as for a colour transform:
-      // the decoders leave one that cannot be one out of what they load. It
-      // was GIMG_ERR_UNSUPPORTED until 2026-11, and only for the transfer.
-      return GIMG_ERR_INVALID;
+      // gimg_raster_set_color_info() refuses a description that cannot be
+      // one, so a raster cannot hold one: a broken invariant, kept as
+      // defence. It was GIMG_ERR_UNSUPPORTED until 2026-11, and only for the
+      // transfer, then GIMG_ERR_INVALID until the setter judged it.
+      return GIMG_ERR_INTERNAL;
     }
     if (!info || info->transfer == GCOL_TRANSFER_UNKNOWN) {
       gcol_color_info_default(&srgb_fallback);

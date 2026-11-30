@@ -59,6 +59,7 @@
 #include "../core/alloc_internal.h"
 #include "../core/limits_guard_internal.h"
 #include "../core/safe_math_internal.h"
+#include "../raster/raster_internal.h"
 
 // ---------------------------------------------------------------------------
 // Pixel access
@@ -568,14 +569,11 @@ GIMG_NODISCARD static GIMG_Result pal_make_output(
   // Rounding a sample to a nearby one does not change what the samples mean.
   // A result whose description could not be copied is not handed back
   // without it.
-  const GCOL_Color_Info * info = gimg_raster_color_info_const(src);
-  if (info) {
-    const GIMG_Result cr = gimg_raster_set_color_info(*out, info);
-    if (cr != GIMG_OK) {
-      gimg_raster_destroy(*out);
-      *out = NULL;
-      return cr;
-    }
+  const GIMG_Result cr = gimg_raster_copy_color_info(*out, src);
+  if (cr != GIMG_OK) {
+    gimg_raster_destroy(*out);
+    *out = NULL;
+    return cr;
   }
   return GIMG_OK;
 }

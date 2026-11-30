@@ -54,6 +54,7 @@
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../../raster/raster_internal.h"
 #include "../codec_internal.h"
 #include "tiff_internal.h"
 
@@ -1370,7 +1371,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
     // No ICC profile, even when the file carries one: the samples are CIE
     // XYZ, which needs no profile to interpret, and a profile describing
     // the file's device would not describe these numbers.
-    const GIMG_Result cr = gimg_raster_set_color_info(raster, &info);
+    const GIMG_Result cr = gimg_raster_set_color_info_own(raster, &info);
     if (cr != GIMG_OK) {
       gimg_raster_destroy(raster);
       return cr;
@@ -1401,7 +1402,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
     // set_color_info copies the profile, which is why the IFD may keep
     // owning these bytes and the raster may outlive nothing.  A copy that is
     // refused fails the page rather than return it untagged.
-    const GIMG_Result cr = gimg_raster_set_color_info(raster, &info);
+    const GIMG_Result cr = gimg_raster_set_color_info_own(raster, &info);
     if (cr != GIMG_OK) {
       gimg_raster_destroy(raster);
       return cr;
@@ -1446,7 +1447,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
       info = *existing;
     }
     info.cmyk_polarity = GCOL_CMYK_POLARITY_REFLECTION;
-    GIMG_Result cr = gimg_raster_set_color_info(raster, &info);
+    GIMG_Result cr = gimg_raster_set_color_info_own(raster, &info);
     if (cr != GIMG_OK) {
       gimg_raster_destroy(raster);
       return cr;
