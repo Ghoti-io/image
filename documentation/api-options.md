@@ -479,6 +479,8 @@ otherwise. The ICO and WebP writers have none.
 | `strict` | `0` (default): recover from what is listed in @ref api_options_decode_diagnostics and succeed, reporting each recovery as a warning when `diagnostics` is set. `1`: refuse the first of those the decode meets, with no raster and the result its cause names (`GIMG_ERR_CORRUPT` for damage, `GIMG_ERR_UNSUPPORTED` for a valid file the model cannot hold), appending one `GIMG_DIAG_ERROR` that names the recovery it would have made. Overrides `jpeg_zero_fill_truncated_scans`. A load's recoveries are `GIMG_Load_Options.strict`'s. Any other value is `GIMG_ERR_INVALID`. |
 | `jpeg_zero_fill_truncated_scans` | JPEG only: `1` decodes a progressive or multi-scan frame's scan whose entropy-coded data runs out as though it went on with zero bits, and a bit pattern no Huffman code matches as symbol 0, for the rest of that scan - libjpeg's "premature end of data segment". `0` (default) refuses such a scan unless it runs out inside its last block. Each filled scan is reported as a warning. Not read by single-scan sequential frames, lossless frames or arithmetic scans. Any value other than 0 or 1 is `GIMG_ERR_INVALID`. This was the environment variable `GIMG_JPEG_RECOVER_STUFF_ZERO`, which is no longer read. |
 | `jpeg_hierarchical_unclamped` | JPEG hierarchical sequences only. `0` (default): a non-differential DCT frame is clamped to 0..2^P - 1 before the frames after it are added to it, as T.81 A.3.1 ends its decoding. `1`: it is kept unclamped until the sequence is complete, which is how the ISO reference codec reads and writes these files; its files decode exactly only so where a base frame leaves the sample range. The two differ nowhere else. Any value other than 0 or 1 is `GIMG_ERR_INVALID`. See \ref format_jpeg "JPEG". |
+| `anim_keep` | GIF, APNG and animated WebP: the most the canvases a document keeps between decodes (the checkpoints, and the window below) may hold together, as a share of this decode's `max_memory`. **GIMG_ANIM_KEEP_DEFAULT** (0) is a quarter; 1 to 100 (**GIMG_ANIM_KEEP_MAX_PERCENT**) is that percentage, rounded down; with `max_memory` `GIMG_LIMIT_NONE` there is no ceiling; **GIMG_ANIM_KEEP_NONE** (255) keeps none. The canvas the last decode ended on, which a forward walk starts from, is kept whatever this says. A canvas is taken only when the cap has room and given back when the decode then runs out of memory, so this changes speed, never whether a decode succeeds or what it returns. Any other value (101 to 254) is `GIMG_ERR_INVALID`, for every format. Until 2026-11-30 the share was a quarter, fixed. |
+| `anim_backward` | GIF, APNG and animated WebP: how a decode that steps backwards is served. **GIMG_ANIM_BACKWARD_BOUNDED** (0, default): from the latest checkpoint at or below the frame, so no decode draws more than k = ceil(sqrt(N)) frames in any order, and a reverse walk draws about N(k+1)/2. **GIMG_ANIM_BACKWARD_WINDOW**: a decode that draws up from a checkpoint also keeps the canvases between it and its frame (at most k - 1), so a reverse walk draws about 2N frames, for up to twice the checkpoints' memory, within `anim_keep`'s ceiling (a checkpoint has the first claim). The pixels are the same. Any other value is `GIMG_ERR_INVALID`, for every format. |
 | `_reserved` | Reserved; set to zero. |
 | `diagnostics` | Pointer to a caller-initialized **GIMG_Diagnostics**, or `NULL`. The decode appends one `GIMG_DIAG_WARNING` per recovery (or, under `strict`, the `GIMG_DIAG_ERROR` of the one refused) and keeps what the list already holds. Asking for it changes no pixel. If the list cannot grow the decode fails with `GIMG_ERR_OOM` and returns no raster. |
 
@@ -601,10 +603,12 @@ that succeeds writes the bytes it writes when nothing fails, and returns
 
 The canvases a GIF, APNG or animated WebP document keeps between decodes (the
 one a forward walk starts from, and checkpoints every ceil(sqrt(N)) frames for
-any other order) are taken inside the decode that keeps them and count against
-its cap while it runs. They are optional: one is taken only when the cap has
-room for it, the checkpoints together never hold more than a quarter of the
-`max_memory` of the decode that takes the latest one, and a decode that runs
+any other order, and with `anim_backward` the window) are taken inside the
+decode that keeps them and count against its cap while it runs. They are
+optional: one is taken only when the cap has room for it, the checkpoints and
+the window together never hold more than the share of the `max_memory` of the
+decode that takes the latest one that its `anim_keep` names (a quarter by
+default), and a decode that runs
 out of memory after taking some gives them back and is made again without
 them (as is the turn to an Exif orientation that `gimg_item_decode()` makes
 after the codec, in the same call, and the copy of a WebP's ICC profile onto

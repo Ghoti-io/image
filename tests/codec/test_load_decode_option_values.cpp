@@ -240,6 +240,23 @@ TEST(DecodeOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                     o->gif_background = static_cast<uint8_t>(v);
                   }),
         (Values{GIMG_GIF_BACKGROUND_TRANSPARENT, GIMG_GIF_BACKGROUND_PAINT}));
+    // The share of max_memory an animation keeps: the default (0), a
+    // percentage from 1 to 100, or none (255); 101 to 254 are no share.
+    Values keep;
+    for (unsigned v = 0; v <= GIMG_ANIM_KEEP_MAX_PERCENT; v++) {
+      keep.push_back(v);
+    }
+    keep.push_back(GIMG_ANIM_KEEP_NONE);
+    EXPECT_EQ(sweep_decode(file,
+                  [](GIMG_Decode_Options * o, unsigned v) {
+                    o->anim_keep = static_cast<uint8_t>(v);
+                  }),
+        keep);
+    EXPECT_EQ(sweep_decode(file,
+                  [](GIMG_Decode_Options * o, unsigned v) {
+                    o->anim_backward = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_ANIM_BACKWARD_BOUNDED, GIMG_ANIM_BACKWARD_WINDOW}));
     files++;
   }
   EXPECT_EQ(files, 6u);

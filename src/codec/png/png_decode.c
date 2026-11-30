@@ -868,7 +868,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
       // because a one-frame animation has nobody to hand a head start to
       // (the pass comes back without a cache).
       gimg_anim_pass_t pass;
-      gimg_anim_pass_begin(&pass, &state->cache, lim);
+      gimg_anim_pass_begin(&pass, &state->cache, options);
       gimg_anim_view_t view;
       memset(&view, 0, sizeof(view));
       size_t frames_recovered = 0;

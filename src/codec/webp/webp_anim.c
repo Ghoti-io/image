@@ -541,8 +541,7 @@ GIMG_NODISCARD GIMG_Result gimg_webp_decode_animation_frame(const gimg_webp_doc_
   // a head start to (the pass comes back without a cache).
   gimg_webp_doc_state_t * cache_st = (gimg_webp_doc_state_t *)st;
   gimg_anim_pass_t pass;
-  gimg_anim_pass_begin(
-      &pass, &cache_st->cache, options ? options->limits : NULL);
+  gimg_anim_pass_begin(&pass, &cache_st->cache, options);
   GIMG_Diagnostics local;
   GIMG_Raster * canvas = NULL;
   gimg_vp8_seq * seq = NULL;

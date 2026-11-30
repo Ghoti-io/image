@@ -311,8 +311,11 @@ as its guarantees:
   `GIMG_Diagnostic` per recovery made). Every block goes through the
   document's allocator, and a decode that takes one holds it under that
   decode's `max_memory`; a checkpoint is taken only when the cap has room for
-  it, and the checkpoints together never hold more than a quarter of the
-  `max_memory` of the decode that takes the latest one. A checkpoint can never
+  it, and the checkpoints (and the window, below) together never hold more
+  than the share of the `max_memory` of the decode that takes the latest one
+  that its `GIMG_Decode_Options.anim_keep` names: a quarter by default, 1 to
+  100 percent, or nothing at `GIMG_ANIM_KEEP_NONE`. With `GIMG_Decode_Options.anim_backward` = `GIMG_ANIM_BACKWARD_WINDOW` a decode that draws up from a checkpoint also keeps the canvases between it and its frame (the *window*, at most k - 1), so the decodes of a reverse walk after it draw one frame each: about 2N frame draws for the walk instead of N(k+1)/2, for up to twice the checkpoints' memory (`testAnim_decode_cost`: 400 frames, a quarter to a third of the bounded walk's allocation calls).
+  A checkpoint can never
   be what makes a decode fail: a decode that runs out of memory after taking
   some gives them back and is made again without taking any, so the smallest
   `max_memory` a decode succeeds under is the same with the cache and

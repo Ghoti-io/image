@@ -1235,6 +1235,36 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
 #define GIMG_GIF_BACKGROUND_PAINT 1u
 /** @} */
 
+/** @name What an animation keeps between decodes (GIMG_Decode_Options.anim_keep)
+ *
+ * GIF, APNG and animated WebP draw a frame over what the frames before it left,
+ * so a document keeps canvases between decodes to start from: checkpoints every
+ * ceil(sqrt(N)) frames, and with ::GIMG_ANIM_BACKWARD_WINDOW the window.  This
+ * is the most those may hold together, as a share of the `max_memory` of the
+ * decode that takes one.
+ * @{ */
+/** A quarter of `max_memory`: the default. */
+#define GIMG_ANIM_KEEP_DEFAULT 0u
+/** Nothing: no checkpoint and no window is kept (a forward walk's one canvas
+ * still is, see GIMG_Decode_Options.anim_keep). */
+#define GIMG_ANIM_KEEP_NONE 255u
+/** The largest share, in percent; 1 to this are a percentage of `max_memory`. */
+#define GIMG_ANIM_KEEP_MAX_PERCENT 100u
+/** @} */
+
+/** @name How a decode that steps backwards is served (GIMG_Decode_Options.anim_backward)
+ * @{ */
+/** No decode draws more than ceil(sqrt(N)) frames, in any order, and nothing
+ * but the checkpoints is kept: a reverse walk of N frames draws about
+ * N (k + 1) / 2 frames, k = ceil(sqrt(N)).  The default. */
+#define GIMG_ANIM_BACKWARD_BOUNDED 0u
+/** A decode that draws up from a checkpoint also keeps the canvases between
+ * that checkpoint and its frame (at most k - 1, the window), so each decode
+ * of a reverse walk after it draws one frame: about 2N in all, for up to
+ * twice the checkpoints' memory. */
+#define GIMG_ANIM_BACKWARD_WINDOW 1u
+/** @} */
+
 /**
  * @brief Decode options.
  * @see api_options
@@ -1364,7 +1394,45 @@ typedef struct {
    * or 1 is refused with GIMG_ERR_INVALID, before anything is decoded and
    * whatever the format. Ignored for non-JPEG and for every other JPEG. */
   uint8_t jpeg_hierarchical_unclamped;
-  uint8_t _reserved[2]; ///< Zero; room to grow.
+  /** GIF, APNG, animated WebP: the most the canvases a document keeps between
+   * decodes - the checkpoints, and the window of ::GIMG_ANIM_BACKWARD_WINDOW -
+   * may hold together, as a share of this decode's `max_memory`.
+   *
+   * ::GIMG_ANIM_KEEP_DEFAULT (0) is a quarter, so that what a document keeps
+   * is never most of what one decode may use.  1 to
+   * ::GIMG_ANIM_KEEP_MAX_PERCENT (100) is that percentage, rounded down to a
+   * byte; with `max_memory` ::GIMG_LIMIT_NONE there is no ceiling.
+   * ::GIMG_ANIM_KEEP_NONE keeps no checkpoint and no window: every decode
+   * that is not one frame past the last starts from frame 0.  The canvas the
+   * last decode ended on, which a forward walk starts from, is kept whatever
+   * this says; it is one canvas, under the decode's cap like every block.
+   * A canvas is only ever taken when the cap has room for it, and one taken
+   * is given back when the decode then runs out of memory, so this changes
+   * how fast decodes are and never whether one succeeds or what it returns.
+   * The ceiling is the taking decode's: a decode with a smaller one keeps
+   * nothing more until those held are below it.  Any other value (101 to
+   * 254) is refused with GIMG_ERR_INVALID before anything is decoded,
+   * whatever the format.  Ignored for other formats. */
+  uint8_t anim_keep;
+  /** GIF, APNG, animated WebP: how a decode that steps backwards is served.
+   *
+   * ::GIMG_ANIM_BACKWARD_BOUNDED (0, default): from the latest checkpoint at
+   * or below the frame, so no decode draws more than k = ceil(sqrt(N))
+   * frames in any order, and a reverse walk draws about N (k + 1) / 2.
+   * ::GIMG_ANIM_BACKWARD_WINDOW: a decode that draws up from a checkpoint
+   * keeps the canvases in between too (the window, at most k - 1 of them,
+   * replaced when a decode in another stretch between checkpoints fills it),
+   * so the decodes of a reverse walk after it draw one frame each, about 2N
+   * frames in all, for up to twice the checkpoints' memory, within
+   * `anim_keep`'s ceiling (a checkpoint has the first claim on it).  A
+   * forward walk keeps no window under either.  The pixels are the same.
+   * Any other value is refused with GIMG_ERR_INVALID before anything is
+   * decoded, whatever the format.  Ignored for other formats. */
+  uint8_t anim_backward;
+  /** Zero; room to grow.  The two animation fields took the last two bytes
+   * of the old reserve, so it was made eight again (the struct grew by
+   * eight bytes, which its struct_size header carries). */
+  uint8_t _reserved[8];
   /** Where the decode reports what it recovered from, or NULL for nothing.
    *
    * When set it must point to a GIMG_Diagnostics the caller has initialized,

@@ -632,11 +632,12 @@ TEST_P(AnimCost, ACapAtTheColdDecodesFloorStillDecodesEveryOrder) {
   // cap, so a checkpoint either finds no room or is what an allocation after
   // it is refused for; the decode must succeed all the same, because a
   // checkpoint may only ever cost speed.
-  auto decodes_under = [&](size_t cap, bool checkpoints) {
+  auto decodes_under = [&](size_t cap, bool checkpoints, uint8_t mode) {
     GIMG_Limits limits = GIMG_LIMITS_INIT;
     limits.max_memory = cap;
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.limits = &limits;
+    o.anim_backward = mode;
     // A list of the caller's, which a decode fills inside the same cap
     // after the frames are drawn (these fixtures recover from nothing; see
     // AnimRecoveries for one that does).
@@ -669,13 +670,13 @@ TEST_P(AnimCost, ACapAtTheColdDecodesFloorStillDecodesEveryOrder) {
     gimg_diagnostics_destroy(&list);
     return res == GIMG_OK;
   };
-  auto floor_of = [&](bool checkpoints) {
+  auto floor_of = [&](bool checkpoints, uint8_t mode) {
     size_t lo = 1;
     size_t hi = (size_t)64 << 20;
-    EXPECT_TRUE(decodes_under(hi, checkpoints));
+    EXPECT_TRUE(decodes_under(hi, checkpoints, mode));
     while (lo < hi) {
       const size_t mid = lo + (hi - lo) / 2;
-      if (decodes_under(mid, checkpoints)) {
+      if (decodes_under(mid, checkpoints, mode)) {
         hi = mid;
       }
       else {
@@ -684,18 +685,24 @@ TEST_P(AnimCost, ACapAtTheColdDecodesFloorStillDecodesEveryOrder) {
     }
     return lo;
   };
-  const size_t floor = floor_of(true);
-  std::printf("[cap] %s frames=%zu cold decode of the last frame needs "
-      "max_memory=%zu\n", c.label, n, floor);
+  // Under either way of serving a backward step: the window's canvases are
+  // as optional as the checkpoints.
+  for (const uint8_t mode : {(uint8_t)GIMG_ANIM_BACKWARD_BOUNDED,
+           (uint8_t)GIMG_ANIM_BACKWARD_WINDOW}) {
+  const char * mode_name =
+      mode == GIMG_ANIM_BACKWARD_WINDOW ? "window" : "bounded";
+  const size_t floor = floor_of(true, mode);
+  std::printf("[cap] %s %s frames=%zu cold decode of the last frame needs "
+      "max_memory=%zu\n", c.label, mode_name, n, floor);
 #ifdef GIMG_TEST_CHECKPOINTS
   // The cache costs the decode nothing it needs: the floor is the floor of
   // the same decode with no cache at all.  A checkpoint that made an
   // allocation after it fail without the decode being made again would raise
   // it, and so would canvases that left the orientation's turn no room.
-  const size_t plain = floor_of(false);
-  std::printf("[cap] %s without the cache: max_memory=%zu\n", c.label,
-      plain);
-  EXPECT_EQ(floor, plain) << c.label;
+  const size_t plain = floor_of(false, mode);
+  std::printf("[cap] %s %s without the cache: max_memory=%zu\n", c.label,
+      mode_name, plain);
+  EXPECT_EQ(floor, plain) << c.label << " " << mode_name;
 #endif
   // At the floor, and at caps a little and a lot above it where some
   // checkpoints fit and others do not: every order gives the cold decode.
@@ -706,20 +713,27 @@ TEST_P(AnimCost, ACapAtTheColdDecodesFloorStillDecodesEveryOrder) {
     limits.max_memory = cap;
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
     o.limits = &limits;
+    o.anim_backward = mode;
     for (const char * kind : { "reverse", "backward", "random" }) {
       Walk w(c.format, bytes);
       for (size_t i : order_of(kind, n)) {
-        EXPECT_EQ(w.decode(i, &o), cold[i])
-            << c.label << " cap " << cap << " " << kind << " " << i;
+        EXPECT_EQ(w.decode(i, &o), cold[i]) << c.label << " " << mode_name
+            << " cap " << cap << " " << kind << " " << i;
       }
 #ifdef GIMG_TEST_CHECKPOINTS
-      size_t kept = 0, held = 0, head = 0;
+      size_t kept = 0, held = 0, head = 0, win = 0, win_held = 0;
       gimg_anim_cache_stats(gimg_anim_cache_of(w.doc), &kept, &held, &head);
-      std::printf("[cap] %s max_memory=%zu %s: %zu of %zu checkpoints kept, "
-          "%zu bytes\n", c.label, cap, kind, kept, (n - 1) / interval_for(n),
-          held);
-      // The checkpoints never hold more than a quarter of the cap.
-      EXPECT_LE(held, cap / 4) << c.label << " " << kind;
+      gimg_anim_cache_window_stats(gimg_anim_cache_of(w.doc), &win, &win_held);
+      std::printf("[cap] %s %s max_memory=%zu %s: %zu of %zu checkpoints "
+          "kept, %zu bytes; window %zu, %zu bytes\n", c.label, mode_name,
+          cap, kind, kept, (n - 1) / interval_for(n), held, win, win_held);
+      // The checkpoints and the window never hold more than a quarter of
+      // the cap, and the window at most k - 1 canvases.
+      EXPECT_LE(held + win_held, cap / 4) << c.label << " " << kind;
+      EXPECT_LE(win, interval_for(n) - 1) << c.label << " " << kind;
+      if (mode == GIMG_ANIM_BACKWARD_BOUNDED) {
+        EXPECT_EQ(win, 0u) << c.label << " " << kind;
+      }
       if (cap == 8 * floor) {
         // With room, a walk that is not forward keeps them.
         EXPECT_GT(kept, 0u) << c.label << " " << kind;
@@ -727,7 +741,210 @@ TEST_P(AnimCost, ACapAtTheColdDecodesFloorStillDecodesEveryOrder) {
 #endif
     }
   }
+  }
 }
+
+
+namespace {
+
+/** Decode options asking for backward mode @p mode and share @p keep, under
+ * @p limits (or none). */
+GIMG_Decode_Options anim_options(
+    uint8_t mode, uint8_t keep, const GIMG_Limits * limits = nullptr) {
+  GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+  o.limits = limits;
+  o.anim_backward = mode;
+  o.anim_keep = keep;
+  return o;
+}
+
+} // namespace
+
+/** The window gives the pixels a cold decode gives, in every order, and so
+ * does a walk that changes between the two modes as it goes. */
+TEST_P(AnimCost, TheWindowGivesTheColdDecodeInEveryOrder) {
+  const Case c = GetParam();
+  const size_t n = 24;
+  const std::vector<uint8_t> bytes =
+      build_animation(c.format, n, c.previous, c.lossy, c.oriented);
+  ASSERT_FALSE(bytes.empty());
+  const std::vector<std::vector<uint8_t>> cold = cold_frames(c, bytes, n);
+  const GIMG_Decode_Options window =
+      anim_options(GIMG_ANIM_BACKWARD_WINDOW, GIMG_ANIM_KEEP_DEFAULT);
+  const GIMG_Decode_Options bounded =
+      anim_options(GIMG_ANIM_BACKWARD_BOUNDED, GIMG_ANIM_KEEP_DEFAULT);
+  for (const char * kind :
+      { "sequential", "reverse", "random", "backward", "loop" }) {
+    Walk w(c.format, bytes);
+    Walk mixed(c.format, bytes);
+    size_t step = 0;
+    for (size_t i : order_of(kind, n)) {
+      EXPECT_EQ(w.decode(i, &window), cold[i])
+          << c.label << " window " << kind << " " << i;
+      EXPECT_EQ(mixed.decode(i, step++ % 3 == 0 ? &bounded : &window), cold[i])
+          << c.label << " mixed " << kind << " " << i;
+#ifdef GIMG_TEST_CHECKPOINTS
+      // The window serves the stretch between checkpoints the last decode's
+      // frame is in, and holds nothing of another.
+      const gimg_anim_cache_t * cache = gimg_anim_cache_of(w.doc);
+      const size_t k = interval_for(n);
+      for (size_t e = 0; e < cache->window_count; e++) {
+        const size_t next = cache->window[e].next;
+        if (next) {
+          EXPECT_EQ(next / k, i / k) << c.label << " " << kind << " after " << i;
+          EXPECT_EQ(next, i / k * k + e + 1) << c.label << " " << kind;
+        }
+      }
+#endif
+    }
+  }
+}
+
+/** A reverse walk under the window draws about 2N frames, against about
+ * N(k+1)/2 bounded: each decode after one that draws up from a checkpoint
+ * finds the input to its frame in the window and draws one frame. */
+TEST_P(AnimCost, AReverseWalkWithTheWindowIsLinear) {
+  const Case c = GetParam();
+  const size_t n = 400;
+  const size_t k = interval_for(n);
+  const std::vector<uint8_t> bytes =
+      build_animation(c.format, n, c.previous, c.lossy, c.oriented);
+  ASSERT_FALSE(bytes.empty());
+  long forward = 0;
+  {
+    // A forward walk draws one frame a decode: the cost of drawing every
+    // frame once, with each decode's own calls.
+    Walk fwd(c.format, bytes);
+    for (size_t i = 0; i < n; ++i) {
+      fwd.decode(i);
+    }
+    forward = fwd.cost();
+  }
+  auto reverse_walk = [&](uint8_t mode, long * first, long * most) {
+    const GIMG_Decode_Options o = anim_options(mode, GIMG_ANIM_KEEP_DEFAULT);
+    Walk rev(c.format, bytes);
+    *most = 0;
+    for (size_t i = n; i-- > 0;) {
+      const long before = rev.cost();
+      rev.decode(i, &o);
+      const long step = rev.cost() - before;
+      if (i == n - 1) {
+        *first = step;
+      }
+      else {
+        *most = std::max(*most, step);
+      }
+    }
+    return rev.cost();
+  };
+  long first_b = 0, most_b = 0, first_w = 0, most_w = 0;
+  const long bounded = reverse_walk(GIMG_ANIM_BACKWARD_BOUNDED, &first_b,
+      &most_b);
+  const long window = reverse_walk(GIMG_ANIM_BACKWARD_WINDOW, &first_w,
+      &most_w);
+  std::printf("[cost] %s frames=%zu k=%zu forward=%ld reverse bounded=%ld "
+      "(first=%ld, most after=%ld) window=%ld (first=%ld, most after=%ld)\n",
+      c.label, n, k, forward, bounded, first_b, most_b, window, first_w,
+      most_w);
+  // The first decode is the cold one under either mode.  After it, the window
+  // walk draws each frame about twice - once filling the window from the
+  // checkpoint below, once to return it - and keeps a copy of each: three
+  // forward walks bound it, where the bounded walk costs about (k+1)/2 of
+  // them (10.5 for 400 frames).
+  EXPECT_LE(window, first_w + 3 * forward) << c.label;
+  EXPECT_LT(2 * window, bounded) << c.label;
+  // No decode under the window draws more than a bounded one does.
+  EXPECT_LE(most_w, most_b + most_b / 4) << c.label;
+}
+
+#ifdef GIMG_TEST_CHECKPOINTS
+/** The ceiling is the caller's share of max_memory: a quarter by default
+ * (exactly the old max_memory / 4), any percentage from 1 to 100, or nothing;
+ * what is kept never passes it, more room keeps more, and the pixels do not
+ * change. */
+TEST_P(AnimCost, TheKeptShareIsTheCallersCeiling) {
+  const Case c = GetParam();
+  const size_t n = 48;
+  const std::vector<uint8_t> bytes =
+      build_animation(c.format, n, c.previous, c.lossy, c.oriented);
+  ASSERT_FALSE(bytes.empty());
+  const std::vector<std::vector<uint8_t>> cold = cold_frames(c, bytes, n);
+  // The share's arithmetic, at the edges.
+  for (const size_t m : {(size_t)0, (size_t)1, (size_t)3, (size_t)4,
+           (size_t)99, (size_t)101, (size_t)1 << 20, (size_t)12345679,
+           GIMG_DEFAULT_MAX_MEMORY, GIMG_LIMIT_NONE - 1}) {
+    EXPECT_EQ(gimg_anim_keep_cap(m, GIMG_ANIM_KEEP_DEFAULT), m / 4) << m;
+    EXPECT_EQ(gimg_anim_keep_cap(m, 100u), m) << m;
+    EXPECT_EQ(gimg_anim_keep_cap(m, 50u), m / 2) << m;
+    EXPECT_EQ(gimg_anim_keep_cap(m, GIMG_ANIM_KEEP_NONE), 0u) << m;
+  }
+  EXPECT_EQ(gimg_anim_keep_cap(GIMG_LIMIT_NONE, 1u), GIMG_LIMIT_NONE);
+  EXPECT_EQ(gimg_anim_keep_cap(GIMG_LIMIT_NONE, GIMG_ANIM_KEEP_NONE), 0u);
+  EXPECT_EQ(gimg_anim_keep_cap(1000u, 1u), 10u);
+  EXPECT_EQ(gimg_anim_keep_cap(1099u, 1u), 10u);
+  EXPECT_EQ(gimg_anim_keep_cap(GIMG_LIMIT_NONE - 1, 100u), GIMG_LIMIT_NONE - 1);
+
+  // A cap with room for a few checkpoints at a quarter and for more at a
+  // half: the canvas is 16 x 16 RGBA, 1024 bytes, and every format here
+  // decodes under 64 KiB.
+  const size_t canvas = kSide * kSide * 4u;
+  GIMG_Limits limits = GIMG_LIMITS_INIT;
+  limits.max_memory = (size_t)64 << 10;
+  size_t prev_kept = 0;
+  long none_cost = 0, default_cost = 0;
+  for (const uint8_t keep : {(uint8_t)GIMG_ANIM_KEEP_NONE, (uint8_t)1u,
+           (uint8_t)GIMG_ANIM_KEEP_DEFAULT, (uint8_t)50u, (uint8_t)100u}) {
+    for (const uint8_t mode : {(uint8_t)GIMG_ANIM_BACKWARD_BOUNDED,
+             (uint8_t)GIMG_ANIM_BACKWARD_WINDOW}) {
+      const GIMG_Decode_Options o = anim_options(mode, keep, &limits);
+      const size_t share = gimg_anim_keep_cap(limits.max_memory, keep);
+      Walk w(c.format, bytes);
+      size_t most = 0, most_win = 0;
+      for (size_t i : order_of("reverse", n)) {
+        EXPECT_EQ(w.decode(i, &o), cold[i])
+            << c.label << " keep " << (unsigned)keep << " " << i;
+        size_t kept = 0, held = 0, head = 0, win = 0, win_held = 0;
+        gimg_anim_cache_stats(gimg_anim_cache_of(w.doc), &kept, &held, &head);
+        gimg_anim_cache_window_stats(
+            gimg_anim_cache_of(w.doc), &win, &win_held);
+        EXPECT_LE(held + win_held, share)
+            << c.label << " keep " << (unsigned)keep << " after " << i;
+        most = std::max(most, kept);
+        most_win = std::max(most_win, win);
+      }
+      std::printf("[keep] %s keep=%u %s share=%zu: at most %zu checkpoints, "
+          "%zu window entries; cost %ld\n", c.label, (unsigned)keep,
+          mode == GIMG_ANIM_BACKWARD_WINDOW ? "window" : "bounded", share,
+          most, most_win, w.cost());
+      if (keep == GIMG_ANIM_KEEP_NONE) {
+        EXPECT_EQ(most, 0u) << c.label;
+        EXPECT_EQ(most_win, 0u) << c.label;
+        if (mode == GIMG_ANIM_BACKWARD_BOUNDED) {
+          none_cost = w.cost();
+        }
+      }
+      else if (mode == GIMG_ANIM_BACKWARD_BOUNDED) {
+        // More room keeps at least as much.
+        EXPECT_GE(most, prev_kept) << c.label << " keep " << (unsigned)keep;
+        prev_kept = most;
+        if (keep == GIMG_ANIM_KEEP_DEFAULT) {
+          default_cost = w.cost();
+          // A quarter of 64 KiB holds every checkpoint of 48 frames here.
+          EXPECT_EQ(most, (n - 1) / interval_for(n)) << c.label;
+        }
+        if (keep == 1u) {
+          // 1% of 64 KiB is 655 bytes: less than one 16 x 16 canvas, and two
+          // of the one-row APNG's 64 x 1. Fewer than all of them either way.
+          EXPECT_LT(share, canvas);
+          EXPECT_LT(most, (n - 1) / interval_for(n)) << c.label;
+        }
+      }
+    }
+  }
+  // Keeping nothing costs time and only time.
+  EXPECT_GT(none_cost, default_cost) << c.label;
+}
+#endif
 
 namespace {
 

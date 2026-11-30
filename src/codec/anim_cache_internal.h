@@ -43,6 +43,17 @@
  *   N + N(k+1)/2 frame draws instead of N(N+1)/2.  A forward walk draws one
  *   frame at a time and passes through no such frame, so it takes none: the
  *   memory is only spent by an order of access that needs it.
+ * - **The window** (GIMG_Decode_Options.anim_backward =
+ *   GIMG_ANIM_BACKWARD_WINDOW only): the canvases that are the inputs to the
+ *   frames between one checkpoint's frame c and the next, c + 1 to
+ *   c + k - 1.  A decode under that option that draws from below its frame
+ *   keeps the inputs it passes in its own stretch (frames past c and before
+ *   the one it returns), so the next decode of a reverse walk finds the input
+ *   to its frame there and draws one frame: about 2N frame draws for the
+ *   walk instead of N(k+1)/2, for at most k - 1 more canvases.  A decode
+ *   under it whose frame is in another stretch empties the window first; a
+ *   window entry that lends a WebP state is used up.  A forward walk passes
+ *   no frame below its own, and fills none.
  *
  * What a canvas holds besides its pixels is the codec's: APNG keeps the
  * rectangle a frame that disposes to the previous content saved (`aux`, the
@@ -61,12 +72,15 @@
  * them would.  A canvas past log_frames is not used.
  *
  * **Memory.**  Every block goes through the document's allocator, so a decode
- * that takes one holds it under that decode's `max_memory`.  A checkpoint is
- * only taken when the cap has room for it (asked without recording a
- * refusal), and the checkpoints together never hold more than a quarter of
- * the `max_memory` of the decode that takes the latest one.  At most the
- * cache holds the head, fewer than sqrt(N) checkpoints, and the log (one
- * GIMG_Diagnostic for each recovery made in frames [0, log_frames)).
+ * that takes one holds it under that decode's `max_memory`.  A checkpoint or
+ * a window entry is only taken when the cap has room for it (asked without
+ * recording a refusal), and together they never hold more than the share of
+ * the `max_memory` of the decode that takes the latest one that its
+ * GIMG_Decode_Options.anim_keep names (a quarter by default; none at
+ * GIMG_ANIM_KEEP_NONE).  A checkpoint that needs room the window holds
+ * empties the window.  At most the cache holds the head, fewer than sqrt(N)
+ * checkpoints, k - 1 window entries, and the log (one GIMG_Diagnostic for
+ * each recovery made in frames [0, log_frames)).
  *
  * **Failing to keep one only costs speed.**  Allocation, the cap, or another
  * thread holding the state a canvas needs: each means a decode starts from an
@@ -83,8 +97,9 @@
  *
  * **Threads.**  Every field after load is guarded by `lock`.  Canvases are
  * copied in and out under it; a WebP sequence state is moved out of the head
- * (the decode that takes it owns it, and another finds it gone and starts
- * earlier) and copied out of a checkpoint (which keeps its own).
+ * the decode that takes it owns it, and another finds it gone and starts
+ * earlier), copied out of a checkpoint (which keeps its own) and moved out of
+ * a window entry (which is then given back).
  */
 
 #ifndef GHOTI_IO_GIMG_SRC_CODEC_ANIM_CACHE_INTERNAL_H
@@ -138,6 +153,11 @@ typedef struct {
   size_t slot_count;   ///< Checkpoints there is room for (0 when none).
   gimg_anim_snap_t * slots;
   size_t slots_held;   ///< Bytes the checkpoints hold together.
+  /** The window: entry e is the input to frame window_base + e + 1. */
+  gimg_anim_snap_t * window;
+  size_t window_count; ///< Entries there is room for: k - 1 (0 when none).
+  size_t window_base;  ///< The checkpoint frame (a multiple of k) it follows.
+  size_t window_held;  ///< Bytes the window holds.
   gimg_anim_snap_t head;
   /** Every recovery frames [0, log_frames) make, in frame order. */
   GIMG_Diagnostic * log;
@@ -188,18 +208,31 @@ typedef struct {
   gimg_anim_cache_t * cache; ///< NULL: the decode uses none.
   uint64_t id;
   bool store;           ///< Whether it may take canvases.
-  size_t taken;         ///< Checkpoints it took.
-  size_t cap;           ///< Most bytes the checkpoints may hold.
+  size_t taken;         ///< Checkpoints and window entries it took.
+  size_t cap;           ///< Most bytes checkpoints and window may hold.
+  bool window;          ///< Whether it fills the window (anim_backward).
+  size_t target;        ///< The frame it returns (set by resume).
   bool refused_before;  ///< Whether the budget had refused one already.
 } gimg_anim_pass_t;
 
 /**
+ * The most the checkpoints and the window may hold for a decode whose
+ * `max_memory` (resolved: GIMG_DEFAULT_MAX_MEMORY for 0) is @p max_memory and
+ * whose GIMG_Decode_Options.anim_keep is @p keep: 0 at GIMG_ANIM_KEEP_NONE,
+ * GIMG_LIMIT_NONE when @p max_memory is, otherwise the share (a quarter at
+ * GIMG_ANIM_KEEP_DEFAULT) rounded down, computed without overflow.
+ */
+size_t gimg_anim_keep_cap(size_t max_memory, uint8_t keep);
+
+/**
  * Begin a decode.  @p cache NULL, not planned for more than one frame, or
- * without its lock gives a pass that uses no cache.  @p limits are the
- * decode's (resolved); its max_memory sets the checkpoints' quarter.
+ * without its lock gives a pass that uses no cache.  @p options are the
+ * decode's, or NULL: the max_memory of their limits and their anim_keep set
+ * the ceiling (gimg_anim_keep_cap()), and their anim_backward whether the
+ * pass fills the window.
  */
 void gimg_anim_pass_begin(gimg_anim_pass_t * pass, gimg_anim_cache_t * cache,
-    const GIMG_Limits * limits);
+    const GIMG_Decode_Options * options);
 
 /**
  * After an attempt ended with @p r: whether to make it again.  Yes only when
@@ -258,7 +291,9 @@ GIMG_NODISCARD GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_
  * Whether the decode should keep the canvas it is about to draw frame @p f
  * on (@p view): @p f is a checkpoint's frame, that checkpoint is empty or was
  * drawn under another key or size, and @p bytes more (everything the
- * checkpoint would hold) fit the checkpoints' quarter.
+ * checkpoint would hold) fit the ceiling with the other checkpoints; or the
+ * pass fills the window, @p f is below its frame in the same stretch between
+ * checkpoints, that entry is empty, and @p bytes fit beside everything else.
  */
 bool gimg_anim_cache_wants(const gimg_anim_pass_t * pass, size_t f,
     const gimg_anim_view_t * view, size_t bytes);
@@ -266,7 +301,8 @@ bool gimg_anim_cache_wants(const gimg_anim_pass_t * pass, size_t f,
 /**
  * Keep the canvas that is the input to frame @p f, which the decode holds in
  * @p view (`aux` too, when the codec has one and @p with_aux), with a copy of
- * @p seq when it is not NULL.  Copies everything; the caller keeps its own.
+ * @p seq when it is not NULL, as a checkpoint or a window entry
+ * (gimg_anim_cache_wants()).  Copies everything; the caller keeps its own.
  * Each copy is taken only when the cap has room for it.
  */
 void gimg_anim_cache_checkpoint(gimg_anim_pass_t * pass, size_t f, int flag,
@@ -293,6 +329,10 @@ void gimg_anim_cache_finish(gimg_anim_pass_t * pass, size_t index, int flag,
  * the head is the input to (0 when none).  For tests. */
 void gimg_anim_cache_stats(gimg_anim_cache_t * cache, size_t * out_checkpoints,
     size_t * out_checkpoint_bytes, size_t * out_head_next);
+
+/** What the window holds now: entries kept and their bytes.  For tests. */
+void gimg_anim_cache_window_stats(gimg_anim_cache_t * cache,
+    size_t * out_entries, size_t * out_bytes);
 
 /** The cache of a document loaded by the GIF, PNG (APNG only) or WebP
  * codec, or NULL.  For tests (anim_cache_doc.c). */

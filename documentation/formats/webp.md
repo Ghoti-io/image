@@ -149,8 +149,10 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   state each, and a log of the frames' recoveries (one `GIMG_Diagnostic`
   each). Every block is taken through the document's allocator and so under
   the `max_memory` of the decode that takes it; a checkpoint is taken only
-  when the cap has room for it, the checkpoints never hold more than a quarter
-  of that decode's `max_memory` together, and a decode that runs out of
+  when the cap has room for it, the checkpoints (and the window, below)
+  never hold more than the share of that decode's `max_memory` its
+  `GIMG_Decode_Options.anim_keep` names together (a quarter by default, 1 to
+  100 percent, or nothing at `GIMG_ANIM_KEEP_NONE`), and a decode that runs out of
   memory after taking some gives them back and is made again without them (as
   is the turn to an EXIF orientation made after the decode in the same call),
   so a checkpoint only ever costs speed (the smallest `max_memory` a cold decode
@@ -163,6 +165,11 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   reverse walk of 100 lossless frames 2871 against 413 (7.0 times; 20502, 51
   times, before the checkpoints), and of the 49-frame file with 44 inter
   frames 3292 against 629 (5.2 times; 14756, 25 times, before).
+  With `GIMG_Decode_Options.anim_backward` = `GIMG_ANIM_BACKWARD_WINDOW` a decode that draws up from a checkpoint also keeps the canvases between it and its frame (the *window*, at most k - 1), so the decodes of a reverse walk after it draw one frame each: about 2N frame draws for the walk instead of N(k+1)/2, for up to twice the checkpoints' memory (`testAnim_decode_cost`: 400 frames, a quarter to a third of the bounded walk's allocation calls). A window entry
+  before a lossy inter frame keeps its own copy of the VP8 sequence state,
+  which the decode that starts there takes over. On the 49-frame file with 44
+  inter frames a reverse walk costs 2167 allocation calls against 3292
+  bounded, and holds at most 180236 bytes above the load against 118566.
   The cache also keeps what decoding the frames it covers recovered from,
   and a decode that starts from it reports those again (see Recoveries).
 - **Duration.** An ANMF duration is 24 bits of milliseconds and an item's

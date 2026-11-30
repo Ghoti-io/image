@@ -548,7 +548,7 @@ GIMG_NODISCARD GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item *
   gimg_gif_doc_state_t * cache_state =
       (gimg_gif_doc_state_t *)doc->codec_private;
   gimg_anim_pass_t pass;
-  gimg_anim_pass_begin(&pass, &cache_state->cache, limits);
+  gimg_anim_pass_begin(&pass, &cache_state->cache, options);
 
   // Recoveries are gathered here whatever the caller asked for: those made
   // drawing the frames go into the cache's log, and the caller's list

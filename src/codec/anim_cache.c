@@ -61,6 +61,20 @@ size_t gimg_anim_cache_interval(size_t frame_count) {
   return lo;
 }
 
+size_t gimg_anim_keep_cap(size_t max_memory, uint8_t keep) {
+  if (keep == GIMG_ANIM_KEEP_NONE) {
+    return 0u;
+  }
+  if (max_memory == GIMG_LIMIT_NONE) {
+    return GIMG_LIMIT_NONE;
+  }
+  // The share rounded down, by parts so that nothing overflows: with
+  // m = 100q + r, floor(m * p / 100) = q * p + floor(r * p / 100).  At the
+  // default of 25 it is floor(m / 4), the quarter it always was.
+  const size_t p = keep == GIMG_ANIM_KEEP_DEFAULT ? 25u : (size_t)keep;
+  return (max_memory / 100u) * p + (max_memory % 100u) * p / 100u;
+}
+
 void gimg_anim_cache_init(gimg_anim_cache_t * cache,
     const GIMG_Allocator * alloc, const gimg_anim_seq_ops_t * seq_ops) {
   memset(cache, 0, sizeof(*cache));
@@ -88,6 +102,15 @@ void gimg_anim_cache_plan(gimg_anim_cache_t * cache, size_t frame_count) {
   if (cache->slots) {
     cache->slot_count = slots;
   }
+  // The window's table: one entry for each frame between two checkpoints'.
+  // Taken here for the same reason, and without it there is no window.
+  if (cache->interval >= 2u) {
+    cache->window = (gimg_anim_snap_t *)gimg_calloc(
+        cache->allocator, cache->interval - 1u, sizeof(gimg_anim_snap_t));
+    if (cache->window) {
+      cache->window_count = cache->interval - 1u;
+    }
+  }
 }
 
 static void snap_release(gimg_anim_cache_t * cache, gimg_anim_snap_t * s) {
@@ -99,6 +122,20 @@ static void snap_release(gimg_anim_cache_t * cache, gimg_anim_snap_t * s) {
   memset(s, 0, sizeof(*s));
 }
 
+/** Give back every window entry; whether there was one.  Under the lock (or
+ * where nothing else can reach the cache). */
+static bool window_release(gimg_anim_cache_t * cache) {
+  bool held = false;
+  for (size_t e = 0; e < cache->window_count; e++) {
+    if (cache->window[e].next) {
+      held = true;
+      snap_release(cache, &cache->window[e]);
+    }
+  }
+  cache->window_held = 0u;
+  return held;
+}
+
 void gimg_anim_cache_free(gimg_anim_cache_t * cache) {
   if (!cache) {
     return;
@@ -107,6 +144,8 @@ void gimg_anim_cache_free(gimg_anim_cache_t * cache) {
     snap_release(cache, &cache->slots[j]);
   }
   gimg_free(cache->allocator, cache->slots);
+  (void)window_release(cache);
+  gimg_free(cache->allocator, cache->window);
   snap_release(cache, &cache->head);
   gimg_free(cache->allocator, cache->log);
   if (cache->lock_ready) {
@@ -150,6 +189,9 @@ bool gimg_anim_cache_clear(gimg_anim_cache_t * cache) {
     }
   }
   cache->slots_held = 0u;
+  if (window_release(cache)) {
+    held = true;
+  }
   GCU_MUTEX_UNLOCK(cache->lock);
   snap_release(cache, &head);
   gimg_free(cache->allocator, log);
@@ -183,22 +225,49 @@ void gimg_anim_cache_stats(gimg_anim_cache_t * cache, size_t * out_checkpoints,
   }
 }
 
+void gimg_anim_cache_window_stats(gimg_anim_cache_t * cache,
+    size_t * out_entries, size_t * out_bytes) {
+  size_t n = 0;
+  size_t bytes = 0;
+  if (cache && cache->lock_ready) {
+    GCU_MUTEX_LOCK(cache->lock);
+    for (size_t e = 0; e < cache->window_count; e++) {
+      if (cache->window[e].next) {
+        n++;
+      }
+    }
+    bytes = cache->window_held;
+    GCU_MUTEX_UNLOCK(cache->lock);
+  }
+  if (out_entries) {
+    *out_entries = n;
+  }
+  if (out_bytes) {
+    *out_bytes = bytes;
+  }
+}
+
 void gimg_anim_pass_begin(gimg_anim_pass_t * pass, gimg_anim_cache_t * cache,
-    const GIMG_Limits * limits) {
+    const GIMG_Decode_Options * options) {
   memset(pass, 0, sizeof(*pass));
   if (!cache || !cache->lock_ready || cache->frame_count < 2u) {
     return;
   }
   pass->cache = cache;
   pass->store = true;
-  // The decode's own cap, as gimg_item_decode() resolved it; a quarter of it
-  // for the checkpoints, so that what a document keeps between decodes is
-  // never most of what one decode may use.
+  // The decode's own cap, as gimg_item_decode() resolved it, and the share
+  // of it the caller lets the document keep (a quarter unless asked), so that
+  // by default what a document keeps between decodes is never most of what
+  // one decode may use.
+  const GIMG_Limits * limits = options ? options->limits : NULL;
   size_t cap = limits ? limits->max_memory : 0u;
   if (cap == 0u) {
     cap = GIMG_DEFAULT_MAX_MEMORY;
   }
-  pass->cap = cap == GIMG_LIMIT_NONE ? GIMG_LIMIT_NONE : cap / 4u;
+  pass->cap = gimg_anim_keep_cap(
+      cap, options ? options->anim_keep : (uint8_t)GIMG_ANIM_KEEP_DEFAULT);
+  pass->window = options && cache->window_count > 0u &&
+      options->anim_backward == GIMG_ANIM_BACKWARD_WINDOW;
   pass->refused_before = gimg_budget_refused();
   GCU_MUTEX_LOCK(cache->lock);
   pass->id = ++cache->passes;
@@ -218,6 +287,13 @@ static bool pass_release(gimg_anim_pass_t * pass) {
     gimg_anim_snap_t * s = &cache->slots[j];
     if (s->next && s->pass == pass->id) {
       cache->slots_held -= s->held;
+      snap_release(cache, s);
+    }
+  }
+  for (size_t e = 0; e < cache->window_count; e++) {
+    gimg_anim_snap_t * s = &cache->window[e];
+    if (s->next && s->pass == pass->id) {
+      cache->window_held -= s->held;
       snap_release(cache, s);
     }
   }
@@ -303,15 +379,31 @@ GIMG_NODISCARD GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_
   if (!cache) {
     return GIMG_OK;
   }
+  pass->target = index;
   GIMG_Result r = GIMG_OK;
   GCU_MUTEX_LOCK(cache->lock);
-  // Candidates in order of how far they get: the head, and the checkpoints
-  // at or below the frame from the highest down.  Checkpoint j is the input
-  // to frame (j+1)*k, so those with j < index/k qualify.
   const size_t k = cache->interval;
+  if (pass->window && cache->window_base != index / k * k) {
+    // The window serves one stretch between checkpoints, and this decode
+    // fills the one its frame is in: what another stretch left is given
+    // back first.
+    (void)window_release(cache);
+    cache->window_base = index / k * k;
+  }
+  // Candidates in order of how far they get: the head, the window entries
+  // at or below the frame and the checkpoints at or below it, each from the
+  // highest down.  Checkpoint j is the input to frame (j+1)*k, so those with
+  // j < index/k qualify; window entry e is the input to frame base + e + 1.
   size_t j = index / k;
   if (j > cache->slot_count) {
     j = cache->slot_count;
+  }
+  size_t w = 0;
+  if (cache->window_count && index > cache->window_base) {
+    w = index - cache->window_base;
+    if (w > cache->window_count) {
+      w = cache->window_count;
+    }
   }
   int head_need = snap_usable(cache, &cache->head, index, view);
   for (;;) {
@@ -321,13 +413,28 @@ GIMG_NODISCARD GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_
             0) {
       j--;
     }
+    int win_need = 0;
+    while (w > 0u &&
+        (win_need = snap_usable(cache, &cache->window[w - 1u], index, view)) ==
+            0) {
+      w--;
+    }
+    const size_t head_next = head_need ? cache->head.next : 0u;
+    const size_t win_next = w ? cache->window[w - 1u].next : 0u;
+    const size_t slot_next = j ? cache->slots[j - 1u].next : 0u;
     gimg_anim_snap_t * s = NULL;
     int need = 0;
-    if (head_need &&
-        (j == 0u || cache->head.next >= cache->slots[j - 1u].next)) {
+    bool from_window = false;
+    if (head_need && head_next >= win_next && head_next >= slot_next) {
       s = &cache->head;
       need = head_need;
       head_need = 0;
+    }
+    else if (w > 0u && win_next >= slot_next) {
+      s = &cache->window[w - 1u];
+      need = win_need;
+      from_window = true;
+      w--;
     }
     else if (j > 0u) {
       s = &cache->slots[j - 1u];
@@ -339,10 +446,11 @@ GIMG_NODISCARD GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_
     }
     void * seq = NULL;
     if (need == GIMG_ANIM_FROM_SEQ) {
-      if (s == &cache->head) {
+      if (s == &cache->head || from_window) {
         // Lent, not copied: the head's state is the decoder's to continue
         // and come back with, and a decode that finds it gone starts
-        // earlier.
+        // earlier.  A window entry's is moved out the same way, and the
+        // entry, of no use without it, is given back below.
         seq = s->seq;
         s->seq = NULL;
       }
@@ -364,6 +472,10 @@ GIMG_NODISCARD GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_
     for (size_t i = 0; i < n && r == GIMG_OK; i++) {
       const GIMG_Diagnostic * e = &cache->log[i];
       r = gimg_decode_replay(replay_to, e, e->item_index, e->offset);
+    }
+    if (from_window && seq) {
+      cache->window_held -= s->held;
+      snap_release(cache, s);
     }
     break;
   }
@@ -392,6 +504,39 @@ static bool slot_wanted(const gimg_anim_cache_t * cache,
   return bytes <= cap && others <= cap - bytes;
 }
 
+/** The window entry for frame @p f, or NULL when @p pass does not fill the
+ * window or @p f is not a frame it would keep: past the last checkpoint at or
+ * below the pass's frame, and below that frame. */
+static gimg_anim_snap_t * window_for(
+    const gimg_anim_cache_t * cache, const gimg_anim_pass_t * pass, size_t f) {
+  const size_t k = cache->interval;
+  if (!pass->window || f % k == 0u || f >= pass->target ||
+      f / k != pass->target / k) {
+    return NULL;
+  }
+  const size_t e = f - f / k * k - 1u;
+  return e < cache->window_count ? &cache->window[e] : NULL;
+}
+
+/** Whether window entry @p s, the input to frame @p f, should be filled with
+ * @p bytes under @p key: the window is this stretch's, the entry is empty or
+ * other, and the bytes fit the ceiling beside the checkpoints and the rest of
+ * the window.  Under the lock. */
+static bool window_wanted(const gimg_anim_cache_t * cache,
+    const gimg_anim_snap_t * s, size_t f, uint32_t key, size_t canvas_bytes,
+    size_t bytes, size_t cap) {
+  const size_t k = cache->interval;
+  if (cache->window_base != f / k * k) {
+    return false;
+  }
+  if (s->next == f && s->key == key && s->canvas_bytes == canvas_bytes) {
+    return false;
+  }
+  const size_t others =
+      cache->slots_held + cache->window_held - (s->next ? s->held : 0u);
+  return bytes <= cap && others <= cap - bytes;
+}
+
 bool gimg_anim_cache_wants(const gimg_anim_pass_t * pass, size_t f,
     const gimg_anim_view_t * view, size_t bytes) {
   gimg_anim_cache_t * cache = pass->cache;
@@ -399,12 +544,15 @@ bool gimg_anim_cache_wants(const gimg_anim_pass_t * pass, size_t f,
     return false;
   }
   const gimg_anim_snap_t * s = slot_for(cache, f);
-  if (!s) {
+  const gimg_anim_snap_t * we = s ? NULL : window_for(cache, pass, f);
+  if (!s && !we) {
     return false;
   }
   GCU_MUTEX_LOCK(cache->lock);
-  const bool wanted =
-      slot_wanted(cache, s, view->key, view->canvas_bytes, bytes, pass->cap);
+  const bool wanted = s
+      ? slot_wanted(cache, s, view->key, view->canvas_bytes, bytes, pass->cap)
+      : window_wanted(
+            cache, we, f, view->key, view->canvas_bytes, bytes, pass->cap);
   GCU_MUTEX_UNLOCK(cache->lock);
   return wanted;
 }
@@ -430,7 +578,8 @@ void gimg_anim_cache_checkpoint(gimg_anim_pass_t * pass, size_t f, int flag,
     return;
   }
   gimg_anim_snap_t * slot = slot_for(cache, f);
-  if (!slot) {
+  gimg_anim_snap_t * entry = slot ? NULL : window_for(cache, pass, f);
+  if (!slot && !entry) {
     return;
   }
   gimg_anim_snap_t fresh;
@@ -465,14 +614,32 @@ void gimg_anim_cache_checkpoint(gimg_anim_pass_t * pass, size_t f, int flag,
   GCU_MUTEX_LOCK(cache->lock);
   // Asked again under the lock that the write is made under: another decode
   // may have filled the slot, or the others grown, since the caller asked.
-  if (slot_wanted(cache, slot, fresh.key, fresh.canvas_bytes, fresh.held,
-          pass->cap)) {
+  if (slot && slot_wanted(cache, slot, fresh.key, fresh.canvas_bytes,
+                  fresh.held, pass->cap)) {
     if (slot->next) {
       cache->slots_held -= slot->held;
       displaced = *slot;
     }
+    // A checkpoint has the first claim on the ceiling: when the window holds
+    // the room it needs, the window is given back.
+    const size_t after = cache->slots_held + fresh.held;
+    if (cache->window_held > 0u &&
+        (after > pass->cap || cache->window_held > pass->cap - after)) {
+      (void)window_release(cache);
+    }
     *slot = fresh;
     cache->slots_held += fresh.held;
+    memset(&fresh, 0, sizeof(fresh));
+    pass->taken++;
+  }
+  else if (entry && window_wanted(cache, entry, f, fresh.key,
+                        fresh.canvas_bytes, fresh.held, pass->cap)) {
+    if (entry->next) {
+      cache->window_held -= entry->held;
+      displaced = *entry;
+    }
+    *entry = fresh;
+    cache->window_held += fresh.held;
     memset(&fresh, 0, sizeof(fresh));
     pass->taken++;
   }

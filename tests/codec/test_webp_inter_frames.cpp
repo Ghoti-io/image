@@ -753,6 +753,40 @@ TEST(WebpInterRun, EveryOrderGivesTheColdDecode) {
   }
 }
 
+/** Under GIMG_ANIM_BACKWARD_WINDOW a window entry inside a run of inter
+ * frames carries a copy of the VP8 state, which the decode that starts there
+ * takes: every order still gives the cold decode, alone and mixed with
+ * bounded decodes, and a reverse walk costs less than a bounded one. */
+TEST(WebpInterRun, TheWindowGivesTheColdDecodeOverARun) {
+  const Bytes file = build_inter_animation();
+  const std::vector<Bytes> cold = cold_frames(file);
+  GIMG_Decode_Options window = GIMG_DECODE_OPTIONS_INIT;
+  window.anim_backward = GIMG_ANIM_BACKWARD_WINDOW;
+  GIMG_Decode_Options bounded = GIMG_DECODE_OPTIONS_INIT;
+  for (const char * kind :
+      {"sequential", "reverse", "random", "backward", "loop"}) {
+    Walk w(file);
+    Walk mixed(file);
+    size_t step = 0;
+    for (size_t i : order_of(kind, cold.size())) {
+      EXPECT_EQ(w.decode(i, &window), cold[i]) << "window " << kind << " " << i;
+      EXPECT_EQ(mixed.decode(i, step++ % 3 == 0 ? &bounded : &window), cold[i])
+          << "mixed " << kind << " " << i;
+    }
+  }
+  Walk rev_b(file);
+  Walk rev_w(file);
+  for (size_t i = cold.size(); i-- > 0;) {
+    rev_b.decode(i, &bounded);
+    rev_w.decode(i, &window);
+  }
+  std::printf("[cost] inter frames=%zu reverse bounded=%ld window=%ld; "
+      "most held above the load: bounded %zu, window %zu bytes\n",
+      cold.size(), rev_b.cost(), rev_w.cost(), rev_b.peak_above_load(),
+      rev_w.peak_above_load());
+  EXPECT_LT(rev_w.cost(), rev_b.cost());
+}
+
 TEST(WebpInterRun, WalkingARunOfInterFramesIsLinear) {
   const Bytes file = build_inter_animation();
   long per_frame = 0;
@@ -1063,15 +1097,23 @@ TEST(WebpInterRun, ConcurrentDecodesOfOneDocumentGiveTheColdDecode) {
   ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
+  // Two of the threads ask for the window (GIMG_ANIM_BACKWARD_WINDOW), one
+  // of them walking backwards, so that window entries and the states they
+  // carry are filled, taken and given back while the others decode.
+  GIMG_Decode_Options window = GIMG_DECODE_OPTIONS_INIT;
+  window.anim_backward = GIMG_ANIM_BACKWARD_WINDOW;
   std::vector<std::thread> threads;
   std::vector<int> bad(4, 0);
   for (int t = 0; t < 4; ++t) {
     threads.emplace_back([&, t]() {
       uint32_t s = 100u + static_cast<uint32_t>(t);
       for (size_t k = 0; k < 120; ++k) {
-        const size_t i = t == 0 ? k % cold.size() : next_rand(s) % cold.size();
+        const size_t i = t == 0 ? k % cold.size()
+            : t == 3 ? cold.size() - 1u - k % cold.size()
+                     : next_rand(s) % cold.size();
         GIMG_Raster * r = nullptr;
-        if (gimg_item_decode(gimg_doc_item(doc, i), nullptr, &r) != GIMG_OK ||
+        if (gimg_item_decode(gimg_doc_item(doc, i), t >= 2 ? &window : nullptr,
+                &r) != GIMG_OK ||
             Walk::pixels(r) != cold[i]) {
           bad[static_cast<size_t>(t)]++;
         }
