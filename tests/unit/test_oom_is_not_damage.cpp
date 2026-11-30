@@ -21,28 +21,42 @@
 /**
  * @file
  *
- * A refused allocation is reported as GIMG_ERR_OOM, never as damage.
+ * A refused allocation is reported as GIMG_ERR_OOM, never as damage, and
+ * every block a failed load or decode took is given back.
  *
- * The leak sweeps in test_alloc_failure.cpp ask whether a failed load or
- * decode gave every block back, and accept almost any code for the failure:
- * GIMG_ERR_CORRUPT among them.  That is the defect this file is about.  A
- * caller told the file is corrupt drops it; a caller told the memory ran out
- * can retry with more, and the animation cache's own retry
- * (gimg_anim_pass_retry()) only runs for GIMG_ERR_OOM.  A file that loads and
- * decodes cleanly is not damaged, so whatever single allocation is refused,
- * the answer is one of:
+ * This is the library's one sweep of loads and decodes under a refused
+ * allocation.  The two that test_alloc_failure.cpp held until 2026-11-29 asked
+ * only whether a failed load or decode gave every block back, and accepted
+ * almost any code for the failure: GIMG_ERR_CORRUPT among them.  That is the
+ * defect this file is about.  A caller told the file is corrupt drops it; a
+ * caller told the memory ran out can retry with more, and the animation
+ * cache's own retry (gimg_anim_pass_retry()) only runs for GIMG_ERR_OOM.  A
+ * refused allocation says nothing about the file, so whatever single
+ * allocation is refused, the answer is one of:
  *
  *  - **GIMG_ERR_OOM.**
- *  - **GIMG_OK with the same document**: the same item count and, for each
- *    item decoded, the same pixels in the same format.  A block the library
- *    can do without (an animation checkpoint) costs time, not output.
+ *  - **The same result with the same document**: the result the clean run
+ *    had, the same item count and, for each item decoded, the same pixels in
+ *    the same format.  A block the library can do without (an animation
+ *    checkpoint) costs time, not output.  The clean run's result is usually
+ *    GIMG_OK; for a file that loads and whose pixels are damaged it is that
+ *    item's error, and a refusal must not turn it into another one, or into
+ *    success.
  *  - **GIMG_OK, leniently, with less**, but only when every diagnostic the
  *    clean run did not make says the memory was refused (gimg_left_out()).
  *    A drop for memory that is reported as a recovery from damage ("could
  *    not be read"), or not at all, fails.
  *
+ * And whatever the answer, nothing the call took is left allocated.
+ *
  * Strict is swept separately: a strict load or decode returns everything the
  * file holds or an error, so there it is GIMG_ERR_OOM or the same document.
+ *
+ * Every fixture that loads is a subject, the ones whose decode then fails
+ * included: the load's own allocations are refused either way, and the
+ * decoder's on the way to the damage.  A fixture that does not load at all
+ * has no allocation of its own to refuse past the point where it is refused,
+ * and is left out.
  *
  * Every codec's allocator is swapped for the failing one, not only the
  * codec that owns the file: a TIFF's JPEG strips are decoded by the JPEG
@@ -91,6 +105,7 @@ bool read_file(const std::string & path, std::vector<uint8_t> & out) {
 /** What one load and decode produced. */
 struct Outcome {
   GIMG_Result r = GIMG_OK;
+  bool loaded = false;  ///< gimg_doc_load() succeeded.
   size_t items = 0;
   std::vector<std::pair<uint64_t, std::string>> pictures; ///< Hash, format.
   std::vector<std::string> said;  ///< Every diagnostic, load and decode.
@@ -150,6 +165,7 @@ Outcome run(const std::vector<uint8_t> & bytes, Failing & f, bool strict) {
   GIMG_Doc * doc = nullptr;
   o.r = gimg_doc_load(in, &lopts, &d, &doc);
   if (o.r == GIMG_OK && doc) {
+    o.loaded = true;
     o.items = gimg_doc_item_count(doc);
     std::vector<size_t> which = {0u};
     if (o.items > 1u) { which.push_back(1u); }
@@ -250,10 +266,23 @@ std::vector<std::string> names_in(const Dir & d) {
   return names;
 }
 
+/** The fixtures each reach machinery no other one does (arithmetic
+ * conditioning, a restart interval, a hierarchical sequence's frames, a
+ * lossless frame, 12-bit samples, subsampled CMYK, an Exif thumbnail), so a
+ * rename that takes one out of the tree is said rather than narrowing the
+ * sweep quietly. */
+const char * const kRequired[] = {"plain_gray.jpg", "progressive_sample.jpg",
+    "arith_rgb_64x64_420.jpg", "libjpeg_restart_rgb.jpg",
+    "hier_gray_2level.jpg", "hier_gray_lossless.jpg",
+    "hier_rgb_progressive.jpg", "hier_noninterleaved_444.jpg",
+    "baseline_gray12.jpg", "cmyk_ljt_sub.jpg", "png_exif.png"};
+
 /** The sweep for one mode; reports the first offence per fixture. */
 void sweep(bool strict) {
   long swept = 0, injections = 0, ooms = 0, same = 0, lenient_drops = 0;
-  std::map<std::string, long> per_codec;
+  long failing = 0;  // Subjects whose clean decode fails.
+  std::map<std::string, long> per_codec, per_codec_refusals;
+  std::vector<std::string> seen;
   for (const Dir & d : fixture_dirs()) {
     const std::vector<std::string> names = names_in(d);
     if (names.empty() && d.made && !oracle_gate::required()) {
@@ -261,6 +290,7 @@ void sweep(bool strict) {
       std::printf("  %s: not swept, no files in %s (GIMG_ORACLE_REQUIRED=0)\n",
           d.codec, d.path.c_str());
       per_codec[d.codec] = 3;
+      per_codec_refusals[d.codec] = 20;
       continue;
     }
     EXPECT_FALSE(names.empty())
@@ -272,23 +302,30 @@ void sweep(bool strict) {
       Failing probe;
       init(probe);
       const Outcome clean = run(bytes, probe, strict);
-      // A file that does not load and decode cleanly is not a subject:
-      // plenty of the fixtures are malformed on purpose.
-      if (clean.r != GIMG_OK || probe.attempts == 0) { continue; }
+      // A file that does not load is not a subject: plenty of the fixtures
+      // are malformed on purpose, and the load refuses them.
+      if (!clean.loaded || probe.attempts == 0) { continue; }
+      EXPECT_EQ(probe.outstanding, 0)
+          << d.codec << "/" << name << ": " << probe.outstanding
+          << " block(s) kept when nothing was refused";
       swept++;
       per_codec[d.codec]++;
+      if (clean.r != GIMG_OK) { failing++; }
+      seen.push_back(name.substr(name.rfind('/') + 1u));
       for (long n = 1; n <= probe.attempts; n++) {
         Failing f;
         init(f);
         f.fail_at = n;
         const Outcome got = run(bytes, f, strict);
         injections++;
+        per_codec_refusals[d.codec]++;
         std::string why;
         if (got.r == GIMG_ERR_OOM) {
           ooms++;
         }
-        else if (got.r != GIMG_OK) {
-          why = std::string("returned ") + gimg_result_string(got.r);
+        else if (got.r != clean.r) {
+          why = std::string("returned ") + gimg_result_string(got.r) +
+              " (" + gimg_result_string(clean.r) + " when nothing is refused)";
         }
         else if (got.same_document(clean)) {
           same++;
@@ -313,26 +350,41 @@ void sweep(bool strict) {
                         << (strict ? " (strict)" : " (lenient)")
                         << ": allocation " << n << " of " << probe.attempts
                         << " was refused and the call " << why;
-          break;  // One report per fixture is enough to act on.
         }
         if (f.outstanding != 0) {
-          ADD_FAILURE() << d.codec << "/" << name << ": allocation " << n
-                        << " refused, " << f.outstanding
-                        << " block(s) not given back";
-          break;
+          ADD_FAILURE() << d.codec << "/" << name
+                        << (strict ? " (strict)" : " (lenient)")
+                        << ": allocation " << n << " refused, "
+                        << f.outstanding << " block(s) not given back";
+        }
+        if (!why.empty() || f.outstanding != 0) {
+          break;  // One report per fixture is enough to act on.
         }
       }
     }
   }
-  std::printf("  %s: %ld fixtures, %ld refusals: %ld GIMG_ERR_OOM, %ld the "
-              "same document, %ld dropped something and said memory\n",
-      strict ? "strict" : "lenient", swept, injections, ooms, same,
+  std::printf("  %s: %ld fixtures (%ld whose decode fails), %ld refusals: "
+              "%ld GIMG_ERR_OOM, %ld the same document, %ld dropped "
+              "something and said memory\n",
+      strict ? "strict" : "lenient", swept, failing, injections, ooms, same,
       lenient_drops);
+  EXPECT_GT(swept, 50) << "a sweep this narrow is not measuring what it "
+                          "claims to";
   // Each codec is held to a floor of its own, so a directory that stopped
   // loading does not hide behind the others' totals.
   for (const Dir & d : fixture_dirs()) {
     EXPECT_GE(per_codec[d.codec], 3)
         << d.codec << ": only " << per_codec[d.codec] << " fixtures swept";
+    EXPECT_GE(per_codec_refusals[d.codec], 20)
+        << d.codec << ": only " << per_codec_refusals[d.codec]
+        << " allocations refused";
+  }
+  if (!strict) {
+    for (const char * want : kRequired) {
+      EXPECT_NE(std::find(seen.begin(), seen.end(), std::string(want)),
+          seen.end())
+          << want << " is no longer among the fixtures this sweep loads";
+    }
   }
 }
 

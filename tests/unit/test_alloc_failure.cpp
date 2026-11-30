@@ -1,18 +1,26 @@
 /**
  * @file
  *
- * What the codecs do when an allocation fails partway through a load.
+ * What the library does when an allocation fails partway through a call.
  *
- * An error-cleanup path is unreachable from a well-formed file: the arms that
+ * An error-cleanup path is unreachable from a well-formed input: the arms that
  * free partial state and return GIMG_ERR_OOM only run when something ran out
  * of memory, which no fixture can arrange. So this injects the failure. An
- * allocator that fails its Nth call, swept over every N a successful load
- * uses, reaches each of those arms in turn.
+ * allocator that fails its Nth call, swept over every N a successful call
+ * uses, reaches each of those arms in turn: the Exif entry points, the
+ * writers, the operations and a re-save of every fixture.
  *
  * The assertion is not "it returned an error". It is that **every block the
- * codec took is handed back** whichever allocation failed, so a caller who
- * retries after an OOM is not leaking a little more each time. A crash or a
- * leak here is a real defect; a clean error is the contract.
+ * call took is handed back** whichever allocation failed, so a caller who
+ * retries after an OOM is not leaking a little more each time, and that the
+ * failure is GIMG_ERR_OOM. A crash or a leak here is a real defect; a clean
+ * error is the contract.
+ *
+ * Loads and decodes are swept in test_oom_is_not_damage.cpp, which holds
+ * them to the same two things and to what a call that survives returns.
+ * The load and decode sweeps that were here accepted GIMG_ERR_CORRUPT, among
+ * other codes, for a refused allocation; they were folded into that one on
+ * 2026-11-29 so that one sweep, with one rule, covers every fixture.
  *
  * Copyright 2026 by Corey Pennycuff
  */
@@ -31,7 +39,6 @@
 #include <dirent.h>
 #include <algorithm>
 #include <functional>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -61,211 +68,6 @@ bool read_file(const char * dir, const char * name, std::vector<uint8_t> & out) 
   return ok;
 }
 
-/** Load `bytes` with the named codec's allocator swapped for `f`. */
-GIMG_Result load_with(const char * codec_name, const std::vector<uint8_t> & bytes,
-    Failing & f) {
-  GIMG_Codec * codec = gimg_codec_by_name(codec_name);
-  if (!codec) { return GIMG_ERR_UNSUPPORTED; }
-  const GIMG_Allocator * saved = codec->allocator;
-  codec->allocator = &f.a;
-
-  GIMG_Stream * in = nullptr;
-  // The stream keeps the default allocator: only the codec's own allocations
-  // are under test, and a stream that failed to build would not reach one.
-  GIMG_Result r = gimg_stream_create_memory(bytes.data(), bytes.size(), &in);
-  if (r == GIMG_OK) {
-    GIMG_Doc * doc = nullptr;
-    r = gimg_doc_load(in, nullptr, nullptr, &doc);
-    if (r == GIMG_OK && doc) {
-      gimg_doc_destroy(doc);
-    }
-    else if (doc) {
-      ADD_FAILURE() << "load failed but still set *out_doc";
-      gimg_doc_destroy(doc);
-    }
-    gimg_stream_destroy(in);
-  }
-  codec->allocator = saved;
-  return r;
-}
-
-/**
- * Load `bytes` and decode its first item, with the codec's allocator swapped
- * for `f` across both.
- *
- * One allocator for the whole thing rather than one swapped in for the decode:
- * the doc and its codec_private are built during the load, and freeing them
- * through a different allocator than built them is a bug in the test rather
- * than a test of the library. @p out_after_load receives the allocation count
- * at the moment the load finished, which is what lets the sweep inject into
- * the decode alone.
- */
-GIMG_Result load_and_decode_with(const char * codec_name,
-    const std::vector<uint8_t> & bytes, Failing & f, long * out_after_load) {
-  GIMG_Codec * codec = gimg_codec_by_name(codec_name);
-  if (!codec) { return GIMG_ERR_UNSUPPORTED; }
-  const GIMG_Allocator * saved = codec->allocator;
-  codec->allocator = &f.a;
-
-  GIMG_Stream * in = nullptr;
-  GIMG_Result r = gimg_stream_create_memory(bytes.data(), bytes.size(), &in);
-  if (r == GIMG_OK) {
-    GIMG_Doc * doc = nullptr;
-    r = gimg_doc_load(in, nullptr, nullptr, &doc);
-    if (out_after_load) { *out_after_load = f.attempts; }
-    if (r == GIMG_OK && doc) {
-      GIMG_Item * item = gimg_doc_item(doc, 0);
-      GIMG_Raster * raster = nullptr;
-      r = item ? gimg_item_decode(item, nullptr, &raster) : GIMG_ERR_INTERNAL;
-      if (raster) { gimg_raster_destroy(raster); }
-    }
-    if (doc) { gimg_doc_destroy(doc); }
-    gimg_stream_destroy(in);
-  }
-  codec->allocator = saved;
-  return r;
-}
-
-struct Case {
-  const char * codec;
-  const char * dir;
-  const char * file;
-};
-
-} // namespace
-
-/**
- * Every allocation failure during a load leaves nothing behind.
- *
- * The sweep is bounded by a clean run's allocation count, so it grows with
- * the loader rather than being a number someone picked.
- */
-TEST(AllocFailure, EveryFailedLoadFreesEverythingItTook) {
-  // Every fixture in the tree, for the same reason the decode sweep
-  // enumerates: which segments a loader walks is decided by the file, and a
-  // list of names samples an axis whose members each answer differently.  The
-  // eight names this used to carry never reached a thumbnail, so the arms that
-  // give one back when the document cannot take it had never run - and the
-  // loader attaches thumbnails from three different places.
-  const std::string root = std::string(GIMG_TEST_DATA_JPEG) + "/..";
-  const std::string bmp_dir = root + "/bmp";
-  const std::string gif_dir = root + "/gif";
-  const std::string tiff_dir = root + "/tiff";
-  const std::string ico_dir = root + "/ico";
-  const std::string webp_dir = root + "/webp";
-  struct Dir {
-    const char * codec;
-    const char * path;
-    const char * ext;
-  } dirs[] = {
-      {"jpeg", GIMG_TEST_DATA_JPEG, ".jpg"},
-      {"png", GIMG_TEST_DATA_PNG, ".png"},
-      {"bmp", bmp_dir.c_str(), ".bmp"},
-      {"gif", gif_dir.c_str(), ".gif"},
-      {"tiff", tiff_dir.c_str(), ".tif"},
-      {"ico", ico_dir.c_str(), ".ico"},
-      {"webp", webp_dir.c_str(), ".webp"},
-  };
-
-  long swept = 0, skipped = 0, injections = 0;
-  std::vector<std::string> seen;
-  // The totals above are global, so a codec whose fixtures stopped loading
-  // would leave them far above their floors and nobody would see it.  Each
-  // codec is held to a floor of its own.
-  std::map<std::string, std::pair<long, long>> per_codec; // swept, injected
-  for (const Dir & d : dirs) {
-    DIR * dp = opendir(d.path);
-    if (!dp) {
-      ADD_FAILURE() << "cannot read fixture directory " << d.path;
-      continue;
-    }
-    std::vector<std::string> names;
-    while (struct dirent * e = readdir(dp)) {
-      const std::string n = e->d_name;
-      if (n.size() > strlen(d.ext) &&
-          n.compare(n.size() - strlen(d.ext), strlen(d.ext), d.ext) == 0) {
-        names.push_back(n);
-      }
-    }
-    closedir(dp);
-    std::sort(names.begin(), names.end());
-
-    for (const std::string & name : names) {
-      std::vector<uint8_t> bytes;
-      if (!read_file(d.path, name.c_str(), bytes)) { continue; }
-
-      // A clean run first: it says how far to sweep, and a fixture that does
-      // not load on its own is not a subject - plenty here are deliberately
-      // malformed.
-      Failing probe;
-      init(probe);
-      if (load_with(d.codec, bytes, probe) != GIMG_OK) {
-        skipped++;
-        continue;
-      }
-      ASSERT_EQ(probe.outstanding, 0)
-          << name << " leaks on the success path: " << probe.outstanding
-          << " blocks";
-      const long total = probe.attempts;
-      if (total == 0) { skipped++; continue; }
-      swept++;
-      per_codec[d.codec].first++;
-      seen.push_back(name);
-
-      for (long n = 1; n <= total; n++) {
-        Failing f;
-        init(f);
-        f.fail_at = n;
-        const GIMG_Result r = load_with(d.codec, bytes, f);
-        injections++;
-        per_codec[d.codec].second++;
-        EXPECT_TRUE(r == GIMG_OK || r == GIMG_ERR_OOM ||
-            r == GIMG_ERR_CORRUPT || r == GIMG_ERR_FORMAT ||
-            r == GIMG_ERR_LIMIT || r == GIMG_ERR_UNSUPPORTED)
-            << name << ": allocation " << n << " of " << total
-            << " failed and the load returned " << (int)r;
-        EXPECT_EQ(f.outstanding, 0)
-            << name << ": " << f.outstanding
-            << " block(s) leaked when allocation " << n << " of " << total
-            << " failed";
-        if (f.outstanding != 0) {
-          break; // One report per fixture is enough to act on.
-        }
-      }
-    }
-  }
-
-  std::printf("  %ld fixtures swept, %ld skipped, %ld injected loads\n",
-      swept, skipped, injections);
-  ASSERT_GT(swept, 50)
-      << "only " << swept << " fixtures loaded cleanly - a sweep this narrow "
-                             "is not measuring what it claims to";
-  for (const Dir & d : dirs) {
-    const auto & c = per_codec[d.codec];
-    EXPECT_GE(c.first, 3) << d.codec << ": only " << c.first
-                          << " fixtures were swept";
-    EXPECT_GE(c.second, 20) << d.codec << ": only " << c.second
-                            << " allocation failures were injected";
-  }
-
-  // The segments that are easiest to lose.  Each carries state the others do
-  // not - arithmetic conditioning tables, a restart interval, a hierarchical
-  // sequence's per-frame state, a lossless frame, an Exif thumbnail, a JFXX
-  // one - so if a rename takes one out of the tree this sweep says so rather
-  // than quietly narrowing.
-  const char * required[] = {"plain_gray.jpg", "progressive_sample.jpg",
-      "arith_rgb_64x64_420.jpg", "libjpeg_restart_rgb.jpg",
-      "hier_gray_2level.jpg", "hier_gray_lossless.jpg", "baseline_gray12.jpg",
-      "png_exif.png"};
-  for (const char * want : required) {
-    EXPECT_NE(std::find(seen.begin(), seen.end(), std::string(want)),
-        seen.end())
-        << want << " is no longer among the fixtures this sweep loads";
-  }
-}
-
-namespace {
-
 /** One Exif call that allocates, named so a failure says which. */
 struct ExifOp {
   const char * name;
@@ -277,8 +79,8 @@ struct ExifOp {
 /**
  * The Exif entry points give back every block when an allocation fails.
  *
- * These are the other half of the same problem as the loader sweep above, and
- * they are reached differently: each takes an allocator as an argument, so no
+ * These are the other half of the same problem as the loader sweep in
+ * test_oom_is_not_damage.cpp, and they are reached differently: each takes an allocator as an argument, so no
  * codec has to be tampered with. What they share is that the arm returning
  * GIMG_ERR_OOM cannot be reached by any input at all - the file is either
  * well-formed or it is not, and neither makes malloc fail - so the failure has
@@ -299,133 +101,6 @@ struct ExifOp {
  * one and freed only on success, the count went from one to two on its own and
  * the sweep reported "1 block(s) leaked when allocation 2 of 2 failed".
  */
-/**
- * What the codecs do when an allocation fails partway through a **decode**.
- *
- * The sweep above stops at gimg_doc_load(), which parses the file and keeps
- * its segments. Most of what a codec allocates comes later: the coefficient
- * buffers, the per-component planes, the reference frame a hierarchical
- * sequence builds up. None of the arms that free those was on any sweep, so
- * the three `fail:` blocks in the hierarchical decoder - fifteen lines of
- * cleanup between them - had never run.
- *
- * Injection starts after the load has finished, so a failure lands in the
- * decode rather than re-testing what the load sweep already covers. The
- * assertion is the same one and it is the point: whichever allocation failed,
- * every block is handed back.
- */
-TEST(AllocFailure, EveryFailedDecodeFreesEverythingItTook) {
-  // Every fixture in the tree, not a chosen few. Which decoder a file reaches
-  // is decided by the file - precision, scan count, component count, entropy
-  // coder - so a list of names is a sample of an axis whose members each
-  // answer differently, and the earlier list of six reached one of the
-  // hierarchical decoder's three cleanup blocks. Enumerating is cheap here:
-  // the sweep is bounded by what a clean decode allocates, which is tens of
-  // calls, not by the size of the picture.
-  // bmp and gif have no define of their own; they are siblings of the two
-  // that do, which is how the conversion sweep reaches them as well.
-  const std::string root = std::string(GIMG_TEST_DATA_JPEG) + "/..";
-  const std::string bmp_dir = root + "/bmp";
-  const std::string gif_dir = root + "/gif";
-  const std::string tiff_dir = root + "/tiff";
-  const std::string ico_dir = root + "/ico";
-  const std::string webp_dir = root + "/webp";
-  struct Dir {
-    const char * codec;
-    const char * path;
-    const char * ext;
-  } dirs[] = {
-      {"jpeg", GIMG_TEST_DATA_JPEG, ".jpg"},
-      {"png", GIMG_TEST_DATA_PNG, ".png"},
-      {"bmp", bmp_dir.c_str(), ".bmp"},
-      {"gif", gif_dir.c_str(), ".gif"},
-      {"tiff", tiff_dir.c_str(), ".tif"},
-      {"ico", ico_dir.c_str(), ".ico"},
-      {"webp", webp_dir.c_str(), ".webp"},
-  };
-
-  long swept = 0, skipped = 0, injections = 0;
-  std::vector<std::string> seen;
-  for (const Dir & d : dirs) {
-    DIR * dp = opendir(d.path);
-    if (!dp) {
-      ADD_FAILURE() << "cannot read fixture directory " << d.path;
-      continue;
-    }
-    std::vector<std::string> names;
-    while (struct dirent * e = readdir(dp)) {
-      const std::string n = e->d_name;
-      if (n.size() > strlen(d.ext) &&
-          n.compare(n.size() - strlen(d.ext), strlen(d.ext), d.ext) == 0) {
-        names.push_back(n);
-      }
-    }
-    closedir(dp);
-    std::sort(names.begin(), names.end());
-
-    for (const std::string & name : names) {
-      std::vector<uint8_t> bytes;
-      if (!read_file(d.path, name.c_str(), bytes)) { continue; }
-
-      // A clean run first: it says how far to sweep, and a fixture that does
-      // not decode on its own is not a subject - plenty here are deliberately
-      // malformed.
-      Failing probe;
-      init(probe);
-      long after_load = 0;
-      if (load_and_decode_with(d.codec, bytes, probe, &after_load) != GIMG_OK) {
-        skipped++;
-        continue;
-      }
-      ASSERT_EQ(probe.outstanding, 0)
-          << name << " leaks on the success path: " << probe.outstanding
-          << " blocks";
-      const long total = probe.attempts;
-      if (total <= after_load) { skipped++; continue; }
-      swept++;
-      seen.push_back(name);
-
-      for (long n = after_load + 1; n <= total; n++) {
-        Failing f;
-        init(f);
-        f.fail_at = n;
-        long ignored = 0;
-        const GIMG_Result r =
-            load_and_decode_with(d.codec, bytes, f, &ignored);
-        injections++;
-        EXPECT_TRUE(r == GIMG_OK || r == GIMG_ERR_OOM ||
-            r == GIMG_ERR_CORRUPT || r == GIMG_ERR_FORMAT ||
-            r == GIMG_ERR_LIMIT || r == GIMG_ERR_UNSUPPORTED)
-            << name << ": allocation " << n << " of " << total
-            << " failed and the decode returned " << (int)r;
-        EXPECT_EQ(f.outstanding, 0)
-            << name << ": " << f.outstanding
-            << " block(s) leaked when allocation " << n << " of " << total
-            << " failed";
-      }
-    }
-  }
-
-  std::printf("  %ld fixtures swept, %ld skipped, %ld injected decodes\n",
-      swept, skipped, injections);
-  ASSERT_GT(swept, 50)
-      << "only " << swept << " fixtures decoded cleanly - a sweep this narrow "
-                             "is not measuring what it claims to";
-
-  // The decoders that are easiest to lose. Each reaches machinery none of the
-  // others does, so if a rename or a move takes one out of the tree this
-  // sweep should say so rather than quietly narrowing.
-  const char * required[] = {"hier_gray_2level.jpg", "hier_gray_lossless.jpg",
-      "hier_rgb_progressive.jpg", "hier_noninterleaved_444.jpg",
-      "progressive_sample.jpg", "arith_rgb_64x64_420.jpg",
-      "baseline_gray12.jpg", "cmyk_ljt_sub.jpg"};
-  for (const char * want : required) {
-    EXPECT_NE(std::find(seen.begin(), seen.end(), std::string(want)),
-        seen.end())
-        << want << " is no longer among the fixtures this sweep decodes";
-  }
-}
-
 TEST(AllocFailure, EveryFailedExifCallFreesEverythingItTook) {
   const std::vector<uint8_t> gps = exif_test::make_exif_with_gps();
   std::vector<uint8_t> jpg;
@@ -1166,8 +841,8 @@ GIMG_Result reload_and_resave(const char * codec_name,
  * it back.
  *
  * Injection starts after the load, because the load's own arms are what
- * EveryFailedLoadFreesEverythingItTook is for, and because the sweep would
- * otherwise be dominated by them.
+ * test_oom_is_not_damage.cpp sweeps, and because the sweep would otherwise be
+ * dominated by them.
  */
 TEST(AllocFailure, EveryFailedResaveFreesEverythingItTook) {
   const std::string root = std::string(GIMG_TEST_DATA_JPEG) + "/..";
