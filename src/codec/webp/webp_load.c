@@ -52,8 +52,8 @@ static void webp_load_diag(GIMG_Diagnostics * d, size_t offset,
 
 /** A load-time recovery, located: what the load adjusted or set aside and
  * went on without.  @p fourcc is the chunk's type as the file spells it. */
-static void webp_load_warn(GIMG_Diagnostics * d, uint32_t item, size_t offset,
-    uint32_t fourcc, const char * what) {
+static void webp_load_warn_as(GIMG_Diagnostics * d, uint32_t item,
+    size_t offset, uint32_t fourcc, GIMG_Diag_Cause cause, const char * what) {
   if (!d) {
     return;
   }
@@ -61,8 +61,15 @@ static void webp_load_warn(GIMG_Diagnostics * d, uint32_t item, size_t offset,
   // big-endian number, so 'ANMF' is 0x414E4D46.
   const uint32_t id = ((fourcc & 0xFFu) << 24) | ((fourcc & 0xFF00u) << 8) |
       ((fourcc >> 8) & 0xFF00u) | (fourcc >> 24);
-  gimg_diag_add(d, "webp", item, GIMG_DIAG_NO_INDEX, offset,
-      id, GIMG_DIAG_WARNING, what);
+  gimg_diag_recovery(d, "webp", item, GIMG_DIAG_NO_INDEX, offset, id, cause,
+      what);
+}
+
+/** webp_load_warn_as() for damage: a chunk the container specification does
+ * not allow where it is, or bytes that are no chunk. */
+static void webp_load_warn(GIMG_Diagnostics * d, uint32_t item, size_t offset,
+    uint32_t fourcc, const char * what) {
+  webp_load_warn_as(d, item, offset, fourcc, GIMG_DIAG_CAUSE_DAMAGE, what);
 }
 
 static uint32_t webp_u32(const unsigned char * p) {
@@ -488,7 +495,9 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
         }
       }
       else {
-        webp_load_diag(diagnostics, payload, GIMG_DIAG_WARNING,
+        // The default of max_metadata_size, which the caller did not set.
+        gimg_diag_recovery(diagnostics, "webp", GIMG_DIAG_NO_INDEX,
+            GIMG_DIAG_NO_INDEX, payload, 0u, GIMG_DIAG_CAUSE_LIMIT,
             "metadata chunk past the built-in guard; dropped");
       }
     }
@@ -572,8 +581,10 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
           ? (uint16_t)65535u
           : (uint16_t)fr->duration_ms;
       if (fr->duration_ms > 65535u) {
-        webp_load_warn(diagnostics, (uint32_t)i, fr->anmf_offset,
-            GIMG_WEBP_ANMF,
+        // ANMF's Frame Duration is 24 bits; an item's delay holds 16. A
+        // valid duration this library cannot hold.
+        webp_load_warn_as(diagnostics, (uint32_t)i, fr->anmf_offset,
+            GIMG_WEBP_ANMF, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
             "a frame duration over 65535 ms was clamped to 65535 ms");
       }
       set = gimg_item_set_frame_delay(item, num, 1000u);
@@ -658,8 +669,8 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
       goto meta_failed;
     }
     if (why) {
-      webp_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, state->iccp_offset,
-          GIMG_WEBP_ICCP, why);
+      webp_load_warn_as(diagnostics, GIMG_DIAG_NO_INDEX, state->iccp_offset,
+          GIMG_WEBP_ICCP, gimg_color_msg_cause(why), why);
       state->iccp_unusable = true;
     }
   }

@@ -534,10 +534,13 @@ no table of their own.
 ## What a decode or a load recovers from
 
 Each of these is reported, when the caller supplies diagnostics, as one
-`GIMG_DIAG_WARNING` with codec `"gif"`, and each fails a decode with
-`GIMG_ERR_CORRUPT` under `GIMG_Decode_Options.strict`, or a load under
-`GIMG_Load_Options.strict` (see
-@ref api_options_decode_diagnostics). `chunk_or_tag_id` names the block:
+`GIMG_DIAG_WARNING` with codec `"gif"`, and each fails a decode under
+`GIMG_Decode_Options.strict`, or a load under `GIMG_Load_Options.strict`,
+with the result its `cause` names (see
+@ref api_options_decode_diagnostics): `GIMG_ERR_CORRUPT`, each being damage,
+but for a comment extension past the built-in size guard, which a valid file
+may hold and is left out for the default of `max_metadata_size`
+(`GIMG_DIAG_CAUSE_LIMIT`, `GIMG_ERR_LIMIT`). `chunk_or_tag_id` names the block:
 `0x2C` an image, `0x21F9` a Graphic Control Extension, `0x21FE` a Comment
 Extension, `0x3B` the trailer, `0` the logical screen. `offset` is where that
 block's introducer is in the file, and `part_index` is always

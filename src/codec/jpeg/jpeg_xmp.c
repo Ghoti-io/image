@@ -38,11 +38,19 @@
 #include "../../meta/xmp_internal.h"
 #include "jpeg_internal.h"
 
+/** A load's recovery from @p cause in the XMP packets. */
+static void xmp_warn_as(GIMG_Diagnostics * d,
+    const gimg_jpeg_doc_state_t * state, GIMG_Diag_Cause cause,
+    const char * what) {
+  gimg_diag_recovery(d, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
+      state->app1_xmp_offset, (uint32_t)GIMG_JPEG_MARKER_APP1, cause, what);
+}
+
+/** xmp_warn_as() for damage: packets XMP Part 3 does not allow, or that
+ * contradict each other. */
 static void xmp_warn(
     GIMG_Diagnostics * d, const gimg_jpeg_doc_state_t * state, const char * what) {
-  gimg_diag_add(d, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
-      state->app1_xmp_offset, (uint32_t)GIMG_JPEG_MARKER_APP1,
-      GIMG_DIAG_WARNING, what);
+  xmp_warn_as(d, state, GIMG_DIAG_CAUSE_DAMAGE, what);
 }
 
 static uint32_t xmp_be32(const unsigned char * p) {
@@ -253,7 +261,8 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_xmp_reassemble(
   if (v == GIMG_METADATA_IMPLAUSIBLE) {
     gimg_free(alloc, part);
     gimg_free(alloc, used_at);
-    xmp_warn(diagnostics, state,
+    // The default of max_metadata_size, which the caller did not set.
+    xmp_warn_as(diagnostics, state, GIMG_DIAG_CAUSE_LIMIT,
         "extended XMP past the built-in size guard; not reassembled, kept "
         "as unknown segments");
     return GIMG_OK;

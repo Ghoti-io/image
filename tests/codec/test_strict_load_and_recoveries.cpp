@@ -909,11 +909,15 @@ TEST(PngColorRecoveries, ACicpTheColourLibraryCannotDescribeIsReported) {
     EXPECT_STREQ(diags[0].recommended_action, said);
     EXPECT_EQ(diags[0].chunk_or_tag_id, 0x63494350u); // 'cICP'
     EXPECT_EQ(diags[0].offset, 33u) << "the chunk, after the IHDR";
+    // A code point H.273 defines and this library has no description for
+    // is a valid file it cannot hold: refused as unsupported, not damaged.
+    EXPECT_EQ(diags[0].cause, GIMG_DIAG_CAUSE_UNREPRESENTABLE);
     std::vector<GIMG_Diagnostic> strict;
     EXPECT_EQ(decode_png_color(file, 1, nullptr, &strict, nullptr),
-        GIMG_ERR_CORRUPT);
+        GIMG_ERR_UNSUPPORTED);
     ASSERT_EQ(strict.size(), 1u);
     EXPECT_EQ(strict[0].severity, GIMG_DIAG_ERROR);
+    EXPECT_EQ(strict[0].cause, GIMG_DIAG_CAUSE_UNREPRESENTABLE);
   }
 }
 

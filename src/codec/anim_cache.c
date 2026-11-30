@@ -363,8 +363,7 @@ GIMG_NODISCARD GIMG_Result gimg_anim_cache_resume(gimg_anim_pass_t * pass, size_
     const size_t n = log_prefix(cache, s->next);
     for (size_t i = 0; i < n && r == GIMG_OK; i++) {
       const GIMG_Diagnostic * e = &cache->log[i];
-      r = gimg_decode_recovered(replay_to, e->codec_name, e->item_index,
-          e->part_index, e->offset, e->chunk_or_tag_id, e->recommended_action);
+      r = gimg_decode_replay(replay_to, e, e->item_index, e->offset);
     }
     break;
   }

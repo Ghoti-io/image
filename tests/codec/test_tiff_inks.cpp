@@ -900,8 +900,11 @@ TEST(TiffInks, TheDefaultDotRangeStatedChangesNothing) {
 // ink, which no later reader can undo. That is a recovery like the others a
 // page decode makes: one GIMG_DIAG_WARNING for the page (codec "tiff", the
 // page's item, no part, the DotRange entry's offset, tag 336), and under
-// GIMG_Decode_Options.strict the page is refused with GIMG_ERR_CORRUPT and one
-// GIMG_DIAG_ERROR at the same place. Before this the clamp was silent.
+// GIMG_Decode_Options.strict the page is refused with one GIMG_DIAG_ERROR at
+// the same place. Before this the clamp was silent. The refusal is
+// GIMG_ERR_UNSUPPORTED (GIMG_DIAG_CAUSE_UNREPRESENTABLE), not GIMG_ERR_CORRUPT
+// as it was until 2026-11-30: section 16 calls such samples "application-
+// dependent", so the file is valid and the raster has no headroom for them.
 
 namespace {
 
@@ -918,6 +921,7 @@ void expect_one_clamp(const Decoded & d, const Built & b,
   EXPECT_EQ(w.offset, b.entry_at.at(336));
   EXPECT_EQ(w.chunk_or_tag_id, 336u);
   ASSERT_NE(w.recommended_action, nullptr);
+  EXPECT_EQ(w.cause, GIMG_DIAG_CAUSE_UNREPRESENTABLE);
   EXPECT_NE(std::string(w.recommended_action).find("outside its DotRange"),
       std::string::npos)
       << w.recommended_action;
@@ -925,7 +929,9 @@ void expect_one_clamp(const Decoded & d, const Built & b,
 
 /** @p b decodes leniently with exactly the clamp reported and @p want as its
  * first ink, with the same pixels when no diagnostics are asked for, and a
- * strict decode refuses it, with diagnostics and without. */
+ * strict decode refuses it, with diagnostics and without: as a valid file
+ * the raster cannot hold (section 16 leaves samples past the dots
+ * "application-dependent"), GIMG_ERR_UNSUPPORTED, not as damage. */
 void expect_clamp_recovery(const Built & b, const std::vector<uint32_t> & want) {
   Decoded lenient;
   load_and_decode(b.file, lenient);
@@ -946,13 +952,13 @@ void expect_clamp_recovery(const Built & b, const std::vector<uint32_t> & want) 
   Decoded strict;
   load_and_decode(b.file, strict, false, true);
   ASSERT_EQ(strict.load, GIMG_OK);
-  EXPECT_EQ(strict.decode, GIMG_ERR_CORRUPT);
+  EXPECT_EQ(strict.decode, GIMG_ERR_UNSUPPORTED);
   EXPECT_EQ(strict.raster, nullptr);
   expect_one_clamp(strict, b, GIMG_DIAG_ERROR);
 
   Decoded strict_quiet;
   load_and_decode(b.file, strict_quiet, false, true, false);
-  EXPECT_EQ(strict_quiet.decode, GIMG_ERR_CORRUPT);
+  EXPECT_EQ(strict_quiet.decode, GIMG_ERR_UNSUPPORTED);
   EXPECT_EQ(strict_quiet.raster, nullptr);
 }
 
@@ -1005,7 +1011,7 @@ TEST(TiffInks, OneInkOutsideItsOwnPairIsEnoughAndIsReportedOnce) {
   EXPECT_EQ(sample(d.raster, 1, 0, 0), 10u);
   Decoded strict;
   load_and_decode(b.file, strict, false, true);
-  EXPECT_EQ(strict.decode, GIMG_ERR_CORRUPT);
+  EXPECT_EQ(strict.decode, GIMG_ERR_UNSUPPORTED);
   expect_one_clamp(strict, b, GIMG_DIAG_ERROR);
 }
 

@@ -86,14 +86,19 @@ static void jpeg_load_diag(GIMG_Diagnostics * d, size_t offset, uint8_t marker,
   (void)r;
 }
 
-/** A load-time recovery: what the loader skipped or ignored and went on
- * without (codec "jpeg", offset, marker). */
+/** A load-time recovery from @p cause: what the loader skipped or ignored
+ * and went on without (codec "jpeg", offset, marker). */
+static void jpeg_load_warn_as(GIMG_Diagnostics * d, size_t offset,
+    uint8_t marker, GIMG_Diag_Cause cause, const char * what) {
+  gimg_diag_recovery(d, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
+      offset, (uint32_t)marker, cause, what);
+}
+
+/** jpeg_load_warn_as() for damage: bytes or a segment T.81 or JFIF does not
+ * allow. */
 static void jpeg_load_warn(GIMG_Diagnostics * d, size_t offset, uint8_t marker,
     const char * what) {
-  if (!d) {
-    return;
-  }
-  gimg_diag_add(d, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, (uint32_t)marker, GIMG_DIAG_WARNING, what);
+  jpeg_load_warn_as(d, offset, marker, GIMG_DIAG_CAUSE_DAMAGE, what);
 }
 
 /** Record where the current scan's entropy-coded data ends in the file: the
@@ -624,24 +629,23 @@ GIMG_NODISCARD static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_st
  * Say that a JFIF or JFXX thumbnail at @p at was left out because the
  * document already took an earlier one (it holds one, item 1).
  *
- * A lenient load says so in a warning and goes on.  A strict load returns
- * everything the file holds or an error that says why not, and here the file
- * is neither damaged nor past a limit or the memory: what is missing is a
- * document that holds two thumbnails.  It fails with GIMG_ERR_UNSUPPORTED,
- * that sentence its error; a warning would have been refused as a recovery,
- * GIMG_ERR_CORRUPT, calling a good file bad.
- * @return GIMG_OK, or under strict GIMG_ERR_UNSUPPORTED.
+ * A recovery the load goes on from, said in a warning. The file is neither
+ * damaged nor past a limit or the memory: what is missing is a document that
+ * holds two thumbnails, so its cause is GIMG_DIAG_CAUSE_UNREPRESENTABLE, and
+ * a strict load refuses it with GIMG_ERR_UNSUPPORTED - unless the file is
+ * also damaged, which is GIMG_ERR_CORRUPT (gimg_recoveries_refused()).
+ * Until 2026-11-30 a strict load stopped here, before any later damage.
+ * @return GIMG_OK.
  */
 GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_behind(
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     size_t at) {
-  const bool strict = options && options->strict != 0u;
-  gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
-      at, 0u, strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING,
+  (void)options;
+  jpeg_load_warn_as(diagnostics, at, 0u, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
       "an embedded thumbnail was left out: the document holds one, and an "
       "earlier one in the file was taken (Exif before JFIF before JFXX); its "
       "bytes are kept with the APP0 segment");
-  return strict ? GIMG_ERR_UNSUPPORTED : GIMG_OK;
+  return GIMG_OK;
 }
 
 GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_dropped(
@@ -649,8 +653,11 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_dropped(
     size_t at, GIMG_Result cause, int * reported) {
   *reported = 1;
   if (cause != GIMG_ERR_OOM && cause != GIMG_ERR_LIMIT) {
-    gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX,
-        at, 0u, GIMG_DIAG_WARNING,
+    // A thumbnail this library does not read (GIMG_ERR_UNSUPPORTED) is a
+    // valid one the document cannot hold; any other refusal is damage.
+    jpeg_load_warn_as(diagnostics, at, 0u,
+        cause == GIMG_ERR_UNSUPPORTED ? GIMG_DIAG_CAUSE_UNREPRESENTABLE
+                                      : GIMG_DIAG_CAUSE_DAMAGE,
         "an embedded thumbnail could not be read and was dropped");
     return GIMG_OK;
   }
@@ -821,7 +828,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
     }
     else if (!*added) {
       // What the thumbnail's own load refused is not the outer load's error.
-      gimg_diag_demote(diagnostics, mark);
+      gimg_diag_demote(diagnostics, mark,
+          gimg_cause_of_refusal(r == GIMG_OK ? GIMG_ERR_CORRUPT : r));
     }
   }
   gimg_diagnostics_destroy(&recovered);
@@ -2385,8 +2393,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         return r;
       }
       if (why) {
-        jpeg_load_warn(diagnostics, state->app2_icc_offset,
-            GIMG_JPEG_MARKER_APP2, why);
+        jpeg_load_warn_as(diagnostics, state->app2_icc_offset,
+            GIMG_JPEG_MARKER_APP2, gimg_color_msg_cause(why), why);
         state->app2_icc_unusable = true;
       }
     }
@@ -2857,9 +2865,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     // reads. Each was dropped without a word until 2026-11-29.
     if (!thumb_added && !thumb_reported) {
       if (ifd1_read != GIMG_OK) {
-        gimg_diag_add(diagnostics, "jpeg", GIMG_DIAG_NO_INDEX,
-            GIMG_DIAG_NO_INDEX, state->app1_exif_offset, 0u,
-            GIMG_DIAG_WARNING,
+        jpeg_load_warn(diagnostics, state->app1_exif_offset, 0u,
             "the Exif directories could not be read, so a thumbnail they "
             "hold was not looked for");
       }

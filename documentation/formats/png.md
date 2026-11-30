@@ -323,10 +323,16 @@ next section.
 ## What a decode or a load recovers from
 
 Each of these is reported, when the caller supplies diagnostics, as one
-`GIMG_DIAG_WARNING` with codec `"png"`, and each fails a decode with
-`GIMG_ERR_CORRUPT` under `GIMG_Decode_Options.strict`, or a load under
-`GIMG_Load_Options.strict` (see
-@ref api_options_decode_diagnostics). `chunk_or_tag_id` is the chunk type as a
+`GIMG_DIAG_WARNING` with codec `"png"`, and each fails a decode under
+`GIMG_Decode_Options.strict`, or a load under `GIMG_Load_Options.strict`,
+with the result its `cause` names (see
+@ref api_options_decode_diagnostics): `GIMG_ERR_CORRUPT` for damage;
+`GIMG_ERR_UNSUPPORTED` (`GIMG_DIAG_CAUSE_UNREPRESENTABLE`) for what a valid
+file may state and this library does not hold - cICP code points the colour
+library has no description for, a gAMA outside 1000 to 10000000, a profile
+whose curve exponent is outside 0.01 to 100, a text chunk longer than the
+codec reads; `GIMG_ERR_LIMIT` (`GIMG_DIAG_CAUSE_LIMIT`) for an iCCP that
+inflates past the built-in guard with no `max_metadata_size` set. `chunk_or_tag_id` is the chunk type as a
 big-endian four-character code, `offset` the position of that chunk's length
 field, and `part_index` is always `GIMG_DIAG_NO_INDEX`. The pixels are the same
 whether the warning is asked for or not.

@@ -70,7 +70,8 @@ none was set).
 Where an entry is damaged in a way the decoder goes round, the decode
 succeeds, appends one `GIMG_DIAG_WARNING` to `GIMG_Decode_Options.diagnostics`
 when it is set, and refuses with `GIMG_ERR_CORRUPT` and no raster under
-`GIMG_Decode_Options.strict` (the warning is then a `GIMG_DIAG_ERROR`). Each
+`GIMG_Decode_Options.strict` (the warning is then a `GIMG_DIAG_ERROR`); each
+is damage. Each
 names codec `ico`, the entry as `item_index`, no part, and the offset in the
 file where the AND mask is, or would be:
 
@@ -82,7 +83,8 @@ file where the AND mask is, or would be:
 A payload is read by the PNG or BMP codec, and what that codec's load or
 decode recovers from is part of the icon's decode: it is reported under that
 codec's name, restated at its place in the icon (the payload's offset is
-added) and as of the entry's item, and strict refuses it like any other.
+added) and as of the entry's item, and strict refuses it like any other,
+with the result its own `cause` names.
 
 - CUR hotspots on the item (`gimg_item_hotspot` / `gimg_item_set_hotspot`).
 - Items: entry 0 is `GIMG_ITEM_IMAGE`; the rest are `GIMG_ITEM_ALTERNATE` of

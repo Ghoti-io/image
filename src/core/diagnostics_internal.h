@@ -48,6 +48,13 @@ GIMG_NODISCARD GIMG_Result gimg_diag_append_located(GIMG_Diagnostics * diagnosti
     size_t offset, uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,
     const char * recommended_action);
 
+/** gimg_diag_append_located() with the entry's GIMG_Diagnostic.cause, for a
+ * recovery. */
+GIMG_NODISCARD GIMG_Result gimg_diag_append_caused(GIMG_Diagnostics * diagnostics,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,
+    GIMG_Diag_Cause cause, const char * recommended_action);
+
 /**
  * Make room for @p n more entries in @p diagnostics without appending any, so
  * that the next @p n appends cannot fail.
@@ -68,6 +75,17 @@ GIMG_NODISCARD GIMG_Result gimg_diag_reserve(GIMG_Diagnostics * diagnostics, siz
 void gimg_diag_add(GIMG_Diagnostics * diagnostics, const char * codec_name,
     uint32_t item_index, uint32_t part_index, size_t offset,
     uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,
+    const char * recommended_action);
+
+/**
+ * A load's recovery, as the codecs' loaders report each one: gimg_diag_add()
+ * of a GIMG_DIAG_WARNING with its @p cause (damage, unrepresentable, or left
+ * out past a limit). gimg_doc_load() refuses the first under strict
+ * (gimg_recoveries_refused()), with the result the cause names.
+ */
+void gimg_diag_recovery(GIMG_Diagnostics * diagnostics, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, GIMG_Diag_Cause cause,
     const char * recommended_action);
 
 #ifdef __cplusplus

@@ -61,6 +61,7 @@
 #define GIMG_Codec GHOTIIO_IMAGE(GIMG_Codec)
 #define GIMG_Decode_Options GHOTIIO_IMAGE(GIMG_Decode_Options)
 #define GIMG_Diag_Severity GHOTIIO_IMAGE(GIMG_Diag_Severity)
+#define GIMG_Diag_Cause GHOTIIO_IMAGE(GIMG_Diag_Cause)
 #define GIMG_Diagnostic GHOTIIO_IMAGE(GIMG_Diagnostic)
 #define GIMG_Diagnostics GHOTIIO_IMAGE(GIMG_Diagnostics)
 #define GIMG_Dispose_Op GHOTIIO_IMAGE(GIMG_Dispose_Op)

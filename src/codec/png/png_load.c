@@ -82,14 +82,20 @@ static void png_load_diag(GIMG_Diagnostics * d, size_t offset,
   (void)r;
 }
 
-/** A load-time recovery: something dropped or ignored, the load going on. */
+/** A load-time recovery from @p cause: something dropped or ignored, the
+ * load going on. */
+static void png_load_warn_as(GIMG_Diagnostics * d, uint32_t item_index,
+    size_t offset, gimg_png_chunk_type_t type, GIMG_Diag_Cause cause,
+    const char * what) {
+  gimg_diag_recovery(d, "png", item_index, GIMG_DIAG_NO_INDEX, offset,
+      (uint32_t)type, cause, what);
+}
+
+/** A load-time recovery from damage: a chunk the specification does not
+ * allow, or one that contradicts the image. */
 static void png_load_warn(GIMG_Diagnostics * d, uint32_t item_index,
     size_t offset, gimg_png_chunk_type_t type, const char * what) {
-  if (!d) {
-    return;
-  }
-  gimg_diag_add(d, "png", item_index, GIMG_DIAG_NO_INDEX,
-      offset, (uint32_t)type, GIMG_DIAG_WARNING, what);
+  png_load_warn_as(d, item_index, offset, type, GIMG_DIAG_CAUSE_DAMAGE, what);
 }
 
 /** Remember where a frame's image data starts, the first time it gets some. */
@@ -1160,8 +1166,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       return r;
     }
     if (r != GIMG_OK || !text) {
-      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+      // Malformed (no keyword terminator, a compression method PNG does not
+      // define, a stream that does not inflate) is damage; a text longer
+      // than the codec reads is a valid chunk it cannot hold.
+      png_load_warn_as(diagnostics, GIMG_DIAG_NO_INDEX,
           state->ancillary[i].offset, t,
+          r == GIMG_ERR_LIMIT ? GIMG_DIAG_CAUSE_UNREPRESENTABLE
+                              : GIMG_DIAG_CAUSE_DAMAGE,
           "a Description or Comment text chunk could not be decoded; it "
           "is kept, but not read as the description");
       r = GIMG_OK;

@@ -112,13 +112,17 @@ static void tiff_diag_page(GIMG_Diagnostics * d, size_t page, size_t offset,
 
 /** A load-time recovery in page @p page: tag @p tag at @p offset was
  * skipped, dropped or replaced by its default, and the load went on. */
+static void tiff_warn_as(GIMG_Diagnostics * d, size_t page, size_t offset,
+    uint16_t tag, GIMG_Diag_Cause cause, const char * what) {
+  gimg_diag_recovery(d, "tiff", (uint32_t)page, GIMG_DIAG_NO_INDEX, offset,
+      (uint32_t)tag, cause, what);
+}
+
+/** tiff_warn_as() for damage: an entry TIFF 6.0 does not allow, or one that
+ * contradicts another. Most of the load's recoveries are this. */
 static void tiff_warn(GIMG_Diagnostics * d, size_t page, size_t offset,
     uint16_t tag, const char * what) {
-  if (!d) {
-    return;
-  }
-  gimg_diag_add(d, "tiff", (uint32_t)page,
-      GIMG_DIAG_NO_INDEX, offset, (uint32_t)tag, GIMG_DIAG_WARNING, what);
+  tiff_warn_as(d, page, offset, tag, GIMG_DIAG_CAUSE_DAMAGE, what);
 }
 
 /** @name What the loader reports when it goes on without a tag @{ */
@@ -192,22 +196,31 @@ static bool tiff_damage_tolerable(GIMG_Result r) {
  *
  * The reasons the failing directory gave were appended as errors on the way;
  * the load succeeded, so they are demoted to warnings from @p mark on, and
- * one more says what was lost.
+ * one more says what was lost. The directory's refusal @p why says what each
+ * is a recovery from: GIMG_ERR_CORRUPT a damaged directory, and
+ * GIMG_ERR_UNSUPPORTED a valid one this codec does not read
+ * (tiff_damage_tolerable()).
  */
 static void tiff_diag_damaged(GIMG_Diagnostics * d, size_t mark, size_t page,
-    size_t offset, const char * what) {
+    size_t offset, GIMG_Result why, const char * what) {
   if (!d) {
     return;
   }
+  const GIMG_Diag_Cause cause = gimg_cause_of_refusal(why);
   // Every diagnostic of the dropped directory is about the page that names
   // it: the first page dropped from the chain, or the page a dropped level
   // belongs to.
   for (size_t i = mark; i < d->count; i++) {
+    // A refusal becomes a recovery from the directory's cause; a warning
+    // already said what it recovered from.
+    if (d->items[i].cause == GIMG_DIAG_CAUSE_NONE) {
+      d->items[i].cause = (uint8_t)cause;
+    }
     d->items[i].severity = GIMG_DIAG_WARNING;
     d->items[i].item_index = (uint32_t)page;
   }
-  gimg_diag_add(d, "tiff", (uint32_t)page,
-      GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_WARNING, what);
+  gimg_diag_recovery(d, "tiff", (uint32_t)page, GIMG_DIAG_NO_INDEX, offset, 0u,
+      cause, what);
 }
 
 // ---------------------------------------------------------------------------
@@ -748,7 +761,8 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       if (slot >= 0) {
         if (gimg_metadata_verdict(limits, e.value_bytes) ==
             GIMG_METADATA_IMPLAUSIBLE) {
-          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          tiff_warn_as(diag, page, entry_at, e.tag, GIMG_DIAG_CAUSE_LIMIT,
+              tiff_msg_oversized);
         }
         r = tiff_take_ascii(st, limits, &e, diag, page, entry_at,
             &ifd->info[slot], &ifd->info_size[slot]);
@@ -886,7 +900,8 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       }
       if (gimg_metadata_verdict(limits, e.value_bytes) ==
           GIMG_METADATA_IMPLAUSIBLE) {
-        tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+        tiff_warn_as(diag, page, entry_at, e.tag, GIMG_DIAG_CAUSE_LIMIT,
+              tiff_msg_oversized);
       }
       r = tiff_take_ascii(st, limits, &e, diag, page, entry_at,
           &ifd->ink_names, &ifd->ink_names_size);
@@ -1156,7 +1171,8 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
-          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          tiff_warn_as(diag, page, entry_at, e.tag, GIMG_DIAG_CAUSE_LIMIT,
+              tiff_msg_oversized);
           break;
         }
         if (!tiff_retain_fits(st, (uint64_t)e.value_bytes + 1u)) {
@@ -1188,7 +1204,8 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
-          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          tiff_warn_as(diag, page, entry_at, e.tag, GIMG_DIAG_CAUSE_LIMIT,
+              tiff_msg_oversized);
           break;
         }
         if (!tiff_retain_fits(st, (uint64_t)e.value_bytes + 1u)) {
@@ -1217,7 +1234,8 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
-          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          tiff_warn_as(diag, page, entry_at, e.tag, GIMG_DIAG_CAUSE_LIMIT,
+              tiff_msg_oversized);
           break;
         }
         if (!tiff_retain_fits(st, (uint64_t)e.value_bytes + 1u)) {
@@ -1280,7 +1298,8 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
           break;
         }
         if (v == GIMG_METADATA_IMPLAUSIBLE) {
-          tiff_warn(diag, page, entry_at, e.tag, tiff_msg_oversized);
+          tiff_warn_as(diag, page, entry_at, e.tag, GIMG_DIAG_CAUSE_LIMIT,
+              tiff_msg_oversized);
           break;
         }
         if (!tiff_retain_fits(st, (uint64_t)e.value_bytes + 1u)) {
@@ -2113,7 +2132,8 @@ GIMG_NODISCARD static GIMG_Result tiff_check_color(
       return r;
     }
     if (why) {
-      tiff_warn(diag, which, ifd->icc_at, GIMG_TIFF_TAG_ICC_PROFILE, why);
+      tiff_warn_as(diag, which, ifd->icc_at, GIMG_TIFF_TAG_ICC_PROFILE,
+          gimg_color_msg_cause(why), why);
       gimg_free(st->allocator, ifd->icc);
       ifd->icc = NULL;
       ifd->icc_size = 0;
@@ -2457,7 +2477,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
     if (r != GIMG_OK) {
       if (st->ifd_count > 0u && tiff_damage_tolerable(r)) {
         tiff_diag_damaged(diagnostics, mark, st->ifd_count, tiff_diag_at(at),
-            "a directory could not be read; it and the pages after it "
+            r, "a directory could not be read; it and the pages after it "
             "were dropped");
         break;
       }
@@ -2493,7 +2513,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
       }
       else if (tiff_damage_tolerable(r)) {
         tiff_diag_damaged(diagnostics, level_mark, index, tiff_diag_at(where),
-            "a reduced-resolution directory could not be read and was "
+            r, "a reduced-resolution directory could not be read and was "
             "dropped");
         r = GIMG_OK;
       }
@@ -2610,7 +2630,8 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
     }
   }
   else if (first_ratio < 0) {
-    tiff_warn(diagnostics, 0u, (size_t)first->at, GIMG_TIFF_TAG_Y_RESOLUTION,
+    tiff_warn_as(diagnostics, 0u, (size_t)first->at,
+        GIMG_TIFF_TAG_Y_RESOLUTION, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
         tiff_msg_ratio_too_wide);
   }
   for (size_t i = 1; i < st->ifd_count; i++) {
@@ -2621,7 +2642,8 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
       ratio = tiff_directory_ratio(ifd, &num, &den);
     }
     if (ratio < 0) {
-      tiff_warn(diagnostics, i, (size_t)ifd->at, GIMG_TIFF_TAG_Y_RESOLUTION,
+      tiff_warn_as(diagnostics, i, (size_t)ifd->at,
+          GIMG_TIFF_TAG_Y_RESOLUTION, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
           tiff_msg_ratio_too_wide);
       num = den = 1u;
     }

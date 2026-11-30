@@ -218,13 +218,18 @@ void gimg_bmp_color_from_header(
 }
 
 /** A profile or path the header names, dropped: the image stays untagged and
- * the load goes on, which is a recovery. */
+ * the load goes on, which is a recovery from @p cause. */
+static void bmp_color_dropped_as(GIMG_Diagnostics * diagnostics, size_t at,
+    GIMG_Diag_Cause cause, const char * what) {
+  gimg_diag_recovery(diagnostics, "bmp", 0u, GIMG_DIAG_NO_INDEX, at, 0u,
+      cause, what);
+}
+
+/** bmp_color_dropped_as() for damage: bytes the header points at that are
+ * not there, or are not what it says. */
 static void bmp_color_dropped(
     GIMG_Diagnostics * diagnostics, size_t at, const char * what) {
-  if (diagnostics) {
-    gimg_diag_add(diagnostics, "bmp", 0u,
-        GIMG_DIAG_NO_INDEX, at, 0u, GIMG_DIAG_WARNING, what);
-  }
+  bmp_color_dropped_as(diagnostics, at, GIMG_DIAG_CAUSE_DAMAGE, what);
 }
 
 GIMG_NODISCARD GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
@@ -266,7 +271,8 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
       return GIMG_ERR_LIMIT;
     }
     if (v == GIMG_METADATA_IMPLAUSIBLE) {
-      bmp_color_dropped(diagnostics, at,
+      // The default of max_metadata_size, which the caller did not set.
+      bmp_color_dropped_as(diagnostics, at, GIMG_DIAG_CAUSE_LIMIT,
           "the embedded ICC profile is implausibly large; the image is "
           "untagged");
       return GIMG_OK;
@@ -315,7 +321,7 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
   if (r != GIMG_OK || why) {
     gimg_free(alloc, profile);
     if (why) {
-      bmp_color_dropped(diagnostics, at, why);
+      bmp_color_dropped_as(diagnostics, at, gimg_color_msg_cause(why), why);
     }
     return r;
   }

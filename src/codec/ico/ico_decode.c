@@ -55,8 +55,8 @@ static GIMG_Diagnostics * ico_diag(const GIMG_Decode_Options * options) {
 /**
  * Hand on what a payload's own load reported, restated at @p at and as of
  * item @p index.  That load runs inside this decode, so a recovery it made is
- * this decode's: each warning goes through gimg_decode_recovered(), which
- * refuses it under strict; anything else (the reasons a load failed) is
+ * this decode's: each warning goes through gimg_decode_replay(), which
+ * refuses it under strict with the result its cause names; anything else (the reasons a load failed) is
  * passed on as it is.
  */
 GIMG_NODISCARD static GIMG_Result ico_forward_nested_load(const GIMG_Decode_Options * options,
@@ -66,9 +66,7 @@ GIMG_NODISCARD static GIMG_Result ico_forward_nested_load(const GIMG_Decode_Opti
     const GIMG_Diagnostic * e = &nested->items[i];
     GIMG_Result r = GIMG_OK;
     if (e->severity == GIMG_DIAG_WARNING) {
-      r = gimg_decode_recovered(options, e->codec_name, e->item_index,
-          e->part_index, e->offset, e->chunk_or_tag_id,
-          e->recommended_action);
+      r = gimg_decode_replay(options, e, e->item_index, e->offset);
     }
     else if (ico_diag(options)) {
       GIMG_Diagnostics one;

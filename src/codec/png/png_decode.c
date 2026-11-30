@@ -149,11 +149,13 @@ static bool gimg_png_gamut_from_chrm(
  */
 /** Report a colour chunk this decode could not use: the raster's colour
  * description then comes from the next chunk in priority, or is left unsaid.
- * Sets *@p fail and returns false when the recovery is refused. */
+ * @p cause is what the chunk is: damaged, or valid and stating what this
+ * library cannot hold. Sets *@p fail and returns false when the recovery is
+ * refused. */
 static bool png_color_recovered(const GIMG_Decode_Options * options,
-    uint32_t item_index, const gimg_png_ancillary_t * chunk, const char * what,
-    GIMG_Result * fail) {
-  GIMG_Result r = gimg_decode_recovered(options, "png", item_index,
+    uint32_t item_index, const gimg_png_ancillary_t * chunk,
+    GIMG_Diag_Cause cause, const char * what, GIMG_Result * fail) {
+  GIMG_Result r = gimg_decode_recovered_as(options, cause, "png", item_index,
       GIMG_DIAG_NO_INDEX, chunk->offset, (uint32_t)chunk->type, what);
   if (r != GIMG_OK) {
     *fail = r;
@@ -228,7 +230,7 @@ static bool gimg_png_fill_color_info_from_ancillary(
       // image; anything else describes a file this decoder is not reading.
       if (matrix != 0u || full_range != 1u) {
         (void)png_color_recovered(options, item_index,
-            &state->ancillary[first_cicp],
+            &state->ancillary[first_cicp], GIMG_DIAG_CAUSE_DAMAGE,
             "cICP names a matrix other than identity or a narrow range, "
             "which PNG does not allow; the image is left without a colour "
             "description",
@@ -247,6 +249,7 @@ static bool gimg_png_fill_color_info_from_ancillary(
       if ((primaries_lost || transfer_lost) &&
           !png_color_recovered(options, item_index,
               &state->ancillary[first_cicp],
+              GIMG_DIAG_CAUSE_UNREPRESENTABLE,
               "cICP names colour primaries or a transfer function this "
               "library has no description for; that part of the image's "
               "colour description is left unsaid",
@@ -265,7 +268,7 @@ static bool gimg_png_fill_color_info_from_ancillary(
       unsigned int intent = (unsigned int)p[0];
       if (intent > 3) {
         if (!png_color_recovered(options, item_index,
-                &state->ancillary[first_srgb],
+                &state->ancillary[first_srgb], GIMG_DIAG_CAUSE_DAMAGE,
                 "sRGB names a rendering intent past 3; perceptual (0) was used",
                 fail)) {
           return false;
@@ -338,6 +341,8 @@ static bool gimg_png_fill_color_info_from_ancillary(
           }
           (void)png_color_recovered(options, item_index,
               &state->ancillary[first_iccp],
+              zr == GIMG_ERR_LIMIT ? GIMG_DIAG_CAUSE_LIMIT
+                                   : GIMG_DIAG_CAUSE_DAMAGE,
               "the iCCP profile could not be inflated; the image is left "
               "without a colour description",
               fail);
@@ -379,7 +384,8 @@ static bool gimg_png_fill_color_info_from_ancillary(
         }
         gimg_free(alloc, decoded);
         if (!png_color_recovered(options, item_index,
-                &state->ancillary[first_iccp], why, fail)) {
+                &state->ancillary[first_iccp], gimg_color_msg_cause(why), why,
+                fail)) {
           return false;
         }
         unusable = true;
@@ -389,7 +395,7 @@ static bool gimg_png_fill_color_info_from_ancillary(
     // for a zlib stream: there is no profile to read.  The chunks below it
     // in priority speak instead.
     if (!unusable && !png_color_recovered(options, item_index,
-            &state->ancillary[first_iccp],
+            &state->ancillary[first_iccp], GIMG_DIAG_CAUSE_DAMAGE,
             "the iCCP chunk is malformed; it was ignored for the image's "
             "colour description",
             fail)) {
@@ -412,7 +418,8 @@ static bool gimg_png_fill_color_info_from_ancillary(
     if (have_gamut && !gimg_color_gamut_usable(&gamut)) {
       have_gamut = false;
       if (!png_color_recovered(options, item_index,
-              &state->ancillary[first_chrm], gimg_color_msg_chromaticities,
+              &state->ancillary[first_chrm], GIMG_DIAG_CAUSE_DAMAGE,
+              gimg_color_msg_chromaticities,
               fail)) {
         return false;
       }
@@ -442,7 +449,7 @@ static bool gimg_png_fill_color_info_from_ancillary(
       }
       else if (gama_val == 0) {
         if (!png_color_recovered(options, item_index,
-                &state->ancillary[first_gama],
+                &state->ancillary[first_gama], GIMG_DIAG_CAUSE_DAMAGE,
                 "gAMA is zero, which PNG does not allow; it was ignored",
                 fail)) {
           return false;
@@ -452,7 +459,8 @@ static bool gimg_png_fill_color_info_from_ancillary(
       // gamma no transform applies (libpng applies none outside 0.01 to 100,
       // which is 1000 to 10000000 here). It used to be kept whatever it was.
       else if (!png_color_recovered(options, item_index,
-                   &state->ancillary[first_gama], gimg_color_msg_gamma,
+                   &state->ancillary[first_gama],
+                   GIMG_DIAG_CAUSE_UNREPRESENTABLE, gimg_color_msg_gamma,
                    fail)) {
         return false;
       }

@@ -263,7 +263,10 @@ TEST(ColorDescriptionLoad, EveryControlKeepsWhatItStates) {
 // The bad file reads, with one warning from its codec naming the chunk or
 // tag, and without the part no transform could use; its raster's transform
 // is never GIMG_ERR_INVALID. Strict refuses it, at the load or the decode
-// (PNG reads its colour chunks at decode, the others at load).
+// (PNG reads its colour chunks at decode, the others at load): a gamma
+// outside 0.01 to 100 is one a valid file may state and this library does
+// not apply (GIMG_ERR_UNSUPPORTED, GIMG_DIAG_CAUSE_UNREPRESENTABLE), and
+// every other is no colour space at all (GIMG_ERR_CORRUPT, damage).
 TEST(ColorDescriptionLoad, AnUnusableDescriptionIsLeftOutWithARecovery) {
   for (const Case & c : kCases) {
     SCOPED_TRACE(c.bad);
@@ -275,6 +278,10 @@ TEST(ColorDescriptionLoad, AnUnusableDescriptionIsLeftOutWithARecovery) {
     ASSERT_EQ(lenient.diags.size(), 1u) << "one recovery, and nothing else";
     const GIMG_Diagnostic & g = lenient.diags[0];
     EXPECT_EQ(g.severity, GIMG_DIAG_WARNING);
+    const std::string name = c.bad;
+    const bool valid = name.find("_too_") != std::string::npos;
+    EXPECT_EQ(g.cause, valid ? GIMG_DIAG_CAUSE_UNREPRESENTABLE
+                             : GIMG_DIAG_CAUSE_DAMAGE);
     EXPECT_STREQ(g.codec_name, c.codec);
     EXPECT_EQ(g.chunk_or_tag_id, c.tag);
     ASSERT_NE(g.recommended_action, nullptr);
@@ -287,9 +294,11 @@ TEST(ColorDescriptionLoad, AnUnusableDescriptionIsLeftOutWithARecovery) {
     const Read strict = read(file, 1);
     const GIMG_Result refused =
         strict.load != GIMG_OK ? strict.load : strict.decode;
-    EXPECT_EQ(refused, GIMG_ERR_CORRUPT) << "strict was not honoured";
+    EXPECT_EQ(refused, valid ? GIMG_ERR_UNSUPPORTED : GIMG_ERR_CORRUPT)
+        << "strict was not honoured";
     ASSERT_EQ(strict.diags.size(), 1u);
     EXPECT_EQ(strict.diags[0].severity, GIMG_DIAG_ERROR);
+    EXPECT_EQ(strict.diags[0].cause, g.cause);
     EXPECT_STREQ(strict.diags[0].recommended_action, g.recommended_action);
   }
 }

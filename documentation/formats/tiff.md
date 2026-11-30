@@ -92,7 +92,13 @@ retained-metadata caps) and allocation failures still refuse the whole file.
 
 **What a load goes on without.** Each of these (and each damaged directory
 above) is refused under `GIMG_Load_Options.strict`, which fails the load at
-the first, and otherwise appends a `GIMG_DIAG_WARNING`
+the first damage, or at the first of them when there is none, with the result
+its `cause` names (see @ref api_options_decode_diagnostics): damage is
+`GIMG_ERR_CORRUPT`; a pixel aspect ratio whose terms pass 32 bits, and a
+directory in a form this codec does not read, are a valid file the model
+cannot hold, `GIMG_ERR_UNSUPPORTED`; metadata past the built-in size guard
+is left out for the default of `max_metadata_size`, `GIMG_ERR_LIMIT`. It
+otherwise appends a `GIMG_DIAG_WARNING`
 to the load's diagnostics, with `item_index` the page, `offset` the
 directory entry's and `chunk_or_tag_id` the tag, and the load carries on: an
 entry of a type this codec cannot size or whose values lie outside the file
@@ -350,7 +356,11 @@ RGB and YCbCr, transparent for a palette). Each such recovery appends one
 StripOffsets or TileOffsets lists them), `offset` where that block starts in
 the file and `chunk_or_tag_id` 273 (StripOffsets) or 324 (TileOffsets); under
 `GIMG_Decode_Options.strict` it is instead a `GIMG_DIAG_ERROR` and the page
-is refused with `GIMG_ERR_CORRUPT`. The recoveries are:
+is refused with `GIMG_ERR_CORRUPT`, each being damage, but for a separated
+sample past its DotRange, which section 16 leaves "application-dependent" in
+a valid file and is refused with `GIMG_ERR_UNSUPPORTED`
+(`GIMG_DIAG_CAUSE_UNREPRESENTABLE`; see @ref api_options_decode_diagnostics).
+The recoveries are:
 
 - a stored, LZW, Deflate or PackBits block, a CCITT block, a ThunderScan block
   or an SGILog block that holds fewer rows than its geometry gives it;

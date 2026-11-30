@@ -185,8 +185,9 @@ GIMG_NODISCARD GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * strea
         bi_h /= 2u;
       }
       if ((bi_w != dir_w || bi_h != dir_h) && diagnostics) {
-        gimg_diag_add(diagnostics, "ico", (uint32_t)i,
-            GIMG_DIAG_NO_INDEX, (size_t)ent->offset, 0u, GIMG_DIAG_WARNING,
+        gimg_diag_recovery(diagnostics, "ico", (uint32_t)i,
+            GIMG_DIAG_NO_INDEX, (size_t)ent->offset, 0u,
+            GIMG_DIAG_CAUSE_DAMAGE,
             "directory dimensions disagree with the DIB payload");
       }
     }

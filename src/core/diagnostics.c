@@ -66,6 +66,15 @@ GIMG_NODISCARD GIMG_Result gimg_diag_append_located(GIMG_Diagnostics * diagnosti
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,
     const char * recommended_action) {
+  return gimg_diag_append_caused(diagnostics, codec_name, item_index,
+      part_index, offset, chunk_or_tag_id, severity, GIMG_DIAG_CAUSE_NONE,
+      recommended_action);
+}
+
+GIMG_NODISCARD GIMG_Result gimg_diag_append_caused(GIMG_Diagnostics * diagnostics,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, GIMG_Diag_Severity severity,
+    GIMG_Diag_Cause cause, const char * recommended_action) {
   if (!diagnostics) {
     return GIMG_ERR_INTERNAL;
   }
@@ -90,6 +99,7 @@ GIMG_NODISCARD GIMG_Result gimg_diag_append_located(GIMG_Diagnostics * diagnosti
   d->recommended_action = recommended_action;
   d->item_index = item_index;
   d->part_index = part_index;
+  d->cause = (uint8_t)cause;
   diagnostics->count++;
   return GIMG_OK;
 }
@@ -101,6 +111,18 @@ void gimg_diag_add(GIMG_Diagnostics * diagnostics, const char * codec_name,
   if (diagnostics &&
       gimg_diag_append_located(diagnostics, codec_name, item_index,
           part_index, offset, chunk_or_tag_id, severity,
+          recommended_action) != GIMG_OK) {
+    gimg_budget_note_diag_lost();
+  }
+}
+
+void gimg_diag_recovery(GIMG_Diagnostics * diagnostics, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, GIMG_Diag_Cause cause,
+    const char * recommended_action) {
+  if (diagnostics &&
+      gimg_diag_append_caused(diagnostics, codec_name, item_index, part_index,
+          offset, chunk_or_tag_id, GIMG_DIAG_WARNING, cause,
           recommended_action) != GIMG_OK) {
     gimg_budget_note_diag_lost();
   }

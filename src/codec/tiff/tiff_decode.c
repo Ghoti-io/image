@@ -1418,7 +1418,9 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
   if (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK && ifd->dot_range &&
       ifd->dot_range_count == 2u * out.channels) {
     if (tiff_dot_range_clamps(ifd, &out, dst_pixels, stride)) {
-      const GIMG_Result dr = gimg_decode_recovered(options, "tiff", page,
+      // Section 16 leaves such samples "application-dependent": a valid
+      // file, whose headroom and footroom the raster has no room for.
+      const GIMG_Result dr = gimg_decode_unrepresented(options, "tiff", page,
           GIMG_DIAG_NO_INDEX, ifd->dot_range_at, GIMG_TIFF_TAG_DOT_RANGE,
           tiff_msg_dot_clamped);
       if (dr != GIMG_OK) {

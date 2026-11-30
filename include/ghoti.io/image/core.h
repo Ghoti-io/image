@@ -175,6 +175,37 @@ typedef enum {
 #define GIMG_DIAG_NO_INDEX UINT32_MAX
 
 /**
+ * @brief What a load's or a decode's recovery was from: GIMG_Diagnostic.cause.
+ *
+ * A strict load or decode (GIMG_Load_Options.strict,
+ * GIMG_Decode_Options.strict) refuses a recovery with the result its cause
+ * names, so that a caller can tell a damaged file from a valid one this
+ * library cannot hold. The numeric values are fixed.
+ */
+typedef enum {
+  /** Not a recovery: an error a call stopped at, a save report's entry, or
+   * one a caller appended with gimg_diagnostics_append(). */
+  GIMG_DIAG_CAUSE_NONE = 0,
+  /** The file breaks its specification - a value it does not define, a
+   * field that contradicts another, data that ends early - and the reader
+   * went on in a defined way. Strict: GIMG_ERR_CORRUPT. */
+  GIMG_DIAG_CAUSE_DAMAGE = 1,
+  /** The file is valid and states something this library's model cannot
+   * hold - a ratio too wide for its terms, a gamma outside the range a
+   * transfer curve is applied with - which was left out. Strict:
+   * GIMG_ERR_UNSUPPORTED. */
+  GIMG_DIAG_CAUSE_UNREPRESENTABLE = 2,
+  /** Left out because the memory for it was refused. Strict:
+   * GIMG_ERR_OOM. */
+  GIMG_DIAG_CAUSE_MEMORY = 3,
+  /** Left out because it is past a limit - the caller's GIMG_Limits, or
+   * the default of a limit the caller did not set (a metadata block larger
+   * than GIMG_Limits.max_metadata_size's default). Strict: GIMG_ERR_LIMIT. */
+  GIMG_DIAG_CAUSE_LIMIT = 4,
+  GIMG_DIAG_CAUSE_COUNT
+} GIMG_Diag_Cause;
+
+/**
  * @brief Single diagnostic: codec, offset, chunk/tag, severity, action, and
  * which item and which part of it.
  */
@@ -194,7 +225,12 @@ typedef struct {
    * such parts or the diagnostic is about the whole item.  What a part is
    * for each codec is in \ref api_options_decode_diagnostics. */
   uint32_t part_index;
-  uint8_t _reserved[8]; ///< Zero; room to grow.
+  /** For a load's or a decode's recovery, the GIMG_Diag_Cause it was from:
+   * the warning a lenient call appends and the error a strict call leaves
+   * carry the same cause. GIMG_DIAG_CAUSE_NONE for anything else. Held as a
+   * byte; the values are GIMG_Diag_Cause's. */
+  uint8_t cause;
+  uint8_t _reserved[7]; ///< Zero; room to grow.
 } GIMG_Diagnostic;
 
 /**
@@ -264,7 +300,8 @@ GIMG_API void gimg_diagnostics_init(GIMG_Diagnostics * d, size_t struct_size);
  *   for a NULL list, one its initialiser did not make or a @p severity
  *   outside GIMG_Diag_Severity, the list then left as it was.
  *
- * The appended diagnostic's item_index and part_index are GIMG_DIAG_NO_INDEX.
+ * The appended diagnostic's item_index and part_index are GIMG_DIAG_NO_INDEX,
+ * and its cause GIMG_DIAG_CAUSE_NONE.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_diagnostics_append(GIMG_Diagnostics * diagnostics,
     const char * codec_name, size_t offset, uint32_t chunk_or_tag_id,

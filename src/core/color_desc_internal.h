@@ -157,6 +157,16 @@ extern const char gimg_color_msg_chromaticities[];
 extern const char gimg_color_msg_gamma[];
 /** @} */
 
+/**
+ * What a decoder leaving a stated colour part out recovered from, by the
+ * message it says it with (one of the above, or one gimg_color_profile_check()
+ * gave): GIMG_DIAG_CAUSE_UNREPRESENTABLE for an exponent outside the range
+ * this library applies a curve with - a valid file states any positive gamma
+ * - and GIMG_DIAG_CAUSE_DAMAGE for the rest, which describe no colour space
+ * or are not a profile.
+ */
+GIMG_Diag_Cause gimg_color_msg_cause(const char * what);
+
 #ifdef __cplusplus
 }
 #endif

@@ -420,10 +420,13 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     }
     r = GIMG_ERR_LIMIT;
   }
-  if (r == GIMG_OK && strict && gimg_recoveries_refused(d, mark) != GIMG_OK) {
-    gimg_doc_destroy(*out_doc);
-    *out_doc = NULL;
-    r = GIMG_ERR_CORRUPT;
+  if (r == GIMG_OK && strict) {
+    const GIMG_Result refused = gimg_recoveries_refused(d, mark);
+    if (refused != GIMG_OK) {
+      gimg_doc_destroy(*out_doc);
+      *out_doc = NULL;
+      r = refused;
+    }
   }
   gimg_diagnostics_destroy(&own);
   if (r == GIMG_OK && lost) {
@@ -694,27 +697,66 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
   return r;
 }
 
-GIMG_NODISCARD GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
-    const char * codec_name, uint32_t item_index, uint32_t part_index,
-    size_t offset, uint32_t chunk_or_tag_id, const char * what) {
+GIMG_Result gimg_cause_refusal(GIMG_Diag_Cause cause) {
+  switch (cause) {
+  case GIMG_DIAG_CAUSE_UNREPRESENTABLE:
+    return GIMG_ERR_UNSUPPORTED;
+  case GIMG_DIAG_CAUSE_MEMORY:
+    return GIMG_ERR_OOM;
+  case GIMG_DIAG_CAUSE_LIMIT:
+    return GIMG_ERR_LIMIT;
+  default:
+    // Damage, and a warning nothing classified (none is appended by a codec,
+    // but a refusal must still refuse).
+    return GIMG_ERR_CORRUPT;
+  }
+}
+
+GIMG_NODISCARD GIMG_Result gimg_recovered_as(GIMG_Diagnostics * diagnostics,
+    int strict, GIMG_Diag_Cause cause, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, const char * what) {
   if (diagnostics) {
-    GIMG_Result a = gimg_diag_append_located(diagnostics, codec_name,
+    GIMG_Result a = gimg_diag_append_caused(diagnostics, codec_name,
         item_index, part_index, offset, chunk_or_tag_id,
-        strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING, what);
+        strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING, cause, what);
     if (a != GIMG_OK) {
       return GIMG_ERR_OOM;
     }
   }
-  return strict ? GIMG_ERR_CORRUPT : GIMG_OK;
+  return strict ? gimg_cause_refusal(cause) : GIMG_OK;
 }
 
-GIMG_NODISCARD GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
+GIMG_NODISCARD GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what) {
+  return gimg_recovered_as(diagnostics, strict, GIMG_DIAG_CAUSE_DAMAGE,
+      codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
+}
+
+GIMG_NODISCARD GIMG_Result gimg_decode_recovered_as(
+    const GIMG_Decode_Options * options, GIMG_Diag_Cause cause,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
     size_t offset, uint32_t chunk_or_tag_id, const char * what) {
   if (!options) {
     return GIMG_OK;
   }
-  return gimg_recovered(options->diagnostics, options->strict != 0,
+  return gimg_recovered_as(options->diagnostics, options->strict != 0, cause,
+      codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
+}
+
+GIMG_NODISCARD GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * options,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what) {
+  return gimg_decode_recovered_as(options, GIMG_DIAG_CAUSE_DAMAGE, codec_name,
+      item_index, part_index, offset, chunk_or_tag_id, what);
+}
+
+GIMG_NODISCARD GIMG_Result gimg_decode_unrepresented(
+    const GIMG_Decode_Options * options, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, const char * what) {
+  return gimg_decode_recovered_as(options, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
       codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
 }
 
@@ -725,15 +767,9 @@ GIMG_NODISCARD GIMG_Result gimg_left_out(GIMG_Diagnostics * diagnostics,
   if (cause != GIMG_ERR_OOM && cause != GIMG_ERR_LIMIT) {
     return GIMG_ERR_INTERNAL;
   }
-  if (diagnostics) {
-    GIMG_Result a = gimg_diag_append_located(diagnostics, codec_name,
-        item_index, part_index, offset, chunk_or_tag_id,
-        strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING, what);
-    if (a != GIMG_OK) {
-      return GIMG_ERR_OOM;
-    }
-  }
-  return strict ? cause : GIMG_OK;
+  return gimg_recovered_as(diagnostics, strict,
+      cause == GIMG_ERR_OOM ? GIMG_DIAG_CAUSE_MEMORY : GIMG_DIAG_CAUSE_LIMIT,
+      codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
 }
 
 GIMG_NODISCARD GIMG_Result gimg_decode_left_out(
@@ -749,20 +785,54 @@ GIMG_NODISCARD GIMG_Result gimg_decode_left_out(
       codec_name, item_index, part_index, offset, chunk_or_tag_id, what);
 }
 
+GIMG_NODISCARD GIMG_Result gimg_decode_replay(const GIMG_Decode_Options * options,
+    const GIMG_Diagnostic * e, uint32_t item_index, size_t offset) {
+  return gimg_decode_recovered_as(options,
+      e->cause == GIMG_DIAG_CAUSE_NONE ? GIMG_DIAG_CAUSE_DAMAGE
+                                       : (GIMG_Diag_Cause)e->cause,
+      e->codec_name, item_index, e->part_index, offset, e->chunk_or_tag_id,
+      e->recommended_action);
+}
+
+/** The rank of a load warning's cause when a strict load chooses which one
+ * to refuse with: damage first, because a file that has any is not a valid
+ * one, whatever else it also holds. */
+static int cause_rank(uint8_t cause) {
+  return cause == GIMG_DIAG_CAUSE_UNREPRESENTABLE || cause == GIMG_DIAG_CAUSE_MEMORY ||
+          cause == GIMG_DIAG_CAUSE_LIMIT
+      ? 1
+      : 0;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark) {
   if (!d) {
     return GIMG_OK;
   }
+  size_t first = d->count, chosen = d->count;
   for (size_t i = mark; i < d->count; i++) {
-    if (d->items[i].severity == GIMG_DIAG_WARNING) {
-      // What gimg_recovered() appends under strict: this recovery as the one
-      // error, and nothing after it, because a strict call ends there.
-      d->items[i].severity = GIMG_DIAG_ERROR;
-      d->count = i + 1u;
-      return GIMG_ERR_CORRUPT;
+    if (d->items[i].severity != GIMG_DIAG_WARNING) {
+      continue;
+    }
+    if (first == d->count) {
+      first = i;
+      chosen = i;
+    }
+    if (cause_rank(d->items[i].cause) < cause_rank(d->items[chosen].cause)) {
+      chosen = i;
+      break;
     }
   }
-  return GIMG_OK;
+  if (first == d->count) {
+    return GIMG_OK;
+  }
+  // What gimg_recovered() appends under strict: the recovery refused as the
+  // one error, and nothing after it, because a strict call ends there. It
+  // takes the place of the first recovery, so that what came before the
+  // recoveries is kept as it was.
+  d->items[first] = d->items[chosen];
+  d->items[first].severity = GIMG_DIAG_ERROR;
+  d->count = first + 1u;
+  return gimg_cause_refusal((GIMG_Diag_Cause)d->items[first].cause);
 }
 
 void gimg_diag_rebase(GIMG_Diagnostics * d, size_t mark, size_t base_offset,
@@ -778,12 +848,28 @@ void gimg_diag_rebase(GIMG_Diagnostics * d, size_t mark, size_t base_offset,
   }
 }
 
-void gimg_diag_demote(GIMG_Diagnostics * d, size_t mark) {
+void gimg_diag_demote(GIMG_Diagnostics * d, size_t mark, GIMG_Diag_Cause cause) {
   if (!d) {
     return;
   }
   for (size_t i = mark; i < d->count; i++) {
+    if (d->items[i].cause == GIMG_DIAG_CAUSE_NONE) {
+      d->items[i].cause = (uint8_t)cause;
+    }
     d->items[i].severity = GIMG_DIAG_WARNING;
+  }
+}
+
+GIMG_Diag_Cause gimg_cause_of_refusal(GIMG_Result r) {
+  switch (r) {
+  case GIMG_ERR_UNSUPPORTED:
+    return GIMG_DIAG_CAUSE_UNREPRESENTABLE;
+  case GIMG_ERR_OOM:
+    return GIMG_DIAG_CAUSE_MEMORY;
+  case GIMG_ERR_LIMIT:
+    return GIMG_DIAG_CAUSE_LIMIT;
+  default:
+    return GIMG_DIAG_CAUSE_DAMAGE;
   }
 }
 
@@ -824,9 +910,9 @@ GIMG_NODISCARD GIMG_Result gimg_recovery_log_replay(const GIMG_Decode_Options * 
   }
   for (size_t i = 0; i < log->count; i++) {
     const GIMG_Diagnostic * e = &log->items[i];
-    GIMG_Result r = gimg_decode_recovered(options, e->codec_name,
+    GIMG_Result r = gimg_decode_replay(options, e,
         item_index != GIMG_DIAG_NO_INDEX ? item_index : e->item_index,
-        e->part_index, e->offset, e->chunk_or_tag_id, e->recommended_action);
+        e->offset);
     if (r != GIMG_OK) {
       return r;
     }
@@ -841,9 +927,9 @@ GIMG_NODISCARD GIMG_Result gimg_diag_forward(
   }
   for (size_t i = 0; i < from->count; i++) {
     const GIMG_Diagnostic * e = &from->items[i];
-    if (gimg_diag_append_located(to, e->codec_name, e->item_index,
+    if (gimg_diag_append_caused(to, e->codec_name, e->item_index,
             e->part_index, e->offset, e->chunk_or_tag_id, e->severity,
-            e->recommended_action) != GIMG_OK) {
+            (GIMG_Diag_Cause)e->cause, e->recommended_action) != GIMG_OK) {
       return GIMG_ERR_OOM;
     }
   }

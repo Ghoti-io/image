@@ -277,11 +277,15 @@ typedef struct {
    * diagnostics passed to gimg_doc_load().
    *
    * 1: every one of those recoveries is a failure instead.  The load returns
-   * GIMG_ERR_CORRUPT and no document, and, when diagnostics were passed,
-   * leaves one GIMG_DIAG_ERROR naming the first recovery it made in place of
-   * the warnings.  The load still reads the file to its end before refusing
-   * it, so the work done (and the ICC resolver called) is the same as at 0.
-   * Any other value is refused with GIMG_ERR_INVALID.
+   * no document and the result the recovery's GIMG_Diagnostic.cause names:
+   * GIMG_ERR_CORRUPT when the file is damaged anywhere, otherwise
+   * GIMG_ERR_UNSUPPORTED for a valid file this library's model cannot hold
+   * (GIMG_ERR_LIMIT, GIMG_ERR_OOM for a part a limit or the memory left
+   * out).  When diagnostics were passed it leaves one GIMG_DIAG_ERROR in
+   * place of the warnings, naming the first damage, or the first recovery
+   * when there is no damage.  The load still reads the file to its end
+   * before refusing it, so the work done (and the ICC resolver called) is
+   * the same as at 0.  Any other value is refused with GIMG_ERR_INVALID.
    *
    * This is GIMG_Decode_Options.strict for the load: the same values, the
    * same refusal and the same diagnostic, and the two are independent.  A
@@ -1283,9 +1287,11 @@ typedef struct {
    * GIMG_DIAG_WARNING to it.
    *
    * 1: every one of those recoveries is a failure instead.  The decode
-   * returns GIMG_ERR_CORRUPT and no raster, and, when @ref diagnostics is
-   * set, appends one GIMG_DIAG_ERROR saying which recovery it would have
-   * made.  This also overrides jpeg_zero_fill_truncated_scans.  Any other
+   * stops at the first it meets and returns no raster and the result its
+   * GIMG_Diagnostic.cause names - GIMG_ERR_CORRUPT for damage,
+   * GIMG_ERR_UNSUPPORTED for a valid file the model cannot hold - and, when
+   * @ref diagnostics is set, appends one GIMG_DIAG_ERROR saying which
+   * recovery it would have made.  This also overrides jpeg_zero_fill_truncated_scans.  Any other
    * value is refused with GIMG_ERR_INVALID.
    *
    * What a decoder refuses whatever this says is refused either way; this
@@ -1370,7 +1376,8 @@ GIMG_API void gimg_decode_options_init(
  * those diagnostics when the refusal was a recovery that strict ruled out.
  *
  * @return GIMG_OK; GIMG_ERR_CORRUPT for damage the decoder does not recover
- *   from, or any recovery under strict; GIMG_ERR_INVALID for an option value
+ *   from, or a recovery from damage under strict (a recovery from what the
+ *   model cannot hold is GIMG_ERR_UNSUPPORTED under strict); GIMG_ERR_INVALID for an option value
  *   out of range, or for @p options or its `limits` not made by its
  *   initialiser (see \ref GIMG_STRUCT_HEADER_INIT), before anything is
  *   decoded; GIMG_ERR_LIMIT, GIMG_ERR_OOM, GIMG_ERR_UNSUPPORTED as the

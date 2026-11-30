@@ -95,9 +95,20 @@ static const char gimg_color_msg_damaged_profile[] =
     "left out of the image's colour description";
 static const char gimg_color_msg_empty_profile[] =
     "the ICC profile's matrix and curves describe no usable colour space (a "
-    "white or primary with y of zero, colorants with no inverse, or a curve "
-    "whose exponent is outside 0.01 to 100); it was left out of the image's "
-    "colour description";
+    "white or primary with y of zero, or colorants with no inverse); it was "
+    "left out of the image's colour description";
+static const char gimg_color_msg_profile_gamma[] =
+    "the ICC profile's curves have an exponent outside 0.01 to 100, the "
+    "exponents a transfer curve is applied with; it was left out of the "
+    "image's colour description";
+
+GIMG_Diag_Cause gimg_color_msg_cause(const char * what) {
+  // By identity: each message is one object, and every caller passes the
+  // one it was given.
+  return what == gimg_color_msg_gamma || what == gimg_color_msg_profile_gamma
+      ? GIMG_DIAG_CAUSE_UNREPRESENTABLE
+      : GIMG_DIAG_CAUSE_DAMAGE;
+}
 
 static void * gimg_gcol_malloc(void * ctx, size_t n) {
   return gimg_malloc((const GIMG_Allocator *)ctx, n);
@@ -326,7 +337,16 @@ GIMG_NODISCARD GIMG_Result gimg_color_profile_check(
     cr = gcol_icc_to_color_info(profile, &info);
     if (cr == GCOL_OK) {
       if (!gimg_color_info_usable(&info)) {
-        *out_why = gimg_color_msg_empty_profile;
+        // A profile whose colorants describe a colour space and whose only
+        // fault is an exponent past the range a curve is applied with is a
+        // valid profile this library cannot apply; one whose colorants
+        // describe none is not.
+        GCOL_Color_Info colorants = info;
+        colorants.transfer = GCOL_TRANSFER_UNKNOWN;
+        *out_why = gimg_color_info_usable(&colorants) &&
+                !gimg_color_transfer_usable(&info)
+            ? gimg_color_msg_profile_gamma
+            : gimg_color_msg_empty_profile;
       }
     }
     else if (cr == GCOL_ERR_CORRUPT) {

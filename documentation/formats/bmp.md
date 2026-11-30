@@ -184,7 +184,13 @@ when it is set, and `GIMG_Decode_Options.strict` turns it into
 `GIMG_ERR_CORRUPT` with no raster (and a `GIMG_DIAG_ERROR`); the pixels are
 the same either way. At load, each is a `GIMG_DIAG_WARNING` in the
 diagnostics passed to `gimg_doc_load()`, and `GIMG_Load_Options.strict`
-refuses the load at the first. All carry codec `bmp`, `item_index`
+refuses the load at the first damage, or the first recovery when there is
+none, with the result its `cause` names (see
+@ref api_options_decode_diagnostics): a V4 gamma outside 0.01 to 100 (16.16
+fixed point allows it) and a profile whose curve exponent is outside that
+range are `GIMG_ERR_UNSUPPORTED`; an embedded profile past the built-in size
+guard, and a resolved one past the limits, are `GIMG_ERR_LIMIT`; the rest is
+damage, `GIMG_ERR_CORRUPT`. All carry codec `bmp`, `item_index`
 0 (the entry's index in a bitmap array) and no part.
 
 | When | What | Offset | What the codec does |

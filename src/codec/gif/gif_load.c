@@ -61,13 +61,16 @@ static void gif_load_diag(
 /** A load-time recovery: the load goes on without, or around, what is said.
  * @p block is the block concerned: 0x2C an image, 0x21F9 a Graphic Control
  * Extension, 0x21FE a Comment Extension, 0x3B the trailer, 0 the screen. */
+static void gif_load_warn_as(GIMG_Diagnostics * d, uint32_t item_index,
+    size_t offset, uint32_t block, GIMG_Diag_Cause cause, const char * what) {
+  gimg_diag_recovery(d, "gif", item_index, GIMG_DIAG_NO_INDEX, offset, block,
+      cause, what);
+}
+
+/** gif_load_warn_as() for damage: what 89a does not allow. */
 static void gif_load_warn(GIMG_Diagnostics * d, uint32_t item_index,
     size_t offset, uint32_t block, const char * what) {
-  if (!d) {
-    return;
-  }
-  gimg_diag_add(d, "gif", item_index, GIMG_DIAG_NO_INDEX,
-      offset, block, GIMG_DIAG_WARNING, what);
+  gif_load_warn_as(d, item_index, offset, block, GIMG_DIAG_CAUSE_DAMAGE, what);
 }
 
 /** Every multi-byte field in a GIF is little-endian (89a 3). */
@@ -694,7 +697,10 @@ GIMG_NODISCARD GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * strea
           bool dropped = false;
           r = gif_append_comment(state, alloc, limits, text, len, &dropped);
           if (r == GIMG_OK && dropped) {
-            gif_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, ext_offset, 0x21FEu,
+            // Past the default of max_metadata_size, which the caller did
+            // not set: a valid comment, left out for a limit.
+            gif_load_warn_as(diagnostics, GIMG_DIAG_NO_INDEX, ext_offset,
+                0x21FEu, GIMG_DIAG_CAUSE_LIMIT,
                 "a comment extension past the built-in size guard was "
                 "dropped");
           }

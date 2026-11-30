@@ -228,11 +228,58 @@ GIMG_NODISCARD GIMG_Result gimg_decode_recovered(const GIMG_Decode_Options * opt
     size_t offset, uint32_t chunk_or_tag_id, const char * what);
 
 /**
+ * The result a strict call refuses a recovery of @p cause with:
+ * GIMG_ERR_CORRUPT for damage (and for GIMG_DIAG_CAUSE_NONE, which no
+ * recovery carries), GIMG_ERR_UNSUPPORTED for what the model cannot hold,
+ * GIMG_ERR_OOM and GIMG_ERR_LIMIT for what was left out for memory or a
+ * limit.
+ */
+GIMG_Result gimg_cause_refusal(GIMG_Diag_Cause cause);
+
+/**
  * The one definition of what a recovery is, for a decode and a load alike: a
- * GIMG_DIAG_WARNING in @p diagnostics (when there is a list) and GIMG_OK, or
- * under @p strict the same entry as the one GIMG_DIAG_ERROR and
- * GIMG_ERR_CORRUPT; GIMG_ERR_OOM when the list cannot grow.
- * gimg_decode_recovered() is this with a decode's options.
+ * GIMG_DIAG_WARNING carrying @p cause in @p diagnostics (when there is a
+ * list) and GIMG_OK, or under @p strict the same entry as the one
+ * GIMG_DIAG_ERROR and gimg_cause_refusal(@p cause); GIMG_ERR_OOM when the
+ * list cannot grow.
+ */
+GIMG_NODISCARD GIMG_Result gimg_recovered_as(GIMG_Diagnostics * diagnostics,
+    int strict, GIMG_Diag_Cause cause, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, const char * what);
+
+/** gimg_recovered_as() with a decode's options (NULL reports nothing and
+ * recovers). */
+GIMG_NODISCARD GIMG_Result gimg_decode_recovered_as(
+    const GIMG_Decode_Options * options, GIMG_Diag_Cause cause,
+    const char * codec_name, uint32_t item_index, uint32_t part_index,
+    size_t offset, uint32_t chunk_or_tag_id, const char * what);
+
+/**
+ * A decoder met something a valid file may hold and this library's model
+ * cannot, and left it out: gimg_decode_recovered() with
+ * GIMG_DIAG_CAUSE_UNREPRESENTABLE, refused under strict with
+ * GIMG_ERR_UNSUPPORTED rather than GIMG_ERR_CORRUPT, which would call a
+ * good file bad.
+ */
+GIMG_NODISCARD GIMG_Result gimg_decode_unrepresented(
+    const GIMG_Decode_Options * options, const char * codec_name,
+    uint32_t item_index, uint32_t part_index, size_t offset,
+    uint32_t chunk_or_tag_id, const char * what);
+
+/**
+ * Report a recovery another call made - a nested load or decode, a recovery
+ * log - as this decode's, with its own cause: @p e's text, codec, part and
+ * tag, restated as of @p item_index and @p offset.
+ */
+GIMG_NODISCARD GIMG_Result gimg_decode_replay(const GIMG_Decode_Options * options,
+    const GIMG_Diagnostic * e, uint32_t item_index, size_t offset);
+
+/**
+ * gimg_recovered_as() for damage (GIMG_DIAG_CAUSE_DAMAGE): a
+ * GIMG_DIAG_WARNING and GIMG_OK, or under @p strict the one GIMG_DIAG_ERROR
+ * and GIMG_ERR_CORRUPT. gimg_decode_recovered() is this with a decode's
+ * options.
  */
 GIMG_NODISCARD GIMG_Result gimg_recovered(GIMG_Diagnostics * diagnostics, int strict,
     const char * codec_name, uint32_t item_index, uint32_t part_index,
@@ -266,12 +313,14 @@ GIMG_NODISCARD GIMG_Result gimg_decode_left_out(
 
 /**
  * A strict load, after the fact.  The codecs' loaders report each load-time
- * recovery as a warning and carry on; gimg_doc_load() then passes what they
- * appended (@p d from @p mark on) through this.  The first warning becomes
- * what gimg_recovered() would have appended under strict - the one
- * GIMG_DIAG_ERROR, with nothing after it - and the result is
- * GIMG_ERR_CORRUPT; with no warning the result is GIMG_OK and @p d is
- * untouched.  NULL @p d is GIMG_OK.
+ * recovery as a warning with its cause and carry on; gimg_doc_load() then
+ * passes what they appended (@p d from @p mark on) through this.  The first
+ * warning of damage, or the first warning when there is none, becomes what
+ * gimg_recovered_as() would have appended under strict - the one
+ * GIMG_DIAG_ERROR, in the place of the first warning, with nothing after it
+ * - and the result is gimg_cause_refusal() of its cause: a file with any
+ * damage is GIMG_ERR_CORRUPT whatever else it holds.  With no warning the
+ * result is GIMG_OK and @p d is untouched.  NULL @p d is GIMG_OK.
  */
 GIMG_NODISCARD GIMG_Result gimg_recoveries_refused(GIMG_Diagnostics * d, size_t mark);
 
@@ -292,9 +341,16 @@ void gimg_diag_rebase(GIMG_Diagnostics * d, size_t mark, size_t base_offset,
     uint32_t item_index);
 
 /** Turn every diagnostic from @p mark on into a GIMG_DIAG_WARNING: what a
- * nested load or decode refused, when the outer one goes on without it.  NULL
- * @p d is a no-op. */
-void gimg_diag_demote(GIMG_Diagnostics * d, size_t mark);
+ * nested load or decode refused, when the outer one goes on without it. One
+ * that carries no cause (a refusal) is given @p cause, what the outer one
+ * recovers from in going on; a warning keeps its own.  NULL @p d is a
+ * no-op. */
+void gimg_diag_demote(GIMG_Diagnostics * d, size_t mark, GIMG_Diag_Cause cause);
+
+/** What a recovery from a part refused with @p r is from: GIMG_ERR_UNSUPPORTED
+ * a valid part this library cannot hold, GIMG_ERR_OOM and GIMG_ERR_LIMIT what
+ * memory or a limit left out, anything else damage. */
+GIMG_Diag_Cause gimg_cause_of_refusal(GIMG_Result r);
 
 /**
  * Recoveries kept beside a result that outlives the decode that made them -

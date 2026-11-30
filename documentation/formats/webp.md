@@ -399,7 +399,12 @@ when it is set, and `GIMG_Decode_Options.strict` turns it into
 `GIMG_ERR_CORRUPT` with no raster (and a `GIMG_DIAG_ERROR`); the pixels are
 the same either way. At load each is a `GIMG_DIAG_WARNING` in the diagnostics
 passed to `gimg_doc_load()`, and `GIMG_Load_Options.strict` refuses the load
-at the first. All carry codec `webp`; `chunk_or_tag_id` is the
+at the first damage, or the first recovery when there is none, with the
+result its `cause` names (see @ref api_options_decode_diagnostics): a frame
+duration past 65535 ms, which ANMF's 24 bits allow and an item's delay does
+not hold, is `GIMG_ERR_UNSUPPORTED`; a metadata chunk past the built-in guard
+is left out for the default of `max_metadata_size`, `GIMG_ERR_LIMIT`; the
+rest is damage, `GIMG_ERR_CORRUPT`. All carry codec `webp`; `chunk_or_tag_id` is the
 chunk's four letters read as a big-endian number (`'ANMF'` is `0x414E4D46`).
 
 | When | What | Item, part | Offset | What the codec does |

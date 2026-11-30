@@ -435,10 +435,17 @@ Short list of dimension/stream edge cases; update when adding tests. See `image/
 Where a file is damaged in one of the ways below the decoder or the loader
 goes on, and says so: a decode appends a `GIMG_DIAG_WARNING` to
 `GIMG_Decode_Options.diagnostics` for each recovery, and under
-`GIMG_Decode_Options.strict` refuses it with `GIMG_ERR_CORRUPT` and one
-`GIMG_DIAG_ERROR` instead; a load appends its warnings to the diagnostics
+`GIMG_Decode_Options.strict` refuses it with one `GIMG_DIAG_ERROR` instead and
+the result its `cause` names; a load appends its warnings to the diagnostics
 passed to `gimg_doc_load()`, and under `GIMG_Load_Options.strict` is refused
-the same way at its first (see @ref api_options_decode_diagnostics). The
+the same way, at its first damage or its first recovery when there is none
+(see @ref api_options_decode_diagnostics). Every decode recovery is damage
+(`GIMG_ERR_CORRUPT`). At load, a second thumbnail the document has no room
+for, and a thumbnail in a form this library does not read, are valid content
+the model cannot hold (`GIMG_DIAG_CAUSE_UNREPRESENTABLE`,
+`GIMG_ERR_UNSUPPORTED`), and extended XMP past the built-in size guard is
+left out for the default of `max_metadata_size` (`GIMG_DIAG_CAUSE_LIMIT`,
+`GIMG_ERR_LIMIT`); the rest is damage. The
 pixels are the same whether diagnostics are asked for or not. `codec_name` is
 `"jpeg"`, `item_index` is 0 for the image and 1 for its thumbnail, and
 `part_index` is the scan, numbered from 0 in the order the file's SOS segments

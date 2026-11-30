@@ -78,16 +78,20 @@ static void bmp_load_diag(GIMG_Diagnostics * d, size_t offset,
   gimg_diag_add(d, "bmp", GIMG_DIAG_NO_INDEX, GIMG_DIAG_NO_INDEX, offset, 0u, GIMG_DIAG_ERROR, action);
 }
 
-/** A load-time recovery: something the load adjusted or dropped and went on
- * without. */
+/** A load-time recovery from @p cause: something the load adjusted or
+ * dropped and went on without. */
+static void bmp_load_warn_as(GIMG_Diagnostics * d, size_t offset,
+    GIMG_Diag_Cause cause, const char * what) {
+  // About the image, which is item 0 (an array entry's load restates it).
+  gimg_diag_recovery(d, "bmp", 0u, GIMG_DIAG_NO_INDEX, offset, 0u, cause,
+      what);
+}
+
+/** bmp_load_warn_as() for damage: a header field the format does not allow
+ * or that contradicts another. */
 static void bmp_load_warn(GIMG_Diagnostics * d, size_t offset,
     const char * what) {
-  if (!d) {
-    return;
-  }
-  // About the image, which is item 0 (an array entry's load restates it).
-  gimg_diag_add(d, "bmp", 0u, GIMG_DIAG_NO_INDEX, offset, 0u,
-      GIMG_DIAG_WARNING, what);
+  bmp_load_warn_as(d, offset, GIMG_DIAG_CAUSE_DAMAGE, what);
 }
 
 // ---------------------------------------------------------------------------
@@ -1284,7 +1288,8 @@ GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Str
   // the endpoints beside it still say something. It used to be kept.
   if (state->color.transfer == GCOL_TRANSFER_GAMMA &&
       !gimg_color_gamma_usable(state->color.gamma_value)) {
-    bmp_load_warn(diagnostics, header.dib_offset + 96u, gimg_color_msg_gamma);
+    bmp_load_warn_as(diagnostics, header.dib_offset + 96u,
+        GIMG_DIAG_CAUSE_UNREPRESENTABLE, gimg_color_msg_gamma);
     state->color.transfer = GCOL_TRANSFER_UNKNOWN;
     state->color.gamma_value = 0.0;
   }
@@ -1326,7 +1331,7 @@ GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Str
           (limits && limits->max_memory &&
               supplied_size > limits->max_memory)) {
         // The load goes on untagged, so this is a recovery, not a refusal.
-        bmp_load_warn(diagnostics, 0u,
+        bmp_load_warn_as(diagnostics, 0u, GIMG_DIAG_CAUSE_LIMIT,
             "the resolved ICC profile is larger than the codec allows; the "
             "image is untagged");
       }
@@ -1351,7 +1356,7 @@ GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Str
             gimg_bmp_free_doc_state(codec, state);
             return r;
           }
-          bmp_load_warn(diagnostics, 0u, why);
+          bmp_load_warn_as(diagnostics, 0u, gimg_color_msg_cause(why), why);
           copy = NULL;
         }
         if (copy) {

@@ -201,9 +201,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st
       if (e->severity != GIMG_DIAG_WARNING) {
         continue;
       }
-      r = gimg_decode_recovered(options, e->codec_name, page, e->part_index,
-          base + (exact ? e->offset : 0u), e->chunk_or_tag_id,
-          e->recommended_action);
+      r = gimg_decode_replay(options, e, page, base + (exact ? e->offset : 0u));
     }
   }
   gimg_diagnostics_destroy(&loaded);
