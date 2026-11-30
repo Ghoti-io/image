@@ -1802,14 +1802,33 @@ define run-test-programs
 	printf "\033[0m\n\n"; \
 	GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(TEST_LAUNCHER) $$test_exe --gtest_brief=1 || exit 1; \
 done
-@# Each example, run where what it writes is test output rather than a build
-@# file: an example that builds and then fails is as broken as one that does
-@# not build.
+$(call run-examples,)
+endef
+
+# Each example, run where what it writes is test output rather than a build
+# file, and then what it printed and wrote checked: an example that builds and
+# then fails is as broken as one that does not build, and one that exits 0
+# having written the wrong picture is broken too. tests/data/verify_examples.py
+# reads the APNG with zlib alone (its own reading of the PNG and APNG
+# specifications) and compares every composited frame with the animation the
+# example describes. What an earlier run left is deleted first, so a stale
+# file cannot pass for a new one. $(1) non-empty prints one line per example
+# (test-quiet) instead of its output.
+define run-examples
 @mkdir -p $(TEST_OUT_ROOT)/examples
+@rm -f $(TEST_OUT_ROOT)/examples/*.out $(TEST_OUT_ROOT)/examples/*.png
 @for example in $(abspath $(EXAMPLES)); do \
-	printf "\n### Running example %s ###\n" "$$(basename $$example $(EXE_EXTENSION))"; \
-	(cd $(TEST_OUT_ROOT)/examples && LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(TEST_LAUNCHER) $$example) || exit 1; \
+	name=$$(basename $$example $(EXE_EXTENSION)); \
+	[ -n "$(1)" ] || printf "\n### Running example %s ###\n" "$$name"; \
+	if (cd $(TEST_OUT_ROOT)/examples && LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(TEST_LAUNCHER) $$example > $$name.out); then \
+		if [ -n "$(1)" ]; then printf "%-30s %8s %10s \033[0;32mPASS\033[0m\n" "example $$name" - -; \
+		else cat $(TEST_OUT_ROOT)/examples/$$name.out; fi; \
+	else \
+		cat $(TEST_OUT_ROOT)/examples/$$name.out; \
+		printf "\033[0;31mexample %s failed\033[0m\n" "$$name" >&2; exit 1; \
+	fi; \
 done
+@python3 $(CURDIR)/tests/data/verify_examples.py $(TEST_OUT_ROOT)/examples '$(VERSION_STRING)'
 endef
 
 define run-verifiers
@@ -1963,6 +1982,13 @@ check-test-run: ## Show that test-run refuses a missing, stale or other-compiler
 		printf '\033[0;31m### test-run would run binaries it should refuse ###\033[0m\n' >&2; exit 1; fi; \
 	printf '\033[0;32mtest-run refuses every build it should, and runs the ones it should.\033[0m\n'
 
+# The examples as test-quiet runs them: one line each, then the check.
+# test-quiet's own recipe is one shell command, which cannot hold the
+# define's several lines, so it calls this.
+.PHONY: test-run-examples-quiet
+test-run-examples-quiet:
+	$(call run-examples,quiet)
+
 test-quiet: ## Run tests with minimal output (one line per test suite)
 test-quiet: test-inputs $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES) $(APP_DIR)/dump_ico_raster$(EXE_EXTENSION) $(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) $(EXAMPLES)
 	@mkdir -p $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) $(TEST_OUT_ICO) $(TEST_OUT_WEBP)
@@ -2000,6 +2026,7 @@ test-quiet: test-inputs $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES) $
 	printf "\033[1;36m%-30s %8s %10s %s\033[0m\n" "------------------------------" "--------" "----------" "------"; \
 	if [ $$total_failed -eq 0 ]; then \
 		printf "\033[0;32m%-30s %8d %6dms PASS\033[0m\n\n" "TOTAL" "$$total_tests" "$$total_time"; \
+		$(MAKE) --no-print-directory -s test-run-examples-quiet && \
 		python3 $(CURDIR)/tests/data/png/verify_png_output.py $(TEST_OUT_PNG) && \
 		python3 $(CURDIR)/tests/data/jpeg/verify_jpeg_output.py $(TEST_OUT_JPEG) && \
 		python3 $(CURDIR)/tests/data/bmp/verify_bmp_output.py $(TEST_OUT_BMP) && \

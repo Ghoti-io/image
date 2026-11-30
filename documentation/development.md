@@ -135,7 +135,7 @@ Tests live under `tests/`. The suite uses Google Test. Build and run:
 
 ```bash
 make test          # Build and run all tests
-make test-quiet    # Minimal output (one line per suite)
+make test-quiet    # Minimal output (one line per suite and per example)
 make test-valgrind # Run under Valgrind (Linux)
 ```
 

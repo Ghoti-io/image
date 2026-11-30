@@ -3,6 +3,8 @@
 
 Example programs are built with the **examples** Makefile target and appear under the build directory (e.g. `build/linux/release/apps/examples/`).
 
+`make test`, `make test-run` and `make test-quiet` also run each example in `tests/out/examples/` and check what it printed and wrote: `example` must print the library's version, and the APNG `apng_white_block` writes is read back by `tests/data/verify_examples.py` (with zlib alone, its own reading of the PNG and APNG specifications) and every composited frame compared with the animation described below.
+
 ## Programmatic APNG creation (synthetic document)
 
 The **apng_white_block** example shows how to generate an animated PNG from in-memory rasters without loading an existing file:
