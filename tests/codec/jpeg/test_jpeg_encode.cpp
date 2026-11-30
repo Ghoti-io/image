@@ -1827,7 +1827,11 @@ TEST(JpegEncode, LosslessFramesOfAnyComponentCountAreExact) {
 // on samples this smooth it is nothing: the round trip is exact, which is a
 // stronger statement than a tolerance and needs no oracle.
 TEST(JpegEncode, TwelveBitFramesOfAnyComponentCount) {
-  const int counts[] = {1, 3, 4, 5, 8};
+  // Nine and twelve: past eight, until 2026-11 the twelve-bit path left the
+  // ninth component on with sampling factors of zero - an SOF T.81 B.2.2
+  // forbids, and a read past the end of a block buffer in the
+  // non-interleaved writer.
+  const int counts[] = {1, 3, 4, 5, 8, 9, 12};
   for (int n : counts) {
     for (int progressive = 0; progressive <= 1; progressive++) {
       SCOPED_TRACE(

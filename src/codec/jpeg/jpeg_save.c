@@ -1022,13 +1022,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_raster_to_scan_data_12bit(const GIMG_Allo
       comp_cr = NULL;
     }
   }
-  if (out_h_samp && out_v_samp && num_components >= 3) {
-    out_h_samp[0] = h_samp[0];
-    out_h_samp[1] = h_samp[1];
-    out_h_samp[2] = h_samp[2];
-    out_v_samp[0] = v_samp[0];
-    out_v_samp[1] = v_samp[1];
-    out_v_samp[2] = v_samp[2];
+  // Every component's factors, as the 8-bit path gives them. Only the first
+  // three were written until 2026-11, which left a frame of nine or more
+  // components with H = V = 0 for the ninth on: an SOF T.81 B.2.2 forbids,
+  // and a component grid of no blocks that the non-interleaved writer read
+  // past.
+  if (out_h_samp && out_v_samp) {
+    for (int c = 0; c < num_components; c++) {
+      out_h_samp[c] = h_samp[c];
+      out_v_samp[c] = v_samp[c];
+    }
   }
   if (quality > 100) {
     quality = 100;
@@ -3733,8 +3736,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
   size_t total_blocks = 0;
   uint32_t width = 0, height = 0;
   int num_components = 0;
-  uint8_t h_samp[GIMG_JPEG_MAX_COMPONENTS] = {1, 1, 1, 1, 1, 1, 1, 1};
-  uint8_t v_samp[GIMG_JPEG_MAX_COMPONENTS] = {1, 1, 1, 1, 1, 1, 1, 1};
+  // One for every component a frame can have (an initialiser of eight ones
+  // left the rest zero, which is what a builder that did not write them
+  // handed on).
+  uint8_t h_samp[GIMG_JPEG_MAX_COMPONENTS];
+  uint8_t v_samp[GIMG_JPEG_MAX_COMPONENTS];
+  memset(h_samp, 1, sizeof h_samp);
+  memset(v_samp, 1, sizeof v_samp);
   // T.81 B.2.2/B.2.3: which table set each component names.  Filled by
   // jpeg_raster_to_scan_data and used by every writer below, so that the
   // frame header, the scan header and the entropy coder agree.
