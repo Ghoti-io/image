@@ -74,6 +74,11 @@ extern "C" {
 #define GIMG_EXIF_TAG_STRIP_BYTE_COUNTS UINT16_C(0x0117)
 /** JPEG tables (IFD1 Compression=7). Type UNDEFINED; optional. */
 #define GIMG_EXIF_TAG_JPEG_TABLES UINT16_C(0x015B)
+/** XResolution, YResolution (RATIONAL) and ResolutionUnit (SHORT), which
+ * Exif 2.3 makes mandatory in IFD1. */
+#define GIMG_EXIF_TAG_X_RESOLUTION UINT16_C(0x011A)
+#define GIMG_EXIF_TAG_Y_RESOLUTION UINT16_C(0x011B)
+#define GIMG_EXIF_TAG_RESOLUTION_UNIT UINT16_C(0x0128)
 /** PlanarConfiguration: 1 chunky, 2 planar (TIFF 6.0 section 8). */
 #define GIMG_EXIF_TAG_PLANAR_CONFIGURATION UINT16_C(0x011C)
 /** SamplesPerPixel (IFD1 uncompressed). Exif 2.3's default is 3. */
@@ -329,6 +334,33 @@ GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
 GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
     const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size);
+
+/**
+ * @p exif without its IFD1 (the thumbnail directory): IFD0's link to it is
+ * zeroed, the bytes only IFD1 uses (its table, its entries' payloads, the
+ * JPEG or the strips it names) are cut off where they end the blob, and
+ * zeroed elsewhere where nothing IFD0, the Exif, GPS or Interoperability IFD
+ * uses shares them. Nothing else moves. A blob with no IFD1 comes back as a
+ * copy. Caller frees *out with @p allocator.
+ * @return GIMG_OK; GIMG_ERR_CORRUPT when the header or IFD0 cannot be read;
+ *   GIMG_ERR_OOM.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_without_ifd1(
+    const GIMG_Allocator * allocator, const void * exif, size_t size,
+    void ** out, size_t * out_size);
+
+/**
+ * @p base with its IFD1 replaced by the IFD1 of @p built, a blob one of the
+ * gimg_exif_build_with_thumbnail_*() functions made with no base: everything
+ * @p base holds besides its IFD1 stays where it was (gimg_exif_without_ifd1()),
+ * and the new IFD1 and its thumbnail go on the end in @p base's byte order.
+ * Caller frees *out with @p allocator.
+ * @return GIMG_OK; GIMG_ERR_CORRUPT when @p base cannot be read;
+ *   GIMG_ERR_LIMIT past 4 GiB; GIMG_ERR_OOM.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_with_thumbnail_of(
+    const GIMG_Allocator * allocator, const void * base, size_t base_size,
+    const void * built, size_t built_size, void ** out, size_t * out_size);
 
 #ifdef __cplusplus
 } // extern "C"

@@ -226,7 +226,7 @@ given option costs in a real file.
 | `metadata_policy` | **GIMG_Meta_Policy** — which metadata to write (see @ref api_options_meta_policy). |
 | `png_interlaced` | For PNG: `0` = non-interlaced (default), `1` = Adam7 interlaced. |
 | `jpeg_quality` | For JPEG: `1`–`100` (100 = finest). `0` = unspecified, codec default (85). 101 and above are `GIMG_ERR_INVALID` (they were clamped to 100 until 2026-11). Ignored by a lossless frame, which reconstructs exactly. Ignored by other codecs. |
-| `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1`, `6`, `7`. |
+| `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1`, `6`, `7`. A loaded JPEG's own Exif thumbnail, unchanged, is written as it came unless this or `exif_thumbnail_quality` is set (see @ref format_jpeg "JPEG", Saving thumbnails). |
 | `exif_thumbnail_quality` | Thumbnail JPEG quality `1`–`100` when the format is 6 or 7; `0` = default (85). |
 
 **JPEG.** Ignored by other codecs.
@@ -332,7 +332,7 @@ appear.
 | Frame delays | no | animation | no | animation | yes | no | no |
 | Cursor hotspot | no | no | no | no | no | no | yes |
 | Item roles | thumbnail | no | level | no | no | n/a | n/a |
-| Items | first, one Exif thumbnail, and the JFIF and JFXX thumbnails of a JPEG's own APP0 segments | all | all | all | all | first only | image and alternate |
+| Items | first, and the thumbnails of a JPEG's own Exif, JFIF and JFXX segments (each written back as it came while unchanged, from its raster once changed; a hand-built document's second item as the Exif one) | all | all | all | all | first only | image and alternate |
 | Item metadata (an item's own, see @ref api_options_item_meta) | no | no | each page's | no | no | no | no |
 | Background color | no | yes (a color the image's bKGD can name) | no | animation | yes (with room in the Global Color Table) | no | no |
 | Pixel aspect ratio | the document's (in the JFIF header, without a resolution) | the document's (without a resolution) | each page's (without a resolution) | no | the document's (16/64 to 270/64) | no | no |
@@ -401,7 +401,10 @@ profile for (Display P3, BT.2020 and ProPhoto as of 2026-11-30; until then each
 of these was left out without a word); a damaged JPEG's second
 JFIF APP0 or Exif APP1, kept among the raw blocks, is left out (a JPEG has one
 of each, and the writer writes the document's), reported as format-specific
-metadata and as Exif; a comment block (JPEG or
+metadata and as Exif; a JPEG thumbnail item changed to one no form of its
+segment holds (past 65,533 bytes in every JFIF or JFXX form, or an Exif one
+the APP1 cannot take), or in a frame written without a JFIF header, is left
+out and reported under the items; a comment block (JPEG or
 GIF, as built by hand) whose lengths run past its end is written up to that
 point. What a format holds without a limit is written whole: a GIF comment of
 any length goes out as a chain of sub-blocks, and a JPEG profile is split

@@ -6,6 +6,7 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -893,43 +894,58 @@ TEST(ExifThumbnailWriters, TheUncompressedWriterRejectsWhatItCannotStore) {
       GIMG_ERR_INTERNAL);
 }
 
-/**
- * A thumbnail whose dimensions cannot be read falls back to 160x120.
- *
- * The JPEG writers take the thumbnail's size from its SOF marker, and write
- * a default when there is no marker to read. Exif 2.3 names 160x120 as the
- * usual thumbnail size, so that is what goes in - but a wrong default is
- * recorded in the file as though it were measured, and until now no test had
- * made the writer use it.
- */
-TEST(ExifThumbnailWriters, WithNoReadableSofTheThumbnailSizeDefaults) {
-  // A JPEG that is not one: enough bytes to store, no SOF to measure.
-  const std::vector<uint8_t> not_a_jpeg(32, 0x00);
+namespace {
 
+/** IFD1's entries, tag by tag in file order, of a blob a builder made. */
+std::vector<uint16_t> ifd1_tags(const std::vector<uint8_t> & blob) {
+  const uint32_t ifd0 = exif_test::exif_u32(blob, 4);
+  const uint16_t n0 = exif_test::exif_u16(blob, ifd0);
+  const uint32_t ifd1 = exif_test::exif_u32(blob, ifd0 + 2u + n0 * 12u);
+  std::vector<uint16_t> tags;
+  if (ifd1 == 0u) {
+    return tags;
+  }
+  const uint16_t n1 = exif_test::exif_u16(blob, ifd1);
+  for (uint16_t i = 0; i < n1; i++) {
+    tags.push_back(exif_test::exif_u16(blob, ifd1 + 2u + (size_t)i * 12u));
+  }
+  return tags;
+}
+
+} // namespace
+
+/**
+ * The IFD1 the thumbnail builders write holds what Exif 2.3 (4.6.5, Table
+ * 18) asks of it, in ascending order: for a JPEG thumbnail Compression, the
+ * resolution and JPEGInterchangeFormat with its length - and not ImageWidth
+ * and ImageLength, which Exif has a JPEG thumbnail leave to its own frame
+ * header; for an uncompressed one the size, BitsPerSample, Compression,
+ * PhotometricInterpretation, the strip, SamplesPerPixel, RowsPerStrip and
+ * the resolution. Until 2026-11-30 the JPEG one carried the size (160 by 120
+ * when no SOF was found) and no resolution, out of order, and the
+ * uncompressed one lacked SamplesPerPixel, RowsPerStrip and the resolution;
+ * ExifTool's -validate named each.
+ */
+TEST(ExifThumbnailWriters, IfdOneHoldsWhatExifAsksInOrder) {
+  const std::vector<uint8_t> not_a_jpeg(32, 0x00);
   void * built = nullptr;
   size_t built_n = 0;
   ASSERT_EQ(gimg_exif_build_with_thumbnail_jpeg(nullptr, nullptr, 0,
                 not_a_jpeg.data(), not_a_jpeg.size(), &built, &built_n),
       GIMG_OK);
-  ASSERT_NE(built, nullptr);
-  const std::vector<uint8_t> blob((uint8_t *)built, (uint8_t *)built + built_n);
+  std::vector<uint8_t> blob((uint8_t *)built, (uint8_t *)built + built_n);
   free(built);
-
-  // IFD1 carries the dimensions; find them by walking rather than by offset.
-  const uint32_t ifd0 = exif_test::exif_u32(blob, 4);
-  const uint16_t n0 = exif_test::exif_u16(blob, ifd0);
-  const uint32_t ifd1 = exif_test::exif_u32(blob, ifd0 + 2u + n0 * 12u);
-  ASSERT_GT(ifd1, 0u) << "the writer produced no IFD1";
-  const uint16_t n1 = exif_test::exif_u16(blob, ifd1);
-  uint32_t width = 0, height = 0;
-  for (uint16_t i = 0; i < n1; i++) {
-    const size_t off = ifd1 + 2u + (size_t)i * 12u;
-    const uint16_t tag = exif_test::exif_u16(blob, off);
-    if (tag == GIMG_EXIF_TAG_IMAGE_WIDTH) { width = exif_test::exif_u32(blob, off + 8); }
-    if (tag == GIMG_EXIF_TAG_IMAGE_LENGTH) { height = exif_test::exif_u32(blob, off + 8); }
-  }
-  EXPECT_EQ(width, 160u) << "Exif 2.3's default thumbnail width";
-  EXPECT_EQ(height, 120u) << "Exif 2.3's default thumbnail height";
+  EXPECT_EQ(ifd1_tags(blob),
+      (std::vector<uint16_t>{0x0103, 0x011A, 0x011B, 0x0128, 0x0201, 0x0202}));
+  const std::vector<uint8_t> strip(2u * 2u * 3u, 9);
+  ASSERT_EQ(gimg_exif_build_with_thumbnail_uncompressed(nullptr, nullptr, 0,
+                strip.data(), strip.size(), 2, 2, 3, 8, &built, &built_n),
+      GIMG_OK);
+  blob.assign((uint8_t *)built, (uint8_t *)built + built_n);
+  free(built);
+  EXPECT_EQ(ifd1_tags(blob),
+      (std::vector<uint16_t>{0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111,
+          0x0115, 0x0116, 0x0117, 0x011A, 0x011B, 0x0128}));
 }
 
 namespace {
@@ -1083,4 +1099,205 @@ TEST(ExifCorruption, NoSingleByteChangeCrashesOrIsSilentlyAccepted) {
          "distinguishing a reader that checks from one that does not";
   std::printf("  %ld corruptions, %.2f refusals each; baseline %.2f\n", calls,
       broken_rate, base_rate);
+}
+
+// ---------------------------------------------------------------------------
+// Replacing IFD1 and keeping the rest (the JPEG writer's thumbnail).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::vector<uint8_t> blob_of(void * p, size_t n) {
+  std::vector<uint8_t> v((uint8_t *)p, (uint8_t *)p + n);
+  free(p);
+  return v;
+}
+
+bool contains(const std::vector<uint8_t> & hay, const uint8_t * needle,
+    size_t n) {
+  return std::search(hay.begin(), hay.end(), needle, needle + n) != hay.end();
+}
+
+} // namespace
+
+/**
+ * gimg_exif_without_ifd1() unlinks IFD1 and clears what only it used - its
+ * table and the thumbnail between IFD0's payloads - and moves nothing: the
+ * Exif, Interoperability and GPS IFDs, the make and the rationals are where
+ * they were, and stripping GPS still finds them all.
+ */
+TEST(ExifIfd1, WithoutIfd1ClearsTheThumbnailAndMovesNothingElse) {
+  const std::vector<uint8_t> rich = make_rich_exif();
+  ASSERT_TRUE(contains(rich, kThumb, sizeof(kThumb)));
+  void * p = nullptr;
+  size_t n = 0;
+  ASSERT_EQ(gimg_exif_without_ifd1(nullptr, rich.data(), rich.size(), &p, &n),
+      GIMG_OK);
+  const std::vector<uint8_t> v = blob_of(p, n);
+  ASSERT_EQ(v.size(), rich.size()) << "the thumbnail is not at the end";
+  EXPECT_FALSE(contains(v, kThumb, sizeof(kThumb)))
+      << "the old thumbnail's bytes are left in the blob";
+  EXPECT_EQ(get32(v, 8u + 2u + 4u * 12u), 0u) << "IFD0 still links IFD1";
+  // Everything up to IFD1, and everything from the GPS IFD on, is the same.
+  const uint32_t ifd1 = get32(rich, 8u + 2u + 4u * 12u);
+  EXPECT_TRUE(std::equal(rich.begin(), rich.begin() + 8 + 2 + 4 * 12,
+      v.begin()));
+  EXPECT_TRUE(std::equal(rich.begin() + 8 + 2 + 4 * 12 + 4,
+      rich.begin() + ifd1, v.begin() + 8 + 2 + 4 * 12 + 4));
+  EXPECT_TRUE(std::equal(rich.begin() + ifd1 + 2 + 2 * 12 + 4,
+      rich.begin() + (long)(rich.size() - 24 - sizeof(kThumb) - sizeof(kMake)),
+      v.begin() + ifd1 + 2 + 2 * 12 + 4)) << "the GPS IFD";
+  EXPECT_TRUE(contains(v, (const uint8_t *)kMake, sizeof(kMake)));
+  void * s = nullptr;
+  size_t sn = 0;
+  ASSERT_EQ(gimg_exif_strip_gps(nullptr, v.data(), v.size(), &s, &sn), GIMG_OK);
+  free(s);
+}
+
+/** A thumbnail that ends the blob, as a camera's does, is cut off with its
+ * directory rather than zeroed. */
+TEST(ExifIfd1, WithoutIfd1CutsAThumbnailThatEndsTheBlob) {
+  std::vector<uint8_t> jpg;
+  ASSERT_TRUE(read_fixture("baseline_8x8_gray.jpg", jpg));
+  void * b = nullptr;
+  size_t bn = 0;
+  ASSERT_EQ(gimg_exif_build_with_thumbnail_jpeg(nullptr, nullptr, 0,
+                jpg.data(), jpg.size(), &b, &bn),
+      GIMG_OK);
+  const std::vector<uint8_t> built = blob_of(b, bn);
+  const uint32_t ifd1 = get32(built, 8u + 2u);
+  void * p = nullptr;
+  size_t n = 0;
+  ASSERT_EQ(gimg_exif_without_ifd1(nullptr, built.data(), built.size(), &p, &n),
+      GIMG_OK);
+  const std::vector<uint8_t> v = blob_of(p, n);
+  EXPECT_EQ(v.size(), (size_t)ifd1);
+  EXPECT_EQ(get32(v, 8u + 2u), 0u);
+}
+
+/**
+ * gimg_exif_with_thumbnail_of() keeps the base - its tags, its GPS IFD, its
+ * byte order - and puts the new IFD1 on its end: the thumbnail reads back as
+ * the one built, in either byte order, and the old one is gone. Until
+ * 2026-11-30 the JPEG writer built a new Exif of the orientation alone.
+ */
+TEST(ExifIfd1, WithThumbnailOfKeepsTheBaseInEitherByteOrder) {
+  std::vector<uint8_t> jpg;
+  ASSERT_TRUE(read_fixture("baseline_8x8_gray.jpg", jpg));
+  void * b = nullptr;
+  size_t bn = 0;
+  ASSERT_EQ(gimg_exif_build_with_thumbnail_jpeg(nullptr, nullptr, 0,
+                jpg.data(), jpg.size(), &b, &bn),
+      GIMG_OK);
+  const std::vector<uint8_t> built = blob_of(b, bn);
+  std::vector<uint8_t> strip(4u * 3u * 3u);
+  for (size_t i = 0; i < strip.size(); i++) {
+    strip[i] = (uint8_t)(31u * i + 5u);
+  }
+  ASSERT_EQ(gimg_exif_build_with_thumbnail_uncompressed(nullptr, nullptr, 0,
+                strip.data(), strip.size(), 4, 3, 3, 8, &b, &bn),
+      GIMG_OK);
+  const std::vector<uint8_t> built_rgb = blob_of(b, bn);
+  for (const ByteOrderCase & bo : kByteOrders) {
+    SCOPED_TRACE(bo.name);
+    std::vector<uint8_t> bases[2] = {
+        exif_test::make_exif_with_gps(bo.little_endian), make_rich_exif()};
+    for (const std::vector<uint8_t> & base : bases) {
+      void * p = nullptr;
+      size_t n = 0;
+      ASSERT_EQ(gimg_exif_with_thumbnail_of(nullptr, base.data(), base.size(),
+                    built.data(), built.size(), &p, &n),
+          GIMG_OK);
+      const std::vector<uint8_t> v = blob_of(p, n);
+      EXPECT_EQ(v[0], base[0]);
+      EXPECT_TRUE(exif_test::exif_has_gps_tag(v));
+      const void * t = nullptr;
+      size_t tn = 0;
+      ASSERT_EQ(gimg_exif_embedded_thumbnail_jpeg(v.data(), v.size(), &t, &tn),
+          GIMG_OK);
+      ASSERT_EQ(tn, jpg.size());
+      EXPECT_EQ(memcmp(t, jpg.data(), tn), 0);
+      EXPECT_FALSE(contains(v, kThumb, sizeof(kThumb)));
+      // IFD1's XResolution, out of line, reads 72/1 in the base's byte order.
+      {
+        const uint32_t i0 = exif_test::exif_u32(v, 4);
+        const uint32_t i1 = exif_test::exif_u32(
+            v, i0 + 2u + exif_test::exif_u16(v, i0) * 12u);
+        uint32_t num = 0, den = 0;
+        for (uint16_t i = 0; i < exif_test::exif_u16(v, i1); i++) {
+          const size_t ent = i1 + 2u + (size_t)i * 12u;
+          if (exif_test::exif_u16(v, ent) == 0x011A) {
+            const uint32_t at = exif_test::exif_u32(v, ent + 8);
+            num = exif_test::exif_u32(v, at);
+            den = exif_test::exif_u32(v, at + 4);
+          }
+        }
+        EXPECT_EQ(num, 72u);
+        EXPECT_EQ(den, 1u);
+      }
+      // Three samples of BitsPerSample, out of line: in the base's order.
+      ASSERT_EQ(gimg_exif_with_thumbnail_of(nullptr, base.data(), base.size(),
+                    built_rgb.data(), built_rgb.size(), &p, &n),
+          GIMG_OK);
+      const std::vector<uint8_t> u = blob_of(p, n);
+      uint32_t w = 0, h = 0;
+      uint8_t bps = 0;
+      uint16_t photometric = 0;
+      void * px = nullptr;
+      size_t pn = 0;
+      ASSERT_EQ(gimg_exif_embedded_thumbnail_uncompressed(nullptr, u.data(),
+                    u.size(), &w, &h, &bps, &photometric, &px, &pn),
+          GIMG_OK);
+      EXPECT_EQ(w, 4u);
+      EXPECT_EQ(h, 3u);
+      EXPECT_EQ(bps, 8u);
+      ASSERT_EQ(pn, strip.size());
+      EXPECT_EQ(memcmp(px, strip.data(), pn), 0);
+      free(px);
+    }
+  }
+}
+
+/**
+ * Stripping GPS carries an uncompressed thumbnail's strips with it. Until
+ * 2026-11-30 StripOffsets was copied as it stood, into a blob laid out
+ * afresh, so it pointed at whatever landed there.
+ */
+TEST(ExifIfd1, StrippingGpsCarriesAnUncompressedThumbnailsStrips) {
+  std::vector<uint8_t> strip(5u * 2u * 3u);
+  for (size_t i = 0; i < strip.size(); i++) {
+    strip[i] = (uint8_t)(17u * i + 9u);
+  }
+  void * b = nullptr;
+  size_t bn = 0;
+  ASSERT_EQ(gimg_exif_build_with_thumbnail_uncompressed(nullptr, nullptr, 0,
+                strip.data(), strip.size(), 5, 2, 3, 8, &b, &bn),
+      GIMG_OK);
+  const std::vector<uint8_t> built = blob_of(b, bn);
+  for (const ByteOrderCase & bo : kByteOrders) {
+    SCOPED_TRACE(bo.name);
+    const std::vector<uint8_t> base =
+        exif_test::make_exif_with_gps(bo.little_endian);
+    void * p = nullptr;
+    size_t n = 0;
+    ASSERT_EQ(gimg_exif_with_thumbnail_of(nullptr, base.data(), base.size(),
+                  built.data(), built.size(), &p, &n),
+        GIMG_OK);
+    const std::vector<uint8_t> with = blob_of(p, n);
+    ASSERT_EQ(gimg_exif_strip_gps(nullptr, with.data(), with.size(), &p, &n),
+        GIMG_OK);
+    const std::vector<uint8_t> v = blob_of(p, n);
+    EXPECT_FALSE(exif_test::exif_has_gps_tag(v));
+    uint32_t w = 0, h = 0;
+    uint8_t bps = 0;
+    uint16_t photometric = 0;
+    void * px = nullptr;
+    size_t pn = 0;
+    ASSERT_EQ(gimg_exif_embedded_thumbnail_uncompressed(nullptr, v.data(),
+                  v.size(), &w, &h, &bps, &photometric, &px, &pn),
+        GIMG_OK);
+    ASSERT_EQ(pn, strip.size());
+    EXPECT_EQ(memcmp(px, strip.data(), pn), 0) << "the strip did not move with it";
+    free(px);
+  }
 }

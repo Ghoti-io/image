@@ -57,6 +57,7 @@
 #include "../../core/resolution_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
+#include "../../meta/meta_internal.h"
 #include "../codec_internal.h"
 #include "../tiff/tiff_internal.h"
 #include "jpeg_debug_internal.h"
@@ -680,6 +681,25 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_attach(GIMG_Doc * doc,
   gimg_item_adopt_raster(gimg_doc_item(doc, index), thumb_raster);
   *added = 1;
   return GIMG_OK;
+}
+
+/**
+ * When the part of the load that read the thumbnail held in the @p index-th
+ * raw block of @p tag added an item (the document has more than
+ * @p items_before), name that item in the block and note that its raster is
+ * what the block's bytes hold (gimg_item_mark_raw_raster()). A JPEG save then
+ * writes the block's bytes while the item still holds that raster, and
+ * writes the item's raster once it does not; until 2026-11-30 it wrote the
+ * JFIF and JFXX bytes whatever had become of the item.
+ */
+static void jpeg_thumbnail_link(GIMG_Doc * doc, uint32_t tag, size_t index,
+    size_t items_before) {
+  const size_t n = gimg_doc_item_count(doc);
+  if (n <= items_before) {
+    return;
+  }
+  gimg_meta_raw_set_item(gimg_doc_meta_raw(doc), "jpeg", tag, index, n - 1u);
+  gimg_item_mark_raw_raster(gimg_doc_item(doc, n - 1u));
 }
 
 /**
@@ -2900,6 +2920,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
   }
 
+  // Each thumbnail item is named by the raw block that holds its bytes
+  // (jpeg_thumbnail_link()), so that a save writes those bytes again while
+  // the item still holds what they hold, and the item's raster once it does
+  // not.
+  size_t items_before = gimg_doc_item_count(doc);
+
   // EXIF embedded thumbnail (IFD1): try Compression=6 (JPEG), then 1
   // (uncompressed), then 7 (TIFF JPEG).
   if (!nested && state->app1_exif && state->app1_exif_len > 6) {
@@ -3176,6 +3202,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
   // document held one, and every thumbnail behind it was left out with a
   // warning that a strict load refused as GIMG_ERR_UNSUPPORTED.
 
+  jpeg_thumbnail_link(doc, GIMG_JPEG_RAW_APP1_EXIF, 0u, items_before);
+  items_before = gimg_doc_item_count(doc);
+
   // JFIF embedded thumbnail (APP0 bytes 12-13 = X,Y; offset 14 = pixels).
   if (!nested && state->app0_jfif &&
       state->app0_jfif_len >= GIMG_JPEG_JFIF_APP0_FIXED_LEN) {
@@ -3274,7 +3303,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
 
   // Each JFXX thumbnail (JFIF 1.02 extension): 0x10 = JPEG thumbnail, 0x11
   // = 1 byte a pixel and a palette, 0x13 = 3 bytes a pixel.
+  jpeg_thumbnail_link(doc, GIMG_JPEG_RAW_APP0, 0u, items_before);
   for (size_t k = 0; !nested && k < state->app0_jfxx_count; k++) {
+    items_before = gimg_doc_item_count(doc);
     const size_t jfxx_at = state->app0_jfxx[k].offset;
     uint8_t ext_code = state->app0_jfxx[k].data[5];
     const unsigned char * jfxx_data = state->app0_jfxx[k].data + 6;
@@ -3409,6 +3440,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         return r;
       }
     }
+    jpeg_thumbnail_link(doc, GIMG_JPEG_RAW_APP0_JFXX, k, items_before);
   }
 
   // Every item past the first is a thumbnail of it: each place above that

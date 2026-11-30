@@ -108,8 +108,39 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_attach(GIMG_Meta_Raw * raw,
   raw->blocks[raw->count].tag_or_chunk_id = tag_or_chunk_id;
   raw->blocks[raw->count].data = data_copy;
   raw->blocks[raw->count].size = data_copy ? size : 0u;
+  raw->blocks[raw->count].item_plus_one = 0u;
   raw->count++;
   return GIMG_OK;
+}
+
+/** The @p index-th block of an id, or NULL. */
+static gimg_meta_raw_block_t * meta_raw_nth(const GIMG_Meta_Raw * raw,
+    const char * format_id, uint32_t tag, size_t index) {
+  if (!raw || !format_id) {
+    return NULL;
+  }
+  size_t seen = 0;
+  for (size_t i = 0; i < raw->count; i++) {
+    if (raw->blocks[i].tag_or_chunk_id == tag &&
+        strcmp(raw->blocks[i].format_id, format_id) == 0 && seen++ == index) {
+      return &raw->blocks[i];
+    }
+  }
+  return NULL;
+}
+
+void gimg_meta_raw_set_item(GIMG_Meta_Raw * raw, const char * format_id,
+    uint32_t tag, size_t index, size_t item) {
+  gimg_meta_raw_block_t * b = meta_raw_nth(raw, format_id, tag, index);
+  if (b) {
+    b->item_plus_one = item + 1u;
+  }
+}
+
+size_t gimg_meta_raw_item(const GIMG_Meta_Raw * raw, const char * format_id,
+    uint32_t tag, size_t index) {
+  const gimg_meta_raw_block_t * b = meta_raw_nth(raw, format_id, tag, index);
+  return b ? b->item_plus_one : 0u;
 }
 
 GIMG_API size_t gimg_meta_raw_count(const GIMG_Meta_Raw * raw,
@@ -218,6 +249,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_raw_copy_with_allocator(
       *out_raw = NULL;
       return r;
     }
+    (*out_raw)->blocks[(*out_raw)->count - 1u].item_plus_one = b->item_plus_one;
   }
   return GIMG_OK;
 }

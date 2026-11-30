@@ -1839,6 +1839,45 @@ GIMG_NODISCARD GIMG_Result jpeg_append_unknown_app(gimg_jpeg_doc_state_t * state
     size_t seg_start);
 /** @} */
 
+/**
+ * @name Where a JPEG save writes a document's thumbnails
+ *
+ * A loaded JPEG's thumbnail items are each named by the raw block that holds
+ * their bytes (an Exif APP1, the JFIF APP0, a JFXX APP0). The writer writes
+ * an item into the block that names it, the block's own bytes while the item
+ * still holds the raster they hold and the item's raster once it does not
+ * (gimg_item_holds_raw_raster()); and the second item into IFD1 when no block
+ * names it, as for a document built by hand. These are the one statement of
+ * that, read by the writer and by the save report.
+ * @{
+ */
+
+/** Whether @p doc's items past the first are thumbnails a JPEG save may
+ * write: a JPEG's own document or one built by hand, not another format's
+ * frames. */
+bool gimg_jpeg_doc_items_are_thumbnails(const GIMG_Doc * doc);
+
+/** The item the @p index-th raw block of @p tag (GIMG_JPEG_RAW_APP0 for the
+ * document's JFIF APP0, GIMG_JPEG_RAW_APP0_JFXX) carries: the item it names,
+ * when that is still a GIMG_ITEM_THUMBNAIL of item 0; SIZE_MAX otherwise
+ * (the block names none, or its item is gone). */
+size_t gimg_jpeg_thumb_item_of(
+    const GIMG_Doc * doc, uint32_t tag, size_t index);
+
+/** The item a JPEG save writes into Exif's IFD1, or SIZE_MAX: the item the
+ * Exif block names (SIZE_MAX when that item is gone); else, when the Exif
+ * block names none, the second item unless a JFIF or JFXX block names it;
+ * none when the document has an APP0 and no Exif (no Exif is made up). */
+size_t gimg_jpeg_exif_thumb_item(const GIMG_Doc * doc);
+
+/** How many items past the first a JPEG save writes as thumbnails, when it
+ * writes APP segments (@p app_segments) at all. The writer may still leave
+ * one out (a form no segment can hold, a frame written without a JFIF
+ * header), and says so itself. */
+size_t gimg_jpeg_thumbs_written(const GIMG_Doc * doc, bool app_segments);
+
+/** @} */
+
 #ifdef __cplusplus
 }
 #endif

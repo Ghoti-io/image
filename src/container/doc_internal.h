@@ -34,6 +34,7 @@
 #include <ghoti.io/image/meta.h>
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/image/stream.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -68,7 +69,23 @@ struct GIMG_Item {
   int has_own_aspect;
   uint32_t aspect_num;
   uint32_t aspect_den;
+  /** The raster the file's own bytes hold, and its generation then: set by
+   * a loader that keeps those bytes as a raw block (a JPEG's JFIF, JFXX or
+   * Exif thumbnail, the block naming this item), cleared when the item is
+   * given another raster. While the item holds that raster at that
+   * generation the bytes are still its pixels and a writer may write them
+   * again; otherwise it writes the raster (gimg_item_holds_raw_raster()). */
+  const GIMG_Raster * raw_raster;
+  size_t raw_generation;
 };
+
+/** Note that the item's raster is, as it stands, what the file's bytes for
+ * it hold (GIMG_Item.raw_raster). */
+void gimg_item_mark_raw_raster(GIMG_Item * item);
+
+/** Whether the item still holds the raster its file bytes hold, unchanged
+ * since gimg_item_mark_raw_raster(); false for NULL or an unmarked item. */
+bool gimg_item_holds_raw_raster(const GIMG_Item * item);
 
 /**
  * Attach @p raster (NULL clears) to @p item, which then owns it, freeing the

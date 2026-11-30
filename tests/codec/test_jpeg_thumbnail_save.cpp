@@ -1,0 +1,753 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Image.
+ *
+ * Ghoti.io Image is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Image is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * What a JPEG save writes for a document's thumbnails once the caller has
+ * touched them.
+ *
+ * A loaded JPEG's thumbnail items (Exif's IFD1 one, the JFIF APP0's, each
+ * JFXX APP0's) each come from a segment the document keeps as a raw block.
+ * Until 2026-11-30 the writer wrote the JFIF and JFXX blocks as they came,
+ * whatever had become of the items: a caller who replaced a thumbnail, drew
+ * on it, or removed it got the old one back in the file. And it rebuilt the
+ * Exif one into an Exif made afresh from the orientation alone, dropping
+ * every other tag (the camera, the dates, the GPS IFD) from every such
+ * save, and re-encoding an untouched thumbnail each time.
+ *
+ * Now an item that still holds the raster its segment's bytes hold has those
+ * bytes written again; one given another raster, or whose raster was written
+ * to (a writable pointer, a colour change), is written from the raster - in
+ * its segment's own form when that holds it, in another valid form when not,
+ * and left out and said when none does; one that is gone takes its thumbnail
+ * out of the file. The Exif keeps every tag either way.
+ */
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <ghoti.io/image/codec.h>
+#include <ghoti.io/image/core.h>
+#include <ghoti.io/image/doc.h>
+#include <ghoti.io/image/meta.h>
+#include <ghoti.io/image/raster.h>
+#include <ghoti.io/image/stream.h>
+#include <gtest/gtest.h>
+#include <string>
+#include <vector>
+
+#include "../../src/codec/jpeg/jpeg_internal.h"
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+/** A raster of @p w x @p h in @p fmt, each byte from @p seed. */
+GIMG_Raster * raster_of(uint32_t w, uint32_t h, const GIMG_Pixel_Format * fmt,
+    uint32_t seed) {
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_raster_create(w, h, fmt, GIMG_RASTER_OWNED, nullptr, 0, &r),
+      GIMG_OK);
+  uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(r));
+  const size_t n = gimg_raster_stride_bytes(r) * h;
+  uint32_t x = seed * 2654435761u + 1u;
+  for (size_t i = 0; i < n; i++) {
+    x = x * 1103515245u + 12345u;
+    px[i] = (uint8_t)(x >> 16);
+  }
+  if (fmt == &GIMG_PIXEL_RGBA8) {
+    for (size_t i = 3; i < n; i += 4) {
+      px[i] = 255;
+    }
+  }
+  return r;
+}
+
+/** A smooth picture of @p w x @p h (a JPEG of it stays close to it). */
+GIMG_Raster * smooth_of(uint32_t w, uint32_t h, uint32_t seed) {
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_raster_create(w, h, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,
+                nullptr, 0, &r),
+      GIMG_OK);
+  uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(r));
+  for (uint32_t y = 0; y < h; y++) {
+    for (uint32_t x = 0; x < w; x++) {
+      uint8_t * p = px + (size_t)y * gimg_raster_stride_bytes(r) + 4u * x;
+      p[0] = (uint8_t)(seed * 37u + x * 255u / (w > 1 ? w - 1 : 1));
+      p[1] = (uint8_t)(seed * 11u + y * 255u / (h > 1 ? h - 1 : 1));
+      p[2] = (uint8_t)(128u + seed);
+      p[3] = 255;
+    }
+  }
+  return r;
+}
+
+Bytes saved(const GIMG_Doc * doc, const GIMG_Save_Options * o,
+    std::vector<std::string> * said = nullptr) {
+  GIMG_Stream * out = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  report.diagnostics = &d;
+  GIMG_Save_Options dflt = GIMG_SAVE_OPTIONS_INIT;
+  EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", o ? o : &dflt, &report), GIMG_OK);
+  for (size_t i = 0; said && i < d.count; i++) {
+    said->push_back(d.items[i].recommended_action ? d.items[i].recommended_action
+                                                  : "");
+  }
+  gimg_diagnostics_destroy(&d);
+  const void * data = nullptr;
+  size_t size = 0;
+  EXPECT_EQ(gimg_stream_output_buffer(out, &data, &size), GIMG_OK);
+  Bytes b(static_cast<const uint8_t *>(data),
+      static_cast<const uint8_t *>(data) + size);
+  gimg_stream_destroy(out);
+  return b;
+}
+
+/** A whole JPEG of @p r, from the library's own writer, its APP0 removed. */
+Bytes jpeg_of(const GIMG_Raster * r) {
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(gimg_doc_from_raster(r, &doc), GIMG_OK);
+  const Bytes b = saved(doc, nullptr);
+  gimg_doc_destroy(doc);
+  size_t at = 2;
+  while (at + 4 <= b.size() && b[at] == 0xFF && b[at + 1] >= 0xE0 &&
+         b[at + 1] <= 0xEF) {
+    at += 2 + (((size_t)b[at + 2] << 8) | b[at + 3]);
+  }
+  Bytes out(b.begin(), b.begin() + 2);
+  out.insert(out.end(), b.begin() + (long)at, b.end());
+  return out;
+}
+
+Bytes seg(uint8_t marker, const Bytes & payload) {
+  Bytes s = {0xFF, marker, (uint8_t)((payload.size() + 2) >> 8),
+      (uint8_t)(payload.size() + 2)};
+  s.insert(s.end(), payload.begin(), payload.end());
+  return s;
+}
+
+void be16(Bytes & b, uint32_t v) {
+  b.push_back((uint8_t)(v >> 8));
+  b.push_back((uint8_t)v);
+}
+void be32(Bytes & b, uint32_t v) {
+  be16(b, v >> 16);
+  be16(b, v & 0xFFFFu);
+}
+
+/** One big-endian TIFF entry: its tag, type, count and the value bytes
+ * (inline when four or fewer, else laid out after the directory). */
+struct Ent {
+  uint16_t tag, type;
+  uint32_t count;
+  Bytes value;
+};
+Ent shrt(uint16_t tag, uint16_t v) { return {tag, 3, 1, {(uint8_t)(v >> 8), (uint8_t)v}}; }
+Ent lng(uint16_t tag, uint32_t v) {
+  return {tag, 4, 1, {(uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v}};
+}
+Ent ascii(uint16_t tag, const std::string & s) {
+  Bytes v(s.begin(), s.end());
+  v.push_back(0);
+  return {tag, 2, (uint32_t)v.size(), v};
+}
+Ent rational(uint16_t tag, uint32_t n, uint32_t d) {
+  Ent e{tag, 5, 1, {}};
+  be32(e.value, n);
+  be32(e.value, d);
+  return e;
+}
+
+/** Lay out @p dirs (each a directory, chained as given by @p link: -1 none,
+ * else the index of the directory IFD0's next field names) from offset
+ * @p at. A LONG entry whose value is 0xD100 + k is replaced by directory k's
+ * offset, 0xB10B is replaced by @p tail's offset. Returns the bytes and puts
+ * each directory's offset in @p offs. */
+Bytes lay_out(const std::vector<std::vector<Ent>> & dirs, int link,
+    const Bytes & tail, uint32_t at, std::vector<uint32_t> & offs) {
+  offs.assign(dirs.size(), 0);
+  uint32_t cur = at;
+  for (size_t d = 0; d < dirs.size(); d++) {
+    offs[d] = cur;
+    cur += 2 + 12 * (uint32_t)dirs[d].size() + 4;
+    for (const Ent & e : dirs[d]) {
+      if (e.value.size() > 4) {
+        cur += (uint32_t)e.value.size() + (e.value.size() & 1);
+      }
+    }
+  }
+  const uint32_t tail_at = cur;
+  Bytes out;
+  for (size_t d = 0; d < dirs.size(); d++) {
+    be16(out, (uint32_t)dirs[d].size());
+    Bytes extra;
+    uint32_t extra_at = offs[d] + 2 + 12 * (uint32_t)dirs[d].size() + 4;
+    for (Ent e : dirs[d]) {
+      if (e.type == 4 && e.value.size() == 4) {
+        const uint32_t v = (uint32_t)e.value[0] << 24 | (uint32_t)e.value[1] << 16 |
+            (uint32_t)e.value[2] << 8 | e.value[3];
+        if (v >= 0xD100 && v < 0xD100 + dirs.size()) {
+          e = lng(e.tag, offs[v - 0xD100]);
+        }
+        else if (v == 0xB10B) {
+          e = lng(e.tag, tail_at);
+        }
+      }
+      be16(out, e.tag);
+      be16(out, e.type);
+      be32(out, e.count);
+      if (e.value.size() <= 4) {
+        Bytes v = e.value;
+        v.resize(4, 0);
+        out.insert(out.end(), v.begin(), v.end());
+      }
+      else {
+        be32(out, extra_at + (uint32_t)extra.size());
+        extra.insert(extra.end(), e.value.begin(), e.value.end());
+        if (e.value.size() & 1) {
+          extra.push_back(0);
+        }
+      }
+    }
+    be32(out, d == 0 && link >= 0 ? offs[(size_t)link] : 0u);
+    out.insert(out.end(), extra.begin(), extra.end());
+  }
+  out.insert(out.end(), tail.begin(), tail.end());
+  return out;
+}
+
+/** A big-endian Exif APP1 a camera might write: IFD0 with the make, the
+ * model and the date, an Exif IFD with the tags Exif 2.3 requires of a JPEG,
+ * a GPS IFD, and IFD1 holding @p thumb as its JPEG thumbnail (ExifTool's
+ * -validate finds nothing to say about it). */
+Bytes camera_exif(const Bytes & thumb) {
+  std::vector<std::vector<Ent>> dirs = {
+      {ascii(0x010F, "Ghoti Test Camera"), ascii(0x0110, "Model Seven"),
+          shrt(0x0112, 1), rational(0x011A, 72, 1), rational(0x011B, 72, 1),
+          shrt(0x0128, 2), ascii(0x0132, "2026:11:30 12:00:00"),
+          shrt(0x0213, 1), lng(0x8769, 0xD101), lng(0x8825, 0xD102)},
+      {rational(0x829A, 1, 250), {0x9000, 7, 4, {'0', '2', '3', '0'}},
+          ascii(0x9003, "2026:11:30 11:59:58"), {0x9101, 7, 4, {1, 2, 3, 0}},
+          shrt(0xA001, 1), shrt(0xA002, 32), shrt(0xA003, 16)},
+      {{0x0000, 1, 4, {2, 3, 0, 0}}, ascii(0x0001, "N")},
+      {shrt(0x0103, 6), rational(0x011A, 72, 1), rational(0x011B, 72, 1),
+          shrt(0x0128, 2), lng(0x0201, 0xB10B),
+          lng(0x0202, (uint32_t)thumb.size())},
+  };
+  std::vector<uint32_t> offs;
+  const Bytes body = lay_out(dirs, 3, thumb, 8, offs);
+  Bytes p = {'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8};
+  p.insert(p.end(), body.begin(), body.end());
+  return seg(0xE1, p);
+}
+
+/** The pieces of the file the tests here start from. */
+struct Source {
+  Bytes jfif_rgb, rgb3, palette, idx, jfxx_jpeg, exif_jpeg;
+  Bytes file;
+  Source() {
+    for (int i = 0; i < 12; i++) jfif_rgb.push_back((uint8_t)(20 * i + 7));
+    for (int i = 0; i < 18; i++) rgb3.push_back((uint8_t)(13 * i + 5));
+    for (int i = 0; i < 256; i++) {
+      palette.push_back((uint8_t)i);
+      palette.push_back((uint8_t)(255 - i));
+      palette.push_back((uint8_t)(3 * i));
+    }
+    idx = {0, 9, 99, 250, 251, 252};
+    GIMG_Raster * a = raster_of(16, 8, &GIMG_PIXEL_RGBA8, 1);
+    GIMG_Raster * b = raster_of(8, 8, &GIMG_PIXEL_RGBA8, 2);
+    jfxx_jpeg = jpeg_of(a);
+    exif_jpeg = jpeg_of(b);
+    gimg_raster_destroy(a);
+    gimg_raster_destroy(b);
+    GIMG_Raster * m = raster_of(32, 16, &GIMG_PIXEL_RGBA8, 3);
+    const Bytes main = jpeg_of(m);
+    gimg_raster_destroy(m);
+    Bytes jfif = {'J', 'F', 'I', 'F', 0, 1, 2, 1, 0, 72, 0, 72, 2, 2};
+    jfif.insert(jfif.end(), jfif_rgb.begin(), jfif_rgb.end());
+    Bytes x13 = {'J', 'F', 'X', 'X', 0, 0x13, 3, 2};
+    x13.insert(x13.end(), rgb3.begin(), rgb3.end());
+    Bytes x11 = {'J', 'F', 'X', 'X', 0, 0x11, 3, 2};
+    x11.insert(x11.end(), palette.begin(), palette.end());
+    x11.insert(x11.end(), idx.begin(), idx.end());
+    Bytes x10 = {'J', 'F', 'X', 'X', 0, 0x10};
+    x10.insert(x10.end(), jfxx_jpeg.begin(), jfxx_jpeg.end());
+    file = {0xFF, 0xD8};
+    for (const Bytes & s : {seg(0xE0, jfif), seg(0xE0, x13), seg(0xE0, x11),
+             seg(0xE0, x10), camera_exif(exif_jpeg)}) {
+      file.insert(file.end(), s.begin(), s.end());
+    }
+    file.insert(file.end(), main.begin() + 2, main.end());
+  }
+};
+
+// Items in a load of Source::file: Exif's first, then JFIF's, then each JFXX.
+enum { EXIF = 1, JFIF = 2, X13 = 3, X11 = 4, X10 = 5, ITEMS = 6 };
+
+GIMG_Doc * load(const Bytes & file, bool strict = true,
+    std::vector<std::string> * said = nullptr) {
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  o.strict = strict ? 1 : 0;
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(gimg_doc_load(s, &o, &d, &doc), GIMG_OK);
+  for (size_t i = 0; said && i < d.count; i++) {
+    said->push_back(d.items[i].recommended_action ? d.items[i].recommended_action
+                                                  : "");
+  }
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+  return doc;
+}
+
+std::vector<Bytes> blocks(const GIMG_Doc * doc, uint32_t id) {
+  std::vector<Bytes> out;
+  const GIMG_Meta_Raw * raw = gimg_doc_meta_raw(doc);
+  for (size_t i = 0; i < gimg_meta_raw_count(raw, "jpeg", id); i++) {
+    size_t n = 0;
+    EXPECT_EQ(gimg_meta_raw_get_at(raw, "jpeg", id, i, nullptr, &n), GIMG_OK);
+    Bytes b(n);
+    EXPECT_EQ(gimg_meta_raw_get_at(raw, "jpeg", id, i, b.data(), &n), GIMG_OK);
+    out.push_back(b);
+  }
+  return out;
+}
+
+/** An item's pixels as RGB triples (alpha left out). */
+std::vector<uint32_t> rgb_of(const GIMG_Raster * r) {
+  std::vector<uint32_t> out;
+  const GIMG_Pixel_Format * f = gimg_raster_format(r);
+  const uint8_t * px = static_cast<const uint8_t *>(gimg_raster_pixels_const(r));
+  const size_t n = f->channel_count;
+  for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+    for (uint32_t x = 0; x < gimg_raster_width(r); x++) {
+      const uint8_t * p = px + (size_t)y * gimg_raster_stride_bytes(r) + x * n;
+      out.push_back(n >= 3 ? (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2]
+                           : (uint32_t)p[0] * 0x010101u);
+    }
+  }
+  return out;
+}
+
+std::vector<uint32_t> item_rgb(const GIMG_Doc * doc, size_t i) {
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, i), nullptr, &r), GIMG_OK);
+  std::vector<uint32_t> out = r ? rgb_of(r) : std::vector<uint32_t>();
+  gimg_raster_destroy(r);
+  return out;
+}
+
+/** The largest difference of any sample between two pictures. */
+int max_diff(const std::vector<uint32_t> & a, const std::vector<uint32_t> & b) {
+  int m = a.size() == b.size() ? 0 : 999;
+  for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+    for (int s = 0; s < 24; s += 8) {
+      m = std::max(m, std::abs((int)((a[i] >> s) & 255) - (int)((b[i] >> s) & 255)));
+    }
+  }
+  return m;
+}
+
+bool has(const Bytes & hay, const Bytes & needle) {
+  return std::search(hay.begin(), hay.end(), needle.begin(), needle.end()) !=
+      hay.end();
+}
+bool has(const Bytes & hay, const std::string & needle) {
+  return has(hay, Bytes(needle.begin(), needle.end()));
+}
+
+const char * const kTags[] = {"Ghoti Test Camera", "Model Seven",
+    "2026:11:30 12:00:00", "2026:11:30 11:59:58"};
+
+} // namespace
+
+/**
+ * Untouched, every thumbnail goes back as it came: each JFIF and JFXX block
+ * byte for byte, and the Exif APP1 byte for byte (its orientation is
+ * already 1), its JPEG thumbnail not re-encoded and every tag kept. Until
+ * 2026-11-30 the Exif was rebuilt from the orientation and a re-encoded
+ * thumbnail, and the make, model, dates and GPS IFD were dropped.
+ */
+TEST(JpegThumbnailSave, AnUntouchedThumbnailGoesBackAsItCame) {
+  const Source src;
+  GIMG_Doc * doc = load(src.file);
+  ASSERT_NE(doc, nullptr);
+  ASSERT_EQ(gimg_doc_item_count(doc), (size_t)ITEMS);
+  std::vector<std::string> said;
+  const Bytes out = saved(doc, nullptr, &said);
+  EXPECT_TRUE(said.empty()) << said[0];
+  GIMG_Doc * again = load(out);
+  ASSERT_NE(again, nullptr);
+  for (uint32_t id : {GIMG_JPEG_RAW_APP0, GIMG_JPEG_RAW_APP0_JFXX,
+           GIMG_JPEG_RAW_APP1_EXIF}) {
+    SCOPED_TRACE(id);
+    EXPECT_EQ(blocks(again, id), blocks(doc, id));
+  }
+  EXPECT_TRUE(has(out, src.exif_jpeg)) << "the Exif thumbnail's own bytes";
+  for (const char * t : kTags) {
+    EXPECT_TRUE(has(out, t)) << t;
+  }
+  for (size_t i = 1; i < ITEMS; i++) {
+    EXPECT_EQ(item_rgb(again, i), item_rgb(doc, i)) << i;
+  }
+  gimg_doc_destroy(again);
+  gimg_doc_destroy(doc);
+}
+
+/**
+ * A thumbnail given another raster is written from it, in its segment's own
+ * form - JFIF three bytes a pixel, JFXX 0x13, a palette JFXX as 0x13 (the
+ * same pixels), JFXX and Exif as a JPEG - and the others go back as they
+ * came. The Exif keeps its tags.
+ */
+TEST(JpegThumbnailSave, AReplacedThumbnailIsWrittenFromItsRaster) {
+  const Source src;
+  for (size_t which = 1; which < ITEMS; which++) {
+    SCOPED_TRACE("item " + std::to_string(which));
+    GIMG_Doc * doc = load(src.file);
+    ASSERT_NE(doc, nullptr);
+    GIMG_Raster * fresh = which == EXIF || which == X10
+        ? smooth_of(16, 8, 40 + (uint32_t)which)
+        : raster_of(5, 4, &GIMG_PIXEL_RGBA8, 40 + (uint32_t)which);
+    const std::vector<uint32_t> want = rgb_of(fresh);
+    ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(doc, which), fresh), GIMG_OK);
+    std::vector<std::string> said;
+    const Bytes out = saved(doc, nullptr, &said);
+    EXPECT_TRUE(said.empty()) << said[0];
+    GIMG_Doc * again = load(out);
+    ASSERT_NE(again, nullptr);
+    ASSERT_EQ(gimg_doc_item_count(again), (size_t)ITEMS);
+    const std::vector<uint32_t> got = item_rgb(again, which);
+    if (which == EXIF || which == X10) {
+      EXPECT_LE(max_diff(got, want), 12) << "a JPEG of the new raster";
+      EXPECT_EQ(got.size(), want.size());
+    }
+    else {
+      EXPECT_EQ(got, want) << "three bytes a pixel, exactly";
+    }
+    for (size_t i = 1; i < ITEMS; i++) {
+      if (i != which) {
+        EXPECT_EQ(item_rgb(again, i), item_rgb(doc, i)) << "item " << i;
+      }
+    }
+    if (which == X11) {
+      const std::vector<Bytes> x = blocks(again, GIMG_JPEG_RAW_APP0_JFXX);
+      ASSERT_EQ(x.size(), 3u);
+      EXPECT_EQ(x[1][5], 0x13) << "a palette one is written three bytes a pixel";
+    }
+    if (which != EXIF) {
+      EXPECT_EQ(blocks(again, GIMG_JPEG_RAW_APP1_EXIF),
+          blocks(doc, GIMG_JPEG_RAW_APP1_EXIF));
+    }
+    for (const char * t : kTags) {
+      EXPECT_TRUE(has(out, t)) << t;
+    }
+    gimg_doc_destroy(again);
+    gimg_doc_destroy(doc);
+  }
+}
+
+/**
+ * Written to in place through gimg_raster_pixels(), or given another colour
+ * description, a thumbnail is written from its raster too: the library
+ * cannot see what a writable pointer did, so asking for one is a change.
+ * Read through gimg_raster_pixels_const(), it goes back as it came.
+ */
+TEST(JpegThumbnailSave, AThumbnailWrittenToInPlaceIsWrittenFromItsRaster) {
+  const Source src;
+  {
+    GIMG_Doc * doc = load(src.file);
+    GIMG_Raster * r = gimg_item_raster(gimg_doc_item(doc, X13));
+    ASSERT_NE(r, nullptr);
+    uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(r));
+    px[0] = 255;
+    px[1] = 0;
+    px[2] = 128;
+    const std::vector<uint32_t> want = rgb_of(r);
+    const Bytes out = saved(doc, nullptr);
+    GIMG_Doc * again = load(out);
+    EXPECT_EQ(item_rgb(again, X13), want);
+    EXPECT_EQ(item_rgb(again, X13)[0], 0xFF0080u);
+    gimg_doc_destroy(again);
+    gimg_doc_destroy(doc);
+  }
+  {
+    GIMG_Doc * doc = load(src.file);
+    GIMG_Raster * r = gimg_item_raster(gimg_doc_item(doc, X10));
+    GCOL_Color_Info info = *gimg_raster_color_info_const(r);
+    ASSERT_EQ(gimg_raster_set_color_info(r, &info), GIMG_OK);
+    const Bytes out = saved(doc, nullptr);
+    GIMG_Doc * again = load(out);
+    EXPECT_NE(blocks(again, GIMG_JPEG_RAW_APP0_JFXX)[2],
+        blocks(doc, GIMG_JPEG_RAW_APP0_JFXX)[2])
+        << "re-encoded from the raster";
+    gimg_doc_destroy(again);
+    gimg_doc_destroy(doc);
+  }
+  {
+    GIMG_Doc * doc = load(src.file);
+    for (size_t i = 1; i < ITEMS; i++) {
+      (void)gimg_raster_pixels_const(gimg_item_raster(gimg_doc_item(doc, i)));
+    }
+    const Bytes out = saved(doc, nullptr);
+    GIMG_Doc * again = load(out);
+    EXPECT_EQ(blocks(again, GIMG_JPEG_RAW_APP0_JFXX),
+        blocks(doc, GIMG_JPEG_RAW_APP0_JFXX));
+    EXPECT_EQ(blocks(again, GIMG_JPEG_RAW_APP1_EXIF),
+        blocks(doc, GIMG_JPEG_RAW_APP1_EXIF));
+    gimg_doc_destroy(again);
+    gimg_doc_destroy(doc);
+  }
+}
+
+/**
+ * Removed, a thumbnail leaves the file: the JFIF APP0 is written without
+ * one, the JFXX segments are not written, and the Exif keeps its tags and
+ * loses IFD1 - its old thumbnail's bytes are not left behind in it either.
+ * Nothing is reported: the caller removed them.
+ */
+TEST(JpegThumbnailSave, ARemovedThumbnailLeavesTheFile) {
+  const Source src;
+  GIMG_Doc * doc = load(src.file);
+  ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
+  std::vector<std::string> said;
+  const Bytes out = saved(doc, nullptr, &said);
+  EXPECT_TRUE(said.empty()) << said[0];
+  GIMG_Doc * again = load(out);
+  ASSERT_NE(again, nullptr);
+  EXPECT_EQ(gimg_doc_item_count(again), 1u);
+  EXPECT_TRUE(blocks(again, GIMG_JPEG_RAW_APP0_JFXX).empty());
+  const std::vector<Bytes> j = blocks(again, GIMG_JPEG_RAW_APP0);
+  ASSERT_EQ(j.size(), 1u);
+  EXPECT_EQ(j[0].size(), 14u);
+  EXPECT_FALSE(has(out, Bytes(src.exif_jpeg.begin() + 2, src.exif_jpeg.end())))
+      << "the old Exif thumbnail is not in the file";
+  for (const char * t : kTags) {
+    EXPECT_TRUE(has(out, t)) << t;
+  }
+  gimg_doc_destroy(again);
+  gimg_doc_destroy(doc);
+}
+
+/**
+ * A thumbnail no form of its segment holds: a JFIF one past 255 wide moves
+ * into a JFXX JPEG behind the JFIF APP0 (JFIF 1.02's place for it); one no
+ * form holds - noise at quality 100, past 65,533 bytes as a JPEG and past 255
+ * as three bytes a pixel - is left out and said, the others written; the
+ * Exif one too large for its APP1 leaves the Exif without IFD1, its tags
+ * kept, and is said.
+ */
+TEST(JpegThumbnailSave, AThumbnailNoFormHoldsMovesOrIsLeftOutAndSaid) {
+  const Source src;
+  GIMG_Save_Options q100 = GIMG_SAVE_OPTIONS_INIT;
+  q100.exif_thumbnail_quality = 100;
+  {
+    GIMG_Doc * doc = load(src.file);
+    GIMG_Raster * wide = smooth_of(300, 2, 7);
+    const std::vector<uint32_t> want = rgb_of(wide);
+    ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(doc, JFIF), wide), GIMG_OK);
+    std::vector<std::string> said;
+    const Bytes out = saved(doc, nullptr, &said);
+    EXPECT_TRUE(said.empty()) << said[0];
+    GIMG_Doc * again = load(out);
+    ASSERT_NE(again, nullptr);
+    ASSERT_EQ(gimg_doc_item_count(again), (size_t)ITEMS);
+    EXPECT_EQ(blocks(again, GIMG_JPEG_RAW_APP0)[0].size(), 14u);
+    const std::vector<Bytes> x = blocks(again, GIMG_JPEG_RAW_APP0_JFXX);
+    ASSERT_EQ(x.size(), 4u);
+    EXPECT_EQ(x[0][5], 0x10) << "the moved one first, directly behind JFIF";
+    // Items: Exif, then each JFXX in file order (the JFIF APP0 holds none).
+    EXPECT_LE(max_diff(item_rgb(again, 2), want), 12);
+    gimg_doc_destroy(again);
+    gimg_doc_destroy(doc);
+  }
+  const std::string jfxx_said =
+      "Items dropped: a thumbnail no JFIF or JFXX segment can hold (past "
+      "65,533 bytes in every form JFIF 1.02 gives, or in a pixel format none "
+      "of them takes) was left out";
+  const std::string exif_said =
+      "Items dropped: a thumbnail Exif's IFD1 cannot hold (with it the Exif "
+      "APP1 would pass 65,533 bytes, or its raster is in a form the Exif "
+      "thumbnail writer does not take) was left out";
+  for (size_t which : {(size_t)X13, (size_t)EXIF}) {
+    SCOPED_TRACE("item " + std::to_string(which));
+    GIMG_Doc * doc = load(src.file);
+    ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(doc, which),
+                  raster_of(255, 255, &GIMG_PIXEL_RGBA8, 9)),
+        GIMG_OK);
+    std::vector<std::string> said;
+    const Bytes out = saved(doc, &q100, &said);
+    EXPECT_EQ(said, std::vector<std::string>{which == EXIF ? exif_said : jfxx_said});
+    GIMG_Doc * again = load(out);
+    ASSERT_NE(again, nullptr);
+    EXPECT_EQ(gimg_doc_item_count(again), (size_t)ITEMS - 1u);
+    for (const char * t : kTags) {
+      EXPECT_TRUE(has(out, t)) << t;
+    }
+    gimg_doc_destroy(again);
+    gimg_doc_destroy(doc);
+  }
+}
+
+/**
+ * A copy of the document carries what the original does: its thumbnails go
+ * back as they came, and the save is the original's byte for byte.
+ */
+TEST(JpegThumbnailSave, ACopyWritesWhatTheOriginalWrites) {
+  const Source src;
+  GIMG_Doc * doc = load(src.file);
+  // The copy is of what the document holds, so the picture is attached first.
+  GIMG_Raster * main = nullptr;
+  ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &main), GIMG_OK);
+  ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(doc, 0), main), GIMG_OK);
+  GIMG_Doc * copy = nullptr;
+  ASSERT_EQ(gimg_doc_copy(doc, &copy), GIMG_OK);
+  EXPECT_EQ(saved(copy, nullptr), saved(doc, nullptr));
+  gimg_doc_destroy(copy);
+  gimg_doc_destroy(doc);
+}
+
+/**
+ * A thumbnail a caller adds to a JPEG whose Exif had none goes into that
+ * Exif's IFD1, its tags kept; one past the second has no place and is said.
+ */
+TEST(JpegThumbnailSave, AnAddedThumbnailGoesIntoTheDocumentsExif) {
+  const Source src;
+  GIMG_Raster * m = raster_of(16, 16, &GIMG_PIXEL_RGBA8, 11);
+  Bytes main = jpeg_of(m);
+  gimg_raster_destroy(m);
+  // SOI, the camera's Exif without IFD1 (its IFD0's link cleared), the rest.
+  Bytes e = camera_exif(src.exif_jpeg);
+  GIMG_Doc * probe = nullptr;
+  {
+    Bytes f = {0xFF, 0xD8};
+    f.insert(f.end(), e.begin(), e.end());
+    f.insert(f.end(), main.begin() + 2, main.end());
+    probe = load(f);
+    ASSERT_EQ(gimg_doc_set_item_count(probe, 1), GIMG_OK);
+  }
+  const Bytes no_thumb = saved(probe, nullptr);
+  gimg_doc_destroy(probe);
+  GIMG_Doc * doc = load(no_thumb);
+  ASSERT_EQ(gimg_doc_item_count(doc), 1u);
+  ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
+  GIMG_Raster * t = raster_of(6, 4, &GIMG_PIXEL_RGBA8, 12);
+  const std::vector<uint32_t> want = rgb_of(t);
+  ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(doc, 1), t), GIMG_OK);
+  ASSERT_EQ(gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0),
+      GIMG_OK);
+  GIMG_Save_Options unc = GIMG_SAVE_OPTIONS_INIT;
+  unc.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED;
+  std::vector<std::string> said;
+  const Bytes out = saved(doc, &unc, &said);
+  EXPECT_TRUE(said.empty()) << said[0];
+  GIMG_Doc * again = load(out);
+  ASSERT_EQ(gimg_doc_item_count(again), 2u);
+  EXPECT_EQ(item_rgb(again, 1), want);
+  for (const char * tag : kTags) {
+    EXPECT_TRUE(has(out, tag)) << tag;
+  }
+  gimg_doc_destroy(again);
+  gimg_doc_destroy(doc);
+}
+
+/**
+ * JFXX is JFIF 1.02's, so a save that writes a JFXX segment writes a JFIF
+ * APP0 of 1.02 or later in front of it: a document whose JFIF APP0 said
+ * 1.01 (damage, reported at load), or that had none, saves a file a strict
+ * load takes without a word.
+ */
+TEST(JpegThumbnailSave, AJfxxSegmentIsWrittenBehindAJfifOfVersion102) {
+  const Source src;
+  GIMG_Raster * m = raster_of(16, 16, &GIMG_PIXEL_RGBA8, 21);
+  const Bytes main = jpeg_of(m);
+  gimg_raster_destroy(m);
+  Bytes x13 = {'J', 'F', 'X', 'X', 0, 0x13, 3, 2};
+  x13.insert(x13.end(), src.rgb3.begin(), src.rgb3.end());
+  const Bytes j101 = {'J', 'F', 'I', 'F', 0, 1, 1, 1, 0, 72, 0, 72, 0, 0};
+  for (bool with_jfif : {true, false}) {
+    SCOPED_TRACE(with_jfif ? "JFIF 1.01, JFXX" : "JFXX alone");
+    Bytes f = {0xFF, 0xD8};
+    if (with_jfif) {
+      const Bytes s = seg(0xE0, j101);
+      f.insert(f.end(), s.begin(), s.end());
+    }
+    const Bytes s = seg(0xE0, x13);
+    f.insert(f.end(), s.begin(), s.end());
+    f.insert(f.end(), main.begin() + 2, main.end());
+    std::vector<std::string> load_said;
+    GIMG_Doc * doc = load(f, false, &load_said);
+    ASSERT_NE(doc, nullptr);
+    EXPECT_EQ(load_said.size(), 1u) << "the JFXX's place is damage";
+    ASSERT_EQ(gimg_doc_item_count(doc), 2u);
+    const Bytes out = saved(doc, nullptr);
+    std::vector<std::string> said;
+    GIMG_Doc * again = load(out, true, &said);
+    ASSERT_NE(again, nullptr) << (said.empty() ? "" : said[0]);
+    EXPECT_TRUE(said.empty());
+    const std::vector<Bytes> j = blocks(again, GIMG_JPEG_RAW_APP0);
+    ASSERT_EQ(j.size(), 1u);
+    EXPECT_EQ(j[0][5], 1);
+    EXPECT_EQ(j[0][6], 2);
+    EXPECT_EQ(item_rgb(again, 1), item_rgb(doc, 1));
+    gimg_doc_destroy(again);
+    gimg_doc_destroy(doc);
+  }
+}
+
+/**
+ * A JPEG written without a JFIF header (CMYK here, with its Adobe marker)
+ * has no place for a JFIF or JFXX thumbnail - a JFXX segment stands behind
+ * the JFIF APP0 - so they are left out and said, and the file loads under
+ * strict; the Exif one is written.
+ */
+TEST(JpegThumbnailSave, WithoutAJfifHeaderTheJfifAndJfxxThumbnailsAreSaid) {
+  const Source src;
+  GIMG_Doc * doc = load(src.file);
+  ASSERT_EQ(gimg_item_set_raster(gimg_doc_item(doc, 0),
+                raster_of(16, 16, &GIMG_PIXEL_CMYK8, 5)),
+      GIMG_OK);
+  std::vector<std::string> said;
+  const Bytes out = saved(doc, nullptr, &said);
+  EXPECT_NE(std::find(said.begin(), said.end(),
+                "Items dropped: a JPEG of this color model or coding is "
+                "written without a JFIF header, and the JFIF and JFXX "
+                "thumbnails stand in one"),
+      said.end());
+  std::vector<std::string> load_said;
+  GIMG_Doc * again = load(out, true, &load_said);
+  ASSERT_NE(again, nullptr) << (load_said.empty() ? "" : load_said[0]);
+  EXPECT_TRUE(blocks(again, GIMG_JPEG_RAW_APP0).empty());
+  EXPECT_TRUE(blocks(again, GIMG_JPEG_RAW_APP0_JFXX).empty());
+  EXPECT_EQ(gimg_doc_item_count(again), 2u) << "the Exif thumbnail";
+  gimg_doc_destroy(again);
+  gimg_doc_destroy(doc);
+}
+
+int main(int argc, char ** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

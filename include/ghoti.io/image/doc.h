@@ -491,6 +491,9 @@ GIMG_API GIMG_Raster * gimg_item_raster(const GIMG_Item * item);
  * @param raster Raster to attach, or NULL to clear. Once attached it is the
  *   item's: gimg_raster_destroy() of it does nothing (the item frees it), and
  *   attaching it to another item is refused.
+ * A loaded JPEG's thumbnail item given another raster (or none) is written
+ * from it by a JPEG save rather than as the bytes its segment held (see the
+ * JPEG format page, "Saving thumbnails").
  * @return GIMG_OK (attaching the raster the item already holds changes
  *   nothing), or GIMG_ERR_INVALID - the item then as it was and @p raster
  *   still its owner's - for a NULL @p item or a @p raster another item holds.

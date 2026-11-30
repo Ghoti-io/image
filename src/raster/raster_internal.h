@@ -29,6 +29,8 @@
 
 #include <ghoti.io/image/macros.h>
 
+#include <ghoti.io/cutil/atomic.h>
+
 #include <ghoti.io/image/allocator.h>
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/image/raster.h>
@@ -57,7 +59,20 @@ struct GIMG_Raster {
    * gimg_raster_destroy() then does nothing, and attaching it to a second item
    * is refused. Only gimg_raster_destroy_attached() frees one. */
   bool attached;
+  /** How many times the raster may have changed: raised by every call that
+   * can change its pixels or what they mean (gimg_raster_pixels(), which
+   * hands out a writable pointer, and gimg_raster_set_color_info()). A
+   * codec that keeps a file's own bytes for a raster it read (a JPEG's
+   * JFIF, JFXX or Exif thumbnail) notes the value, and writes those bytes
+   * again only while it has not moved: comparing pixels would call a
+   * colour change no change, and could not tell an edit put back from
+   * none. Atomic: readers on several threads may each ask for the writable
+   * pointer, and a plain count would be a data race. */
+  GCU_Atomic_Size generation;
 };
+
+/** The raster's generation (see GIMG_Raster.generation); 0 for NULL. */
+size_t gimg_raster_generation(const GIMG_Raster * raster);
 
 /**
  * Free a raster an item held: what gimg_doc_destroy(), a shrinking

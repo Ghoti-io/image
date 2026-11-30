@@ -3438,6 +3438,309 @@ after_prog_tables:
   return GIMG_OK;
 }
 
+// ---------------------------------------------------------------------------
+// Thumbnails written from an item's raster: the Exif IFD1 one, and a JFIF or
+// JFXX one whose item no longer holds the raster its segment's bytes hold.
+// ---------------------------------------------------------------------------
+
+/** @p raster as a whole JPEG (SOI to EOI), Huffman-coded at @p quality,
+ * 4:4:4: the form of every thumbnail this writer encodes. Caller frees
+ * *@p out. */
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_stream(
+    const GIMG_Allocator * alloc, const GIMG_Raster * raster, unsigned quality,
+    unsigned fdct_method, unsigned quant_method, const jpeg_arith_cond_t * cond,
+    unsigned char ** out, size_t * out_size) {
+  *out = NULL;
+  *out_size = 0;
+  unsigned char * scan = NULL;
+  size_t scan_size = 0;
+  uint16_t tq_luma[GIMG_JPEG_DQT_ENTRIES];
+  uint16_t tq_chroma[GIMG_JPEG_DQT_ENTRIES];
+  uint32_t tw = 0, th = 0;
+  int tnc = 0;
+  int prec = 8;
+  // Huffman whatever the main image uses: a thumbnail is read by viewers
+  // that may know nothing of Annex D, and it is too small for the
+  // difference to matter.
+  GIMG_Result r = jpeg_raster_to_scan_data(alloc, raster, quality, CHROMA_444,
+      false, false, cond, 0, fdct_method, quant_method, 0u, &scan, &scan_size,
+      NULL, NULL, tq_luma, tq_chroma, &tw, &th, &tnc, NULL, NULL, NULL, &prec,
+      NULL);
+  if (r != GIMG_OK || !scan) {
+    gimg_free(alloc, scan);
+    return r != GIMG_OK ? r : GIMG_ERR_OOM;
+  }
+  GIMG_Stream * mem = NULL;
+  r = gimg_stream_create_memory_output_with_allocator(alloc, &mem);
+  if (r == GIMG_OK) {
+    size_t n = 0;
+    r = jpeg_write_marker(mem, GIMG_JPEG_MARKER_SOI, &n);
+    if (r == GIMG_OK) {
+      r = jpeg_write_image_body(mem, tw, th, tnc, NULL, NULL, NULL, tq_luma,
+          tq_chroma, scan, scan_size, 8, 0, false, cond, NULL, alloc, 0u, &n);
+    }
+    const void * data = NULL;
+    size_t size = 0;
+    if (r == GIMG_OK) {
+      r = gimg_own_call(gimg_stream_output_buffer(mem, &data, &size));
+    }
+    if (r == GIMG_OK) {
+      *out = (unsigned char *)gimg_malloc(alloc, size);
+      if (!*out) {
+        r = GIMG_ERR_OOM;
+      }
+      else {
+        memcpy(*out, data, size);
+        *out_size = size;
+      }
+    }
+    gimg_stream_destroy(mem);
+  }
+  gimg_free(alloc, scan);
+  return r;
+}
+
+/** @p raster as eight-bit RGB triples, row by row (gray repeated three
+ * times, alpha left out): the form of a JFIF thumbnail and of a JFXX one of
+ * three bytes a pixel. GIMG_ERR_UNSUPPORTED for another pixel format. */
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_rgb(
+    const GIMG_Allocator * alloc, const GIMG_Raster * raster,
+    unsigned char ** out, size_t * out_size, uint32_t * out_w,
+    uint32_t * out_h) {
+  unsigned char * strip = NULL;
+  size_t strip_size = 0;
+  uint16_t samples = 0;
+  GIMG_Result r = jpeg_raster_to_uncompressed_strip(alloc, raster, &strip,
+      &strip_size, out_w, out_h, &samples);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  if (samples == 3u) {
+    *out = strip;
+    *out_size = strip_size;
+    return GIMG_OK;
+  }
+  size_t n = 0;
+  if (!gcu_safe_mul_size(strip_size, 3u, &n)) {
+    gimg_free(alloc, strip);
+    return GIMG_ERR_LIMIT;
+  }
+  unsigned char * rgb = (unsigned char *)gimg_malloc(alloc, n);
+  if (!rgb) {
+    gimg_free(alloc, strip);
+    return GIMG_ERR_OOM;
+  }
+  for (size_t i = 0; i < strip_size; i++) {
+    rgb[3u * i] = rgb[3u * i + 1u] = rgb[3u * i + 2u] = strip[i];
+  }
+  gimg_free(alloc, strip);
+  *out = rgb;
+  *out_size = n;
+  return GIMG_OK;
+}
+
+/**
+ * A JFXX APP0 payload holding @p raster: in the form of extension code
+ * @p code when one can hold it - 0x10 a JPEG, else three bytes a pixel
+ * (0x13; a palette one, 0x11, is written as 0x13, the same pixels) - and in
+ * the other when not. GIMG_ERR_LIMIT when neither fits one segment (a 0x13
+ * one is at most 255 by 255), GIMG_ERR_UNSUPPORTED when the raster is in a
+ * format neither takes. Caller frees *@p out.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_jfxx_from_raster(
+    const GIMG_Allocator * alloc, const GIMG_Raster * raster, uint8_t code,
+    unsigned quality, unsigned fdct_method, unsigned quant_method,
+    const jpeg_arith_cond_t * cond, unsigned char ** out, size_t * out_len) {
+  *out = NULL;
+  *out_len = 0;
+  GIMG_Result last = GIMG_ERR_UNSUPPORTED;
+  for (int pass = 0; pass < 2; pass++) {
+    const bool want_jpeg = (pass == 0) == (code == 0x10u);
+    unsigned char * body = NULL;
+    size_t body_size = 0;
+    uint32_t w = 0, h = 0;
+    GIMG_Result r = want_jpeg
+        ? jpeg_thumbnail_stream(alloc, raster, quality, fdct_method,
+              quant_method, cond, &body, &body_size)
+        : jpeg_thumbnail_rgb(alloc, raster, &body, &body_size, &w, &h);
+    if (r == GIMG_ERR_OOM) {
+      return r;
+    }
+    if (r != GIMG_OK) {
+      last = last == GIMG_ERR_LIMIT ? last : r;
+      continue;
+    }
+    const size_t head = want_jpeg ? 6u : 8u;
+    if ((!want_jpeg && (w > 255u || h > 255u)) ||
+        body_size > GIMG_JPEG_MAX_APP_PAYLOAD - head) {
+      gimg_free(alloc, body);
+      last = GIMG_ERR_LIMIT;
+      continue;
+    }
+    unsigned char * p = (unsigned char *)gimg_malloc(alloc, head + body_size);
+    if (!p) {
+      gimg_free(alloc, body);
+      return GIMG_ERR_OOM;
+    }
+    memcpy(p, "JFXX\0", 5);
+    p[5] = want_jpeg ? 0x10u : 0x13u;
+    if (!want_jpeg) {
+      p[6] = (unsigned char)w;
+      p[7] = (unsigned char)h;
+    }
+    memcpy(p + head, body, body_size);
+    gimg_free(alloc, body);
+    *out = p;
+    *out_len = head + body_size;
+    return GIMG_OK;
+  }
+  return last;
+}
+
+/**
+ * The JFIF APP0 payload @p header (its first twelve bytes: identifier,
+ * version, units, densities) with @p raster as its thumbnail, three bytes a
+ * pixel as JFIF 1.02 has it, when the segment can hold it (at most 255 by 255,
+ * and 65,533 bytes in all); else with none, and *@p moved set: the caller
+ * puts the thumbnail in a JFXX segment behind it. Caller frees *@p out.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_jfif_from_raster(
+    const GIMG_Allocator * alloc, const unsigned char * header,
+    const GIMG_Raster * raster, unsigned char ** out, size_t * out_len,
+    bool * moved) {
+  *out = NULL;
+  *out_len = 0;
+  *moved = false;
+  unsigned char * rgb = NULL;
+  size_t rgb_size = 0;
+  uint32_t w = 0, h = 0;
+  GIMG_Result r = jpeg_thumbnail_rgb(alloc, raster, &rgb, &rgb_size, &w, &h);
+  if (r == GIMG_ERR_OOM) {
+    return r;
+  }
+  if (r != GIMG_OK || w > 255u || h > 255u ||
+      rgb_size > GIMG_JPEG_MAX_APP_PAYLOAD - GIMG_JPEG_JFIF_APP0_FIXED_LEN) {
+    gimg_free(alloc, rgb);
+    rgb = NULL;
+    rgb_size = 0;
+    w = h = 0;
+    *moved = true;
+  }
+  unsigned char * p = (unsigned char *)gimg_malloc(
+      alloc, GIMG_JPEG_JFIF_APP0_FIXED_LEN + rgb_size);
+  if (!p) {
+    gimg_free(alloc, rgb);
+    return GIMG_ERR_OOM;
+  }
+  memcpy(p, header, 12u);
+  p[12] = (unsigned char)w;
+  p[13] = (unsigned char)h;
+  if (rgb_size > 0u) {
+    memcpy(p + GIMG_JPEG_JFIF_APP0_FIXED_LEN, rgb, rgb_size);
+  }
+  gimg_free(alloc, rgb);
+  *out = p;
+  *out_len = GIMG_JPEG_JFIF_APP0_FIXED_LEN + rgb_size;
+  return GIMG_OK;
+}
+
+/** A TIFF blob with only an IFD0 (empty) and an IFD1 holding @p raster in
+ * Exif's thumbnail form @p fmt (GIMG_EXIF_THUMB_FORMAT_*), for
+ * gimg_exif_with_thumbnail_of() to put in a document's own Exif, or to write
+ * as the Exif of a document that has none. Caller frees *@p out. */
+GIMG_NODISCARD static GIMG_Result jpeg_exif_thumbnail_blob(
+    const GIMG_Allocator * alloc, const GIMG_Raster * raster, unsigned fmt,
+    unsigned quality, unsigned fdct_method, unsigned quant_method,
+    const jpeg_arith_cond_t * cond, void ** out, size_t * out_size) {
+  *out = NULL;
+  *out_size = 0;
+  if (fmt == GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED) {
+    unsigned char * strip = NULL;
+    size_t strip_size = 0;
+    uint32_t w = 0, h = 0;
+    uint16_t samples = 0;
+    GIMG_Result r = jpeg_raster_to_uncompressed_strip(
+        alloc, raster, &strip, &strip_size, &w, &h, &samples);
+    if (r == GIMG_OK) {
+      r = gimg_exif_build_with_thumbnail_uncompressed(alloc, NULL, 0, strip,
+          strip_size, w, h, samples, 8, out, out_size);
+    }
+    gimg_free(alloc, strip);
+    return r;
+  }
+  unsigned char * jpeg = NULL;
+  size_t jpeg_size = 0;
+  GIMG_Result r = jpeg_thumbnail_stream(alloc, raster, quality, fdct_method,
+      quant_method, cond, &jpeg, &jpeg_size);
+  if (r == GIMG_OK) {
+    r = fmt == GIMG_EXIF_THUMB_FORMAT_JPEG
+        ? gimg_exif_build_with_thumbnail_jpeg(
+              alloc, NULL, 0, jpeg, jpeg_size, out, out_size)
+        : gimg_exif_build_with_thumbnail_tiff_jpeg(
+              alloc, NULL, 0, jpeg, jpeg_size, out, out_size);
+  }
+  gimg_free(alloc, jpeg);
+  return r;
+}
+
+/** One APP segment's payload to write, owned. */
+typedef struct {
+  unsigned char * data;
+  size_t len;
+} jpeg_out_segment_t;
+
+/** A list of those, grown one at a time. */
+typedef struct {
+  jpeg_out_segment_t * seg;
+  size_t count;
+} jpeg_out_segments_t;
+
+/** Append @p data (owned from here on; freed on failure). */
+GIMG_NODISCARD static GIMG_Result jpeg_out_push(const GIMG_Allocator * alloc,
+    jpeg_out_segments_t * list, unsigned char * data, size_t len) {
+  size_t bytes = 0;
+  jpeg_out_segment_t * grown =
+      gcu_safe_mul_size(list->count + 1u, sizeof(*grown), &bytes)
+      ? (jpeg_out_segment_t *)gimg_realloc(alloc, list->seg, bytes)
+      : NULL;
+  if (!grown) {
+    gimg_free(alloc, data);
+    return GIMG_ERR_OOM;
+  }
+  list->seg = grown;
+  grown[list->count].data = data;
+  grown[list->count].len = len;
+  list->count++;
+  return GIMG_OK;
+}
+
+static void jpeg_out_free(const GIMG_Allocator * alloc, jpeg_out_segments_t * list) {
+  for (size_t i = 0; i < list->count; i++) {
+    gimg_free(alloc, list->seg[i].data);
+  }
+  gimg_free(alloc, list->seg);
+  list->seg = NULL;
+  list->count = 0;
+}
+
+/** The raster of thumbnail item @p item, decoding it when none is attached;
+ * *@p owned says the caller frees it. NULL when it cannot be had. */
+static GIMG_Raster * jpeg_thumbnail_raster_of(
+    const GIMG_Item * item, bool * owned, GIMG_Result * r) {
+  *owned = false;
+  *r = GIMG_OK;
+  GIMG_Raster * raster = gimg_item_raster(item);
+  if (raster) {
+    return raster;
+  }
+  *r = gimg_item_decode((GIMG_Item *)item, NULL, &raster);
+  if (*r == GIMG_OK && raster) {
+    *owned = true;
+    return raster;
+  }
+  return NULL;
+}
+
 GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report,
@@ -4023,18 +4326,34 @@ have_scan:;
         }
       }
     }
-    // The APP0 the file arrived with is kept by the policies that keep raw
-    // blocks, for what else it holds (its version and thumbnail); its density
-    // fields are the document's either way.
+    // The thumbnails a JPEG holds in JFIF and JFXX segments, each an item
+    // named by the raw block it came in (gimg_jpeg_thumb_item_of()). A block
+    // whose item still holds the raster its bytes hold is written as it came;
+    // one whose item was given another raster, or whose raster was written
+    // to, is written from the raster, in its own form when that holds it and
+    // in another valid one when not; one whose item is gone loses its
+    // thumbnail. A block no item came from (one a caller attached) is written
+    // as it is. Until 2026-11-30 every block was written as it came, so a
+    // caller who replaced or edited a JFIF or JFXX thumbnail saved the old
+    // one.
+    const bool raw_policy =
+        policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY;
+    const unsigned thumb_quality_jfxx =
+        (options && options->exif_thumbnail_quality != 0)
+        ? options->exif_thumbnail_quality
+        : GIMG_JPEG_DEFAULT_QUALITY;
+    jpeg_out_segments_t jfxx_out = {NULL, 0u};
+    unsigned char * app0_out = NULL;
+    size_t app0_out_len = 0;
+    bool thumb_left_out = false;
+    // The JFIF APP0 the file arrived with is kept by the policies that keep
+    // raw blocks, for what else it holds (its version and thumbnail); its
+    // density fields are the document's either way.
     size_t app0_len = 0;
-    bool have_app0 = !suppress_jfif &&
-        (policy != GIMG_META_DROP_ALL &&
-                         policy != GIMG_META_KEEP_COMMON_ONLY) &&
-        meta_raw &&
+    if (!suppress_jfif && raw_policy && meta_raw &&
         gimg_meta_raw_get(
             meta_raw, "jpeg", GIMG_JPEG_RAW_APP0, NULL, &app0_len) == GIMG_OK &&
-        app0_len >= 14u;
-    if (have_app0) {
+        app0_len >= GIMG_JPEG_JFIF_APP0_FIXED_LEN) {
       unsigned char * app0_buf = (unsigned char *)gimg_malloc(alloc, app0_len);
       if (!app0_buf) {
         // This used to write no APP0 at all and succeed.
@@ -4043,24 +4362,188 @@ have_scan:;
       }
       r = gimg_meta_raw_get(
           meta_raw, "jpeg", GIMG_JPEG_RAW_APP0, app0_buf, &app0_len);
-      if (r == GIMG_OK && memcmp(app0_buf, "JFIF\0", 5) == 0) {
-        jpeg_put_density(app0_buf, &density);
-        r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP0, app0_buf,
-            app0_len, &report->bytes_written);
+      if (r != GIMG_OK || memcmp(app0_buf, "JFIF\0", 5) != 0) {
+        gimg_free(alloc, app0_buf);
+        r = GIMG_OK;
       }
-      else if (r == GIMG_OK) {
-        have_app0 = false;
-      }
-      gimg_free(alloc, app0_buf);
-      if (r != GIMG_OK) {
-        goto done;
+      else {
+        const size_t ti = gimg_jpeg_thumb_item_of(doc, GIMG_JPEG_RAW_APP0, 0u);
+        const GIMG_Item * item = ti != SIZE_MAX ? gimg_doc_item(doc, ti) : NULL;
+        if (item && !gimg_item_holds_raw_raster(item)) {
+          bool owned = false;
+          GIMG_Raster * raster = jpeg_thumbnail_raster_of(item, &owned, &r);
+          bool moved = true;
+          if (raster) {
+            r = jpeg_jfif_from_raster(
+                alloc, app0_buf, raster, &app0_out, &app0_out_len, &moved);
+          }
+          if (r == GIMG_OK && raster && moved) {
+            // Past what the JFIF APP0 holds: into a JFXX segment behind it,
+            // which JFIF 1.02 gives for exactly that.
+            unsigned char * x = NULL;
+            size_t xn = 0;
+            r = jpeg_jfxx_from_raster(alloc, raster, 0x10u, thumb_quality_jfxx,
+                fdct_method, quant_method, &arith_cond, &x, &xn);
+            if (r == GIMG_OK) {
+              r = jpeg_out_push(alloc, &jfxx_out, x, xn);
+            }
+            else if (r != GIMG_ERR_OOM) {
+              thumb_left_out = true;
+              r = GIMG_OK;
+            }
+          }
+          else if (r != GIMG_OK && r != GIMG_ERR_OOM) {
+            thumb_left_out = true;
+            r = GIMG_OK;
+          }
+          if (owned) {
+            gimg_raster_destroy(raster);
+          }
+          if (!app0_out && r == GIMG_OK) {
+            // The raster could not be had: the header, no thumbnail.
+            app0_buf[12] = app0_buf[13] = 0u;
+            app0_out = app0_buf;
+            app0_out_len = GIMG_JPEG_JFIF_APP0_FIXED_LEN;
+            app0_buf = NULL;
+          }
+          gimg_free(alloc, app0_buf);
+        }
+        else if (!item &&
+            gimg_meta_raw_item(meta_raw, "jpeg", GIMG_JPEG_RAW_APP0, 0u) != 0u) {
+          // Its thumbnail's item is gone: the header, without it.
+          app0_buf[12] = app0_buf[13] = 0u;
+          app0_out = app0_buf;
+          app0_out_len = GIMG_JPEG_JFIF_APP0_FIXED_LEN;
+        }
+        else {
+          app0_out = app0_buf;
+          app0_out_len = app0_len;
+        }
+        if (r != GIMG_OK) {
+          gimg_free(alloc, app0_out);
+          jpeg_out_free(alloc, &jfxx_out);
+          goto done;
+        }
       }
     }
-    if (!have_app0 && !suppress_jfif) {
-      unsigned char app0[14];
-      jpeg_build_minimal_app0(app0, &density);
-      r = jpeg_write_app_segment(
-          stream, GIMG_JPEG_MARKER_APP0, app0, 14, &report->bytes_written);
+
+    // Each JFXX segment, in the order they arrived (one raw block a segment;
+    // JFIF 1.02 allows several, each with its own thumbnail).
+    const size_t jfxx_blocks = raw_policy
+        ? gimg_meta_raw_count(meta_raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX)
+        : 0u;
+    bool jfxx_items = false;
+    for (size_t k = 0; k < jfxx_blocks && r == GIMG_OK; k++) {
+      size_t n = 0;
+      r = gimg_meta_raw_get_at(
+          meta_raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX, k, NULL, &n);
+      if (r != GIMG_OK || n == 0u) {
+        r = GIMG_OK;
+        continue;
+      }
+      unsigned char * b = (unsigned char *)gimg_malloc(alloc, n);
+      if (!b) {
+        r = GIMG_ERR_OOM;
+        break;
+      }
+      r = gimg_meta_raw_get_at(
+          meta_raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX, k, b, &n);
+      if (r != GIMG_OK) {
+        gimg_free(alloc, b);
+        break;
+      }
+      const size_t ti = gimg_jpeg_thumb_item_of(doc, GIMG_JPEG_RAW_APP0_JFXX, k);
+      const GIMG_Item * item = ti != SIZE_MAX ? gimg_doc_item(doc, ti) : NULL;
+      jfxx_items = jfxx_items || item != NULL;
+      if (item && !gimg_item_holds_raw_raster(item)) {
+        const uint8_t code = n > 5u ? b[5] : 0x10u;
+        gimg_free(alloc, b);
+        bool owned = false;
+        GIMG_Raster * raster = jpeg_thumbnail_raster_of(item, &owned, &r);
+        unsigned char * x = NULL;
+        size_t xn = 0;
+        if (raster) {
+          r = jpeg_jfxx_from_raster(alloc, raster, code, thumb_quality_jfxx,
+              fdct_method, quant_method, &arith_cond, &x, &xn);
+        }
+        if (owned) {
+          gimg_raster_destroy(raster);
+        }
+        if (r == GIMG_OK && x) {
+          r = jpeg_out_push(alloc, &jfxx_out, x, xn);
+        }
+        else if (r != GIMG_ERR_OOM) {
+          thumb_left_out = true;
+          r = GIMG_OK;
+        }
+      }
+      else if (!item &&
+          gimg_meta_raw_item(meta_raw, "jpeg", GIMG_JPEG_RAW_APP0_JFXX, k) !=
+              0u) {
+        gimg_free(alloc, b); // Its thumbnail's item is gone.
+      }
+      else {
+        r = jpeg_out_push(alloc, &jfxx_out, b, n);
+      }
+    }
+    if (r != GIMG_OK) {
+      gimg_free(alloc, app0_out);
+      jpeg_out_free(alloc, &jfxx_out);
+      goto done;
+    }
+    if (thumb_left_out) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ITEMS,
+          "Items dropped: a thumbnail no JFIF or JFXX segment can hold (past "
+          "65,533 bytes in every form JFIF 1.02 gives, or in a pixel format "
+          "none of them takes) was left out");
+    }
+
+    if (suppress_jfif) {
+      // No JFIF header, and a JFXX segment stands behind one: the thumbnails
+      // these hold have no place in this file.
+      if (jfxx_out.count > 0u || jfxx_items ||
+          gimg_jpeg_thumb_item_of(doc, GIMG_JPEG_RAW_APP0, 0u) != SIZE_MAX) {
+        if (jfxx_items ||
+            gimg_jpeg_thumb_item_of(doc, GIMG_JPEG_RAW_APP0, 0u) != SIZE_MAX) {
+          gimg_save_loss_note_reason(GIMG_LOSS_ITEMS,
+              "Items dropped: a JPEG of this color model or coding is written "
+              "without a JFIF header, and the JFIF and JFXX thumbnails stand "
+              "in one");
+        }
+        else {
+          gimg_save_loss_note_reason(GIMG_LOSS_NATIVE,
+              "Format-specific metadata dropped: a JFXX segment stands behind "
+              "a JFIF header, and a JPEG of this color model or coding is "
+              "written without one");
+        }
+      }
+      jpeg_out_free(alloc, &jfxx_out);
+      gimg_free(alloc, app0_out);
+      app0_out = NULL;
+    }
+    else {
+      unsigned char minimal[GIMG_JPEG_JFIF_APP0_FIXED_LEN];
+      const bool own = app0_out != NULL;
+      if (!own) {
+        jpeg_build_minimal_app0(minimal, &density);
+      }
+      unsigned char * jfif_out = own ? app0_out : minimal;
+      const size_t jfif_len = own ? app0_out_len : sizeof(minimal);
+      jpeg_put_density(jfif_out, &density);
+      // JFXX is JFIF 1.02's: a header older than that is raised to it when
+      // one follows (the fields are the same in 1.01).
+      if (jfxx_out.count > 0u && jfif_out[5] == 1u && jfif_out[6] < 2u) {
+        jfif_out[6] = 2u;
+      }
+      r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP0, jfif_out,
+          jfif_len, &report->bytes_written);
+      for (size_t k = 0; k < jfxx_out.count && r == GIMG_OK; k++) {
+        r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP0,
+            jfxx_out.seg[k].data, jfxx_out.seg[k].len, &report->bytes_written);
+      }
+      jpeg_out_free(alloc, &jfxx_out);
+      gimg_free(alloc, app0_out);
+      app0_out = NULL;
       if (r != GIMG_OK) {
         goto done;
       }
@@ -4086,358 +4569,216 @@ have_scan:;
       }
     }
 
-    // APP0 JFXX (JFIF 1.02 extension): every one preserved in meta_raw, in
-    // the order they arrived (one raw block a segment; JFIF 1.02 allows
-    // several, each with its own thumbnail). Written from the blocks
-    // themselves, since gimg_meta_raw_get() gives only the first.
-    if (policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY &&
-        meta_raw) {
-      for (size_t k = 0; k < meta_raw->count; k++) {
-        const gimg_meta_raw_block_t * b = &meta_raw->blocks[k];
-        if (!b->format_id || strcmp(b->format_id, "jpeg") != 0 ||
-            b->tag_or_chunk_id != GIMG_JPEG_RAW_APP0_JFXX || b->size == 0u) {
-          continue;
-        }
-        r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP0, b->data,
-            b->size, &report->bytes_written);
-        if (r != GIMG_OK) {
-          goto done;
-        }
-      }
-    }
 
     // APP1 EXIF / XMP and APP2 ICC only when policy preserves metadata
     if (policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY) {
-      // Build EXIF with thumbnail when we are writing APP1 EXIF and doc has a
-      // second item. The spec does not say when to synthesize APP1
-      // EXIF for docs that have no EXIF; we use (have_exif_raw ||
-      // !have_app0_only) so that:
-      //   - JFIF-only docs (APP0 thumbnail, no EXIF): we do not synthesize APP1
-      //     EXIF; the thumbnail stays in APP0 and round-trip is correct.
-      //   - Synthetic 2-item docs (no EXIF, no APP0): we do build APP1 EXIF and
-      //     encode item 1 into IFD1 so save-from-programmatic-doc works.
-      // have_app0_only = we have APP0 in meta_raw and no APP1 EXIF.
+      // APP1 Exif, and its thumbnail in IFD1: gimg_jpeg_exif_thumb_item()'s
+      // item - the one that came from IFD1, or a hand-built document's second
+      // item. Exif's own thumbnail, unchanged (gimg_item_holds_raw_raster())
+      // and with no thumbnail form or quality asked for, is written as it
+      // came. Otherwise IFD1 is rebuilt from the item's raster inside the
+      // document's own Exif (gimg_exif_with_thumbnail_of()), or removed from
+      // it when that item is gone or none of its forms fits the segment.
+      // Until 2026-11-30 every thumbnail was re-encoded, and into an Exif
+      // built afresh from the orientation alone: every other tag the file
+      // held - the camera, the dates, the exposure, the GPS IFD - was dropped
+      // from each such save without a word.
       {
-        size_t item_count = gimg_doc_item_count(doc);
+        static const unsigned char exif_prefix[] = {'E', 'x', 'i', 'f', 0, 0};
         size_t raw_exif_size = 0;
-        bool have_exif_raw = meta_raw &&
+        const bool have_exif_raw = meta_raw &&
             gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF, NULL,
                 &raw_exif_size) == GIMG_OK &&
-            raw_exif_size > 6;
-        size_t app0_len_check = 0;
-        bool have_app0_only = meta_raw &&
-            gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP0, NULL,
-                &app0_len_check) == GIMG_OK &&
-            app0_len_check > 0 && !have_exif_raw;
+            raw_exif_size > 0;
         unsigned int thumb_fmt = options
             ? options->exif_thumbnail_format
             : (unsigned int)GIMG_EXIF_THUMB_FORMAT_DEFAULT;
         if (thumb_fmt == 0) {
           thumb_fmt = GIMG_EXIF_THUMB_FORMAT_JPEG;
         }
-        unsigned int thumb_quality =
+        const unsigned int thumb_quality =
             (options && options->exif_thumbnail_quality != 0)
             ? options->exif_thumbnail_quality
             : GIMG_JPEG_DEFAULT_QUALITY;
+        const bool form_asked = options &&
+            (options->exif_thumbnail_format != 0 ||
+                options->exif_thumbnail_quality != 0);
+        const size_t exif_item = gimg_jpeg_exif_thumb_item(doc);
+        const GIMG_Item * thumb_item =
+            exif_item != SIZE_MAX ? gimg_doc_item(doc, exif_item) : NULL;
+        const bool exif_named = gimg_meta_raw_item(meta_raw, "jpeg",
+                                    GIMG_JPEG_RAW_APP1_EXIF, 0u) != 0u;
+        const bool as_it_came = have_exif_raw && thumb_item && exif_named &&
+            !form_asked && gimg_item_holds_raw_raster(thumb_item);
+        // IFD1 changes: rebuilt from the item, or removed with it.
+        const bool ifd1_changes = !as_it_came && (thumb_item || exif_named);
 
-        bool wrote_exif = false;
-        // thumb_fmt is 1, 6 or 7: any other value was refused before the
-        // writer ran (gimg_save_options_refusal).
-        if ((have_exif_raw || !have_app0_only) && item_count >= 2) {
-          // The second item is a thumbnail only in a document this codec
-          // loaded - where it came out of IFD1 - or one built by hand for
-          // that purpose, which has no loading codec at all.  In a GIF or an
-          // APNG it is frame two, and encoding an animation frame into an
-          // EXIF thumbnail is a claim the source never made.
-          //
-          // This used to gate only the *decode*, and take an already-attached
-          // raster from any document at all.  A caller who decoded the frames
-          // before saving - the ordinary way to walk an animation - therefore
-          // got frame two embedded as a full-resolution "thumbnail", and one
-          // who did not got a clean file from the same document and the same
-          // options.  On a 49-frame 1200x1200 GIF that was an 87 KB JPEG
-          // against a 35 KB one, the difference being a 51,905-byte APP1; on
-          // eight larger animations the segment passed the 65533 bytes APP1
-          // can hold and the whole save failed with GIMG_ERR_LIMIT.
-          //
-          // So the rule the comment always described now gates the use and
-          // not just the decode.
-          const bool second_item_is_a_thumbnail =
-              doc->loaded_by_codec == NULL ||
-              doc->loaded_by_codec == (struct GIMG_Codec *)codec;
-          GIMG_Item * thumb_item = second_item_is_a_thumbnail
-              ? gimg_doc_item((GIMG_Doc *)doc, 1)
-              : NULL;
-          GIMG_Raster * thumb_raster =
-              thumb_item ? gimg_item_raster(thumb_item) : NULL;
-          bool thumb_raster_owned = false;
-          if (!thumb_raster && thumb_item) {
-            r = gimg_item_decode(thumb_item, NULL, &thumb_raster);
-            if (r == GIMG_OK && thumb_raster) {
-              thumb_raster_owned = true;
-            }
+        // The new IFD1, as a blob of its own (an empty IFD0 and the IFD1).
+        void * built = NULL;
+        size_t built_size = 0;
+        bool thumb_dropped = false;
+        if (thumb_item && !as_it_came) {
+          bool owned = false;
+          GIMG_Raster * raster = jpeg_thumbnail_raster_of(thumb_item, &owned, &r);
+          if (raster) {
+            r = jpeg_exif_thumbnail_blob(alloc, raster, thumb_fmt,
+                thumb_quality, fdct_method, quant_method, &arith_cond, &built,
+                &built_size);
           }
-          if (thumb_raster) {
-            const void * base_exif = NULL;
-            size_t base_size = 0;
-            unsigned char * base_exif_owned = NULL;
-            if (meta_raw) {
-              size_t raw_exif_size = 0;
-              if (gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
-                      NULL, &raw_exif_size) == GIMG_OK &&
-                  raw_exif_size > 6) {
-                unsigned char * raw_buf =
-                    (unsigned char *)gimg_malloc(alloc, raw_exif_size);
-                if (!raw_buf) {
-                  // Without its copy the thumbnail's Exif would be built
-                  // from nothing, and the file's own tags left out.
-                  r = GIMG_ERR_OOM;
-                }
-                else if (gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
-                        raw_buf, &raw_exif_size) == GIMG_OK &&
-                    raw_buf[0] == 'E' && raw_buf[1] == 'x' &&
-                    raw_buf[2] == 'i' && raw_buf[3] == 'f' && raw_buf[4] == 0 &&
-                    raw_buf[5] == 0) {
-                  base_exif = raw_buf + 6;
-                  base_size = raw_exif_size - 6;
-                  base_exif_owned = raw_buf;
-                }
-                else {
-                  gimg_free(alloc, raw_buf);
-                }
-              }
-            }
-            if (r == GIMG_ERR_OOM) {
-              if (thumb_raster_owned) {
-                gimg_raster_destroy(thumb_raster);
-              }
-              goto done;
-            }
-
-            if (thumb_fmt == GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED) {
-              unsigned char * thumb_strip = NULL;
-              size_t thumb_strip_size = 0;
-              uint32_t tw = 0, th = 0;
-              uint16_t samples = 0;
-              r = jpeg_raster_to_uncompressed_strip(alloc, thumb_raster,
-                  &thumb_strip, &thumb_strip_size, &tw, &th, &samples);
-              if (thumb_raster_owned) {
-                gimg_raster_destroy(thumb_raster);
-              }
-              if (r == GIMG_OK && thumb_strip) {
-                void * exif_tiff = NULL;
-                size_t exif_tiff_size = 0;
-                r = gimg_exif_build_with_thumbnail_uncompressed(alloc,
-                    base_exif, base_size, thumb_strip, thumb_strip_size, tw, th,
-                    samples, 8, &exif_tiff, &exif_tiff_size);
-                if (r == GIMG_OK && exif_tiff) {
-                  static const unsigned char exif_prefix[] = {
-                      'E', 'x', 'i', 'f', 0, 0};
-                  size_t app1_len = 6 + exif_tiff_size;
-                  unsigned char * app1_payload =
-                      (unsigned char *)gimg_malloc(alloc, app1_len);
-                  if (!app1_payload) {
-                    r = GIMG_ERR_OOM;
-                  }
-                  else {
-                    memcpy(app1_payload, exif_prefix, 6);
-                    memcpy(app1_payload + 6, exif_tiff, exif_tiff_size);
-                    r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1,
-                        app1_payload, app1_len, &report->bytes_written);
-                    gimg_free(alloc, app1_payload);
-                    wrote_exif = (r == GIMG_OK);
-                  }
-                  gimg_free(alloc, exif_tiff);
-                }
-                gimg_free(alloc, thumb_strip);
-              }
-              if (base_exif_owned) {
-                gimg_free(alloc, base_exif_owned);
-              }
-            }
-            else {
-              unsigned char * thumb_scan = NULL;
-              size_t thumb_scan_size = 0;
-              uint16_t tq_luma[GIMG_JPEG_DQT_ENTRIES];
-              uint16_t tq_chroma[GIMG_JPEG_DQT_ENTRIES];
-              uint32_t tw = 0, th = 0;
-              int tnc = 0;
-              int thumb_prec = 8;
-              // The JFIF thumbnail stays Huffman whatever the main image
-              // uses: it is read by viewers that may know nothing of Annex D,
-              // and it is too small for the difference to matter.
-              // Huffman, so the conditioning never reaches the bytes; the
-              // thumbnail is read by viewers that may know nothing of Annex D.
-              r = jpeg_raster_to_scan_data(alloc, thumb_raster, thumb_quality,
-                  CHROMA_444, false, false, &arith_cond, 0, fdct_method,
-                  quant_method, 0u,
-                  &thumb_scan,
-                  &thumb_scan_size, NULL, NULL, tq_luma, tq_chroma, &tw, &th,
-                  &tnc, NULL, NULL, NULL, &thumb_prec, NULL);
-              if (thumb_raster_owned) {
-                gimg_raster_destroy(thumb_raster);
-              }
-              if (r == GIMG_OK && thumb_scan) {
-                GIMG_Stream * mem_stream = NULL;
-                r = gimg_stream_create_memory_output_with_allocator(
-                    alloc, &mem_stream);
-                if (r == GIMG_OK && mem_stream) {
-                  size_t mem_n = 0;
-                  r = jpeg_write_marker(
-                      mem_stream, GIMG_JPEG_MARKER_SOI, &mem_n);
-                  if (r == GIMG_OK) {
-                    // The thumbnail is Huffman-coded, so its conditioning
-                    // is never written; it is passed for the signature's sake.
-                    r = jpeg_write_image_body(mem_stream, tw, th, tnc, NULL,
-                        NULL, NULL, tq_luma, tq_chroma, thumb_scan,
-                        thumb_scan_size, 8, 0, false, &arith_cond, NULL, alloc,
-                        0u, &mem_n);
-                  }
-                  if (r == GIMG_OK) {
-                    const void * jpeg_buf = NULL;
-                    size_t jpeg_buf_size = 0;
-                    r = gimg_own_call(gimg_stream_output_buffer(
-                        mem_stream, &jpeg_buf, &jpeg_buf_size));
-                    void * exif_tiff = NULL;
-                    size_t exif_tiff_size = 0;
-                    if (r == GIMG_OK &&
-                        thumb_fmt == GIMG_EXIF_THUMB_FORMAT_JPEG) {
-                      r = gimg_exif_build_with_thumbnail_jpeg(alloc, base_exif,
-                          base_size, jpeg_buf, jpeg_buf_size, &exif_tiff,
-                          &exif_tiff_size);
-                    }
-                    else if (r == GIMG_OK) {
-                      r = gimg_exif_build_with_thumbnail_tiff_jpeg(alloc,
-                          base_exif, base_size, jpeg_buf, jpeg_buf_size,
-                          &exif_tiff, &exif_tiff_size);
-                    }
-                    if (r == GIMG_OK && exif_tiff) {
-                      static const unsigned char exif_prefix[] = {
-                          'E', 'x', 'i', 'f', 0, 0};
-                      size_t app1_len = 6 + exif_tiff_size;
-                      unsigned char * app1_payload =
-                          (unsigned char *)gimg_malloc(alloc, app1_len);
-                      if (!app1_payload) {
-                        r = GIMG_ERR_OOM;
-                      }
-                      else {
-                        memcpy(app1_payload, exif_prefix, 6);
-                        memcpy(app1_payload + 6, exif_tiff, exif_tiff_size);
-                        r = jpeg_write_app_segment(stream,
-                            GIMG_JPEG_MARKER_APP1, app1_payload, app1_len,
-                            &report->bytes_written);
-                        gimg_free(alloc, app1_payload);
-                        wrote_exif = (r == GIMG_OK);
-                      }
-                      gimg_free(alloc, exif_tiff);
-                    }
-                  }
-                  gimg_stream_destroy(mem_stream);
-                }
-              }
-              if (thumb_scan) {
-                gimg_free(alloc, thumb_scan);
-              }
-              if (base_exif_owned) {
-                gimg_free(alloc, base_exif_owned);
-              }
-            }
+          if (owned) {
+            gimg_raster_destroy(raster);
+          }
+          if (r == GIMG_ERR_OOM) {
+            goto done;
+          }
+          if (r != GIMG_OK || !built) {
+            // A raster the Exif forms cannot take, or one that did not decode.
+            gimg_free(alloc, built);
+            built = NULL;
+            thumb_dropped = true;
+            r = GIMG_OK;
           }
         }
 
-        // A thumbnail the save meant to write and could not for want of
-        // memory fails the save: falling back to the Exif without it would
-        // write a file that silently lacks the second item.  Other reasons
-        // (a thumbnail that does not decode, a format it cannot take) keep
-        // the fallback below, which the save report accounts for.
-        if (r == GIMG_ERR_OOM || r == GIMG_ERR_LIMIT) {
-          goto done;
-        }
-        if (!wrote_exif) {
-          size_t exif_size = 0;
-          if (meta_raw &&
-              gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF, NULL,
-                  &exif_size) == GIMG_OK &&
-              exif_size > 0) {
-            unsigned char * exif_buf =
-                (unsigned char *)gimg_malloc(alloc, exif_size);
-            if (!exif_buf) {
-              // A segment the save cannot copy is not left out of the file.
-              r = GIMG_ERR_OOM;
+        unsigned char * to_write = NULL; // the TIFF blob, owned
+        size_t to_write_size = 0;
+        bool write_prefixless = false;   // a payload not "Exif\0\0": as it is
+        unsigned char * exif_buf = NULL;
+        if (have_exif_raw) {
+          exif_buf = (unsigned char *)gimg_malloc(alloc, raw_exif_size);
+          if (!exif_buf) {
+            // A segment the save cannot copy is not left out of the file.
+            gimg_free(alloc, built);
+            r = GIMG_ERR_OOM;
+            goto done;
+          }
+          r = gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
+              exif_buf, &raw_exif_size);
+          const bool prefixed = r == GIMG_OK &&
+              raw_exif_size > sizeof(exif_prefix) &&
+              memcmp(exif_buf, exif_prefix, sizeof(exif_prefix)) == 0;
+          // An Exif policy we cannot apply fails the save: writing the
+          // original through would hand back exactly what the caller asked
+          // to remove, and dropping the segment would destroy metadata whose
+          // only fault is being unparseable. The stored payload is
+          // "Exif\0\0" and the TIFF structure; the identifier comes off for
+          // the edits and goes back on after. The loader only files a
+          // payload here when it begins with the identifier, so one that
+          // does not is not this code's to edit: the policy that keeps
+          // everything writes it as it is.
+          const bool policy_edits = policy == GIMG_META_STRIP_GPS ||
+              policy == GIMG_META_NORMALIZE_EXIF ||
+              policy == GIMG_META_PRESERVE_ALL;
+          if (r == GIMG_OK && !prefixed) {
+            if (policy_edits && policy != GIMG_META_PRESERVE_ALL) {
+              r = GIMG_ERR_CORRUPT;
             }
-            else {
-              r = gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
-                  exif_buf, &exif_size);
-              if (r == GIMG_OK) {
-                const void * to_write = exif_buf;
-                size_t to_write_size = exif_size;
-                void * modified = NULL;
-                size_t modified_size = 0;
-                // An Exif policy we cannot apply fails the save: writing
-                // the original through would hand back exactly what the
-                // caller asked to remove, and dropping the segment would
-                // destroy metadata whose only fault is being unparseable.
-                //
-                // The stored APP1 payload is "Exif\0\0" followed by the TIFF
-                // structure, and the policies parse TIFF - so the identifier
-                // comes off before the call and goes back on after. Handing
-                // over the whole payload made every policy read buf[2] as 'i'
-                // rather than 42 and answer CORRUPT, which the `if (... ==
-                // GIMG_OK)` this replaced then discarded. STRIP_GPS has never
-                // actually run on a JPEG.
-                static const unsigned char exif_prefix[] = {
-                    'E', 'x', 'i', 'f', 0, 0};
-                unsigned char * prefixed = NULL;
-                if (policy == GIMG_META_STRIP_GPS ||
-                    policy == GIMG_META_NORMALIZE_EXIF ||
-                    policy == GIMG_META_PRESERVE_ALL) {
-                  if (exif_size <= sizeof(exif_prefix) ||
-                      memcmp(exif_buf, exif_prefix, sizeof(exif_prefix)) != 0) {
-                    // The loader only files a payload here when it begins
-                    // with the identifier, so this is unreachable from a
-                    // loaded file; if it ever is reached, the payload is not
-                    // what this code believes and it must not be edited.
-                    // The policy that keeps everything writes it as it is.
-                    if (policy != GIMG_META_PRESERVE_ALL) {
-                      r = GIMG_ERR_CORRUPT;
-                    }
-                  }
-                  else {
-                    r = gimg_exif_for_save(alloc, policy,
-                        exif_buf + sizeof(exif_prefix),
-                        exif_size - sizeof(exif_prefix), &modified,
-                        &modified_size);
-                  }
-                  if (r == GIMG_OK && modified) {
-                    const size_t n = sizeof(exif_prefix) + modified_size;
-                    prefixed = (unsigned char *)gimg_malloc(alloc, n);
-                    if (!prefixed) {
-                      r = GIMG_ERR_OOM;
-                    }
-                    else {
-                      memcpy(prefixed, exif_prefix, sizeof(exif_prefix));
-                      memcpy(prefixed + sizeof(exif_prefix), modified,
-                          modified_size);
-                      to_write = prefixed;
-                      to_write_size = n;
-                    }
-                  }
-                }
-                if (r == GIMG_OK) {
-                  r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1,
-                      to_write, to_write_size, &report->bytes_written);
-                }
-                if (prefixed) {
-                  gimg_free(alloc, prefixed);
-                }
-                if (modified) {
-                  gimg_free(alloc, modified);
-                }
+            write_prefixless = true;
+            thumb_dropped = thumb_dropped || built != NULL;
+          }
+          else if (r == GIMG_OK) {
+            const unsigned char * tiff = exif_buf + sizeof(exif_prefix);
+            const size_t tiff_size = raw_exif_size - sizeof(exif_prefix);
+            void * bare = NULL;
+            size_t bare_size = 0;
+            if (ifd1_changes) {
+              r = gimg_exif_without_ifd1(alloc, tiff, tiff_size, &bare,
+                  &bare_size);
+              if (r == GIMG_ERR_CORRUPT) {
+                // IFD0 cannot be read, so IFD1 cannot be found: the blob
+                // goes as policy has it, and a thumbnail meant for it is
+                // left out.
+                r = GIMG_OK;
+                thumb_dropped = thumb_dropped || built != NULL;
+                gimg_free(alloc, built);
+                built = NULL;
               }
-              gimg_free(alloc, exif_buf);
             }
+            void * edited = NULL;
+            size_t edited_size = 0;
+            if (r == GIMG_OK && policy_edits) {
+              r = gimg_exif_for_save(alloc, policy, bare ? bare : tiff,
+                  bare ? bare_size : tiff_size, &edited, &edited_size);
+            }
+            const unsigned char * base = edited ? (const unsigned char *)edited
+                : bare                          ? (const unsigned char *)bare
+                                                : tiff;
+            const size_t base_size = edited ? edited_size
+                : bare                       ? bare_size
+                                             : tiff_size;
+            void * grafted = NULL;
+            size_t grafted_size = 0;
+            if (r == GIMG_OK && built) {
+              r = gimg_exif_with_thumbnail_of(alloc, base, base_size, built,
+                  built_size, &grafted, &grafted_size);
+              if (r == GIMG_OK &&
+                  grafted_size > GIMG_JPEG_MAX_APP_PAYLOAD - sizeof(exif_prefix)) {
+                // The Exif with this thumbnail passes one APP1: without it.
+                gimg_free(alloc, grafted);
+                grafted = NULL;
+                thumb_dropped = true;
+              }
+              else if (r == GIMG_ERR_CORRUPT || r == GIMG_ERR_LIMIT) {
+                r = GIMG_OK;
+                thumb_dropped = true;
+              }
+            }
+            if (r == GIMG_OK) {
+              const unsigned char * src = grafted ? (const unsigned char *)grafted
+                                                  : base;
+              to_write_size = grafted ? grafted_size : base_size;
+              to_write = (unsigned char *)gimg_malloc(alloc, to_write_size);
+              if (!to_write) {
+                r = GIMG_ERR_OOM;
+              }
+              else {
+                memcpy(to_write, src, to_write_size);
+              }
+            }
+            gimg_free(alloc, grafted);
+            gimg_free(alloc, edited);
+            gimg_free(alloc, bare);
           }
         }
+        else if (built) {
+          // A document with no Exif of its own and a thumbnail for IFD1 (one
+          // built by hand): the blob made for it is the Exif.
+          if (built_size > GIMG_JPEG_MAX_APP_PAYLOAD - sizeof(exif_prefix)) {
+            thumb_dropped = true;
+          }
+          else {
+            to_write = (unsigned char *)built;
+            to_write_size = built_size;
+            built = NULL;
+          }
+        }
+        gimg_free(alloc, built);
+        if (r == GIMG_OK && thumb_dropped) {
+          gimg_save_loss_note_reason(GIMG_LOSS_ITEMS,
+              "Items dropped: a thumbnail Exif's IFD1 cannot hold (with it the "
+              "Exif APP1 would pass 65,533 bytes, or its raster is in a form "
+              "the Exif thumbnail writer does not take) was left out");
+        }
+        if (r == GIMG_OK && write_prefixless) {
+          r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1, exif_buf,
+              raw_exif_size, &report->bytes_written);
+        }
+        else if (r == GIMG_OK && to_write) {
+          const size_t n = sizeof(exif_prefix) + to_write_size;
+          unsigned char * payload = (unsigned char *)gimg_malloc(alloc, n);
+          if (!payload) {
+            r = GIMG_ERR_OOM;
+          }
+          else {
+            memcpy(payload, exif_prefix, sizeof(exif_prefix));
+            memcpy(payload + sizeof(exif_prefix), to_write, to_write_size);
+            r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1, payload,
+                n, &report->bytes_written);
+            gimg_free(alloc, payload);
+          }
+        }
+        gimg_free(alloc, to_write);
+        gimg_free(alloc, exif_buf);
         if (r != GIMG_OK) {
           goto done;
         }

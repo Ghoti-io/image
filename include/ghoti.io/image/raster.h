@@ -385,6 +385,13 @@ GIMG_API GIMG_Raster_Ownership gimg_raster_ownership(
     const GIMG_Raster * raster);
 /**
  * @brief Pointer to the first pixel (row 0). Do not free when borrowed.
+ *
+ * gimg_raster_pixels() hands out a writable pointer, and the library cannot
+ * see what it is used for, so the call counts as a change to the raster: a
+ * loaded JPEG's thumbnail item whose raster it was called on is written from
+ * the raster by a JPEG save, not as the file's own bytes (see the JPEG
+ * format page, "Saving thumbnails"). To read pixels, use
+ * gimg_raster_pixels_const(), which changes nothing.
  */
 GIMG_API void * gimg_raster_pixels(GIMG_Raster * raster);
 GIMG_API const void * gimg_raster_pixels_const(const GIMG_Raster * raster);
@@ -411,7 +418,9 @@ GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
 
 /**
  * @brief Set color info on the raster. If @a info->icc_size > 0, the library
- * copies the ICC bytes and owns them (freed with the raster).
+ * copies the ICC bytes and owns them (freed with the raster). Like
+ * gimg_raster_pixels(), a change to the raster: a loaded JPEG's thumbnail
+ * item is then written from its raster, not as the file's own bytes.
  *
  * **A description that cannot be one is refused**, by the rule every
  * operation reads a raster's description with (see ::gimg_ops_transform_color

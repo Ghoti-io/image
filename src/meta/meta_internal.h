@@ -48,6 +48,14 @@ typedef struct gimg_meta_raw_block {
   uint32_t tag_or_chunk_id;
   void * data;
   size_t size;
+  /** The item whose pixels these bytes hold, plus one; 0 for none. Set by a
+   * loader for a block that carries a thumbnail it made an item of (a
+   * JPEG's JFIF APP0, JFXX APP0 or Exif APP1); copied with the block, and 0
+   * for one a caller attaches. A writer writes such a block's thumbnail
+   * from the item when the item no longer holds the raster the bytes do
+   * (gimg_item_holds_raw_raster()), and leaves it out when the item is
+   * gone. */
+  size_t item_plus_one;
 } gimg_meta_raw_block_t;
 
 struct GIMG_Meta_Raw {
@@ -69,5 +77,16 @@ bool gimg_meta_common_equal(
  * id, tag and bytes. NULL is the empty container.
  */
 bool gimg_meta_raw_equal(const GIMG_Meta_Raw * a, const GIMG_Meta_Raw * b);
+
+/** Name item @p item as the one whose pixels the @p index-th block of
+ * @p format_id / @p tag holds (gimg_meta_raw_block_t.item_plus_one). Does
+ * nothing when there is no such block. */
+void gimg_meta_raw_set_item(GIMG_Meta_Raw * raw, const char * format_id,
+    uint32_t tag, size_t index, size_t item);
+
+/** The item the @p index-th block of @p format_id / @p tag holds the pixels
+ * of, plus one; 0 when it names none or there is no such block. */
+size_t gimg_meta_raw_item(const GIMG_Meta_Raw * raw, const char * format_id,
+    uint32_t tag, size_t index);
 
 #endif // GHOTI_IO_GIMG_SRC_META_META_INTERNAL_H

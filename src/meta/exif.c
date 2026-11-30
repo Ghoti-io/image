@@ -291,6 +291,53 @@ static size_t exif_entry_payload(const unsigned char * buf, size_t size,
   return (size_t)bytes;
 }
 
+static bool exif_entry_elem(const unsigned char * buf, size_t size, int le,
+    size_t ent, uint32_t i, uint32_t * out);
+
+/**
+ * The strips of IFD1's StripOffsets entry at @p ent, whose lengths are the
+ * entry at @p counts_ent (0: none): the bytes they take that lie in the blob
+ * (a strip that does not is not carried), for gimg_exif_strip_gps()'s two
+ * passes, which must agree. With @p dst, each is copied to *@p pay onward and
+ * its new offset written to @p offsets_at (one value of the entry's width
+ * each; 0 for one not carried, or past what a SHORT holds).
+ */
+static uint64_t exif_relocate_strips(const unsigned char * buf, size_t size,
+    int le, size_t ent, size_t counts_ent, unsigned char * dst,
+    unsigned char * offsets_at, uint64_t * pay) {
+  const uint16_t type = read_u16(buf + ent + 2, le);
+  const uint32_t count = read_u32(buf + ent + 4, le);
+  uint64_t bytes = 0u;
+  for (uint32_t i = 0; counts_ent != 0u && i < count; i++) {
+    uint32_t so = 0u, sc = 0u;
+    if (!exif_entry_elem(buf, size, le, ent, i, &so)) {
+      break;
+    }
+    const bool carried =
+        exif_entry_elem(buf, size, le, counts_ent, i, &sc) && sc != 0u &&
+        exif_region_fits(so, sc, size);
+    uint64_t moved = 0u;
+    if (carried) {
+      bytes += sc;
+      if (dst) {
+        memcpy(dst + *pay, buf + so, sc);
+        moved = *pay;
+        *pay += sc;
+      }
+    }
+    if (dst && offsets_at) {
+      if (type == GIMG_EXIF_TYPE_SHORT) {
+        write_u16(offsets_at + 2u * i,
+            moved <= 0xFFFFu ? (uint16_t)moved : (uint16_t)0u, le);
+      }
+      else {
+        write_u32(offsets_at + 4u * i, (uint32_t)moved, le);
+      }
+    }
+  }
+  return bytes;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
     const void * exif, size_t size, void ** out, size_t * out_size) {
   if (!exif || !out || !out_size) {
@@ -383,6 +430,20 @@ GIMG_NODISCARD GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
     }
   }
 
+  // An uncompressed or TechNote 2 thumbnail is held in strips, found through
+  // StripOffsets and StripByteCounts. Until 2026-11-30 the strips were not
+  // carried: StripOffsets was copied as it stood and pointed into whatever
+  // the rebuilt blob put there, so a stripped file's thumbnail was garbage.
+  size_t ifd1_counts_ent = 0u;
+  if (ifd[EXIF_IFD_1].present) {
+    for (uint16_t i = 0; i < ifd[EXIF_IFD_1].n_src; i++) {
+      const size_t ent = ifd[EXIF_IFD_1].src + 2u + (size_t)i * 12u;
+      if (read_u16(buf + ent, le) == GIMG_EXIF_TAG_STRIP_BYTE_COUNTS) {
+        ifd1_counts_ent = ent;
+      }
+    }
+  }
+
   // Lay the directories out first: every payload offset is relative to the
   // end of the last one, so the sizes have to be known before anything can
   // be written.
@@ -411,6 +472,10 @@ GIMG_NODISCARD GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
       if (k == EXIF_IFD_1 && tag == GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT) {
         payload_bytes += thumb_len;
         continue;
+      }
+      if (k == EXIF_IFD_1 && tag == GIMG_EXIF_TAG_STRIP_OFFSETS) {
+        payload_bytes += exif_relocate_strips(
+            buf, size, le, ent, ifd1_counts_ent, NULL, NULL, NULL);
       }
       uint32_t psrc = 0u;
       payload_bytes += exif_entry_payload(buf, size, le, ent, &psrc);
@@ -473,10 +538,16 @@ GIMG_NODISCARD GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
       else {
         uint32_t psrc = 0u;
         const size_t n = exif_entry_payload(buf, size, le, ent, &psrc);
+        unsigned char * values = d + w + 8;
         if (n != 0u) {
           memcpy(dst + pay, buf + psrc, n);
           write_u32(d + w + 8, (uint32_t)pay, le);
+          values = dst + pay;
           pay += n;
+        }
+        if (k == EXIF_IFD_1 && tag == GIMG_EXIF_TAG_STRIP_OFFSETS) {
+          (void)exif_relocate_strips(
+              buf, size, le, ent, ifd1_counts_ent, dst, values, &pay);
         }
       }
       w += 12u;
@@ -1431,51 +1502,27 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_tiff_jpeg(
   return GIMG_OK;
 }
 
-// Parse width and height from JPEG SOF (0xFF 0xC0 or 0xC1). Returns 0,0 if not
-// found.
-static void exif_jpeg_sof_dimensions(const unsigned char * jpeg,
-    size_t jpeg_size, uint32_t * out_w, uint32_t * out_h) {
-  *out_w = 0;
-  *out_h = 0;
-  if (!jpeg || jpeg_size < 12) {
-    return;
-  }
-  for (size_t i = 0; i + 12 <= jpeg_size; i++) {
-    if (jpeg[i] != 0xFF || (jpeg[i + 1] != 0xC0 && jpeg[i + 1] != 0xC1)) {
-      if (jpeg[i] == 0xFF && jpeg[i + 1] >= 0xC2 && jpeg[i + 1] <= 0xFE) {
-        size_t seg_len = (size_t)((jpeg[i + 2] << 8) | jpeg[i + 3]);
-        if (seg_len >= 2 && i + 2 + seg_len <= jpeg_size) {
-          i += 1 + seg_len;
-          continue;
-        }
-      }
-      continue;
-    }
-    // SOF: +2 length, +1 precision, +2 height, +2 width
-    *out_h = (uint32_t)((jpeg[i + 5] << 8) | jpeg[i + 6]);
-    *out_w = (uint32_t)((jpeg[i + 7] << 8) | jpeg[i + 8]);
-    return;
-  }
-}
+/** One IFD1 entry for exif_thumbnail_blob(): a SHORT or LONG value inline,
+ * a RATIONAL out of line, or (data_offset) the offset of the thumbnail
+ * data. */
+typedef struct {
+  uint16_t tag;
+  uint16_t type;
+  uint32_t count;
+  uint32_t value[3]; ///< SHORTs or LONGs; a RATIONAL's numerator, denominator
+  bool data_offset;
+} exif_thumb_entry_t;
 
-GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
+/**
+ * A little-endian blob: the header, IFD0 (Orientation 1 when the base
+ * states an orientation - see gimg_exif_for_save() - else empty), IFD1 of
+ * @p entries (written in ascending tag order, as TIFF 6.0 section 2 and
+ * Exif require), their out-of-line values, and @p data.
+ */
+GIMG_NODISCARD static GIMG_Result exif_thumbnail_blob(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
-    const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size) {
-  if (!jpeg_data || jpeg_size == 0 || !out || !out_size) {
-    return GIMG_ERR_INTERNAL;
-  }
-  *out = NULL;
-  *out_size = 0;
-  uint32_t thumb_w = 0, thumb_h = 0;
-  exif_jpeg_sof_dimensions(
-      (const unsigned char *)jpeg_data, jpeg_size, &thumb_w, &thumb_h);
-  if (thumb_w == 0) {
-    thumb_w = 160;
-  }
-  if (thumb_h == 0) {
-    thumb_h = 120;
-  }
-
+    exif_thumb_entry_t * entries, uint16_t n, const void * data,
+    size_t data_size, void ** out, size_t * out_size) {
   GIMG_Orientation orientation = GIMG_ORIENTATION_UNKNOWN;
   if (base_exif && base_size >= GIMG_EXIF_MIN_SIZE) {
     // A base whose Exif cannot be read gives the thumbnail no orientation
@@ -1485,78 +1532,132 @@ GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
       orientation = GIMG_ORIENTATION_UNKNOWN;
     }
   }
-  int le = 1; // Little-endian (II)
+  for (uint16_t i = 1; i < n; i++) { // a handful: insertion sort
+    for (uint16_t k = i; k > 0 && entries[k - 1].tag > entries[k].tag; k--) {
+      const exif_thumb_entry_t t = entries[k];
+      entries[k] = entries[k - 1];
+      entries[k - 1] = t;
+    }
+  }
+  const int le = 1;
+  const uint16_t ifd0_entries =
+      (orientation >= 1 && orientation <= 8) ? 1u : 0u;
+  const uint32_t ifd0_off = 8u;
+  const uint32_t ifd1_off = ifd0_off + 2u + 12u * ifd0_entries + 4u;
+  uint32_t extra = 0u;
+  for (uint16_t i = 0; i < n; i++) {
+    const uint32_t w = entries[i].type == GIMG_EXIF_TYPE_RATIONAL ? 8u
+        : entries[i].type == GIMG_EXIF_TYPE_LONG                  ? 4u
+                                                                  : 2u;
+    if (w * entries[i].count > 4u) {
+      extra += w * entries[i].count;
+    }
+  }
+  const uint32_t extra_off = ifd1_off + 2u + 12u * n + 4u;
+  const uint32_t data_off = extra_off + extra;
+  const size_t total = (size_t)data_off + data_size;
   allocator = gimg_alloc_or_default(allocator);
-
-  // IFD0: 0 or 1 entry (orientation). Next IFD = IFD1 offset.
-  uint16_t ifd0_entries = (orientation >= 1 && orientation <= 8) ? 1 : 0;
-  uint32_t ifd0_off = 8;
-  uint32_t ifd1_off = (uint32_t)(ifd0_off + 2 + (size_t)ifd0_entries * 12 + 4);
-  uint32_t jpeg_off = ifd1_off + 2 + 5 * 12 + 4; // IFD1: 5 entries, then next
-
-  size_t total = jpeg_off + jpeg_size;
   unsigned char * dst = (unsigned char *)gimg_malloc(allocator, total);
   if (!dst) {
     return GIMG_ERR_OOM;
   }
   memset(dst, 0, total);
-
-  // TIFF header
   dst[0] = 0x49;
   dst[1] = 0x49;
-  dst[2] = 42;
-  dst[3] = 0;
+  write_u16(dst + 2, 42u, le);
   write_u32(dst + 4, ifd0_off, le);
-
-  // IFD0
   write_u16(dst + ifd0_off, ifd0_entries, le);
-  size_t ent_off = ifd0_off + 2;
-  if (ifd0_entries == 1) {
-    write_u16(dst + ent_off, GIMG_EXIF_TAG_ORIENTATION, le);
-    write_u16(dst + ent_off + 2, GIMG_EXIF_TYPE_SHORT, le);
-    write_u32(dst + ent_off + 4, 1, le);
-    write_u16(dst + ent_off + 8, 1u, le); // upright: see gimg_exif_for_save()
-    ent_off += 12;
+  size_t at = ifd0_off + 2u;
+  if (ifd0_entries == 1u) {
+    write_u16(dst + at, GIMG_EXIF_TAG_ORIENTATION, le);
+    write_u16(dst + at + 2, GIMG_EXIF_TYPE_SHORT, le);
+    write_u32(dst + at + 4, 1u, le);
+    write_u16(dst + at + 8, 1u, le); // upright: see gimg_exif_for_save()
+    at += 12u;
   }
-  write_u32(dst + ent_off, ifd1_off, le);
-  ent_off += 4;
-
-  // IFD1: Compression(6), ImageWidth, ImageLength, JPEGInterchangeFormat,
-  // JPEGInterchangeFormatLength
-  write_u16(dst + ifd1_off, 5, le);
-  unsigned char * e = dst + ifd1_off + 2;
-  write_u16(e, GIMG_EXIF_TAG_COMPRESSION, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_SHORT, le);
-  write_u32(e + 4, 1, le);
-  write_u16(e + 8, 6, le);
-  e += 12;
-  write_u16(e, GIMG_EXIF_TAG_IMAGE_WIDTH, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_LONG, le);
-  write_u32(e + 4, 1, le);
-  write_u32(e + 8, thumb_w, le);
-  e += 12;
-  write_u16(e, GIMG_EXIF_TAG_IMAGE_LENGTH, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_LONG, le);
-  write_u32(e + 4, 1, le);
-  write_u32(e + 8, thumb_h, le);
-  e += 12;
-  write_u16(e, GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_LONG, le);
-  write_u32(e + 4, 1, le);
-  write_u32(e + 8, jpeg_off, le);
-  e += 12;
-  write_u16(e, GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT_LENGTH, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_LONG, le);
-  write_u32(e + 4, 1, le);
-  write_u32(e + 8, (uint32_t)jpeg_size, le);
-  e += 12;
-  write_u32(e, 0, le); // next IFD
-
-  memcpy(dst + jpeg_off, jpeg_data, jpeg_size);
-
+  write_u32(dst + at, ifd1_off, le);
+  write_u16(dst + ifd1_off, n, le);
+  uint32_t x = extra_off;
+  for (uint16_t i = 0; i < n; i++) {
+    const exif_thumb_entry_t * e = &entries[i];
+    unsigned char * d = dst + ifd1_off + 2u + 12u * i;
+    write_u16(d, e->tag, le);
+    write_u16(d + 2, e->type, le);
+    write_u32(d + 4, e->count, le);
+    if (e->data_offset) {
+      write_u32(d + 8, data_off, le);
+    }
+    else if (e->type == GIMG_EXIF_TYPE_RATIONAL) {
+      write_u32(d + 8, x, le);
+      write_u32(dst + x, e->value[0], le);
+      write_u32(dst + x + 4, e->value[1], le);
+      x += 8u;
+    }
+    else if (e->type == GIMG_EXIF_TYPE_LONG) {
+      write_u32(d + 8, e->value[0], le);
+    }
+    else if (2u * e->count <= 4u) {
+      for (uint32_t k = 0; k < e->count; k++) {
+        write_u16(d + 8 + 2u * k, (uint16_t)e->value[k], le);
+      }
+    }
+    else {
+      write_u32(d + 8, x, le);
+      for (uint32_t k = 0; k < e->count; k++) {
+        write_u16(dst + x + 2u * k, (uint16_t)e->value[k], le);
+      }
+      x += 2u * e->count;
+    }
+  }
+  write_u32(dst + ifd1_off + 2u + 12u * n, 0u, le);
+  if (data_size > 0u) {
+    memcpy(dst + data_off, data, data_size);
+  }
   *out = dst;
   *out_size = total;
   return GIMG_OK;
+}
+
+/** XResolution, YResolution (72) and ResolutionUnit (inches), which Exif 2.3
+ * makes mandatory in IFD1 for either form of thumbnail. */
+#define EXIF_THUMB_RESOLUTION                                                  \
+  {GIMG_EXIF_TAG_X_RESOLUTION, GIMG_EXIF_TYPE_RATIONAL, 1u, {72u, 1u, 0u},   \
+      false},                                                                  \
+      {GIMG_EXIF_TAG_Y_RESOLUTION, GIMG_EXIF_TYPE_RATIONAL, 1u,                \
+          {72u, 1u, 0u}, false},                                               \
+  {                                                                            \
+    GIMG_EXIF_TAG_RESOLUTION_UNIT, GIMG_EXIF_TYPE_SHORT, 1u, {2u, 0u, 0u},     \
+        false                                                                  \
+  }
+
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
+    const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
+    const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size) {
+  if (!jpeg_data || jpeg_size == 0 || !out || !out_size) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  *out_size = 0;
+  if (jpeg_size > UINT32_MAX) {
+    return GIMG_ERR_LIMIT;
+  }
+  // Exif 2.3 4.6.5 (Table 18): a JPEG thumbnail's IFD1 records Compression
+  // 6, the resolution and JPEGInterchangeFormat and its length, and not
+  // ImageWidth and ImageLength, which the stream's own frame header gives.
+  // Until 2026-11-30 this wrote the two sizes (from the SOF, or 160 by 120
+  // when it found none), no resolution, and the entries out of order, and
+  // ExifTool's -validate objected to each.
+  exif_thumb_entry_t e[] = {
+      {GIMG_EXIF_TAG_COMPRESSION, GIMG_EXIF_TYPE_SHORT, 1u, {6u, 0u, 0u}, false},
+      EXIF_THUMB_RESOLUTION,
+      {GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT, GIMG_EXIF_TYPE_LONG, 1u,
+          {0u, 0u, 0u}, true},
+      {GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT_LENGTH, GIMG_EXIF_TYPE_LONG, 1u,
+          {(uint32_t)jpeg_size, 0u, 0u}, false},
+  };
+  return exif_thumbnail_blob(allocator, base_exif, base_size, e,
+      (uint16_t)(sizeof(e) / sizeof(e[0])), jpeg_data, jpeg_size, out,
+      out_size);
 }
 
 GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
@@ -1575,118 +1676,40 @@ GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
   }
   size_t expected_strip =
       (size_t)width * (size_t)height * (size_t)samples_per_pixel;
-  if (expected_strip == 0 || strip_size != expected_strip) {
+  if (expected_strip == 0 || strip_size != expected_strip ||
+      strip_size > UINT32_MAX) {
     return GIMG_ERR_INTERNAL;
   }
   *out = NULL;
   *out_size = 0;
-
-  GIMG_Orientation orientation = GIMG_ORIENTATION_UNKNOWN;
-  if (base_exif && base_size >= GIMG_EXIF_MIN_SIZE) {
-    // A base whose Exif cannot be read gives the thumbnail no orientation
-    // tag, which is the most the base can be said to have stated.
-    if (gimg_exif_parse_orientation(base_exif, base_size, &orientation) !=
-        GIMG_OK) {
-      orientation = GIMG_ORIENTATION_UNKNOWN;
-    }
-  }
-  int le = 1;
-  allocator = gimg_alloc_or_default(allocator);
-
-  uint16_t ifd0_entries = (orientation >= 1 && orientation <= 8) ? 1 : 0;
-  uint32_t ifd0_off = 8;
-  uint32_t ifd1_off =
-      (uint32_t)(ifd0_off + 2 + (size_t)ifd0_entries * 12 + 4);
-  // IFD1: 7 entries. For RGB, BitsPerSample count=3 stored at offset (6 bytes).
-  size_t bps_extra = (samples_per_pixel == 3) ? 6u : 0u;
-  uint32_t strip_off =
-      (uint32_t)(ifd1_off + 2 + 7 * 12 + 4 + bps_extra);
-  size_t total = (size_t)strip_off + strip_size;
-
-  unsigned char * dst = (unsigned char *)gimg_malloc(allocator, total);
-  if (!dst) {
-    return GIMG_ERR_OOM;
-  }
-  memset(dst, 0, total);
-
-  dst[0] = 0x49;
-  dst[1] = 0x49;
-  dst[2] = 42;
-  dst[3] = 0;
-  write_u32(dst + 4, ifd0_off, le);
-
-  write_u16(dst + ifd0_off, ifd0_entries, le);
-  size_t ent_off = ifd0_off + 2;
-  if (ifd0_entries == 1) {
-    write_u16(dst + ent_off, GIMG_EXIF_TAG_ORIENTATION, le);
-    write_u16(dst + ent_off + 2, GIMG_EXIF_TYPE_SHORT, le);
-    write_u32(dst + ent_off + 4, 1, le);
-    write_u16(dst + ent_off + 8, 1u, le); // upright: see gimg_exif_for_save()
-    ent_off += 12;
-  }
-  write_u32(dst + ent_off, ifd1_off, le);
-
-  // IFD1: Compression(1), ImageWidth, ImageLength, BitsPerSample,
-  // PhotometricInterpretation, StripOffsets, StripByteCounts
-  write_u16(dst + ifd1_off, 7, le);
-  unsigned char * e = dst + ifd1_off + 2;
-  write_u16(e, GIMG_EXIF_TAG_COMPRESSION, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_SHORT, le);
-  write_u32(e + 4, 1, le);
-  write_u16(e + 8, 1, le);
-  e += 12;
-  write_u16(e, GIMG_EXIF_TAG_IMAGE_WIDTH, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_LONG, le);
-  write_u32(e + 4, 1, le);
-  write_u32(e + 8, width, le);
-  e += 12;
-  write_u16(e, GIMG_EXIF_TAG_IMAGE_LENGTH, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_LONG, le);
-  write_u32(e + 4, 1, le);
-  write_u32(e + 8, height, le);
-  e += 12;
-  if (samples_per_pixel == 1) {
-    write_u16(e, GIMG_EXIF_TAG_BITS_PER_SAMPLE, le);
-    write_u16(e + 2, GIMG_EXIF_TYPE_SHORT, le);
-    write_u32(e + 4, 1, le);
-    write_u16(e + 8, (uint16_t)bits_per_sample, le);
-    e += 12;
-  }
-  else {
-    write_u16(e, GIMG_EXIF_TAG_BITS_PER_SAMPLE, le);
-    write_u16(e + 2, GIMG_EXIF_TYPE_SHORT, le);
-    write_u32(e + 4, 3, le);
-    write_u32(e + 8, (uint32_t)(ifd1_off + 2 + 7 * 12 + 4), le);
-    e += 12;
-  }
-  write_u16(e, GIMG_EXIF_TAG_PHOTOMETRIC_INTERPRETATION, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_SHORT, le);
-  write_u32(e + 4, 1, le);
-  write_u16(e + 8, samples_per_pixel == 1 ? 1 : 2, le);
-  e += 12;
-  write_u16(e, GIMG_EXIF_TAG_STRIP_OFFSETS, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_LONG, le);
-  write_u32(e + 4, 1, le);
-  write_u32(e + 8, strip_off, le);
-  e += 12;
-  write_u16(e, GIMG_EXIF_TAG_STRIP_BYTE_COUNTS, le);
-  write_u16(e + 2, GIMG_EXIF_TYPE_LONG, le);
-  write_u32(e + 4, 1, le);
-  write_u32(e + 8, (uint32_t)strip_size, le);
-  e += 12;
-  write_u32(e, 0, le);
-
-  if (samples_per_pixel == 3) {
-    uint32_t bps_off = (uint32_t)(ifd1_off + 2 + 7 * 12 + 4);
-    write_u16(dst + bps_off, (uint16_t)bits_per_sample, le);
-    write_u16(dst + bps_off + 2, (uint16_t)bits_per_sample, le);
-    write_u16(dst + bps_off + 4, (uint16_t)bits_per_sample, le);
-  }
-  memcpy(dst + strip_off, strip_data, strip_size);
-
-  *out = dst;
-  *out_size = total;
-  return GIMG_OK;
+  // Exif 2.3 4.6.5 (Table 18): an uncompressed thumbnail's IFD1 records the
+  // size, BitsPerSample, Compression 1, PhotometricInterpretation, the
+  // strips, SamplesPerPixel, RowsPerStrip and the resolution. Until
+  // 2026-11-30 SamplesPerPixel, RowsPerStrip and the resolution were left
+  // out.
+  const uint32_t b = bits_per_sample;
+  exif_thumb_entry_t e[] = {
+      {GIMG_EXIF_TAG_IMAGE_WIDTH, GIMG_EXIF_TYPE_LONG, 1u, {width, 0u, 0u}, false},
+      {GIMG_EXIF_TAG_IMAGE_LENGTH, GIMG_EXIF_TYPE_LONG, 1u, {height, 0u, 0u},
+          false},
+      {GIMG_EXIF_TAG_BITS_PER_SAMPLE, GIMG_EXIF_TYPE_SHORT, samples_per_pixel,
+          {b, b, b}, false},
+      {GIMG_EXIF_TAG_COMPRESSION, GIMG_EXIF_TYPE_SHORT, 1u, {1u, 0u, 0u}, false},
+      {GIMG_EXIF_TAG_PHOTOMETRIC_INTERPRETATION, GIMG_EXIF_TYPE_SHORT, 1u,
+          {samples_per_pixel == 1 ? 1u : 2u, 0u, 0u}, false},
+      {GIMG_EXIF_TAG_STRIP_OFFSETS, GIMG_EXIF_TYPE_LONG, 1u, {0u, 0u, 0u},
+          true},
+      {GIMG_EXIF_TAG_SAMPLES_PER_PIXEL, GIMG_EXIF_TYPE_SHORT, 1u,
+          {samples_per_pixel, 0u, 0u}, false},
+      {GIMG_EXIF_TAG_ROWS_PER_STRIP, GIMG_EXIF_TYPE_LONG, 1u, {height, 0u, 0u},
+          false},
+      {GIMG_EXIF_TAG_STRIP_BYTE_COUNTS, GIMG_EXIF_TYPE_LONG, 1u,
+          {(uint32_t)strip_size, 0u, 0u}, false},
+      EXIF_THUMB_RESOLUTION,
+  };
+  return exif_thumbnail_blob(allocator, base_exif, base_size, e,
+      (uint16_t)(sizeof(e) / sizeof(e[0])), strip_data, strip_size, out,
+      out_size);
 }
 
 GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
@@ -1765,4 +1788,357 @@ GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
   *out = dst;
   *out_size = total;
   return GIMG_OK;
+}
+
+// ---------------------------------------------------------------------------
+// Replacing IFD1 inside a blob that keeps everything else.
+//
+// Until 2026-11-30 a JPEG save that wrote a thumbnail built its Exif afresh
+// from an orientation and the new IFD1, so every other tag the file held -
+// the camera, the dates, the exposure, the GPS IFD - was dropped from every
+// such save without a word. The blob is now kept: its IFD1 is unlinked and
+// the bytes only IFD1 used are cut or zeroed (a thumbnail an editor replaced
+// must not survive as dead bytes), and the new IFD1 goes on the end. Nothing
+// IFD0, the Exif IFD, the GPS IFD or the Interoperability IFD uses moves, so
+// a MakerNote's own offsets stay true.
+// ---------------------------------------------------------------------------
+
+/** A run of bytes [start, end) of a blob. */
+typedef struct {
+  uint64_t start;
+  uint64_t end;
+} exif_span_t;
+
+/** The @p i-th value of a SHORT or LONG entry at @p ent, when it lies in the
+ * blob. */
+static bool exif_entry_elem(const unsigned char * buf, size_t size, int le,
+    size_t ent, uint32_t i, uint32_t * out) {
+  const uint16_t type = read_u16(buf + ent + 2, le);
+  const uint32_t count = read_u32(buf + ent + 4, le);
+  if ((type != GIMG_EXIF_TYPE_SHORT && type != GIMG_EXIF_TYPE_LONG) ||
+      i >= count) {
+    return false;
+  }
+  const uint64_t w = type == GIMG_EXIF_TYPE_SHORT ? 2u : 4u;
+  uint64_t at = ent + 8u;
+  if (w * count > 4u) {
+    at = read_u32(buf + ent + 8, le);
+    if (!exif_region_fits(at, w * count, size)) {
+      return false;
+    }
+  }
+  at += w * i;
+  *out = w == 2u ? read_u16(buf + at, le) : read_u32(buf + at, le);
+  return true;
+}
+
+/** The directories other than IFD1 a blob holds: IFD0 and the Exif, GPS and
+ * Interoperability IFDs it points to (each present or not). */
+typedef struct {
+  exif_ifd_plan_t ifd[4];
+} exif_kept_dirs_t;
+
+static void exif_find_kept_dirs(const unsigned char * buf, size_t size,
+    int le, uint32_t ifd0, exif_kept_dirs_t * k) {
+  memset(k, 0, sizeof(*k));
+  if (!exif_plan_ifd(buf, size, le, ifd0, &k->ifd[0])) {
+    return;
+  }
+  const uint32_t ex =
+      exif_find_uint(buf, le, &k->ifd[0], GIMG_EXIF_TAG_EXIF_IFD, 0u);
+  if (ex != 0u) {
+    (void)exif_plan_ifd(buf, size, le, ex, &k->ifd[1]);
+  }
+  const uint32_t gps =
+      exif_find_uint(buf, le, &k->ifd[0], GIMG_EXIF_TAG_GPS_IFD, 0u);
+  if (gps != 0u) {
+    (void)exif_plan_ifd(buf, size, le, gps, &k->ifd[2]);
+  }
+  if (k->ifd[1].present) {
+    const uint32_t io =
+        exif_find_uint(buf, le, &k->ifd[1], GIMG_EXIF_TAG_INTEROP_IFD, 0u);
+    if (io != 0u) {
+      (void)exif_plan_ifd(buf, size, le, io, &k->ifd[3]);
+    }
+  }
+}
+
+/** Whether [start, end) meets the header, a kept directory or the payload of
+ * one of its entries; and the end of the last of those in *@p kept_end. */
+static bool exif_meets_kept(const unsigned char * buf, size_t size, int le,
+    const exif_kept_dirs_t * k, uint64_t start, uint64_t end,
+    uint64_t * kept_end) {
+  bool meets = start < 8u;
+  uint64_t last = 8u;
+  for (int d = 0; d < 4; d++) {
+    const exif_ifd_plan_t * p = &k->ifd[d];
+    if (!p->present) {
+      continue;
+    }
+    const uint64_t ts = p->src;
+    const uint64_t te = ts + 2u + (uint64_t)p->n_src * 12u + 4u;
+    meets = meets || (start < te && ts < end);
+    last = te > last ? te : last;
+    for (uint16_t i = 0; i < p->n_src; i++) {
+      const size_t ent = p->src + 2u + (size_t)i * 12u;
+      uint32_t psrc = 0u;
+      const size_t n = exif_entry_payload(buf, size, le, ent, &psrc);
+      if (n == 0u) {
+        continue;
+      }
+      const uint64_t pe = (uint64_t)psrc + n;
+      meets = meets || (start < pe && psrc < end);
+      last = pe > last ? pe : last;
+    }
+  }
+  if (kept_end) {
+    *kept_end = last;
+  }
+  return meets;
+}
+
+/** At most this many of IFD1's strips are found and cleared; a thumbnail in
+ * an APP1 has a handful. Strips past it stay as unreferenced bytes. */
+#define EXIF_IFD1_SPANS_MAX 512u
+
+GIMG_NODISCARD GIMG_Result gimg_exif_without_ifd1(
+    const GIMG_Allocator * allocator, const void * exif, size_t size,
+    void ** out, size_t * out_size) {
+  if (!exif || !out || !out_size) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  *out_size = 0;
+  if (size < GIMG_EXIF_MIN_SIZE) {
+    return GIMG_ERR_CORRUPT;
+  }
+  const unsigned char * buf = (const unsigned char *)exif;
+  int le = 0;
+  if (!exif_read_header(buf, &le)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  const uint32_t ifd0 = read_u32(buf + 4, le);
+  exif_kept_dirs_t kept;
+  exif_find_kept_dirs(buf, size, le, ifd0, &kept);
+  if (!kept.ifd[0].present) {
+    return GIMG_ERR_CORRUPT;
+  }
+  const size_t link = kept.ifd[0].src + 2u + (size_t)kept.ifd[0].n_src * 12u;
+  const uint32_t ifd1 = read_u32(buf + link, le);
+  exif_ifd_plan_t p1;
+  memset(&p1, 0, sizeof(p1));
+  const bool has_ifd1 =
+      ifd1 != 0u && exif_plan_ifd(buf, size, le, ifd1, &p1);
+
+  // What only IFD1 uses: its table, its entries' payloads, the JPEG it names
+  // and its strips.
+  exif_span_t spans[EXIF_IFD1_SPANS_MAX];
+  size_t nspans = 0;
+  if (has_ifd1) {
+    spans[nspans].start = p1.src;
+    spans[nspans].end = (uint64_t)p1.src + 2u + (uint64_t)p1.n_src * 12u + 4u;
+    nspans++;
+    uint32_t jif = 0u, jlen = 0u;
+    size_t offsets_ent = 0u, counts_ent = 0u;
+    for (uint16_t i = 0; i < p1.n_src; i++) {
+      const size_t ent = p1.src + 2u + (size_t)i * 12u;
+      const uint16_t tag = read_u16(buf + ent, le);
+      uint32_t psrc = 0u;
+      const size_t n = exif_entry_payload(buf, size, le, ent, &psrc);
+      if (n != 0u && nspans < EXIF_IFD1_SPANS_MAX) {
+        spans[nspans].start = psrc;
+        spans[nspans].end = (uint64_t)psrc + n;
+        nspans++;
+      }
+      if (tag == GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT) {
+        (void)exif_entry_elem(buf, size, le, ent, 0u, &jif);
+      }
+      else if (tag == GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT_LENGTH) {
+        (void)exif_entry_elem(buf, size, le, ent, 0u, &jlen);
+      }
+      else if (tag == GIMG_EXIF_TAG_STRIP_OFFSETS) {
+        offsets_ent = ent;
+      }
+      else if (tag == GIMG_EXIF_TAG_STRIP_BYTE_COUNTS) {
+        counts_ent = ent;
+      }
+    }
+    if (jif != 0u && jlen != 0u && exif_region_fits(jif, jlen, size) &&
+        nspans < EXIF_IFD1_SPANS_MAX) {
+      spans[nspans].start = jif;
+      spans[nspans].end = (uint64_t)jif + jlen;
+      nspans++;
+    }
+    if (offsets_ent != 0u && counts_ent != 0u) {
+      for (uint32_t i = 0; nspans < EXIF_IFD1_SPANS_MAX; i++) {
+        uint32_t so = 0u, sc = 0u;
+        if (!exif_entry_elem(buf, size, le, offsets_ent, i, &so) ||
+            !exif_entry_elem(buf, size, le, counts_ent, i, &sc)) {
+          break;
+        }
+        if (sc != 0u && exif_region_fits(so, sc, size)) {
+          spans[nspans].start = so;
+          spans[nspans].end = (uint64_t)so + sc;
+          nspans++;
+        }
+      }
+    }
+  }
+
+  // Cut the tail when IFD1's bytes are all that is there; zero the rest of
+  // them that nothing kept shares.
+  uint64_t kept_end = 8u;
+  (void)exif_meets_kept(buf, size, le, &kept, 0u, 0u, &kept_end);
+  uint64_t cut = size;
+  if (nspans > 0u) {
+    uint64_t lo = size;
+    uint64_t hi = 0u;
+    for (size_t i = 0; i < nspans; i++) {
+      lo = spans[i].start < lo ? spans[i].start : lo;
+      hi = spans[i].end > hi ? spans[i].end : hi;
+    }
+    // Only IFD1's bytes from lo on (a byte of padding at most past them).
+    if (lo >= kept_end && hi + 1u >= (uint64_t)size) {
+      cut = lo;
+    }
+  }
+  allocator = gimg_alloc_or_default(allocator);
+  unsigned char * dst = (unsigned char *)gimg_malloc(allocator, (size_t)cut);
+  if (!dst) {
+    return GIMG_ERR_OOM;
+  }
+  memcpy(dst, buf, (size_t)cut);
+  write_u32(dst + link, 0u, le);
+  for (size_t i = 0; i < nspans; i++) {
+    if (spans[i].start >= cut ||
+        exif_meets_kept(buf, size, le, &kept, spans[i].start, spans[i].end,
+            NULL)) {
+      continue;
+    }
+    const uint64_t e = spans[i].end < cut ? spans[i].end : cut;
+    memset(dst + spans[i].start, 0, (size_t)(e - spans[i].start));
+  }
+  *out = dst;
+  *out_size = (size_t)cut;
+  return GIMG_OK;
+}
+
+/**
+ * @p base (a blob with no IFD1, in either byte order) with the IFD1 of
+ * @p built (a blob this file's builders made: little-endian, IFD1 and
+ * everything it uses from its offset to the end) put on its end, at an even
+ * offset, its values in @p base's byte order and its offsets moved with it;
+ * IFD0 links to it.
+ */
+GIMG_NODISCARD static GIMG_Result exif_graft_ifd1(
+    const GIMG_Allocator * allocator, const unsigned char * base,
+    size_t base_size, const unsigned char * built, size_t built_size,
+    void ** out, size_t * out_size) {
+  int le = 0;
+  if (!exif_read_header(base, &le)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  exif_ifd_plan_t p0;
+  if (!exif_plan_ifd(base, base_size, le, read_u32(base + 4, le), &p0)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  // The built blob: IFD0 links to IFD1, which runs to its end.
+  exif_ifd_plan_t b0, b1;
+  if (!exif_plan_ifd(built, built_size, 1, read_u32(built + 4, 1), &b0)) {
+    return GIMG_ERR_INTERNAL;
+  }
+  const uint32_t from = read_u32(
+      built + b0.src + 2u + (size_t)b0.n_src * 12u, 1);
+  if (!exif_plan_ifd(built, built_size, 1, from, &b1)) {
+    return GIMG_ERR_INTERNAL;
+  }
+  const uint64_t at = ((uint64_t)base_size + 1u) & ~(uint64_t)1u;
+  const uint64_t total = at + (built_size - from);
+  if (total > (uint64_t)UINT32_MAX) {
+    return GIMG_ERR_LIMIT;
+  }
+  allocator = gimg_alloc_or_default(allocator);
+  unsigned char * dst = (unsigned char *)gimg_malloc(allocator, (size_t)total);
+  if (!dst) {
+    return GIMG_ERR_OOM;
+  }
+  memcpy(dst, base, base_size);
+  if (at > base_size) {
+    dst[base_size] = 0u;
+  }
+  memcpy(dst + at, built + from, built_size - from);
+  const uint64_t delta = at - from;
+  // The table, in the base's byte order, offsets moved by delta.
+  write_u16(dst + at, b1.n_src, le);
+  for (uint16_t i = 0; i < b1.n_src; i++) {
+    const size_t s = b1.src + 2u + (size_t)i * 12u;
+    unsigned char * d = dst + at + 2u + (size_t)i * 12u;
+    const uint16_t tag = read_u16(built + s, 1);
+    const uint16_t type = read_u16(built + s + 2, 1);
+    const uint32_t count = read_u32(built + s + 4, 1);
+    write_u16(d, tag, le);
+    write_u16(d + 2, type, le);
+    write_u32(d + 4, count, le);
+    // A RATIONAL is two LONGs, each in the base's byte order.
+    const bool rational = type == GIMG_EXIF_TYPE_RATIONAL;
+    const uint64_t w = type == GIMG_EXIF_TYPE_SHORT ? 2u
+        : type == GIMG_EXIF_TYPE_LONG || rational   ? 4u
+                                                    : 1u;
+    const uint64_t values = rational ? 2u * (uint64_t)count : count;
+    if (w * values > 4u) {
+      // Values out of line (BitsPerSample of three, a resolution): moved,
+      // and each value in the base's byte order.
+      const uint32_t src = read_u32(built + s + 8, 1);
+      const uint64_t moved = src + delta;
+      write_u32(d + 8, (uint32_t)moved, le);
+      for (uint64_t k = 0; w > 1u && k < values; k++) {
+        if (w == 2u) {
+          write_u16(dst + moved + 2u * k, read_u16(built + src + 2u * k, 1), le);
+        }
+        else {
+          write_u32(dst + moved + 4u * k, read_u32(built + src + 4u * k, 1), le);
+        }
+      }
+    }
+    else if (tag == GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT ||
+        tag == GIMG_EXIF_TAG_STRIP_OFFSETS) {
+      // The builders write one strip; its offset moves.
+      write_u32(d + 8, (uint32_t)(read_u32(built + s + 8, 1) + delta), le);
+    }
+    else if (type == GIMG_EXIF_TYPE_SHORT) {
+      memset(d + 8, 0, 4u);
+      for (uint32_t k = 0; k < count; k++) {
+        write_u16(d + 8 + 2u * k, read_u16(built + s + 8 + 2u * k, 1), le);
+      }
+    }
+    else if (type == GIMG_EXIF_TYPE_LONG) {
+      write_u32(d + 8, read_u32(built + s + 8, 1), le);
+    }
+  }
+  write_u32(dst + at + 2u + (size_t)b1.n_src * 12u, 0u, le);
+  write_u32(dst + p0.src + 2u + (size_t)p0.n_src * 12u, (uint32_t)at, le);
+  *out = dst;
+  *out_size = (size_t)total;
+  return GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_exif_with_thumbnail_of(
+    const GIMG_Allocator * allocator, const void * base, size_t base_size,
+    const void * built, size_t built_size, void ** out, size_t * out_size) {
+  if (!base || !built || !out || !out_size) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  *out_size = 0;
+  void * bare = NULL;
+  size_t bare_size = 0;
+  GIMG_Result r =
+      gimg_exif_without_ifd1(allocator, base, base_size, &bare, &bare_size);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  r = exif_graft_ifd1(allocator, (const unsigned char *)bare, bare_size,
+      (const unsigned char *)built, built_size, out, out_size);
+  gimg_free(gimg_alloc_or_default(allocator), bare);
+  return r;
 }

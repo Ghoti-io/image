@@ -486,9 +486,26 @@ void gimg_item_adopt_raster(GIMG_Item * item, GIMG_Raster * raster) {
   }
   gimg_raster_destroy_attached(item->raster);
   item->raster = raster;
+  // Another raster is not the one the file's bytes hold, even should it land
+  // at the old one's address.
+  item->raw_raster = NULL;
+  item->raw_generation = 0u;
   if (raster) {
     raster->attached = true;
   }
+}
+
+void gimg_item_mark_raw_raster(GIMG_Item * item) {
+  if (!item) {
+    return;
+  }
+  item->raw_raster = item->raster;
+  item->raw_generation = gimg_raster_generation(item->raster);
+}
+
+bool gimg_item_holds_raw_raster(const GIMG_Item * item) {
+  return item && item->raster && item->raw_raster == item->raster &&
+      gimg_raster_generation(item->raster) == item->raw_generation;
 }
 
 GIMG_API GIMG_Meta_Raw * gimg_doc_meta_raw(const GIMG_Doc * doc) {
@@ -785,6 +802,12 @@ GIMG_NODISCARD static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
         return r;
       }
       gimg_item_adopt_raster(di, copy_r);
+      // A copy of the raster the file's bytes hold is held by the copy of
+      // those bytes (the raw blocks are copied below, each naming the same
+      // item).
+      if (gimg_item_holds_raw_raster(si)) {
+        gimg_item_mark_raw_raster(di);
+      }
     }
     r = item_copy_own_meta(si, di);
     if (r != GIMG_OK) {

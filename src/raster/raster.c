@@ -473,6 +473,7 @@ GIMG_NODISCARD static GIMG_Result raster_build(const GIMG_Allocator * allocator,
   r->color_icc_owned = NULL;
   r->color_icc_linked_path_owned = NULL;
   r->attached = false;
+  gcu_atomic_size_init(&r->generation, 0u);
 
   if (plan->ownership == GIMG_RASTER_OWNED) {
     if (plan->buffer) {
@@ -591,7 +592,17 @@ GIMG_API GIMG_Raster_Ownership gimg_raster_ownership(
 }
 
 GIMG_API void * gimg_raster_pixels(GIMG_Raster * raster) {
-  return raster ? raster->pixels : NULL;
+  if (!raster) {
+    return NULL;
+  }
+  // A writable pointer is a change as far as anything that kept this
+  // raster's file bytes can tell (GIMG_Raster.generation).
+  (void)gcu_atomic_size_fetch_add(&raster->generation, 1u);
+  return raster->pixels;
+}
+
+size_t gimg_raster_generation(const GIMG_Raster * raster) {
+  return raster ? gcu_atomic_size_load(&raster->generation) : 0u;
 }
 
 GIMG_API const void * gimg_raster_pixels_const(const GIMG_Raster * raster) {
@@ -667,6 +678,7 @@ GIMG_NODISCARD static GIMG_Result raster_set_color_info(GIMG_Raster * raster,
   raster->color_icc_owned = icc_copy;
   raster->color_icc_linked_path_owned = path_copy;
   raster->color_info = next;
+  (void)gcu_atomic_size_fetch_add(&raster->generation, 1u);
   return GIMG_OK;
 }
 
