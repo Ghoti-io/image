@@ -646,13 +646,21 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * put it; a float source going to CMYK; premultiplied alpha.
  *
  * libs/color's answers are passed on as what they mean. What it does not
- * implement - an intent it has no tables or gamut map for, a singular set of
- * primaries, a LUT on both sides - is GIMG_ERR_UNSUPPORTED. What it calls an
- * invalid argument is a description that cannot be one: a chromaticity with
- * y <= 0 or one that is not finite, a ::GCOL_CMYK_Polarity past the enum. In
+ * implement - an intent it has no tables or gamut map for, a LUT on both
+ * sides - is GIMG_ERR_UNSUPPORTED. A description that cannot be one is
+ * GIMG_ERR_INVALID: a chromaticity with y <= 0 or one that is not finite,
+ * three primaries on one line, a white on the line through two primaries, a
+ * GAMMA exponent that is zero, negative or not finite, a PARAMETRIC curve
+ * with a term that is not finite or an exponent that is not above zero, a
+ * ::GCOL_Transfer or ::GCOL_CMYK_Polarity past its enum, a luminance that is
+ * negative or not finite, profile bytes that are not a profile, and a
+ * matrix/TRC profile whose white, colorants or curve are any of those. In
  * @a options->dest that is the caller's mistake, and in the source raster's
- * colour info it is the raster's, which the caller handed over; both are
- * GIMG_ERR_INVALID (until 2026-11 both were GIMG_ERR_UNSUPPORTED).
+ * colour info it is the raster's, which the caller handed over: the decoders
+ * leave such a description out of what they load, with a recovery
+ * (\ref api_options_color_info), so a raster carries one only when the caller
+ * set it. Until 2026-11 these were GIMG_ERR_UNSUPPORTED, or for a gamma of
+ * zero a conversion that applied no curve.
  *
  * @param src Source raster.
  * @param options Destination and intent; NULL is refused (no implied sRGB).
@@ -670,7 +678,7 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  *   transfer, or for gray a white and a transfer; a non-zero `icc_size` with
  *   NULL `icc_bytes`; a CMYK profile with ::GCOL_CMYK_POLARITY_UNKNOWN; all
  *   GIMG_ERR_UNSUPPORTED until 2026-11) and for a description, on either
- *   side, libs/color calls invalid; GIMG_ERR_LIMIT when @a options->limits
+ *   side, that cannot be one, as above; GIMG_ERR_LIMIT when @a options->limits
  *   refuses the result or its working set.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,

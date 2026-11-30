@@ -57,6 +57,11 @@
  * sample layout, a profile pointer). Until 2026-11 every GCOL_ERR_INVALID was
  * GIMG_ERR_UNSUPPORTED, so a destination with an impossible white point read
  * as a conversion this library lacks.
+ *
+ * GCOL_ERR_FORMAT comes only from the profile parser, whose one call site
+ * maps it itself (bytes that are not a profile are the caller's mistake, as
+ * the decoders leave such a profile out of what they load); anywhere else it
+ * would be libs/color answering outside its contract.
  */
 GIMG_NODISCARD static GIMG_Result gimg_map_gcol_result(
     GCOL_Result r, GIMG_Result invalid_as) {
@@ -70,10 +75,10 @@ GIMG_NODISCARD static GIMG_Result gimg_map_gcol_result(
   case GCOL_ERR_CORRUPT:
     return GIMG_ERR_CORRUPT;
   case GCOL_ERR_UNSUPPORTED:
-  case GCOL_ERR_FORMAT:
     return GIMG_ERR_UNSUPPORTED;
   case GCOL_ERR_INVALID:
     return invalid_as;
+  case GCOL_ERR_FORMAT:
   case GCOL_ERR_IO:
   case GCOL_ERR_INTERNAL:
   default:
@@ -129,6 +134,13 @@ static void gimg_color_endpoint_clear(gimg_color_endpoint * e) {
  * little to be one - or a profile length with no bytes behind it - is
  * GIMG_ERR_INVALID. A source that states too little is a picture with no
  * description, which is refused rather than guessed: GIMG_ERR_UNSUPPORTED.
+ *
+ * What either states that cannot be used (gimg_color_info_usable(): a white
+ * or primary with y of zero, three primaries on one line, a gamma of zero),
+ * and profile bytes that are not a profile, are GIMG_ERR_INVALID on both
+ * sides. The destination is the caller's argument, and so is the raster: a
+ * decoder leaves such a description out of what it loads, with a recovery,
+ * so the source can carry one only when the caller set it.
  */
 GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
     const GIMG_Allocator * allocator, const GCOL_Color_Info * in,
@@ -142,9 +154,14 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
   }
   if (in->icc_bytes && in->icc_size > 0u) {
     // libs/color's parser answers GCOL_ERR_INVALID only for a NULL argument,
-    // and both are this file's.
+    // and both are this file's. GCOL_ERR_FORMAT is bytes that are not a
+    // profile, which the caller handed over (GIMG_ERR_UNSUPPORTED until
+    // 2026-11, as though they were a profile this library could not apply).
     GCOL_Result cr =
         gcol_icc_parse(allocator, NULL, in->icc_bytes, in->icc_size, &out->icc);
+    if (cr == GCOL_ERR_FORMAT) {
+      return GIMG_ERR_INVALID;
+    }
     if (cr != GCOL_OK) {
       return gimg_map_gcol_result(cr, GIMG_ERR_INTERNAL);
     }
@@ -154,6 +171,12 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
       if (cr != GCOL_OK) {
         gimg_color_endpoint_clear(out);
         return gimg_map_gcol_result(cr, GIMG_ERR_INTERNAL);
+      }
+      if (!gimg_color_info_usable(&out->info)) {
+        // A matrix/TRC profile whose white, colorants or curve cannot be
+        // used: what libs/color would refuse, or apply as no curve at all.
+        gimg_color_endpoint_clear(out);
+        return GIMG_ERR_INVALID;
       }
       /* Polarity (and any CMYK-only fields) stay with the caller's info. */
       out->info.cmyk_polarity = in->cmyk_polarity;
@@ -176,6 +199,9 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
   if (is_cmyk_raster) {
     /* Untagged CMYK has no safe default (no SWOP/FOGRA guess). */
     return GIMG_ERR_UNSUPPORTED;
+  }
+  if (!gimg_color_info_usable(in)) {
+    return GIMG_ERR_INVALID;
   }
   out->gray = gimg_color_info_gray_ready(in);
   if (!out->gray && !gimg_color_info_matrix_ready(in)) {

@@ -40,6 +40,30 @@ std::vector<uint8_t> load_icc(const std::string & name) {
   return slurp(icc_path(name));
 }
 
+/** @p icc with its rXYZ tag's XYZ set to zero: a matrix profile whose red
+ * colorant no transform can use. (A zero white point will not do: libs/color
+ * names a profile whose colorants are sRGB's by those, white and all.) */
+std::vector<uint8_t> zero_red(std::vector<uint8_t> icc) {
+  if (icc.size() < 132u) {
+    return icc;
+  }
+  auto be32 = [&](size_t at) {
+    return ((uint32_t)icc[at] << 24) | ((uint32_t)icc[at + 1] << 16) |
+        ((uint32_t)icc[at + 2] << 8) | (uint32_t)icc[at + 3];
+  };
+  const uint32_t count = be32(128);
+  for (uint32_t i = 0; i < count && 144u + 12u * i <= icc.size(); i++) {
+    const size_t e = 132u + 12u * i;
+    if (std::memcmp(icc.data() + e, "rXYZ", 4) == 0) {
+      const size_t off = be32(e + 4);
+      if (off + 20u <= icc.size()) {
+        std::memset(icc.data() + off + 8, 0, 12);
+      }
+    }
+  }
+  return icc;
+}
+
 GIMG_Raster * make_rgba8(uint32_t w, uint32_t h) {
   GIMG_Raster * r = nullptr;
   if (gimg_raster_create(w, h, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0,
@@ -775,6 +799,59 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
           [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
             o.dest.gamut.red.x = NAN;
           }},
+      // libs/color answered GCOL_ERR_UNSUPPORTED for these two (its singular
+      // test is an absolute 1e-18, which the second misses by rounding and
+      // then inverts into coefficients of 1e16); they were
+      // GIMG_ERR_UNSUPPORTED until 2026-11.
+      {"three destination primaries on one line (two the same)",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.gamut.green = o.dest.gamut.red;
+          }},
+      {"three destination primaries on one line (blue between red and "
+       "green)",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.gamut.blue.x =
+                (o.dest.gamut.red.x + o.dest.gamut.green.x) / 2.0;
+            o.dest.gamut.blue.y =
+                (o.dest.gamut.red.y + o.dest.gamut.green.y) / 2.0;
+          }},
+      {"a destination white on the line through two primaries",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.gamut.white.x =
+                (o.dest.gamut.red.x + o.dest.gamut.green.x) / 2.0;
+            o.dest.gamut.white.y =
+                (o.dest.gamut.red.y + o.dest.gamut.green.y) / 2.0;
+          }},
+      // libs/color applied these as no curve at all, and converted.
+      {"a destination gamma of zero",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.transfer = GCOL_TRANSFER_GAMMA;
+            o.dest.gamma_value = 0.0;
+          }},
+      {"a destination gamma that is not finite",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.transfer = GCOL_TRANSFER_GAMMA;
+            o.dest.gamma_value = INFINITY;
+          }},
+      {"a destination transfer past the enum",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.transfer = (GCOL_Transfer)99;
+          }},
+      // GCOL_ERR_FORMAT, which was GIMG_ERR_UNSUPPORTED until 2026-11.
+      {"a destination profile that is not a profile",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            static const uint8_t junk[200] = {0, 0, 0, 200}; // its size, no acsp
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = junk;
+            o.dest.icc_size = sizeof junk;
+          }},
+      {"a destination matrix profile whose red colorant is zero",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            static std::vector<uint8_t> p = zero_red(load_icc("srgb_g22.icc"));
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = p.data();
+            o.dest.icc_size = p.size();
+          }},
       {"a profile length with no profile",
           [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
             o.dest.icc_bytes = nullptr;
@@ -820,15 +897,44 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
   }
 
   // The source's description, which the caller handed over with the raster.
-  GCOL_Color_Info ci = *gimg_raster_color_info_const(src);
-  ci.gamut.white.y = 0.0;
-  ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
-  GIMG_Color_Transform_Options o;
-  gimg_color_transform_options_srgb(&o);
-  GIMG_Raster * out = (GIMG_Raster *)0x1;
-  EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_INVALID)
-      << "a source white with y = 0";
-  EXPECT_EQ(out, nullptr);
+  // The decoders leave such a description out of what they load
+  // (tests/codec/test_color_description_load.cpp), so only a caller sets one.
+  const GCOL_Color_Info tagged = *gimg_raster_color_info_const(src);
+  static const uint8_t junk[200] = {0, 0, 0, 200}; // its size, no acsp
+  const struct {
+    const char * what;
+    void (*spoil)(GCOL_Color_Info &);
+  } sources[] = {
+      {"a source white with y = 0",
+          [](GCOL_Color_Info & c) { c.gamut.white.y = 0.0; }},
+      {"three source primaries on one line",
+          [](GCOL_Color_Info & c) { c.gamut.blue = c.gamut.green; }},
+      {"a source gamma of zero",
+          [](GCOL_Color_Info & c) {
+            c.transfer = GCOL_TRANSFER_GAMMA;
+            c.gamma_value = 0.0;
+          }},
+      {"a source profile that is not a profile",
+          [](GCOL_Color_Info & c) {
+            c.icc_bytes = junk;
+            c.icc_size = sizeof junk;
+          }},
+  };
+  for (const auto & row : sources) {
+    SCOPED_TRACE(row.what);
+    GCOL_Color_Info ci = tagged;
+    row.spoil(ci);
+    ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
+    GIMG_Color_Transform_Options o;
+    gimg_color_transform_options_srgb(&o);
+    GIMG_Raster * out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_INVALID);
+    EXPECT_EQ(out, nullptr);
+    ASSERT_EQ(gimg_raster_set_color_info(src, &tagged), GIMG_OK);
+    out = nullptr;
+    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK) << "control";
+    gimg_raster_destroy(out);
+  }
   gimg_raster_destroy(src);
 }
 
@@ -856,11 +962,20 @@ TEST(ColorTransform, WhatLibsColorDoesNotImplementStaysUnsupported) {
   }
   o.intent = GCOL_INTENT_RELATIVE_COLORIMETRIC;
 
-  // Three primaries on one line: a gamut with no inverse.
-  o.dest.gamut.green = o.dest.gamut.red;
-  out = (GIMG_Raster *)0x1;
-  EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_UNSUPPORTED);
-  EXPECT_EQ(out, nullptr);
+  // A destination profile cut short is a damaged one, and says so: libs/color
+  // reads its header's size and finds fewer bytes.
+  {
+    std::vector<uint8_t> cut = load_icc("srgb_g22.icc");
+    ASSERT_GT(cut.size(), 300u);
+    cut.resize(300u);
+    GIMG_Color_Transform_Options d;
+    gimg_color_transform_options_default(&d);
+    d.dest.icc_bytes = cut.data();
+    d.dest.icc_size = cut.size();
+    out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_transform_color(src, &d, &out), GIMG_ERR_CORRUPT);
+    EXPECT_EQ(out, nullptr);
+  }
 
   // An untagged source has no description to convert from.
   gimg_raster_destroy(src);
