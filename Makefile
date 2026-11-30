@@ -1229,11 +1229,17 @@ $(APP_DIR)/testPng_encode$(EXE_EXTENSION): $(OBJ_DIR)/tests/test_png_encode.o $(
 # Links the archive, so it depends on the archive: naming only the shared
 # library left nothing in the chain that builds the archive, so a clean tree
 # could not build the examples at all.
+#
+# The trailing -lm is not redundant with the one in LDFLAGS. The linker
+# resolves left to right, so a library named before the archive cannot supply
+# the archive's references to it, and GNU ld refuses the link ("DSO missing
+# from command line"). Every other link here is a $(CXX) link, whose driver
+# appends -lm after everything; this is the one $(CC) link, and nothing did.
 $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 		$(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Compiling Example: $* ###\n"
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(IMAGELIBRARY)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(IMAGELIBRARY) -lm
 
 ####################################################################
 # Commands
