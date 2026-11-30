@@ -158,9 +158,11 @@ static const char tiff_msg_too_many[] =
     "extra ones were ignored";
 static const char tiff_msg_narrow[] =
     "a tag's value is larger than the field it sets; the tag was skipped";
-static const char tiff_msg_predictor_ignored[] =
-    "a Predictor under a compression other than LZW or Deflate, where "
-    "readers apply none (TIFF 6.0 section 14); it was ignored";
+static const char tiff_msg_predictor_undefined_ignored[] =
+    "a Predictor of a value no specification defines (TIFF 6.0 section 14 "
+    "defines 1 and 2, and Technical Note 3 adds 3), under a compression "
+    "other than LZW or Deflate, where the field has no effect; it was "
+    "ignored";
 static const char tiff_msg_predictor_damaged_ignored[] =
     "a Predictor that cannot be read (a type this codec cannot size, values "
     "outside the file, or a value larger than its field) under a "
@@ -1738,21 +1740,28 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
         "no PhotometricInterpretation, which has no default (TIFF 6.0 8)");
     return GIMG_ERR_CORRUPT;
   }
-  // A Predictor means something under LZW and Deflate only. Anywhere else
-  // it describes nothing the strips hold: section 14 ties it to LZW, and
-  // libtiff ignores it under every other compression, at any value. A file
-  // that carries one there is read as libtiff reads it, without the
-  // differencing, and the warning says so; a strict load refuses it, because
-  // whether its writer differenced the samples is something only the writer
-  // knows. Not for a compression this codec does not read, which is refused
-  // below whatever its Predictor says.
+  // A Predictor means something under LZW and Deflate only
+  // (gimg_tiff_predictor_applies()). Anywhere else the field has no effect:
+  // section 14 ties it to LZW and forbids it nowhere, and libtiff ignores it
+  // under every other compression, at any value. So a file that carries one
+  // there is a valid file read as it is stored, the field set to 1 so that
+  // nothing after the load reads a Predictor that means nothing, and nothing
+  // is reported: nothing was left out and nothing in it is damaged. (Until
+  // 2026-11-30 it was reported as damage, and a strict load refused it.)
+  // That is for the values a specification defines, 2 and 3 (section 14,
+  // and Technical Note 3's floating-point predictor). Any other value is
+  // one no specification defines, which is damage whatever the compression,
+  // so it is ignored with a warning of its own, which a strict load
+  // refuses. Not for a compression this codec does not read, which is
+  // refused below whatever its Predictor says.
   //
-  // A Predictor entry that could not be read is judged by the same rule.
-  // Where a Predictor applies, a page whose differencing is unknown cannot
-  // be read, and is refused as any tag that decides how the samples are read
-  // is; and under a compression this codec does not know, as before. Where
-  // none applies, its value would be ignored whatever it was, so the entry is
-  // ignored with a warning of its own, which a strict load refuses.
+  // A Predictor entry that could not be read is different: the entry itself
+  // is damaged. Where a Predictor applies, a page whose differencing is
+  // unknown cannot be read, and is refused as any tag that decides how the
+  // samples are read is; and under a compression this codec does not know,
+  // as before. Where none applies, its value would be ignored whatever it
+  // was, so the entry is ignored with a warning of its own, damage, which a
+  // strict load refuses.
   //
   // Judged here, once the whole directory has been read, so every entry
   // after the damaged one has been read first, and what the directory
@@ -1779,9 +1788,11 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
       !gimg_tiff_predictor_applies(ifd->compression) &&
       (gimg_tiff_compression_known(ifd->compression) ||
           gimg_tiff_is_logluv(ifd))) {
-    tiff_warn(diag, which,
-        ifd->predictor_at ? ifd->predictor_at : (size_t)ifd->at,
-        GIMG_TIFF_TAG_PREDICTOR, tiff_msg_predictor_ignored);
+    if (ifd->predictor != 2u && ifd->predictor != 3u) {
+      tiff_warn(diag, which,
+          ifd->predictor_at ? ifd->predictor_at : (size_t)ifd->at,
+          GIMG_TIFF_TAG_PREDICTOR, tiff_msg_predictor_undefined_ignored);
+    }
     ifd->predictor = 1u;
   }
   if (gimg_tiff_is_logluv(ifd)) {

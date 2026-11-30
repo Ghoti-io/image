@@ -89,7 +89,8 @@
  *   and section 14 applies as written, and subsampled, where a data unit is
  *   not a pixel, neither section says what a sample is differenced against,
  *   and the file is refused by name under LZW and Deflate (under none and
- *   PackBits, which apply no predictor, the tag is ignored with a warning).
+ *   PackBits, which apply no predictor, the tag has no effect and is ignored
+ *   without a report).
  * - **SampleFormat 4**, "undefined", read as unsigned as section 19 advises.
  * - **What is refused at 17 to 32 bits**, each by name: a palette, YCbCr,
  *   separated, CIELab and ICCLab; and depths past 32, and SampleFormat 2
@@ -1272,7 +1273,8 @@ TEST(TiffPhotometricSpec, HorizontalDifferencingUnderYCbCr) {
     }
   }
   // Under no compression and PackBits a predictor applies to nothing, so the
-  // tag is ignored with a load warning and the units are read as stored -
+  // tag has no effect: it is ignored, nothing is reported, and the units are
+  // read as stored -
   // the same picture as with Predictor 1 - rather than refused: there is no
   // differencing to be undefined.
   for (const auto & sub : subs) {
@@ -1301,9 +1303,8 @@ TEST(TiffPhotometricSpec, HorizontalDifferencingUnderYCbCr) {
       const Decoded tagged = decode(build(e, {strip}));
       ASSERT_TRUE(plain.ok) << plain.why;
       EXPECT_EQ(tagged.result, GIMG_OK) << tagged.why;
-      EXPECT_EQ(tagged.why,
-          "a diagnostic: a Predictor under a compression other than LZW or Deflate, "
-          "where readers apply none (TIFF 6.0 section 14); it was ignored");
+      ASSERT_TRUE(tagged.ok) << tagged.why;
+      EXPECT_EQ(tagged.v, plain.v);
     }
   }
   // The same subsampled units with Predictor 1 still decode: what is refused

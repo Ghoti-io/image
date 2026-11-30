@@ -34,9 +34,14 @@
  * - **Read, every other compression** - none, the three CCITT codings,
  *   old-style JPEG, JPEG, PackBits, ThunderScan, SGILog and SGILog24: any
  *   Predictor is ignored and the samples are read as stored, which is the
- *   same raster the file gives with Predictor 1, with exactly one load
- *   warning naming tag 317 at its entry; a strict load refuses the file with
- *   that one error.
+ *   same raster the file gives with Predictor 1. There the field has no
+ *   effect, so at a value a specification defines (2, and Technical Note
+ *   3's 3) the file is a valid one and nothing is reported: no load warning,
+ *   and a strict load reads it. (Until 2026-11-30 one warning named tag 317,
+ *   as damage, and a strict load refused the file.) A value no
+ *   specification defines (0, 7) is damage whatever the compression: one
+ *   load warning naming tag 317 at its entry, and a strict load refuses the
+ *   file with that one error.
  * - **Read, an entry that cannot be read** - a type this codec cannot size,
  *   values outside the file, or a value wider than the 16 bits the field has:
  *   the same rule, since whether the value would decide anything depends on
@@ -74,9 +79,10 @@ namespace {
 
 using Bytes = std::vector<uint8_t>;
 
-const char kIgnored[] =
-    "a Predictor under a compression other than LZW or Deflate, where readers "
-    "apply none (TIFF 6.0 section 14); it was ignored";
+const char kUndefinedIgnored[] =
+    "a Predictor of a value no specification defines (TIFF 6.0 section 14 "
+    "defines 1 and 2, and Technical Note 3 adds 3), under a compression other "
+    "than LZW or Deflate, where the field has no effect; it was ignored";
 const char kNotRead[] = "a Predictor other than 1 or 2; not read yet";
 const char kDamagedIgnored[] =
     "a Predictor that cannot be read (a type this codec cannot size, values "
@@ -513,12 +519,13 @@ TEST(TiffPredictor, EveryBaseFileReadsCleanlyAndCouldBeMisread) {
   EXPECT_EQ(ccitt, 3);
 }
 
-TEST(TiffPredictor, IsIgnoredWithAWarningWhereNoReaderAppliesOne) {
+TEST(TiffPredictor, IsIgnoredWhereNoReaderAppliesOneAndReportedOnlyWhenUndefined) {
   for (const Ignored & c : ignored_cases()) {
     const Read base = read(c.base);
     ASSERT_EQ(base.decode, GIMG_OK) << c.name;
     // 2 and 3 are the values the format defines; 0 and 7 are not values at
-    // all, and mean nothing under these compressions either.
+    // all: they mean nothing under these compressions either, and are
+    // damage.
     for (uint32_t pred : {2u, 3u, 0u, 7u}) {
       SCOPED_TRACE(c.name + ", Predictor " + std::to_string(pred));
       const Bytes file = with_predictor(c.base, pred);
@@ -530,6 +537,19 @@ TEST(TiffPredictor, IsIgnoredWithAWarningWhereNoReaderAppliesOne) {
       EXPECT_EQ(r.pixels, base.pixels) << "the samples were not read as stored";
       EXPECT_EQ(r.model, base.model);
       EXPECT_EQ(r.decode_diags, 0u);
+      const Read s = read(file, true);
+      if (pred == 2u || pred == 3u) {
+        // The field has no effect here, so the file is valid and nothing
+        // was left out: no report, and a strict load reads the same picture.
+        EXPECT_TRUE(r.load_diags.empty()) << listed(r.load_diags);
+        ASSERT_EQ(s.load, GIMG_OK) << listed(s.load_diags);
+        ASSERT_EQ(s.decode, GIMG_OK);
+        EXPECT_TRUE(s.load_diags.empty()) << listed(s.load_diags);
+        EXPECT_EQ(s.pixels, base.pixels);
+        continue;
+      }
+      // A value no specification defines is damage whatever the
+      // compression: one warning at the entry, refused when strict.
       ASSERT_EQ(r.load_diags.size(), 1u) << listed(r.load_diags);
       const Diag & d = r.load_diags[0];
       EXPECT_EQ(d.severity, GIMG_DIAG_WARNING);
@@ -537,13 +557,11 @@ TEST(TiffPredictor, IsIgnoredWithAWarningWhereNoReaderAppliesOne) {
       EXPECT_EQ(d.offset, entry);
       EXPECT_EQ(d.item, 0u);
       EXPECT_EQ(d.codec, "tiff");
-      EXPECT_EQ(d.text, kIgnored);
-
-      const Read s = read(file, true);
+      EXPECT_EQ(d.text, kUndefinedIgnored);
       EXPECT_EQ(s.load, GIMG_ERR_CORRUPT);
       ASSERT_EQ(s.load_diags.size(), 1u) << listed(s.load_diags);
       EXPECT_EQ(s.load_diags[0].severity, GIMG_DIAG_ERROR);
-      EXPECT_EQ(s.load_diags[0].text, kIgnored);
+      EXPECT_EQ(s.load_diags[0].text, kUndefinedIgnored);
     }
   }
 }
@@ -568,7 +586,7 @@ TEST(TiffPredictor, DifferencedStripsUnderNoneAndPackBitsReadAsTheirDifferences)
     EXPECT_EQ(tagged.pixels, diff);
     EXPECT_EQ(tagged.pixels, differences.pixels);
     EXPECT_NE(tagged.pixels, gray);
-    EXPECT_EQ(tagged.load_diags.size(), 1u) << listed(tagged.load_diags);
+    EXPECT_TRUE(tagged.load_diags.empty()) << listed(tagged.load_diags);
   }
 }
 

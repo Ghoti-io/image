@@ -1619,7 +1619,9 @@ Raw ours_raw(const std::vector<uint8_t> & file) {
  * they are, and libtiff's RGBA of each is compared with its RGBA of the same
  * file at Predictor 1. libtiff ignores the tag (the pictures are the same),
  * undoes it (they differ), or refuses the file; this library must do the same
- * thing, and where it ignores the tag it must say so in one load warning.
+ * thing, and where it ignores the tag it reports nothing: there the field has
+ * no effect, so the file is a valid one (until 2026-11-30 one load warning
+ * said so, as damage).
  * Where both undo it, the two pictures must agree.
  *
  * The set libtiff applies it under is also asserted: LZW and Deflate. Should
@@ -1717,11 +1719,11 @@ TEST(TiffOracle, APredictorMeansWhatLibtiffReadsItToMeanUnderEveryCompression) {
       else {
         EXPECT_TRUE(they_ignored) << "libtiff did not ignore it";
       }
-      // This library: the same thing, and a warning exactly when it ignored
-      // the tag.
+      // This library: the same thing, and never a warning about the tag:
+      // where it ignores it the field has no effect.
       EXPECT_EQ(mine.ok, they_read) << gimg_result_string(mine.result);
       EXPECT_EQ(i_ignored, they_ignored);
-      EXPECT_EQ(mine.predictor_warnings, they_ignored ? 1u : 0u);
+      EXPECT_EQ(mine.predictor_warnings, 0u);
       if (mine.ok) {
         // Nothing else to say about the file than at Predictor 1.
         EXPECT_EQ(mine.other_diagnostics, mine1.other_diagnostics);

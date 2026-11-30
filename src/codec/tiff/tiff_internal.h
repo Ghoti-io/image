@@ -264,8 +264,8 @@ typedef struct {
   uint16_t extra_sample_count;
   /** 1 = none, 2 = horizontal differencing (section 14). The support check
    * sets it to 1 under a compression that applies no predictor
-   * (gimg_tiff_predictor_applies), after warning that the tag was ignored,
-   * so nothing after the load reads a Predictor that means nothing. */
+   * (gimg_tiff_predictor_applies), where the field has no effect, so
+   * nothing after the load reads a Predictor that means nothing. */
   uint16_t predictor;
   size_t predictor_at; ///< Where the Predictor entry is; 0 when absent.
   /** Why the Predictor entry could not be read (a type this codec cannot
@@ -638,8 +638,10 @@ bool gimg_tiff_compression_known(uint16_t compression);
  * 4.7.0, measured, undoes it under LZW and Deflate and ignores the tag under
  * every other compression this codec reads - none, PackBits, the three CCITT
  * codings, both JPEGs, ThunderScan and SGILog - whatever its value. This is
- * the one statement of that set: the loader ignores the tag outside it (with
- * a warning), the subsampled-YCbCr refusal follows from it, and the writer
+ * the one statement of that set: the loader ignores the tag outside it, as a
+ * field with no effect there (it reports only an entry it could not read
+ * and a value no specification defines),
+ * the subsampled-YCbCr refusal follows from it, and the writer
  * refuses to write Predictor 2 beside any compression outside it.
  */
 bool gimg_tiff_predictor_applies(uint16_t compression);

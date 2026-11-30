@@ -349,15 +349,16 @@ TEST(TiffCorrupt, TheSampleTagsNameWhatTheyCannotDescribe) {
                         {258u, T_SHORT, {1u}}),
                     {293u, T_LONG, {2u}}),
           kPixels)});
-  // Under LZW, where a predictor applies; under no compression the tag
-  // means nothing whatever its value, and is ignored with a warning.
+  // Under LZW, where a predictor applies; under no compression the field
+  // has no effect, and a value no specification defines is ignored with a
+  // warning (damage).
   cases.push_back({"a Predictor the format does not define, under LZW",
       "Predictor other than 1 or 2", GIMG_ERR_UNSUPPORTED,
       make_tiff(with(with(good_tags(), {259u, T_SHORT, {5u}}),
                     {317u, T_SHORT, {7u}}),
           kPixels)});
   cases.push_back({"a Predictor the format does not define, stored",
-      "it was ignored", GIMG_OK,
+      "a Predictor of a value no specification defines", GIMG_OK,
       make_tiff(with(good_tags(), {317u, T_SHORT, {7u}}), kPixels)});
   cases.push_back({"a PlanarConfiguration of three",
       "PlanarConfiguration is neither 1 nor 2", GIMG_ERR_CORRUPT,
@@ -587,9 +588,10 @@ TEST(TiffCorrupt, TheLogLuvTagsNameTheirOwnRules) {
   cases.push_back({"LogL in separate planes", "PlanarConfiguration 2",
       GIMG_ERR_UNSUPPORTED,
       make_tiff(with(logl_tags(), {284u, T_SHORT, {2u}}), kLogLRows)});
-  // SGILog applies no predictor, so the tag is ignored with a warning, as
-  // under every compression but LZW and Deflate (test_tiff_predictor.cpp).
-  cases.push_back({"LogL with a Predictor", "it was ignored", GIMG_OK,
+  // SGILog applies no predictor, so the tag has no effect and is ignored
+  // without a report, as under every compression but LZW and Deflate
+  // (test_tiff_predictor.cpp, which asserts the empty report).
+  cases.push_back({"LogL with a Predictor", nullptr, GIMG_OK,
       make_tiff(with(logl_tags(), {317u, T_SHORT, {2u}}), kLogLRows)});
   // BitsPerSample and SampleFormat describe the writer's buffer, so values
   // the integer checks would refuse load here.
