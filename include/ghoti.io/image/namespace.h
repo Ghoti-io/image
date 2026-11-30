@@ -115,6 +115,7 @@
 #define gimg_codec_count GHOTIIO_IMAGE(gimg_codec_count)
 #define gimg_codec_create_stub GHOTIIO_IMAGE(gimg_codec_create_stub)
 #define gimg_codec_create_stub_with_allocator GHOTIIO_IMAGE(gimg_codec_create_stub_with_allocator)
+#define gimg_codec_destroy GHOTIIO_IMAGE(gimg_codec_destroy)
 #define gimg_codec_name GHOTIIO_IMAGE(gimg_codec_name)
 #define gimg_codec_register GHOTIIO_IMAGE(gimg_codec_register)
 #define gimg_diagnostics_append GHOTIIO_IMAGE(gimg_diagnostics_append)

@@ -91,11 +91,34 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_codec_create_stub_with_allocator(
     const void * magic_bytes, size_t magic_len, GIMG_Codec ** out_codec);
 
 /**
+ * @brief Free a codec the registry does not hold.
+ *
+ * A codec made by gimg_codec_create_stub() is the caller's until
+ * gimg_codec_register() accepts it, and the registry then holds it for the
+ * life of the process. One that was never registered, or whose registration
+ * failed, is freed here: its name, its magic bytes and itself, through the
+ * allocator it was made with. Until 2026-11 there was no way to do so, and a
+ * stub whose registration failed could only be leaked.
+ *
+ * A codec the registry holds is left alone - nothing is done, and it stays
+ * registered and usable - because other callers may already be using the
+ * pointer gimg_codec_by_name() hands out. NULL does nothing.
+ *
+ * Not synchronised with the registry, for the same reason as
+ * gimg_codec_register(): call it from the thread that registers codecs.
+ * @param codec Codec to free, or NULL.
+ */
+GIMG_API void gimg_codec_destroy(GIMG_Codec * codec);
+
+/**
  * @brief Register a codec (by name, probe, capabilities).
- * @param codec Codec to register (library takes ownership of pointer on
- *   success; on failure it stays the caller's).
+ * @param codec Codec to register. On success the registry holds it for the
+ *   life of the process and it must not be freed. On any failure it stays the
+ *   caller's, unchanged: register it again or free it with
+ *   gimg_codec_destroy().
  * @return GIMG_OK; GIMG_ERR_OOM; GIMG_ERR_INVALID for a NULL @p codec, or one
- *   whose name is already registered (GIMG_ERR_INTERNAL until 2026-11).
+ *   whose name is already registered (GIMG_ERR_INTERNAL until 2026-11),
+ *   which includes @p codec itself registered a second time.
  *
  * The built-in codecs register themselves before main() runs, so the registry
  * is read-only for the life of a program that adds none, and calls that work

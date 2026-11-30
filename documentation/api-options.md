@@ -81,7 +81,7 @@ form leaves a field for `-Wmissing-field-initializers` to report.
 ## Probe and codec dispatch
 
 - **GIMG_Probe_Result** — Filled by `gimg_probe()`. Contains `format_name` (e.g. `"png"`) and `confidence` (0–100). Used to select the codec for `gimg_doc_load()` or to report format detection. **Lifetime:** `format_name` is valid only until the next call that mutates the codec registry (e.g. `gimg_codec_register()`). Do not store the pointer long-term; copy the string if you need to keep it.
-- **GIMG_Codec** — Opaque codec descriptor. Create stubs with `gimg_codec_create_stub()` or `gimg_codec_create_stub_with_allocator()`, register with `gimg_codec_register()`. Look up by name with `gimg_codec_by_name()`.
+- **GIMG_Codec** — Opaque codec descriptor. Create stubs with `gimg_codec_create_stub()` or `gimg_codec_create_stub_with_allocator()`, register with `gimg_codec_register()`. Look up by name with `gimg_codec_by_name()`. **Ownership:** a stub is the caller's until `gimg_codec_register()` returns `GIMG_OK`, and the registry then holds it for the life of the process. A stub never registered, or whose registration failed (a name already taken, `GIMG_ERR_OOM`), stays the caller's and is freed with `gimg_codec_destroy()`; that call leaves a registered codec alone, since its pointer may be in use elsewhere.
 
 @subsection api_options_codec_capabilities Codec capabilities (GIMG_CAP_*)
 

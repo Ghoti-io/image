@@ -215,6 +215,20 @@ void gimg_codec_discard(GIMG_Codec * codec) {
   gimg_free(alloc, codec);
 }
 
+GIMG_API void gimg_codec_destroy(GIMG_Codec * codec) {
+  if (!codec) {
+    return;
+  }
+  // The registry's codecs are handed out by pointer and never taken back, so
+  // freeing one would leave every holder of that pointer dangling.
+  for (size_t i = 0; i < gimg_codec_registry_count; i++) {
+    if (gimg_codec_registry[i] == codec) {
+      return;
+    }
+  }
+  gimg_codec_discard(codec);
+}
+
 void gimg_codec_register_builtin(GIMG_Codec * codec) {
   if (gimg_codec_register(codec) != GIMG_OK) {
     gimg_codec_discard(codec);

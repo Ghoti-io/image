@@ -5,7 +5,7 @@ The complete API reference is generated from the header files. Below is a catego
 
 ## Codec (load, save, decode, probe)
 
-- **Registry:** `gimg_codec_create_stub`, `gimg_codec_create_stub_with_allocator`, `gimg_codec_register`, `gimg_codec_count`, `gimg_codec_by_index`, `gimg_codec_by_name`, `gimg_codec_name`, `gimg_codec_capabilities` — see `ghoti.io/image/codec.h`.
+- **Registry:** `gimg_codec_create_stub`, `gimg_codec_create_stub_with_allocator`, `gimg_codec_register`, `gimg_codec_destroy`, `gimg_codec_count`, `gimg_codec_by_index`, `gimg_codec_by_name`, `gimg_codec_name`, `gimg_codec_capabilities` — see `ghoti.io/image/codec.h`.
 - **Probe and dispatch:** `gimg_probe`, `gimg_doc_load`, `gimg_doc_save`, `gimg_item_decode`, `gimg_item_ensure_decoded` — see `ghoti.io/image/codec.h`. Options and types (e.g. **GIMG_Load_Options**, **GIMG_Save_Options**, **GIMG_Decode_Options**, **GIMG_Save_Report**) are documented in \ref api_options "API Options and Types".
 
 ## Document and item

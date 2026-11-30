@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include "../../src/codec/codec_internal.h"
+#include "../failing_allocator.h"
 
 TEST(Codec, RegisterAndList) {
   GIMG_Codec * stub = nullptr;
@@ -171,6 +172,76 @@ TEST(Codec, SaveThroughADifferentCodecDoesNotTouchForeignState) {
       gimg_stream_destroy(in);
     }
   }
+}
+
+// A stub is the caller's until the registry accepts it, so one whose
+// registration failed is the caller's to free, and gimg_codec_destroy() is how.
+// Until 2026-11 there was no public way, and such a stub could only be leaked.
+// Swept over every allocation the stub takes: a refused one leaves nothing
+// behind, and a stub that was made, refused by the registry (its name is
+// taken) and destroyed leaves nothing behind either.
+TEST(Codec, AStubTheRegistryRefusedIsFreedByDestroy) {
+  const unsigned char magic[] = {'P', 'N', 'G', '?'};
+  bool made = false;
+  for (long fail_at = 1; fail_at < 16 && !made; fail_at++) {
+    SCOPED_TRACE(fail_at);
+    gimg_test::Failing f;
+    gimg_test::init(f);
+    f.fail_at = fail_at;
+    GIMG_Codec * c = nullptr;
+    const GIMG_Result r = gimg_codec_create_stub_with_allocator(
+        &f.a, "png", magic, sizeof magic, &c);
+    if (r != GIMG_OK) {
+      EXPECT_EQ(r, GIMG_ERR_OOM);
+      EXPECT_EQ(f.outstanding, 0);
+      continue;
+    }
+    made = f.attempts < fail_at;
+    EXPECT_EQ(gimg_codec_register(c), GIMG_ERR_INVALID) << "png is taken";
+    EXPECT_GT(f.outstanding, 0) << "the refused stub is still the caller's";
+    EXPECT_STREQ(gimg_codec_name(c), "png");
+    gimg_codec_destroy(c);
+    EXPECT_EQ(f.outstanding, 0);
+  }
+  EXPECT_TRUE(made) << "the sweep reached a stub made with no failure";
+
+  // One never offered to the registry is freed the same way, and NULL is
+  // nothing.
+  gimg_test::Failing f;
+  gimg_test::init(f);
+  GIMG_Codec * c = nullptr;
+  ASSERT_EQ(gimg_codec_create_stub_with_allocator(&f.a, "never-registered",
+                nullptr, 0, &c),
+      GIMG_OK);
+  EXPECT_GT(f.outstanding, 0);
+  gimg_codec_destroy(c);
+  EXPECT_EQ(f.outstanding, 0);
+  gimg_codec_destroy(nullptr);
+}
+
+// A registered codec is the registry's: destroy leaves it registered and
+// whole, because gimg_codec_by_name() may already have handed its pointer
+// to someone else. Registering it a second time is refused and leaves it so
+// too.
+TEST(Codec, DestroyLeavesARegisteredCodecAlone) {
+  static gimg_test::Failing f; // The registry keeps the codec, and so this.
+  gimg_test::init(f);
+  GIMG_Codec * c = nullptr;
+  ASSERT_EQ(gimg_codec_create_stub_with_allocator(
+                &f.a, "destroy-leaves-registered", nullptr, 0, &c),
+      GIMG_OK);
+  ASSERT_EQ(gimg_codec_register(c), GIMG_OK);
+  const long held = f.outstanding;
+  gimg_codec_destroy(c);
+  // Asserted, so that a destroy that did free it stops here rather than read
+  // the freed codec below.
+  ASSERT_EQ(f.outstanding, held) << "nothing of a registered codec is freed";
+  EXPECT_EQ(gimg_codec_by_name("destroy-leaves-registered"), c);
+  EXPECT_STREQ(gimg_codec_name(c), "destroy-leaves-registered");
+  EXPECT_EQ(gimg_codec_register(c), GIMG_ERR_INVALID);
+  gimg_codec_destroy(c);
+  EXPECT_EQ(f.outstanding, held);
+  EXPECT_EQ(gimg_codec_by_name("destroy-leaves-registered"), c);
 }
 
 int main(int argc, char ** argv) {
