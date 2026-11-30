@@ -74,6 +74,8 @@ extern "C" {
 #define GIMG_EXIF_TAG_STRIP_BYTE_COUNTS UINT16_C(0x0117)
 /** JPEG tables (IFD1 Compression=7). Type UNDEFINED; optional. */
 #define GIMG_EXIF_TAG_JPEG_TABLES UINT16_C(0x015B)
+/** PlanarConfiguration: 1 chunky, 2 planar (TIFF 6.0 section 8). */
+#define GIMG_EXIF_TAG_PLANAR_CONFIGURATION UINT16_C(0x011C)
 
 /** TIFF type SHORT (16-bit). */
 #define GIMG_EXIF_TYPE_SHORT 3
@@ -176,6 +178,20 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_jpeg(
  */
 GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_holds_thumbnail(
     const void * tiff, size_t size, bool * out_holds);
+
+/**
+ * Whether IFD1 describes an uncompressed thumbnail in a form Exif 2.3 allows
+ * (4.5.8: baseline TIFF RGB, or TIFF 6.0 YCbCr; PlanarConfiguration 1 or 2)
+ * that gimg_exif_embedded_thumbnail_uncompressed() does not read: YCbCr, or
+ * planar RGB. A thumbnail dropped for that is a valid one the document cannot
+ * hold, not damage.
+ *
+ * @param out_allowed_unread Set to whether it does.
+ * @return GIMG_OK; GIMG_ERR_CORRUPT when the directories up to IFD1's entry
+ *   table cannot be read; GIMG_ERR_INTERNAL for a null argument.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_thumbnail_form(
+    const void * tiff, size_t size, bool * out_allowed_unread);
 
 /**
  * Get embedded uncompressed thumbnail from Exif (IFD1 Compression=1) if

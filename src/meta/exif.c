@@ -593,6 +593,68 @@ GIMG_NODISCARD GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
+GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_thumbnail_form(
+    const void * tiff, size_t size, bool * out_allowed_unread) {
+  if (!tiff || !out_allowed_unread) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out_allowed_unread = false;
+  if (size < GIMG_EXIF_MIN_SIZE) {
+    return GIMG_OK;
+  }
+  const unsigned char * buf = (const unsigned char *)tiff;
+  int le = 0;
+  if (!exif_read_header(buf, &le)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint32_t ifd0 = read_u32(buf + 4, le);
+  if (!exif_region_fits(ifd0, 2u, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint16_t num0 = read_u16(buf + ifd0, le);
+  if (!exif_region_fits(ifd0, 2u + (uint64_t)num0 * 12u + 4u, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint32_t ifd1 = read_u32(buf + ifd0 + 2 + (size_t)num0 * 12, le);
+  if (ifd1 == 0) {
+    return GIMG_OK;
+  }
+  if (!exif_region_fits(ifd1, 2u, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint16_t num1 = read_u16(buf + ifd1, le);
+  if (!exif_region_fits(ifd1, 2u + (uint64_t)num1 * 12u, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  uint16_t compression = 0, photometric = 0xFFFF, planar = 1;
+  for (uint16_t i = 0; i < num1; i++) {
+    const size_t off = ifd1 + 2 + (size_t)i * 12;
+    const uint16_t tag = read_u16(buf + off, le);
+    const uint16_t type = read_u16(buf + off + 2, le);
+    const uint32_t count = read_u32(buf + off + 4, le);
+    if (type != GIMG_EXIF_TYPE_SHORT || count != 1) {
+      continue;
+    }
+    const uint16_t v = read_u16(buf + off + 8, le);
+    if (tag == GIMG_EXIF_TAG_COMPRESSION) {
+      compression = v;
+    }
+    else if (tag == GIMG_EXIF_TAG_PHOTOMETRIC_INTERPRETATION) {
+      photometric = v;
+    }
+    else if (tag == GIMG_EXIF_TAG_PLANAR_CONFIGURATION) {
+      planar = v;
+    }
+  }
+  // Exif 2.3 4.5.8: an uncompressed thumbnail is baseline TIFF RGB or a TIFF
+  // 6.0 YCbCr image, chunky or planar (Table 21 lists PlanarConfiguration 1
+  // and 2). The reader takes RGB (and gray) chunky only.
+  *out_allowed_unread = compression == 1 &&
+      (photometric == 2 || photometric == 6) &&
+      (planar == 1 || planar == 2) && (photometric == 6 || planar == 2);
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_holds_thumbnail(
     const void * tiff, size_t size, bool * out_holds) {
   if (!tiff || !out_holds) {
@@ -857,12 +919,18 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
   int strip_offsets_long = 0;
   int strip_counts_long = 0;
   uint16_t photometric = 0xFFFF;
+  uint16_t planar = 1; // TIFF 6.0's default: chunky.
   for (uint16_t i = 0; i < num1; i++) {
     size_t off = ifd1 + 2 + (size_t)i * 12;
     uint16_t tag = read_u16(buf + off, le);
     uint16_t type = read_u16(buf + off + 2, le);
     uint32_t count = read_u32(buf + off + 4, le);
-    if (tag == GIMG_EXIF_TAG_COMPRESSION) {
+    if (tag == GIMG_EXIF_TAG_PLANAR_CONFIGURATION) {
+      if (type == GIMG_EXIF_TYPE_SHORT && count == 1) {
+        planar = read_u16(buf + off + 8, le);
+      }
+    }
+    else if (tag == GIMG_EXIF_TAG_COMPRESSION) {
       if (type == GIMG_EXIF_TYPE_SHORT && count == 1) {
         if (read_u16(buf + off + 8, le) == 1) {
           compression_1 = 1;
@@ -922,6 +990,13 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
   }
   if (photometric > 2) {
     return GIMG_OK;
+  }
+  // The strips of a planar thumbnail (Exif allows PlanarConfiguration 2) hold
+  // one component after another, which the caller would copy as interleaved
+  // samples - a picture of the wrong colours, said nowhere. Not read here;
+  // gimg_exif_ifd1_thumbnail_form() says it is a form Exif allows.
+  if (planar != 1 && photometric == 2) {
+    return GIMG_OK; // One sample a pixel (gray) is the same either way.
   }
   const exif_strip_table_t strips = {strip_offsets_val, strip_byte_counts_val,
       strip_count, strip_offsets_long, strip_counts_long};

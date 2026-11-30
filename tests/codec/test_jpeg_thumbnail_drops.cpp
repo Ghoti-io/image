@@ -162,7 +162,7 @@ struct Exif {
 
 const uint16_t SHORT = 3, LONG = 4;
 const uint16_t WIDTH = 0x100, LENGTH = 0x101, BITS = 0x102, COMPRESSION = 0x103,
-               PHOTOMETRIC = 0x106, STRIP_OFFSETS = 0x111,
+               PHOTOMETRIC = 0x106, STRIP_OFFSETS = 0x111, PLANAR = 0x11C,
                STRIP_BYTES = 0x117, JIF = 0x201, JIF_LENGTH = 0x202;
 
 /** An uncompressed IFD1: @p w x @p h, @p bits, @p photometric, one strip. */
@@ -183,6 +183,7 @@ struct Loaded {
   std::vector<std::string> said;     ///< Every diagnostic's sentence.
   std::vector<GIMG_Diag_Severity> severity;
   std::vector<size_t> offset;
+  std::vector<GIMG_Diag_Cause> cause;
 };
 
 Loaded load(const Bytes & file, bool strict) {
@@ -201,6 +202,7 @@ Loaded load(const Bytes & file, bool strict) {
             : "");
     out.severity.push_back(d.items[i].severity);
     out.offset.push_back(d.items[i].offset);
+    out.cause.push_back(static_cast<GIMG_Diag_Cause>(d.items[i].cause));
   }
   gimg_diagnostics_destroy(&d);
   gimg_doc_destroy(doc);
@@ -347,6 +349,11 @@ TEST(JpegThumbnailDrops, EveryDroppedThumbnailIsSaid) {
     EXPECT_EQ(times, 1u);
     EXPECT_EQ(lenient.said.size() > 1u, c.nested) << "only a nested load says more";
     EXPECT_GT(lenient.offset.back(), 0u) << "at the segment that holds it";
+    // Every one of these breaks what Exif (or JFIF) says of its thumbnail:
+    // damage, which strict refuses as CORRUPT.
+    if (!c.nested && c.said == unread) {
+      EXPECT_EQ(lenient.cause.back(), GIMG_DIAG_CAUSE_DAMAGE);
+    }
     // Damage in the file: strict refuses it as a recovery, at the first one
     // said (for a nested load, what that load said), which becomes the one
     // error.
@@ -460,6 +467,66 @@ TEST(JpegThumbnailDrops, AThumbnailBehindTheOneTakenIsSaid) {
     EXPECT_EQ(s.said[0], behind);
     EXPECT_EQ(s.severity[0], GIMG_DIAG_ERROR);
     EXPECT_EQ(s.offset[0], l.offset[0]);
+  }
+}
+
+// Exif 2.3 4.5.8 allows an uncompressed thumbnail as baseline TIFF RGB or as
+// TIFF 6.0 YCbCr, chunky or planar (Table 21). This library reads RGB (and
+// gray) chunky. A YCbCr or planar RGB one is a valid file whose thumbnail the
+// document cannot hold: said, its cause UNREPRESENTABLE, and refused by a
+// strict load as GIMG_ERR_UNSUPPORTED, not as damage. A planar one used to
+// be read as though it were chunky, a thumbnail of the wrong colours said
+// nowhere. The controls: a PlanarConfiguration the TIFF field does not
+// define is damage, and a planar gray thumbnail (one sample a pixel, so the
+// same bytes either way) is read.
+TEST(JpegThumbnailDrops, AThumbnailExifAllowsInAFormNotReadIsUnrepresentable) {
+  const Bytes base = base_jpeg();
+  struct Form {
+    const char * name;
+    Exif e;
+    GIMG_Diag_Cause cause; ///< NONE: read, as item 1
+  };
+  std::vector<Form> forms;
+  {
+    Exif y = uncompressed(4, 4, 8, 6, 48, 48); // YCbCr, 4:4:4 bytes
+    forms.push_back({"YCbCr", y, GIMG_DIAG_CAUSE_UNREPRESENTABLE});
+    Exif p = uncompressed(4, 4, 8, 2, 48, 48);
+    p.ifd1.push_back({PLANAR, SHORT, 1, 2});
+    p.ifd1[5].value = p.data_at();
+    forms.push_back({"planar RGB", p, GIMG_DIAG_CAUSE_UNREPRESENTABLE});
+    Exif q = uncompressed(4, 4, 8, 2, 48, 48);
+    q.ifd1.push_back({PLANAR, SHORT, 1, 3});
+    q.ifd1[5].value = q.data_at();
+    forms.push_back({"control: PlanarConfiguration 3", q, GIMG_DIAG_CAUSE_DAMAGE});
+    Exif g = uncompressed(4, 4, 8, 1, 16, 16);
+    g.ifd1.push_back({PLANAR, SHORT, 1, 2});
+    g.ifd1[5].value = g.data_at();
+    forms.push_back({"control: planar gray", g, GIMG_DIAG_CAUSE_NONE});
+    Exif c = uncompressed(4, 4, 8, 2, 48, 48);
+    forms.push_back({"control: chunky RGB", c, GIMG_DIAG_CAUSE_NONE});
+  }
+  for (const Form & f : forms) {
+    SCOPED_TRACE(f.name);
+    const Bytes file = with_segment(base, 0xE1, f.e.payload());
+    const Loaded lenient = load(file, false);
+    ASSERT_EQ(lenient.load, GIMG_OK);
+    const Loaded strict = load(file, true);
+    if (f.cause == GIMG_DIAG_CAUSE_NONE) {
+      EXPECT_EQ(lenient.items, 2u);
+      EXPECT_TRUE(lenient.said.empty());
+      EXPECT_EQ(strict.load, GIMG_OK);
+      continue;
+    }
+    EXPECT_EQ(lenient.items, 1u) << "a thumbnail read in a form not read";
+    ASSERT_EQ(lenient.said.size(), 1u);
+    EXPECT_EQ(lenient.said[0], unread);
+    EXPECT_EQ(lenient.severity[0], GIMG_DIAG_WARNING);
+    EXPECT_EQ(lenient.cause[0], f.cause);
+    EXPECT_EQ(strict.load, f.cause == GIMG_DIAG_CAUSE_DAMAGE ? GIMG_ERR_CORRUPT
+                                                              : GIMG_ERR_UNSUPPORTED);
+    ASSERT_FALSE(strict.said.empty());
+    EXPECT_EQ(strict.severity.back(), GIMG_DIAG_ERROR);
+    EXPECT_EQ(strict.cause.back(), f.cause);
   }
 }
 

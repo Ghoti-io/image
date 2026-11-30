@@ -2772,6 +2772,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                    t_pixels > GIMG_JPEG_MAX_THUMB_PIXELS ||
                    !gcu_safe_mul_size(t_pixels, t_row, &t_need) ||
                    strip_size < t_need) {
+            // Past the cap is damage too: an uncompressed thumbnail of more
+            // than 65,536 samples cannot fit the APP1 that holds it, so its
+            // strips are short whatever they claim.
             fmt = NULL;
           }
         }
@@ -2870,8 +2873,21 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             "hold was not looked for");
       }
       else if (ifd1_holds) {
+        // Damage (a directory that does not describe its thumbnail: strips
+        // past the block, short or overlapping, a tag of the wrong type, a
+        // form Exif does not allow), or a thumbnail Exif allows in a form
+        // this library does not read (YCbCr, or planar RGB:
+        // gimg_exif_ifd1_thumbnail_form()), which is a valid file the
+        // document cannot hold. Until 2026-11-30 both were damage.
+        bool allowed_unread = false;
+        if (gimg_exif_ifd1_thumbnail_form(
+                exif_tiff, exif_tiff_len, &allowed_unread) != GIMG_OK) {
+          allowed_unread = false;
+        }
         r = jpeg_thumbnail_dropped(options, diagnostics,
-            state->app1_exif_offset, GIMG_ERR_CORRUPT, &thumb_reported);
+            state->app1_exif_offset,
+            allowed_unread ? GIMG_ERR_UNSUPPORTED : GIMG_ERR_CORRUPT,
+            &thumb_reported);
         if (r != GIMG_OK) {
           gimg_doc_destroy(doc);
           return r;
