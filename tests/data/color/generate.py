@@ -177,6 +177,8 @@ GAMA = struct.pack(">I", 45455)
 # gAMA is the gamma x 100000, and a gamma from 0.01 to 100 is what a transform
 # applies: 1000 to 10000000, each end kept, one past it left out. The range is
 # symmetric under the reciprocal, so these hold whichever exponent gAMA names.
+# gAMA is the encoding exponent, so "low" and "high" name the chunk's value:
+# gAMA 1000 is a decoding gamma of 100, and 10000000 one of 0.01.
 GAMA_LOW, GAMA_TOO_LOW = struct.pack(">I", 1000), struct.pack(">I", 999)
 GAMA_HIGH, GAMA_TOO_HIGH = (struct.pack(">I", 10000000),
                             struct.pack(">I", 10000001))

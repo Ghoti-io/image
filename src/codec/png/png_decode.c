@@ -425,7 +425,16 @@ static bool gimg_png_fill_color_info_from_ancillary(
     if (len >= 4) {
       uint32_t gama_val = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
           (uint32_t)p[2] << 8 | (uint32_t)p[3];
-      const double gamma = (double)gama_val / (double)GIMG_PNG_GAMA_SCALE;
+      // gAMA is the encoding exponent, sample = light^gamma (11.3.2.2: "a
+      // gamma of 1/2.2 would be stored as 45455"), and GCOL_TRANSFER_GAMMA's
+      // gamma_value the decoding one, light = sample^gamma_value, as libs/color
+      // applies it and as a BMP's bV4Gamma states it. Until 2026-11 the chunk's
+      // value was stored as it stood, so a gAMA of 45455 decoded as an
+      // exponent of 0.45 - a transform into sRGB took a mid-grey 128 to 222 -
+      // and the writer, its mirror, wrote 220000 for a gamma of 2.2.
+      const double gamma = gama_val > 0
+          ? (double)GIMG_PNG_GAMA_SCALE / (double)gama_val
+          : 0.0;
       if (gama_val > 0 && gimg_color_gamma_usable(gamma)) {
         out_info->transfer = GCOL_TRANSFER_GAMMA;
         out_info->gamma_value = gamma;

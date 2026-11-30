@@ -340,6 +340,70 @@ TEST(ColorDescriptionLoad, NoCommittedFixtureTransformsAsTheCallersMistake) {
   EXPECT_TRUE(wrong.empty()) << list;
 }
 
+// A PNG gAMA states the encoding exponent and a description's gamma_value
+// the decoding one: png_control_chrm.png's gAMA of 45455 is 1/2.2, so its
+// pixels are already in the space of Adobe RGB primaries under a decoding
+// gamma of 2.2, and a transform there leaves them where they are. Until
+// 2026-11 the chunk read as a decoding exponent of 0.45 and the same
+// transform moved 200 to 253; a transform into sRGB took a mid-grey 128 to
+// 222. The control: the file's own gamma stated as the destination's.
+TEST(ColorDescriptionLoad, APngGamaIsTheReciprocalOfTheDecodingExponent) {
+  const Bytes file = fixture("png_control_chrm.png");
+  ASSERT_FALSE(file.empty());
+  GIMG_Stream * s = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &r), GIMG_OK);
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(r);
+  ASSERT_NE(ci, nullptr);
+  ASSERT_EQ(ci->transfer, GCOL_TRANSFER_GAMMA);
+  EXPECT_NEAR(ci->gamma_value, 2.2, 0.0001);
+
+  GIMG_Color_Transform_Options o;
+  gimg_color_transform_options_default(&o);
+  o.dest.gamut = ci->gamut;
+  o.dest.primaries_stated = true;
+  o.dest.white_stated = true;
+  o.dest.transfer = GCOL_TRANSFER_GAMMA;
+  o.dest.gamma_value = 2.2;
+  GIMG_Raster * x = nullptr;
+  ASSERT_EQ(gimg_ops_transform_color(r, &o, &x), GIMG_OK);
+  const uint8_t * in = static_cast<const uint8_t *>(gimg_raster_pixels_const(r));
+  const uint8_t * out =
+      static_cast<const uint8_t *>(gimg_raster_pixels_const(x));
+  for (int c = 0; c < 3; c++) {
+    EXPECT_NEAR(out[c], in[c], 1) << "channel " << c;
+  }
+  gimg_raster_destroy(x);
+
+  // Into sRGB, whose curve is near a gamma of 2.2: a mid-grey stays near the
+  // middle.
+  GIMG_Raster * grey = nullptr;
+  ASSERT_EQ(gimg_raster_create(1, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,
+                nullptr, 0, &grey),
+      GIMG_OK);
+  uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(grey));
+  px[0] = px[1] = px[2] = 128u;
+  px[3] = 255u;
+  GCOL_Color_Info srgb_gamma = *ci;
+  (void)gcol_color_info_set_gamut(&srgb_gamma, GCOL_PRIMARIES_SRGB);
+  srgb_gamma.icc_bytes = nullptr;
+  srgb_gamma.icc_size = 0u;
+  ASSERT_EQ(gimg_raster_set_color_info(grey, &srgb_gamma), GIMG_OK);
+  gimg_color_transform_options_srgb(&o);
+  ASSERT_EQ(gimg_ops_transform_color(grey, &o, &x), GIMG_OK);
+  const uint8_t * g = static_cast<const uint8_t *>(gimg_raster_pixels_const(x));
+  EXPECT_GE(g[0], 126);
+  EXPECT_LE(g[0], 131) << "a gamma of 2.2 into sRGB keeps 128 near 128";
+  gimg_raster_destroy(x);
+  gimg_raster_destroy(grey);
+  gimg_raster_destroy(r);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

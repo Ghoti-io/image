@@ -206,7 +206,8 @@ typedef uint32_t gimg_png_chunk_type_t;
  * Payload (DEFLATE) may be empty; decoders skip header/trailer. */
 #define GIMG_PNG_ZLIB_MIN_BYTES 6u
 
-/** gAMA chunk stores gamma × this value (PNG §11.3.2.2). */
+/** gAMA chunk stores gamma × this value (PNG §11.3.2.2), where gamma is the
+ * encoding exponent, the reciprocal of GCOL_Color_Info.gamma_value. */
 #define GIMG_PNG_GAMA_SCALE 100000u
 
 /** PLTE max palette entries (PNG §11.2.2). */

@@ -1969,7 +1969,9 @@ TEST(DecodeDiagPng, MalformedIccpFallsThroughToGamma) {
   const Decoded d = expect_recovery(
       file, 0, {"png", 0u, GIMG_DIAG_NO_INDEX, at, fourcc("iCCP")}, kRgbPixel);
   EXPECT_EQ(d.color.transfer, GCOL_TRANSFER_GAMMA);
-  EXPECT_NEAR(d.color.gamma_value, 0.45455, 1e-6);
+  // 45455 is the encoding exponent 1/2.2; the description holds the decoding
+  // one (it held 0.45455 until 2026-11).
+  EXPECT_NEAR(d.color.gamma_value, 100000.0 / 45455.0, 1e-9);
 }
 
 TEST(DecodeDiagPng, IccpThatDoesNotInflateLeavesTheImageUntagged) {

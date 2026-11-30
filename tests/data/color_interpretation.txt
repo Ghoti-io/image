@@ -69,17 +69,17 @@ tests/data/color/bmp_profile_not_a_profile.bmp | gamut=no white=no named=- trans
 tests/data/color/jpeg_control_profile.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
 tests/data/color/jpeg_profile_not_a_profile.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/color/jpeg_profile_zero_red.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
-tests/data/color/png_chrm_on_a_line.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
-tests/data/color/png_chrm_white_y0.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
-tests/data/color/png_control_chrm.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
-tests/data/color/png_control_gama_high.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=100.0000 reference=- scale=- icc=0 linked=no
-tests/data/color/png_control_gama_low.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=0.0100 reference=- scale=- icc=0 linked=no
+tests/data/color/png_chrm_on_a_line.png | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/png_chrm_white_y0.png | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/png_control_chrm.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/png_control_gama_high.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=0.0100 reference=- scale=- icc=0 linked=no
+tests/data/color/png_control_gama_low.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=100.0000 reference=- scale=- icc=0 linked=no
 tests/data/color/png_control_iccp.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
 tests/data/color/png_gama_too_high.png | gamut=yes white=yes named=AdobeRGB transfer=- reference=- scale=- icc=0 linked=no
 tests/data/color/png_gama_too_low.png | gamut=yes white=yes named=AdobeRGB transfer=- reference=- scale=- icc=0 linked=no
-tests/data/color/png_iccp_cut_short.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
-tests/data/color/png_iccp_not_a_profile.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
-tests/data/color/png_iccp_zero_red.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/color/png_iccp_cut_short.png | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/png_iccp_not_a_profile.png | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/png_iccp_zero_red.png | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
 tests/data/color/tiff_control.tif | gamut=yes white=yes named=AdobeRGB transfer=- reference=- scale=- icc=532 linked=no
 tests/data/color/tiff_icc_not_a_profile.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/color/tiff_icc_zero_red.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
@@ -309,7 +309,7 @@ tests/data/jpeg/ycck_ours_422.jpg | gamut=no white=no named=- transfer=- referen
 tests/data/jpeg/ycck_ours_444.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/jpeg/ycck_ours_prog420.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/jpeg/ycck_progressive.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
-tests/data/png/frame_0.png | gamut=yes white=yes named=sRGB transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/png/frame_0.png | gamut=yes white=yes named=sRGB transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
 tests/data/png/jpeg_300dpi_8x8.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_16bit_gray.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_16bit_grayalpha.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no

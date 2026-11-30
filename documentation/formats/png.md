@@ -86,7 +86,14 @@ still there, and a save writes them back out. A `cHRM` of the
 wrong length never reaches this: the loader enforces the fixed length of every
 chunk whose shape the specification fixes, and refuses the file.
 
-`gAMA` holds gamma x 100000 in four bytes. A gamma outside 0.01 to 100 goes
+`gAMA` holds the encoding exponent x 100000 in four bytes (sample =
+light^gamma; 11.3.2.2 stores 1/2.2 as 45455), and a `GCOL_TRANSFER_GAMMA`'s
+`gamma_value` is the decoding exponent, as libs/color applies it and as a BMP's
+bV4Gamma states it, so each is the reciprocal of the other: a gamma of 2.2 is
+written as 45455, and 45455 reads as 2.19998. Until 2026-11 the chunk's value
+was read and written as it stood, so a `gAMA` of 45455 read as an exponent of
+0.45 (a transform of a mid-grey into sRGB came out near white) and a raster
+stating 2.2, a BMP's among them, was written as 220000. A gamma outside 0.01 to 100 goes
 unsaid: the reader leaves such a `gAMA` out of what it loads (see the recovery
 table), as libpng applies no gamma outside that range. That also keeps every
 value written well inside what the chunk holds: a BMP's V4 gamma is 16.16

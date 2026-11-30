@@ -3503,6 +3503,64 @@ TEST(PngEncode, AGammaOutsideWhatATransformAppliesGoesUnsaid) {
   }
 }
 
+/** The payload of @p png's gAMA chunk as a number, or 0 with none. */
+uint32_t gama_of(const std::vector<uint8_t> & png) {
+  for (size_t at = 8; at + 12 <= png.size();) {
+    const uint32_t length = ((uint32_t)png[at] << 24) |
+        ((uint32_t)png[at + 1] << 16) | ((uint32_t)png[at + 2] << 8) |
+        (uint32_t)png[at + 3];
+    if (length > png.size() - at - 12) {
+      break;
+    }
+    if (std::memcmp(&png[at + 4], "gAMA", 4) == 0 && length == 4u) {
+      return ((uint32_t)png[at + 8] << 24) | ((uint32_t)png[at + 9] << 16) |
+          ((uint32_t)png[at + 10] << 8) | (uint32_t)png[at + 11];
+    }
+    at += 12 + length;
+  }
+  return 0u;
+}
+
+// gAMA states the encoding exponent (11.3.2.2: "a gamma of 1/2.2 would be
+// stored as 45455"), and gamma_value is the decoding one, as libs/color
+// applies it: each is the other's reciprocal, both ways. Until 2026-11 a
+// gamma of 2.2 was written as 220000 and 45455 read back as 0.45455, a round
+// trip that agreed with itself and with no other reader.
+TEST(PngEncode, GamaStatesTheReciprocalOfTheDecodingExponent) {
+  const struct {
+    double gamma;
+    uint32_t gama;
+  } rows[] = {{2.2, 45455u}, {1.8, 55556u}, {2.4, 41667u}, {0.01, 10000000u},
+      {100.0, 1000u}};
+  for (const auto & row : rows) {
+    SCOPED_TRACE(row.gamma);
+    GCOL_Color_Info color;
+    gcol_color_info_default(&color);
+    color.transfer = GCOL_TRANSFER_GAMMA;
+    color.gamma_value = row.gamma;
+    GIMG_Raster * raster = raster_with_color(color);
+    ASSERT_NE(raster, nullptr);
+    std::vector<uint8_t> png;
+    ASSERT_EQ(save_png(raster, GIMG_META_PRESERVE_ALL, png), GIMG_OK);
+    EXPECT_EQ(gama_of(png), row.gama);
+
+    GIMG_Stream * s = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(png.data(), png.size(), &s), GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+    GIMG_Raster * back = nullptr;
+    ASSERT_EQ(
+        gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &back), GIMG_OK);
+    const GCOL_Color_Info * read = gimg_raster_color_info_const(back);
+    ASSERT_NE(read, nullptr);
+    EXPECT_EQ(read->transfer, GCOL_TRANSFER_GAMMA);
+    EXPECT_NEAR(read->gamma_value, 100000.0 / row.gama, 1e-9);
+    gimg_raster_destroy(back);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(s);
+  }
+}
+
 TEST(PngEncode, LinearTransferIsWrittenAsAGammaOfOne) {
   GCOL_Color_Info color;
   gcol_color_info_default(&color);

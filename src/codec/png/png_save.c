@@ -1710,7 +1710,10 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(GIMG_Stream * s
     // undefined behaviour rather than a large number - UBSan caught exactly
     // that here, on a value of 4.98588e+09 - which the range rules out too.
     if (gimg_color_gamma_usable(gamma)) {
-      double scaled = (gamma * 100000.0) + 0.5;
+      // The chunk states the encoding exponent, the reciprocal of the
+      // decoding one held here (see the reader); 1000 to 10000000 for the
+      // range above.
+      double scaled = ((double)GIMG_PNG_GAMA_SCALE / gamma) + 0.5;
       uint32_t gama_val = (uint32_t)scaled;
       unsigned char gama[4];
       gama[0] = (unsigned char)(gama_val >> 24);
