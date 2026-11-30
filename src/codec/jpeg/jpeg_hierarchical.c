@@ -1040,20 +1040,16 @@ GIMG_NODISCARD static GIMG_Result hier_emit_raster(const gimg_jpeg_doc_state_t *
       r = GIMG_ERR_OOM;
       goto done;
     }
-    // T.81 A.3.1: a reconstructed sample lies in 0..2^P-1.  The frames were
-    // summed without that bound, because J.2.1's modulo-2^16 addition is what
-    // holds between them; this is where the sum becomes a sample again.
-    //
-    // At 16-bit precision the modulo is the answer - J.1.1: "the reconstructed
-    // components calculated from the reconstructed differential components are
-    // also calculated modulo 2^16" - and it coincides with the sample range.
-    // Below that, reducing first would turn an undershoot of -1 into 65535 and
-    // so into white, where clamping gives the black the sample actually is.
+    // T.81 A.3.1: a reconstructed sample lies in 0..2^P-1, and this is where a
+    // completed component becomes one.  At 16-bit precision every sum was
+    // already reduced modulo 2^16 as it was made (see the caller), so this
+    // bound holds.  Below that, a sum a differential frame left outside the
+    // range is kept signed (T.81 names the modulo 2^16 and no representative
+    // of it; the two's complement differences J.1.3 speaks of are signed), and
+    // it is clamped here: an undershoot of -1 is the black it is, not the
+    // white that reducing it to 65535 would make it.
     for (size_t k = 0; k < n; k++) {
       int32_t v = ref[i].s[k];
-      if (precision == 16) {
-        v = (int32_t)((uint32_t)v & 0xFFFFu);
-      }
       if (v < 0) {
         v = 0;
       }
@@ -1334,16 +1330,27 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_hierarchical(const gimg_jpeg_doc_sta
       // the upsampled reference components.  This creates a new set of
       // reference components."
       //
-      // The sum is kept exactly, in a wider type than the modulus.  Addition
-      // commutes with reduction modulo 2^16, so deferring the reduction to the
-      // one place that needs it - the emit, and only at P=16, where J.1.1 says
-      // the wrap is what is meant - gives the same answer for every sequence
-      // the modulo was written for, while leaving the intermediate signed for
-      // the far commoner case of a DCT undershoot that a later frame corrects.
-      // Thirty-two frames of 16-bit samples cannot overflow int32.
+      // At 16-bit precision the sum is reduced at once: J.1.1 says "the
+      // reconstructed components calculated from the reconstructed
+      // differential components are also calculated modulo 2^16", and a later
+      // EXP averages those samples, not the sums.  The reduction used to wait
+      // for the emit, on the grounds that addition commutes with it; the
+      // expansion's mean does not, so a sum past 65535 beside one that was
+      // not expanded to a sample 32768 away from T.81's.
+      //
+      // Below 16 bits T.81 names no representative, and the sum is kept
+      // signed (see hier_emit_raster()): there a sum outside 0..2^P-1 is a
+      // DCT frame's overshoot that a later frame corrects, and the mean of a
+      // -1 and a 5 is 2, not a sample near 32768.  Thirty-two frames of
+      // 16-bit differences cannot overflow int32.
+      const int wrap = state->dhp.precision == 16u;
       size_t n = (size_t)dst->w * dst->h;
       for (size_t k = 0; k < n; k++) {
-        dst->s[k] = (int32_t)((uint32_t)dst->s[k] + (uint32_t)cur[i].s[k]);
+        uint32_t v = (uint32_t)dst->s[k] + (uint32_t)cur[i].s[k];
+        if (wrap) {
+          v &= 0xFFFFu;
+        }
+        dst->s[k] = (int32_t)v;
       }
     }
     for (uint8_t i = 0; i < GIMG_JPEG_MAX_COMPONENTS; i++) {

@@ -934,6 +934,40 @@ TEST(JpegHierSpec, LosslessSequencesAreExact) {
   std::printf("hierarchical lossless: %zu samples, %zu off\n", st.samples, st.off);
 }
 
+TEST(JpegHierSpec, SixteenBitSumsWrapBeforeTheyAreExpanded) {
+  // J.1.1: at P = 16 "the reconstructed components ... are also calculated
+  // modulo 2^16". A base near the top of the range and a target whose
+  // samples alternate between the bottom and the top give differences whose
+  // sums pass 65535 at every other sample; the next EXP averages the samples
+  // those sums are, not the sums. (Where both neighbours wrap, the mean of
+  // the sums and of the samples agree modulo 2^16, so it is the alternation
+  // that tells the two apart.)
+  Seq q;
+  q.precision = 16;
+  q.arith = true;
+  q.sampling = {{1, 1}};
+  q.w = 20;
+  q.h = 12;
+  std::vector<Plane> low = {Plane(5u * 3u)}, mid = {Plane(10u * 6u)};
+  for (size_t i = 0; i < low[0].size(); i++) { low[0][i] = 65000 + (long)(i * 37u % 530u); }
+  for (size_t i = 0; i < mid[0].size(); i++) {
+    mid[0][i] = (i + i / 10u) % 2u ? 65300 + (long)(i % 200u) : (long)(i * 13u % 300u);
+  }
+  const auto full = picture(1, 20, 12, 16, 61);
+  q.frames.push_back(lossless_frame(q, false, false, false, {0}, 5, 3, low, 1, 0));
+  q.frames.push_back(lossless_frame(q, true, true, true, {0}, 10, 6, mid, 0, 0));
+  q.frames.push_back(lossless_frame(q, true, true, true, {0}, 20, 12, full, 0, 0));
+  Stats st;
+  check(write(q), q, Reading::T81, 0, &st);
+  // The control: the same frames, with the middle sums not reduced, would
+  // have given another picture, so this sequence does tell the two apart.
+  Seq wide = q;
+  wide.precision = 17;  // the model reduces at 16 only
+  const Model unreduced = model_of(wide, false);
+  const Model reduced = model_of(q, false);
+  EXPECT_NE(unreduced.ref[0], reduced.ref[0]);
+}
+
 TEST(JpegHierSpec, ANonDifferentialDctFrameIsClampedBeforeItIsAReference) {
   // A.3.1 and F.2.1.5 clamp what a non-differential DCT frame reconstructs,
   // and J says such a frame is decoded by Annex F or G. A base whose blocks
