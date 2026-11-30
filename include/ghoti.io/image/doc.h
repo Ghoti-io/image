@@ -123,11 +123,12 @@ GIMG_API size_t gimg_item_role_subject(const GIMG_Item * item);
  *   alternate, a @p subject that is not the index of another item of the
  *   document (the item's own index, or one past the item count).
  *
- * A subject is checked against the document as it is when this is called. A
- * later gimg_doc_set_item_count() that removes the subject, or a
- * gimg_item_copy() into another document, can leave a subject that names no
- * item, and a writer reading one treats it as naming nothing (the TIFF
- * writer's levels hang off the nearest page before them).
+ * A thumbnail, level or alternate's subject always names another item of its
+ * document. This refuses one that would not, and the two operations that
+ * could otherwise leave one behind keep it so: gimg_doc_set_item_count()
+ * makes an item whose subject it cuts off a ::GIMG_ITEM_IMAGE, and
+ * gimg_item_copy() makes its destination one when the source's subject names
+ * nothing in the destination's document.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_role(
     GIMG_Item * item, GIMG_Item_Role role, size_t subject);
@@ -154,6 +155,10 @@ GIMG_API GIMG_Item * gimg_doc_item(const GIMG_Doc * doc, size_t index);
  * it with GIMG_ERR_INVALID until a raster is attached. That holds for an
  * index that held a loaded item before the document was shrunk below it, too:
  * shrinking discards the items cut off, coded data included.
+ *
+ * An item that stays and was a thumbnail, level or alternate of an item cut
+ * off is of nothing, so shrinking makes it a ::GIMG_ITEM_IMAGE, its subject
+ * its own index (see gimg_item_set_role()); its raster and other fields stay.
  * @param doc Document.
  * @param count New item count (must be >= 1).
  * @return GIMG_OK, GIMG_ERR_OOM or GIMG_ERR_LIMIT (the document as it was),
@@ -625,10 +630,16 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator_and_limi
     const GIMG_Raster * raster, GIMG_Doc ** out_doc);
 
 /**
- * @brief Copy one item into another: frame delay, dispose_op, blend_op, and
- * attached raster (via gimg_raster_copy). Source and destination may be in
- * the same or different documents. Any existing raster on @a dst_item is
- * destroyed and replaced.
+ * @brief Copy one item into another: frame delay, dispose_op, blend_op, role,
+ * hotspot and attached raster (via gimg_raster_copy). Source and destination
+ * may be in the same or different documents. Any existing raster on
+ * @a dst_item is destroyed and replaced.
+ *
+ * A thumbnail, level or alternate keeps its subject as the index it is, which
+ * in the destination's document names the item at that index. A subject that
+ * names nothing there - the destination itself, or an index at or past its
+ * document's item count - is not carried: the destination is a
+ * ::GIMG_ITEM_IMAGE, its subject its own index (see gimg_item_set_role()).
  *
  * The metadata goes as the item holds it: a source with metadata of its own
  * gives the destination a copy of it, and a source that shares its document's
@@ -638,8 +649,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_from_raster_with_allocator_and_limi
  * carries a document's), and a first item as the source has none of its own
  * to give.
  * @return GIMG_OK; GIMG_ERR_OOM or GIMG_ERR_UNSUPPORTED (a raster
- *   gimg_raster_copy() cannot copy), @a dst_item's raster and metadata then
- *   as they were (its frame, role and hotspot fields are copied first); or
+ *   gimg_raster_copy() cannot copy), @a dst_item then as it was; or
  *   GIMG_ERR_INVALID, with nothing changed, for a NULL @p src_item or
  *   @p dst_item.
  */

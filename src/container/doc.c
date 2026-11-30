@@ -129,6 +129,31 @@ void gimg_item_init(GIMG_Item * item, GIMG_Doc * doc, size_t index) {
   item->role_subject = index;
 }
 
+/** Whether @p role is one that is *of* another item, which it names. */
+static bool role_has_subject(GIMG_Item_Role role) {
+  return role != GIMG_ITEM_IMAGE && role != GIMG_ITEM_FRAME;
+}
+
+/**
+ * Make @p item ::GIMG_ITEM_IMAGE when its role's subject is not another item
+ * of its document - the item itself, or an index at or past the item count.
+ *
+ * The one rule for a subject: gimg_item_set_role() refuses one that names
+ * nothing, and the two operations that could otherwise leave one behind -
+ * gimg_doc_set_item_count() cutting the subject off, gimg_item_copy() taking
+ * an index into a document where it means nothing - call this, so no item
+ * is ever a thumbnail, level or alternate of nothing. IMAGE, not FRAME: what
+ * remains is a picture, and nothing says it is a moment of an animation.
+ */
+static void item_drop_dangling_role(GIMG_Item * item) {
+  if (role_has_subject(item->role) &&
+      (item->role_subject == item->index || !item->doc ||
+          item->role_subject >= item->doc->item_count)) {
+    item->role = GIMG_ITEM_IMAGE;
+    item->role_subject = item->index;
+  }
+}
+
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size_t count) {
   if (!doc || count < 1) {
     return GIMG_ERR_INVALID;
@@ -167,6 +192,13 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size
   gimg_free(alloc, doc->items);
   doc->items = new_items;
   doc->item_count = count;
+  // A thumbnail, level or alternate of an item cut off is of nothing, and a
+  // role's subject always names another item of its document (see
+  // gimg_item_set_role()): such an item is a picture in its own right now.
+  // After the count is the new one, which is what the rule reads.
+  for (size_t i = 0; i < count; i++) {
+    item_drop_dangling_role(&doc->items[i]);
+  }
   // An item cut off takes its coded data with it: growing the document again
   // makes a new, empty item at that index, not the old one back.
   if (doc->coded_item_count != 0u && count < doc->coded_item_count) {
@@ -587,19 +619,16 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc
 // codec_private — the result is
 // a synthetic document. Items without an attached raster (e.g. loaded but not
 // decoded) yield items with no raster in the copy. Caller owns the new doc.
-/** Whether @p role is one that is *of* another item, which it names. */
-static bool role_has_subject(GIMG_Item_Role role) {
-  return role != GIMG_ITEM_IMAGE && role != GIMG_ITEM_FRAME;
-}
-
 /**
  * Copy what an item says about itself - frame delay, dispose and blend ops,
  * role and hotspot - but not its raster or metadata. The one copy of these,
  * for gimg_doc_copy() and gimg_item_copy() both: each used to spell them out
  * field by field, and the role was very nearly added to only one. Assigned
- * rather than set: the values are an item's, so already in range, and a
- * subject is copied as it stands even where it names nothing in @p dst's
- * document (see gimg_item_set_role()).
+ * rather than set: the values are an item's, so already in range. A subject
+ * is copied as the index it is, which in another document names the item at
+ * that index there; one that names nothing in @p dst's document - @p dst
+ * itself, or past its last item - makes @p dst an IMAGE instead
+ * (item_drop_dangling_role()).
  */
 static void item_copy_fields(GIMG_Item * dst, const GIMG_Item * src) {
   dst->frame_delay_num = src->frame_delay_num;
@@ -609,6 +638,7 @@ static void item_copy_fields(GIMG_Item * dst, const GIMG_Item * src) {
   dst->role = src->role;
   dst->role_subject =
       role_has_subject(src->role) ? src->role_subject : dst->index;
+  item_drop_dangling_role(dst);
   dst->hotspot_x = src->hotspot_x;
   dst->hotspot_y = src->hotspot_y;
 }

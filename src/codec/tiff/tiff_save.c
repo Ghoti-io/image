@@ -922,9 +922,16 @@ static void tiff_clear_entries(const GIMG_Allocator * alloc, tiff_page_t * page)
  *
  * A subject that is itself a level is followed to the page it belongs to - a
  * level of a level is a smaller copy of the same picture, and the reader
- * takes SubIFDs from pages only. A subject that leads nowhere (out of range,
- * the item itself, a loop of levels) gives the nearest page before the item,
- * which is the reading the main-chain spelling always had.
+ * takes SubIFDs from pages only. A chain that leads to no page - a loop of
+ * levels, each naming another, which the document allows - gives the nearest
+ * page before the item, which is the reading the main-chain spelling always
+ * had.
+ *
+ * A subject never names the item itself or an index past the document (the
+ * document refuses and clears one, see gimg_item_set_role()). The loop still
+ * tests both: they are what bounds the read of @p plan, which a broken
+ * invariant must not turn into a read past it, and the fallback that answers
+ * them is the one a loop needs anyway.
  */
 static size_t tiff_level_parent(
     const GIMG_Doc * doc, const tiff_page_t * plan, size_t pages, size_t i) {

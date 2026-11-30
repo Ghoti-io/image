@@ -485,6 +485,164 @@ TEST(Doc, ARoleSurvivesACopy) {
 
 namespace {
 
+/** Whether every thumbnail, level and alternate of @p doc names another item
+ *  of it: the invariant RoleSubjects holds the document to. */
+::testing::AssertionResult every_subject_names_an_item(const GIMG_Doc * doc) {
+  const size_t n = gimg_doc_item_count(doc);
+  for (size_t i = 0; i < n; i++) {
+    const GIMG_Item * item = gimg_doc_item(doc, i);
+    const GIMG_Item_Role role = gimg_item_role(item);
+    const size_t subject = gimg_item_role_subject(item);
+    const bool of_another = role != GIMG_ITEM_IMAGE && role != GIMG_ITEM_FRAME;
+    if (of_another ? (subject == i || subject >= n) : subject != i) {
+      return ::testing::AssertionFailure()
+          << "item " << i << " of " << n << ": role " << role << ", subject "
+          << subject;
+    }
+  }
+  return ::testing::AssertionSuccess();
+}
+
+GIMG_Doc * doc_of(size_t count) {
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(GIMG_OK, gimg_doc_create(&doc));
+  EXPECT_EQ(GIMG_OK, gimg_doc_set_item_count(doc, count));
+  return doc;
+}
+
+} // namespace
+
+TEST(RoleSubjects, ShrinkingPastASubjectMakesTheItemAnImage) {
+  GIMG_Doc * doc = doc_of(5);
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_raster_create(3, 2, &GIMG_PIXEL_RGBA8,
+                         GIMG_RASTER_OWNED, nullptr, 0, &r));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), r));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 7, 9));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 4u));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 2), GIMG_ITEM_LEVEL, 0u));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 3), GIMG_ITEM_ALTERNATE, 1u));
+
+  // Item 4 goes, and with it the picture item 1 was a thumbnail of.
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_item_count(doc, 4));
+  EXPECT_TRUE(every_subject_names_an_item(doc));
+  const GIMG_Item * one = gimg_doc_item(doc, 1);
+  EXPECT_EQ(GIMG_ITEM_IMAGE, gimg_item_role(one));
+  EXPECT_EQ(1u, gimg_item_role_subject(one));
+  EXPECT_EQ(r, gimg_item_raster(one)) << "only the role goes";
+  uint16_t num = 0, den = 0;
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(one, &num, &den));
+  EXPECT_EQ(7u, num);
+  EXPECT_EQ(9u, den);
+  // Subjects still there are kept.
+  EXPECT_EQ(GIMG_ITEM_LEVEL, gimg_item_role(gimg_doc_item(doc, 2)));
+  EXPECT_EQ(0u, gimg_item_role_subject(gimg_doc_item(doc, 2)));
+  EXPECT_EQ(GIMG_ITEM_ALTERNATE, gimg_item_role(gimg_doc_item(doc, 3)));
+  EXPECT_EQ(1u, gimg_item_role_subject(gimg_doc_item(doc, 3)));
+
+  gimg_doc_destroy(doc);
+}
+
+TEST(RoleSubjects, ShrinkingToEachCountKeepsEverySubjectAnItem) {
+  // Every role at every position with every subject, then every shrink:
+  // a sweep, so that no arrangement the single cases above miss survives.
+  const GIMG_Item_Role roles[] = {
+      GIMG_ITEM_THUMBNAIL, GIMG_ITEM_LEVEL, GIMG_ITEM_ALTERNATE};
+  const size_t n = 5;
+  size_t cases = 0;
+  for (size_t to = 1; to < n; to++) {
+    for (size_t i = 1; i < n; i++) {
+      for (size_t subject = 0; subject < n; subject++) {
+        if (subject == i) {
+          continue;
+        }
+        for (GIMG_Item_Role role : roles) {
+          GIMG_Doc * doc = doc_of(n);
+          ASSERT_EQ(GIMG_OK,
+              gimg_item_set_role(gimg_doc_item(doc, i), role, subject));
+          ASSERT_EQ(GIMG_OK, gimg_doc_set_item_count(doc, to));
+          EXPECT_TRUE(every_subject_names_an_item(doc))
+              << "item " << i << " role " << role << " of " << subject
+              << ", shrunk to " << to;
+          if (i < to) {
+            const bool kept = subject < to;
+            EXPECT_EQ(kept ? role : GIMG_ITEM_IMAGE,
+                gimg_item_role(gimg_doc_item(doc, i)));
+          }
+          gimg_doc_destroy(doc);
+          cases++;
+        }
+      }
+    }
+  }
+  EXPECT_EQ(4u * 4u * 4u * 3u, cases);
+}
+
+TEST(RoleSubjects, ACopyWhoseSubjectNamesNothingThereIsAnImage) {
+  GIMG_Doc * src = doc_of(3);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(src, 2), GIMG_ITEM_LEVEL, 1u));
+  const GIMG_Item * level = gimg_doc_item(src, 2);
+
+  // Into a document too short for subject 1.
+  GIMG_Doc * one = doc_of(1);
+  ASSERT_EQ(GIMG_OK, gimg_item_copy(level, gimg_doc_item(one, 0)));
+  EXPECT_EQ(GIMG_ITEM_IMAGE, gimg_item_role(gimg_doc_item(one, 0)));
+  EXPECT_EQ(0u, gimg_item_role_subject(gimg_doc_item(one, 0)));
+  EXPECT_TRUE(every_subject_names_an_item(one));
+
+  // Onto item 1 of another document: of itself.
+  GIMG_Doc * two = doc_of(2);
+  ASSERT_EQ(GIMG_OK, gimg_item_copy(level, gimg_doc_item(two, 1)));
+  EXPECT_EQ(GIMG_ITEM_IMAGE, gimg_item_role(gimg_doc_item(two, 1)));
+  EXPECT_EQ(1u, gimg_item_role_subject(gimg_doc_item(two, 1)));
+  EXPECT_TRUE(every_subject_names_an_item(two));
+
+  // Item 0 there: subject 1 is another item of that document, so kept.
+  ASSERT_EQ(GIMG_OK, gimg_item_copy(level, gimg_doc_item(two, 0)));
+  EXPECT_EQ(GIMG_ITEM_LEVEL, gimg_item_role(gimg_doc_item(two, 0)));
+  EXPECT_EQ(1u, gimg_item_role_subject(gimg_doc_item(two, 0)));
+  EXPECT_TRUE(every_subject_names_an_item(two));
+
+  // Within its own document, onto its subject.
+  ASSERT_EQ(GIMG_OK, gimg_item_copy(level, gimg_doc_item(src, 1)));
+  EXPECT_EQ(GIMG_ITEM_IMAGE, gimg_item_role(gimg_doc_item(src, 1)));
+  EXPECT_EQ(GIMG_ITEM_LEVEL, gimg_item_role(level)) << "the source is const";
+  EXPECT_TRUE(every_subject_names_an_item(src));
+
+  // Into a longer document, at any index but 1: kept as the index it is.
+  GIMG_Doc * five = doc_of(5);
+  for (size_t i = 0; i < 5; i++) {
+    ASSERT_EQ(GIMG_OK, gimg_item_copy(level, gimg_doc_item(five, i)));
+    EXPECT_EQ(i == 1u ? GIMG_ITEM_IMAGE : GIMG_ITEM_LEVEL,
+        gimg_item_role(gimg_doc_item(five, i))) << i;
+  }
+  EXPECT_TRUE(every_subject_names_an_item(five));
+
+  gimg_doc_destroy(five);
+  gimg_doc_destroy(two);
+  gimg_doc_destroy(one);
+  gimg_doc_destroy(src);
+}
+
+TEST(RoleSubjects, ACopyWithLimitsFollowsTheSameRule) {
+  GIMG_Doc * src = doc_of(3);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(src, 2), GIMG_ITEM_THUMBNAIL, 1u));
+  GIMG_Doc * one = doc_of(1);
+  ASSERT_EQ(GIMG_OK, gimg_item_copy_with_limits(
+                         gimg_doc_item(src, 2), gimg_doc_item(one, 0), nullptr));
+  EXPECT_EQ(GIMG_ITEM_IMAGE, gimg_item_role(gimg_doc_item(one, 0)));
+  EXPECT_TRUE(every_subject_names_an_item(one));
+  gimg_doc_destroy(one);
+  gimg_doc_destroy(src);
+}
+
+namespace {
+
 /**
  * Whether the role a codec gave item @p index of @p count is the right one.
  *

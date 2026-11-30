@@ -1178,9 +1178,12 @@ which is the thing a format-independent document model exists to avoid.
 so it can be read without testing the role first. `gimg_item_set_role()`
 refuses, with `GIMG_ERR_INVALID`, a role past the enum and a thumbnail, level
 or alternate whose subject is the item itself or past the document's last
-item. The subject is checked when it is set: shrinking the document, or
-copying the item into another one, can leave a subject that names nothing, and
-the TIFF writer then hangs a level off the nearest page before it.
+item. A subject always names another item of the document: shrinking the
+document past an item's subject (`gimg_doc_set_item_count()`), or copying an
+item to where its subject names nothing (`gimg_item_copy()` into a document
+too short for it, or onto the subject itself), makes that item a
+`GIMG_ITEM_IMAGE` whose subject is its own index. A subject that names another
+item is kept as the index it is, in whichever document the item is now in.
 
 Zero is `GIMG_ITEM_IMAGE`, so a document built with `gimg_doc_create()` or
 `gimg_doc_from_raster()` already says the true thing without the caller
