@@ -564,7 +564,9 @@ the 128 a writer gives a gray pixel reads as saturated magenta: it cannot be
 what a writer means, and contradicts Annex D's sYCC, whose chroma is centred on
 128. libtiff, given the same
 directory as a TIFF of its own, reads the full range, and so does the TIFF
-reader here. A ReferenceBlackWhite the file states is used as it states it,
+reader here: every reader that decodes these reads the full range, and none
+takes Exif's printed default, so no option offers that reading - it would
+read every such thumbnail as no writer means it and no other reader gives it. A ReferenceBlackWhite the file states is used as it states it,
 that one included. No other reader decodes these forms from a JPEG (ExifTool
 extracts compressed thumbnails only, and its `-validate` objects to any
 uncompressed thumbnail in a JPEG, which Exif 2.3's Table 3 calls possible), so
