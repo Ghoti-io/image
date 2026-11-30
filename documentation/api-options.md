@@ -957,7 +957,7 @@ Turning one into an integer raster is a tone-mapping decision, and this library 
 
 @subsection api_options_color_info Color info (GCOL_Color_Info)
 
-**GCOL_Color_Info** (see `ghoti.io/image/color.h`) is attached to a raster and describes how to interpret color: the gamut, transfer, rendering intent, optional ICC profile, and (for CMYK rasters) channel polarity. Load and save **describe and carry** colour; they do not remap samples. Remapping is `gimg_ops_transform_color`, which parses `icc_bytes` (or uses stated gamut+transfer) through libs/color.
+**GCOL_Color_Info** (see `ghoti.io/image/color.h`) is attached to a raster and describes how to interpret color: the gamut, transfer, rendering intent, optional ICC profile, and (for CMYK rasters) channel polarity. Load and save **describe and carry** colour; they do not remap samples. Remapping is `gimg_ops_transform_color`, which parses `icc_bytes` (or uses stated gamut+transfer) through libs/color. Its refusals keep libs/color's meaning: a destination that does not state a usable space (no profile and no primaries, white and transfer; a CMYK profile with no polarity), or a description on either side that libs/color calls invalid (a white or primary with y <= 0 or not finite, a polarity past its enum), is the caller's `GIMG_ERR_INVALID`; `GIMG_ERR_UNSUPPORTED` is kept for what libs/color does not implement (perceptual or saturation intent without the tables, singular primaries) and for a source that states no description, which is refused rather than guessed. Until 2026-11 all of these were `GIMG_ERR_UNSUPPORTED`.
 
 | Field | Description |
 |-------|-------------|

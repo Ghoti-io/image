@@ -549,7 +549,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_bit_depth_with_limits(
  * @brief Options for ::gimg_ops_transform_color.
  *
  * @a dest must state a usable destination: an ICC profile (`icc_bytes`), or
- * primaries, white point and transfer. Intent defaults to relative
+ * primaries, white point and transfer (a white point and a transfer and no
+ * primaries for gray), and for a CMYK profile a ::GCOL_CMYK_Polarity. One that
+ * does not is the caller's mistake, refused with GIMG_ERR_INVALID; see
+ * ::gimg_ops_transform_color. Intent defaults to relative
  * colorimetric. @a flags are passed to libs/color (::GCOL_TRANSFORM_CLIP,
  * ::GCOL_TRANSFORM_BPC, ::GCOL_TRANSFORM_TONE_MAP).
  */
@@ -642,18 +645,33 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * with any alpha below opaque going to gray or CMYK, which have nowhere to
  * put it; a float source going to CMYK; premultiplied alpha.
  *
+ * libs/color's answers are passed on as what they mean. What it does not
+ * implement - an intent it has no tables or gamut map for, a singular set of
+ * primaries, a LUT on both sides - is GIMG_ERR_UNSUPPORTED. What it calls an
+ * invalid argument is a description that cannot be one: a chromaticity with
+ * y <= 0 or one that is not finite, a ::GCOL_CMYK_Polarity past the enum. In
+ * @a options->dest that is the caller's mistake, and in the source raster's
+ * colour info it is the raster's, which the caller handed over; both are
+ * GIMG_ERR_INVALID (until 2026-11 both were GIMG_ERR_UNSUPPORTED).
+ *
  * @param src Source raster.
  * @param options Destination and intent; NULL is refused (no implied sRGB).
  * @param out_raster On success, a new raster; set to NULL on every failure.
- * @return GIMG_OK; GIMG_ERR_UNSUPPORTED as above, and for a source or
- *   destination description libs/color cannot use; GIMG_ERR_CORRUPT when
- *   libs/color reports a profile damaged; GIMG_ERR_OOM;
+ * @return GIMG_OK; GIMG_ERR_UNSUPPORTED as above, for a source that states
+ *   no usable description (an untagged raster), and for a conversion
+ *   libs/color does not implement; GIMG_ERR_CORRUPT when libs/color reports a
+ *   profile damaged; GIMG_ERR_OOM;
  *   GIMG_ERR_INVALID, before anything is read, for a NULL @p src, @p options
  *   or @p out_raster (GIMG_ERR_INTERNAL until 2026-11), @p options not made
  *   by its initialiser, an `intent` past GCOL_INTENT_COUNT or a `flags` bit
  *   other than ::GCOL_TRANSFORM_CLIP, ::GCOL_TRANSFORM_BPC and
- *   ::GCOL_TRANSFORM_TONE_MAP; GIMG_ERR_LIMIT when @a options->limits refuses
- *   the result or its working set.
+ *   ::GCOL_TRANSFORM_TONE_MAP; GIMG_ERR_INVALID for a destination that does
+ *   not state a usable one (neither a profile nor primaries, white and
+ *   transfer, or for gray a white and a transfer; a non-zero `icc_size` with
+ *   NULL `icc_bytes`; a CMYK profile with ::GCOL_CMYK_POLARITY_UNKNOWN; all
+ *   GIMG_ERR_UNSUPPORTED until 2026-11) and for a description, on either
+ *   side, libs/color calls invalid; GIMG_ERR_LIMIT when @a options->limits
+ *   refuses the result or its working set.
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster * src,
     const GIMG_Color_Transform_Options * options, GIMG_Raster ** out_raster);

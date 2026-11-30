@@ -45,7 +45,20 @@
 #define GIMG_ICC_SIG_CMYK 0x434D594Bu /* 'CMYK' */
 #define GIMG_ICC_SIG_GRAY 0x47524159u /* 'GRAY' */
 
-GIMG_NODISCARD static GIMG_Result gimg_map_gcol_result(GCOL_Result r) {
+/**
+ * libs/color's answer as this library's.
+ *
+ * GCOL_ERR_INVALID is libs/color's "a caller-supplied argument is wrong", and
+ * whose argument it was depends on the call, so the caller of this says what
+ * it becomes: GIMG_ERR_INVALID where libs/color was handed the caller's own
+ * descriptions (the destination in the options, the source raster's colour
+ * info), GIMG_ERR_INTERNAL where it was handed only what this file built (a
+ * sample layout, a profile pointer). Until 2026-11 every GCOL_ERR_INVALID was
+ * GIMG_ERR_UNSUPPORTED, so a destination with an impossible white point read
+ * as a conversion this library lacks.
+ */
+GIMG_NODISCARD static GIMG_Result gimg_map_gcol_result(
+    GCOL_Result r, GIMG_Result invalid_as) {
   switch (r) {
   case GCOL_OK:
     return GIMG_OK;
@@ -57,8 +70,9 @@ GIMG_NODISCARD static GIMG_Result gimg_map_gcol_result(GCOL_Result r) {
     return GIMG_ERR_CORRUPT;
   case GCOL_ERR_UNSUPPORTED:
   case GCOL_ERR_FORMAT:
-  case GCOL_ERR_INVALID:
     return GIMG_ERR_UNSUPPORTED;
+  case GCOL_ERR_INVALID:
+    return invalid_as;
   case GCOL_ERR_IO:
   case GCOL_ERR_INTERNAL:
   default:
@@ -148,26 +162,37 @@ static void gimg_counted_allocator_init(
  * Matrix/TRC ICC - RGB or gray - becomes a description. LUT / CMYK ICC stays
  * as a profile. A description without ICC needs primaries, white and
  * transfer, or for gray a white and a transfer.
+ *
+ * @p is_dest says the description is the caller's destination. ops.h makes
+ * stating a usable one the caller's part, so a destination that states too
+ * little to be one - or a profile length with no bytes behind it - is
+ * GIMG_ERR_INVALID. A source that states too little is a picture with no
+ * description, which is refused rather than guessed: GIMG_ERR_UNSUPPORTED.
  */
 GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
     const GIMG_Allocator * allocator, const GCOL_Color_Info * in,
-    bool is_cmyk_raster, gimg_color_endpoint * out) {
+    bool is_cmyk_raster, bool is_dest, gimg_color_endpoint * out) {
   memset(out, 0, sizeof(*out));
   if (!in) {
-    return GIMG_ERR_UNSUPPORTED;
+    return GIMG_ERR_INTERNAL;
+  }
+  if (is_dest && !in->icc_bytes && in->icc_size > 0u) {
+    return GIMG_ERR_INVALID;
   }
   if (in->icc_bytes && in->icc_size > 0u) {
+    // libs/color's parser answers GCOL_ERR_INVALID only for a NULL argument,
+    // and both are this file's.
     GCOL_Result cr =
         gcol_icc_parse(allocator, NULL, in->icc_bytes, in->icc_size, &out->icc);
     if (cr != GCOL_OK) {
-      return gimg_map_gcol_result(cr);
+      return gimg_map_gcol_result(cr, GIMG_ERR_INTERNAL);
     }
     out->own_icc = true;
     if (gcol_icc_is_matrix_trc(out->icc)) {
       cr = gcol_icc_to_color_info(out->icc, &out->info);
       if (cr != GCOL_OK) {
         gimg_color_endpoint_clear(out);
-        return gimg_map_gcol_result(cr);
+        return gimg_map_gcol_result(cr, GIMG_ERR_INTERNAL);
       }
       /* Polarity (and any CMYK-only fields) stay with the caller's info. */
       out->info.cmyk_polarity = in->cmyk_polarity;
@@ -193,7 +218,7 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
   }
   out->gray = gimg_color_info_gray_ready(in);
   if (!out->gray && !gimg_color_info_matrix_ready(in)) {
-    return GIMG_ERR_UNSUPPORTED;
+    return is_dest ? GIMG_ERR_INVALID : GIMG_ERR_UNSUPPORTED;
   }
   out->info = *in;
   out->info.icc_bytes = NULL;
@@ -390,12 +415,12 @@ GIMG_NODISCARD static GIMG_Result ops_transform_color(const GIMG_Raster * src,
 
   GIMG_Result r =
       gimg_color_endpoint_from_info(
-          &counted.self, src_ci, src_cmyk, &src_ep);
+          &counted.self, src_ci, src_cmyk, false, &src_ep);
   if (r != GIMG_OK) {
     return r;
   }
   r = gimg_color_endpoint_from_info(
-      &counted.self, &options->dest, false, &dst_ep);
+      &counted.self, &options->dest, false, true, &dst_ep);
   if (r != GIMG_OK) {
     gimg_color_endpoint_clear(&src_ep);
     return r;
@@ -442,8 +467,11 @@ GIMG_NODISCARD static GIMG_Result ops_transform_color(const GIMG_Raster * src,
       gcol_icc_data_space(dst_ep.icc) == GIMG_ICC_SIG_CMYK;
   if (dest_cmyk &&
       options->dest.cmyk_polarity == GCOL_CMYK_POLARITY_UNKNOWN) {
-    /* Writing CMYK needs a polarity the same way reading does. */
-    GIMG_XF_REFUSE(GIMG_ERR_UNSUPPORTED);
+    // Writing CMYK needs a polarity the same way reading does, and the
+    // destination is the caller's to state (GIMG_ERR_UNSUPPORTED until
+    // 2026-11). A source that does not state one is a file that did not, and
+    // stays refused as UNSUPPORTED above.
+    GIMG_XF_REFUSE(GIMG_ERR_INVALID);
   }
   const GCOL_Pixel_Model out_model = dest_cmyk ? GCOL_PIXEL_CMYK
       : dst_ep.gray                            ? GCOL_PIXEL_GRAY
@@ -488,7 +516,10 @@ GIMG_NODISCARD static GIMG_Result ops_transform_color(const GIMG_Raster * src,
         options->flags, &xform);
   }
   if (cr != GCOL_OK) {
-    GIMG_XF_REFUSE(gimg_map_gcol_result(cr));
+    // Each create was handed the two descriptions and nothing else of this
+    // file's making but the models and the allocator, so an invalid answer is
+    // about a description: the caller's destination, or the raster's own.
+    GIMG_XF_REFUSE(gimg_map_gcol_result(cr, GIMG_ERR_INVALID));
   }
 
   GIMG_Raster * out = NULL;
@@ -598,8 +629,10 @@ GIMG_NODISCARD static GIMG_Result ops_transform_color(const GIMG_Raster * src,
 #undef GIMG_XF_REFUSE
 
   if (cr != GCOL_OK) {
+    // The layouts and buffers are this file's; libs/color refusing them is
+    // this file's defect.
     gimg_raster_destroy(out);
-    return gimg_map_gcol_result(cr);
+    return gimg_map_gcol_result(cr, GIMG_ERR_INTERNAL);
   }
 
   /* Result means what the caller asked for as dest. */

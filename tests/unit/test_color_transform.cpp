@@ -733,6 +733,147 @@ TEST(ColorTransform, ResolverSuppliedBytesBehaveLikeEmbedded) {
   gimg_raster_destroy(src);
 }
 
+// What libs/color calls an invalid argument is a description that cannot be
+// one, and the descriptions are the caller's: the destination they asked for,
+// and the colour info of the raster they handed over. Each is
+// GIMG_ERR_INVALID. Until 2026-11 every one was GIMG_ERR_UNSUPPORTED, as was
+// a destination stating too little to be one, so a caller's mistake read as a
+// conversion this library lacks. Each row is checked against a control that
+// converts, so a pass is not the transform refusing everything.
+TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
+  GIMG_Raster * src = make_rgba8(1, 1);
+  ASSERT_NE(src, nullptr);
+  tag_srgb(src);
+  // Opaque, so that the CMYK rows are not refused for an alpha CMYK cannot
+  // hold.
+  static_cast<uint8_t *>(gimg_raster_pixels(src))[3] = 255u;
+  const auto cmyk = load_icc("cmyk_mft2.icc");
+  ASSERT_FALSE(cmyk.empty());
+
+  struct Row {
+    const char * what;
+    void (*spoil)(GIMG_Color_Transform_Options &, const std::vector<uint8_t> &);
+  };
+  const Row rows[] = {
+      {"a destination stating nothing (the default options)",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            gimg_color_transform_options_default(&o);
+          }},
+      {"a destination with no transfer",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.transfer = GCOL_TRANSFER_UNKNOWN;
+          }},
+      {"a destination with primaries and no white",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.white_stated = false;
+          }},
+      {"a destination white with y = 0",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.gamut.white.y = 0.0;
+          }},
+      {"a destination primary that is not finite",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.gamut.red.x = NAN;
+          }},
+      {"a profile length with no profile",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.icc_bytes = nullptr;
+            o.dest.icc_size = 128u;
+          }},
+      {"a CMYK destination profile with no polarity",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> & c) {
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = c.data();
+            o.dest.icc_size = c.size();
+          }},
+      {"a CMYK destination profile with a polarity past the enum",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> & c) {
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = c.data();
+            o.dest.icc_size = c.size();
+            o.dest.cmyk_polarity = (GCOL_CMYK_Polarity)7;
+          }},
+  };
+  for (const Row & row : rows) {
+    SCOPED_TRACE(row.what);
+    GIMG_Color_Transform_Options o;
+    gimg_color_transform_options_srgb(&o);
+    GIMG_Raster * out = (GIMG_Raster *)0x1;
+    ASSERT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK) << "control";
+    gimg_raster_destroy(out);
+    row.spoil(o, cmyk);
+    out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_INVALID);
+    EXPECT_EQ(out, nullptr);
+  }
+
+  // The CMYK rows' controls: the same profile with a polarity converts.
+  {
+    GIMG_Color_Transform_Options o;
+    gimg_color_transform_options_default(&o);
+    o.dest.icc_bytes = cmyk.data();
+    o.dest.icc_size = cmyk.size();
+    o.dest.cmyk_polarity = GCOL_CMYK_POLARITY_INK;
+    GIMG_Raster * out = nullptr;
+    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK);
+    gimg_raster_destroy(out);
+  }
+
+  // The source's description, which the caller handed over with the raster.
+  GCOL_Color_Info ci = *gimg_raster_color_info_const(src);
+  ci.gamut.white.y = 0.0;
+  ASSERT_EQ(gimg_raster_set_color_info(src, &ci), GIMG_OK);
+  GIMG_Color_Transform_Options o;
+  gimg_color_transform_options_srgb(&o);
+  GIMG_Raster * out = (GIMG_Raster *)0x1;
+  EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_INVALID)
+      << "a source white with y = 0";
+  EXPECT_EQ(out, nullptr);
+  gimg_raster_destroy(src);
+}
+
+// The other half of the split: what libs/color does not implement stays
+// GIMG_ERR_UNSUPPORTED, and so does a source that states no description,
+// which is refused rather than guessed.
+TEST(ColorTransform, WhatLibsColorDoesNotImplementStaysUnsupported) {
+  GIMG_Raster * src = make_rgba8(1, 1);
+  ASSERT_NE(src, nullptr);
+  tag_srgb(src);
+  GIMG_Color_Transform_Options o;
+  gimg_color_transform_options_srgb(&o);
+  GIMG_Raster * out = nullptr;
+  ASSERT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK) << "control";
+  gimg_raster_destroy(out);
+
+  // Perceptual and saturation on the matrix path: no gamut map is invented.
+  for (GCOL_Rendering_Intent intent :
+      {GCOL_INTENT_PERCEPTUAL, GCOL_INTENT_SATURATION}) {
+    o.intent = intent;
+    out = (GIMG_Raster *)0x1;
+    EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_UNSUPPORTED)
+        << intent;
+    EXPECT_EQ(out, nullptr);
+  }
+  o.intent = GCOL_INTENT_RELATIVE_COLORIMETRIC;
+
+  // Three primaries on one line: a gamut with no inverse.
+  o.dest.gamut.green = o.dest.gamut.red;
+  out = (GIMG_Raster *)0x1;
+  EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_UNSUPPORTED);
+  EXPECT_EQ(out, nullptr);
+
+  // An untagged source has no description to convert from.
+  gimg_raster_destroy(src);
+  src = make_rgba8(1, 1);
+  ASSERT_NE(src, nullptr);
+  out = (GIMG_Raster *)0x1;
+  gimg_color_transform_options_srgb(&o);
+  EXPECT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_ERR_UNSUPPORTED)
+      << "an untagged source";
+  EXPECT_EQ(out, nullptr);
+  gimg_raster_destroy(src);
+}
+
 int main(int argc, char ** argv) {
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
