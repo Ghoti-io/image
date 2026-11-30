@@ -288,6 +288,10 @@ const GIMG_Result kUnsupported = GIMG_ERR_UNSUPPORTED;
 
 const Case k_cases[] = {
     // Every format: fields more than one writer reads
+    {"ReservedByteSet", "png", Source::Gray8,
+        SET(o->_reserved[sizeof o->_reserved - 1u] = 1u),
+        SET(o->_reserved[sizeof o->_reserved - 1u] = 0u), kInvalid,
+        "_reserved", "not zero"},
     {"MetadataPolicyPastTheLast", "png", Source::Gray8,
         SET(o->metadata_policy = GIMG_META_POLICY_COUNT),
         SET(o->metadata_policy = GIMG_META_KEEP_COMMON_ONLY), kInvalid,

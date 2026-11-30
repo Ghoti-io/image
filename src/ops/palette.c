@@ -599,7 +599,8 @@ static uint16_t pal_max_colors(const GIMG_Quantize_Options * options) {
  */
 static bool pal_options_in_range(const GIMG_Quantize_Options * options) {
   return !options ||
-      (options->max_colors <= GIMG_PALETTE_MAX_ENTRIES &&
+      (GIMG_RESERVED_ZERO(options) &&
+          options->max_colors <= GIMG_PALETTE_MAX_ENTRIES &&
           (unsigned)options->method < (unsigned)GIMG_QUANTIZE_METHOD_COUNT &&
           (unsigned)options->dither < (unsigned)GIMG_DITHER_COUNT);
 }
@@ -1018,7 +1019,11 @@ GIMG_NODISCARD GIMG_Result gimg_ops_palette_apply_with_limits(const GIMG_Raster 
   }
   // A palette of 1 to 256 entries and a dither of the enum's, or the caller's
   // argument is wrong (these were GIMG_ERR_INTERNAL until 2026-11).
+  // And a palette whose `_reserved` holds a byte: a field this build does
+  // not have. gimg_ops_palette_build() and gimg_ops_palette_from_raster()
+  // zero it.
   if (palette->count == 0u || palette->count > GIMG_PALETTE_MAX_ENTRIES ||
+      !GIMG_RESERVED_ZERO(palette) ||
       (unsigned)dither >= (unsigned)GIMG_DITHER_COUNT) {
     *out_raster = NULL;
     return GIMG_ERR_INVALID;

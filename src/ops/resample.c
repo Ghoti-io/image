@@ -868,8 +868,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_resize(const GIMG_Raster * src,
     }
     return GIMG_ERR_INVALID;
   }
-  if (options && !GIMG_STRUCT_VALID(options, GIMG_Resize_Options,
-                     GIMG_RESIZE_OPTIONS_MAGIC)) {
+  // `_reserved` too: a byte there is a field this build does not have.
+  if (options && (!GIMG_STRUCT_VALID(options, GIMG_Resize_Options,
+                      GIMG_RESIZE_OPTIONS_MAGIC) ||
+                     !GIMG_RESERVED_ZERO(options))) {
     *out_raster = NULL;
     return GIMG_ERR_INVALID;
   }

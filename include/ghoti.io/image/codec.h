@@ -362,7 +362,9 @@ typedef struct {
    * option says. Any other value is refused with GIMG_ERR_INVALID before
    * anything is read, whatever the format. Ignored for non-WebP. */
   uint8_t webp_late_alph;
-  uint8_t _reserved[5]; ///< Zero; room to grow.
+  /** Zero; room to grow. A byte other than zero is refused with
+   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[5];
   /** Called when a file names an ICC profile rather than carrying one.
    *
    * BMP's PROFILE_LINKED is the case: the header holds a file path. This
@@ -981,7 +983,9 @@ typedef struct {
    * Ignored for non-WebP. */
   uint8_t webp_exact;
 
-  /** Zero; room to grow. */
+  /** Zero; room to grow. A byte other than zero is refused with
+   * GIMG_ERR_INVALID and a GIMG_DIAG_ERROR in the save report naming it
+   * (until 2026-11-30 it was ignored). */
   uint8_t _reserved[4];
 
   /** Resource limits for this save, or NULL. Only GIMG_Limits.max_memory is
@@ -1432,7 +1436,9 @@ typedef struct {
   uint8_t anim_backward;
   /** Zero; room to grow.  The two animation fields took the last two bytes
    * of the old reserve, so it was made eight again (the struct grew by
-   * eight bytes, which its struct_size header carries). */
+   * eight bytes, which its struct_size header carries). A byte other than
+   * zero is refused with GIMG_ERR_INVALID (until 2026-11-30 it was
+   * ignored). */
   uint8_t _reserved[8];
   /** Where the decode reports what it recovered from, or NULL for nothing.
    *

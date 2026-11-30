@@ -158,7 +158,7 @@ GIMG_NODISCARD static GIMG_Result gimg_color_endpoint_from_info(
   // with no bytes, are no description whichever path below reads them.
   const GIMG_Result cannot_be_one =
       is_dest ? GIMG_ERR_INVALID : GIMG_ERR_INTERNAL;
-  if (!gimg_color_info_usable(in)) {
+  if (!GIMG_RESERVED_ZERO(in) || !gimg_color_info_usable(in)) {
     return cannot_be_one;
   }
   if (in->icc_bytes && in->icc_size > 0u) {
@@ -652,8 +652,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster *
   if (!src || !options || !out_raster) {
     return GIMG_ERR_INVALID;
   }
+  // `_reserved` too, the options' own and the destination description's: a
+  // byte there is a field this build does not have.
   if (!GIMG_STRUCT_VALID(options, GIMG_Color_Transform_Options,
-          GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC)) {
+          GIMG_COLOR_TRANSFORM_OPTIONS_MAGIC) ||
+      !GIMG_RESERVED_ZERO(options) || !GIMG_RESERVED_ZERO(&options->dest)) {
     return GIMG_ERR_INVALID;
   }
   // An intent past the enum, or a flag bit libs/color does not define, is

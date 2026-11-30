@@ -45,6 +45,7 @@
 #include <ghoti.io/image/meta.h>
 #include <stddef.h>
 
+#include "../core/struct_header_internal.h"
 #include "codec_internal.h"
 #include "jpeg/jpeg_internal.h"
 
@@ -52,7 +53,7 @@ bool gimg_load_options_in_range(const GIMG_Load_Options * options) {
   if (!options) {
     return true;
   }
-  return options->strict <= 1u &&
+  return GIMG_RESERVED_ZERO(options) && options->strict <= 1u &&
       options->bmp_rgb32_alpha <= GIMG_BMP_RGB32_ALPHA_HEURISTIC &&
       options->tiff_narrowing <= GIMG_TIFF_NARROW_TRUNCATE &&
       options->webp_late_alph <= GIMG_WEBP_LATE_ALPH_APPLY;
@@ -63,7 +64,7 @@ bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {
     return true;
   }
   const uint8_t p = options->jpeg_precision;
-  return options->strict <= 1u &&
+  return GIMG_RESERVED_ZERO(options) && options->strict <= 1u &&
       options->jpeg_zero_fill_truncated_scans <= 1u &&
       options->jpeg_hierarchical_unclamped <= 1u &&
       options->jpeg_chroma_upsampling <= GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE &&
@@ -138,7 +139,11 @@ const char * gimg_save_options_refusal(const GIMG_Save_Options * o) {
     return NULL;
   }
   const uint8_t t = o->exif_thumbnail_format;
-  const char * why = (unsigned)o->metadata_policy >=
+  const char * why = !GIMG_RESERVED_ZERO(o)
+      ? "_reserved is not zero: it is the room a later field takes, and a "
+        "byte set there is a field this library does not have; initialise "
+        "the options with GIMG_SAVE_OPTIONS_INIT or gimg_save_options_init"
+      : (unsigned)o->metadata_policy >=
           (unsigned)GIMG_META_POLICY_COUNT
       ? "metadata_policy is not a GIMG_Meta_Policy: it is one of "
         "GIMG_META_PRESERVE_ALL to GIMG_META_KEEP_COMMON_ONLY"

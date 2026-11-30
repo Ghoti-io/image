@@ -275,7 +275,10 @@ GIMG_NODISCARD GIMG_Result gimg_pixel_format_check(
     return GIMG_ERR_INVALID;
   }
   GIMG_Pixel_Format resolved = *format;
-  if (resolved.alpha_form > GIMG_ALPHA_PREMULTIPLIED) {
+  // `_reserved` holding a byte is a field this build does not have; the
+  // built-in formats and gimg_pixel_format_multichannel() zero it.
+  if (!GIMG_RESERVED_ZERO(&resolved) ||
+      resolved.alpha_form > GIMG_ALPHA_PREMULTIPLIED) {
     return GIMG_ERR_INVALID;
   }
   if ((unsigned)resolved.channel_model >= (unsigned)GIMG_CHANNEL_COUNT ||

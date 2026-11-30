@@ -168,8 +168,23 @@ and the arguments of the same kind - `gimg_ops_palette_from_raster()`'s
 `GIMG_ERR_UNSUPPORTED` (resize), `GIMG_ERR_INTERNAL` (quantize, apply) or,
 for a `max_colors` above 256, read as 256.
 
-**Not checked:** the `_reserved` bytes, which no call in the library reads,
-and the fields whose every value is defined - `jpeg_restart_interval`,
+**`_reserved` is zero.** Every struct a caller fills - the load, decode and
+save options, **GIMG_Limits**, **GIMG_Pixel_Format**, **GIMG_Palette**, the
+resize, quantize and colour-transform options, and the **GCOL_Color_Info** a
+caller hands this library (the transform's `dest`, and
+`gimg_raster_set_color_info()`'s) - has a `_reserved` array that is the room a
+later field takes. A byte set there is a field this build does not have, set
+by a caller who expected it to mean something, so it is `GIMG_ERR_INVALID` at
+the entry point that takes the struct, before anything is read (a save also
+puts a `GIMG_DIAG_ERROR` naming it in its report). The initialisers -
+`GIMG_*_INIT`, `gimg_*_init()`, `gimg_*_default()`,
+`gcol_color_info_default()`, the built-in pixel formats,
+`gimg_pixel_format_multichannel()` and the palette builders - zero it. Until
+2026-11-30 it was not read. What the library writes and the caller only reads
+(**GIMG_Diagnostic**, **GIMG_Save_Report**, **GIMG_Probe_Result**) is not
+judged.
+
+**Not checked:** the fields whose every value is defined - `jpeg_restart_interval`,
 `gif_loop_count`, `tiff_rows_per_strip` (a count at least a page's height
 writes the page as one strip), the pointers and the limits (whose header is
 checked, @ref api_options_struct_header).
@@ -189,7 +204,7 @@ checked, @ref api_options_struct_header).
 | `webp_late_alph` | For WebP: what becomes of an `ALPH` chunk after the `VP8 ` bitstream it would be the alpha of, which RFC 9649 section 2.7's order does not allow (damage, reported under either value, and refused by a strict load). `GIMG_WEBP_LATE_ALPH_IGNORE` (0, default) ignores it, as dwebp does; `GIMG_WEBP_LATE_ALPH_APPLY` (1) applies it in a still image whose VP8X declares alpha, which is image-rs's reading (the two references disagree there, so both are offered). In a frame, in the simple format and under a VP8X without the alpha flag every reference that reads the file ignores it, and so does this under either value. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. Until 2026-11-30 such an ALPH was applied everywhere, without a report. |
 | `icc_resolver` | Called when a file names an ICC profile rather than carrying one - BMP's `PROFILE_LINKED` is the case. The library never opens the path itself; it hands the path over and takes bytes back, so the decision sits with the code that knows where the image came from. Return `GIMG_OK` with the bytes to attach them, or anything else to leave the image untagged, which is not an error. The bytes are copied before the call returns. Unset (the default) means no profile is resolved and the path is reported as `GCOL_Color_Info.icc_linked_path`. |
 | `icc_resolver_user` | Passed to `icc_resolver` untouched. |
-| `_reserved` | Reserved; set to zero. |
+| `_reserved` | Reserved; zero. Any other byte is `GIMG_ERR_INVALID` (@ref api_options_values). |
 
 Used by `gimg_doc_load()`.
 
@@ -481,7 +496,7 @@ otherwise. The ICO and WebP writers have none.
 | `jpeg_hierarchical_unclamped` | JPEG hierarchical sequences only. `0` (default): a non-differential DCT frame is clamped to 0..2^P - 1 before the frames after it are added to it, as T.81 A.3.1 ends its decoding. `1`: it is kept unclamped until the sequence is complete, which is how the ISO reference codec reads and writes these files; its files decode exactly only so where a base frame leaves the sample range. The two differ nowhere else. Any value other than 0 or 1 is `GIMG_ERR_INVALID`. See \ref format_jpeg "JPEG". |
 | `anim_keep` | GIF, APNG and animated WebP: the most the canvases a document keeps between decodes (the checkpoints, and the window below) may hold together, as a share of this decode's `max_memory`. **GIMG_ANIM_KEEP_DEFAULT** (0) is a quarter; 1 to 100 (**GIMG_ANIM_KEEP_MAX_PERCENT**) is that percentage, rounded down; with `max_memory` `GIMG_LIMIT_NONE` there is no ceiling; **GIMG_ANIM_KEEP_NONE** (255) keeps none. The canvas the last decode ended on, which a forward walk starts from, is kept whatever this says. A canvas is taken only when the cap has room and given back when the decode then runs out of memory, so this changes speed, never whether a decode succeeds or what it returns. Any other value (101 to 254) is `GIMG_ERR_INVALID`, for every format. Until 2026-11-30 the share was a quarter, fixed. |
 | `anim_backward` | GIF, APNG and animated WebP: how a decode that steps backwards is served. **GIMG_ANIM_BACKWARD_BOUNDED** (0, default): from the latest checkpoint at or below the frame, so no decode draws more than k = ceil(sqrt(N)) frames in any order, and a reverse walk draws about N(k+1)/2. **GIMG_ANIM_BACKWARD_WINDOW**: a decode that draws up from a checkpoint also keeps the canvases between it and its frame (at most k - 1), so a reverse walk draws about 2N frames, for up to twice the checkpoints' memory, within `anim_keep`'s ceiling (a checkpoint has the first claim). The pixels are the same. Any other value is `GIMG_ERR_INVALID`, for every format. |
-| `_reserved` | Reserved; set to zero. |
+| `_reserved` | Reserved; zero. Any other byte is `GIMG_ERR_INVALID` (@ref api_options_values). |
 | `diagnostics` | Pointer to a caller-initialized **GIMG_Diagnostics**, or `NULL`. The decode appends one `GIMG_DIAG_WARNING` per recovery (or, under `strict`, the `GIMG_DIAG_ERROR` of the one refused) and keeps what the list already holds. Asking for it changes no pixel. If the list cannot grow the decode fails with `GIMG_ERR_OOM` and returns no raster. |
 
 Used by `gimg_item_decode()` and `gimg_item_ensure_decoded()`. A default struct

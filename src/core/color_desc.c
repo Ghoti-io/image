@@ -48,6 +48,7 @@
 
 #include "alloc_internal.h"
 #include "color_desc_internal.h"
+#include "struct_header_internal.h"
 
 /* Not isfinite: the Windows headers' macro converts its argument to float on
  * one path, which -Wfloat-conversion refuses. libs/color says the same. */
@@ -303,7 +304,8 @@ GIMG_NODISCARD GIMG_Result gimg_color_info_check(
     const GIMG_Allocator * allocator, const GCOL_Color_Info * info,
     bool * out_ok) {
   *out_ok = false;
-  if (!gimg_color_info_usable(info)) {
+  // A caller's `_reserved` byte is a field this build does not have.
+  if (!GIMG_RESERVED_ZERO(info) || !gimg_color_info_usable(info)) {
     return GIMG_OK;
   }
   if (!info->icc_bytes) {

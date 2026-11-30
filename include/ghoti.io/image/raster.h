@@ -152,7 +152,9 @@ typedef struct {
    * GIMG_Alpha_Form.
    */
   uint8_t alpha_form;
-  uint8_t _reserved[4]; ///< Zero; room to grow.
+  /** Zero; room to grow. A byte other than zero is refused with
+   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[4];
 } GIMG_Pixel_Format;
 
 /**

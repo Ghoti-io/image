@@ -56,8 +56,30 @@ extern "C" {
   ((p)->struct_size == (uint32_t)sizeof(TYPE) && (p)->struct_magic == (MAGIC))
 
 /** Whether @p limits is NULL or made by its initialiser. */
+/**
+ * Whether the @p n bytes at @p p are all zero: a caller-filled struct's
+ * `_reserved`, which is the room a later field takes. A non-zero byte there
+ * is a field this build does not know, set by a caller who expected it to
+ * mean something, so every entry point that takes such a struct refuses it
+ * with GIMG_ERR_INVALID rather than ignore it. The library's own `*_INIT`
+ * macros and `*_init`/`*_default` functions zero it.
+ */
+static inline bool gimg_reserved_zero(const uint8_t * p, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    if (p[i] != 0u) {
+      return false;
+    }
+  }
+  return true;
+}
+
+#define GIMG_RESERVED_ZERO(s)                                                  \
+  gimg_reserved_zero((s)->_reserved, sizeof((s)->_reserved))
+
 static inline bool gimg_limits_valid(const GIMG_Limits * limits) {
-  return !limits || GIMG_STRUCT_VALID(limits, GIMG_Limits, GIMG_LIMITS_MAGIC);
+  return !limits ||
+      (GIMG_STRUCT_VALID(limits, GIMG_Limits, GIMG_LIMITS_MAGIC) &&
+          GIMG_RESERVED_ZERO(limits));
 }
 
 /** Whether @p d is NULL or a list its initialiser made. */

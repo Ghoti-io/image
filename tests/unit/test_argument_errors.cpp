@@ -215,6 +215,13 @@ GIMG_Pixel_Format FormatWith(std::function<void(GIMG_Pixel_Format &)> edit,
 
 /** Limits zeroed by hand rather than by their initialiser. */
 const GIMG_Limits kBadLimits = {};
+/** Limits from their initialiser with a byte set in `_reserved`: a field
+ * this build does not have (GIMG_ERR_INVALID since 2026-11-30). */
+GIMG_Limits ReservedLimits() {
+  GIMG_Limits l = GIMG_LIMITS_INIT;
+  l._reserved[sizeof l._reserved - 1u] = 1u;
+  return l;
+}
 /** Limits that refuse any raster of more than one pixel. */
 GIMG_Limits OnePixel() {
   GIMG_Limits l = GIMG_LIMITS_INIT;
@@ -567,6 +574,42 @@ std::vector<Row> Rows() {
   add("ops_transform_color", "null_options", [](Scratch & s) { return gimg_ops_transform_color(s.Raster(), nullptr, &g_out); });
   add("ops_transform_color", "null_out", [](Scratch & s) { GIMG_Color_Transform_Options o; gimg_color_transform_options_init_srgb(&o, sizeof o); return gimg_ops_transform_color(s.Raster(), &o, nullptr); });
   add("ops_transform_color", "options_not_initialised", [](Scratch & s) { GIMG_Color_Transform_Options o; std::memset(&o, 0, sizeof o); return gimg_ops_transform_color(s.Raster(), &o, &g_out); });
+
+  // ------------------------------------------- `_reserved` holding a byte
+  // Every struct a caller fills, at the entry points that take it: the byte
+  // is a field this build does not have. The library's own initialisers zero
+  // it (StructReserved below); until 2026-11-30 it was not read.
+  add("doc_load", "options_reserved_set", [](Scratch & s) { GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT; o._reserved[0] = 1; return gimg_doc_load(s.Input(), &o, nullptr, &g_doc); });
+  add("doc_load", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT; o.limits = &l; return gimg_doc_load(s.Input(), &o, nullptr, &g_doc); });
+  add("item_decode", "options_reserved_set", [](Scratch & s) { GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT; o._reserved[7] = 1; return gimg_item_decode(gimg_doc_item(s.Loaded("png"), 0), &o, &g_out); });
+  add("item_decode", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT; o.limits = &l; return gimg_item_decode(gimg_doc_item(s.Loaded("png"), 0), &o, &g_out); });
+  add("doc_save", "options_reserved_set", [](Scratch & s) { GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT; o._reserved[3] = 1; return gimg_doc_save(s.Doc(), s.Output(), "png", &o, nullptr); });
+  add("doc_save", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT; o.limits = &l; return gimg_doc_save(s.Doc(), s.Output(), "png", &o, nullptr); });
+  add("raster_create", "format_reserved_set", [](Scratch &) { const auto f = FormatWith([](GIMG_Pixel_Format & x) { x._reserved[0] = 1; }); return gimg_raster_create(4, 4, &f, GIMG_RASTER_OWNED, nullptr, 0, &g_out); });
+  add("raster_create_with_limits", "limits_reserved_set", [](Scratch &) { const GIMG_Limits l = ReservedLimits(); return gimg_raster_create_with_limits(&l, 4, 4, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &g_out); });
+  add("raster_copy_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_raster_copy_with_limits(&l, s.Raster(), &g_out); });
+  add("doc_copy_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_doc_copy_with_limits(&l, s.Doc(), &g_doc); });
+  add("doc_from_raster_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_doc_from_raster_with_limits(&l, s.Raster(), &g_doc); });
+  add("item_copy_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_item_copy_with_limits(gimg_doc_item(s.Doc(), 0), gimg_doc_item(s.Doc(), 0), &l); });
+  add("raster_set_color_info", "info_reserved_set", [](Scratch & s) { GCOL_Color_Info i; gcol_color_info_default(&i); i._reserved[2] = 1; return gimg_raster_set_color_info(s.Raster(), &i); });
+  add("ops_apply_orientation_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_ops_apply_orientation_with_limits(s.Raster(), GIMG_ORIENTATION_FLIP_H, &l); });
+  add("ops_flip_horizontal_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_ops_flip_horizontal_with_limits(s.Raster(), &l); });
+  add("ops_rotate_90_cw_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_ops_rotate_90_cw_with_limits(s.Raster(), &l); });
+  add("ops_crop_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_ops_crop_with_limits(s.Raster(), 0, 0, 1, 1, &g_out, &l); });
+  add("ops_convert_pixel_format", "format_reserved_set", [](Scratch & s) { const auto f = FormatWith([](GIMG_Pixel_Format & x) { x._reserved[3] = 1; }); return gimg_ops_convert_pixel_format(s.Raster(), &f, &g_out); });
+  add("ops_convert_pixel_format_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_ops_convert_pixel_format_with_limits(s.Raster(), &GIMG_PIXEL_RGBA8, &g_out, &l); });
+  add("ops_convert_bit_depth_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); return gimg_ops_convert_bit_depth_with_limits(s.Raster(), 16, &g_out, &l); });
+  add("ops_count_colors_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); size_t n = 0; bool exact = false; return gimg_ops_count_colors_with_limits(s.Raster(), 256, &n, &exact, &l); });
+  add("ops_palette_from_raster_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Palette p; return gimg_ops_palette_from_raster_with_limits(s.Raster(), 256, &p, &l); });
+  add("ops_resize", "options_reserved_set", [](Scratch & s) { GIMG_Resize_Options o = GIMG_RESIZE_OPTIONS_INIT; o._reserved[0] = 1; return gimg_ops_resize(s.Raster(), 2, 2, &o, &g_out); });
+  add("ops_resize", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Resize_Options o = GIMG_RESIZE_OPTIONS_INIT; o.limits = &l; return gimg_ops_resize(s.Raster(), 2, 2, &o, &g_out); });
+  add("ops_palette_build", "options_reserved_set", [](Scratch & s) { const GIMG_Raster * a[1] = {s.Raster()}; GIMG_Quantize_Options o = GIMG_QUANTIZE_OPTIONS_INIT; o._reserved[5] = 1; GIMG_Palette p; return gimg_ops_palette_build(a, 1, &o, &p); });
+  add("ops_quantize", "options_reserved_set", [](Scratch & s) { GIMG_Quantize_Options o = GIMG_QUANTIZE_OPTIONS_INIT; o._reserved[0] = 1; return gimg_ops_quantize(s.Raster(), &o, &g_out, nullptr); });
+  add("ops_palette_apply", "palette_reserved_set", [](Scratch & s) { GIMG_Palette p = {}; p.count = 1; p._reserved[1] = 1; return gimg_ops_palette_apply(s.Raster(), &p, GIMG_DITHER_NONE, &g_out); });
+  add("ops_palette_apply_with_limits", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Palette p = {}; p.count = 1; return gimg_ops_palette_apply_with_limits(s.Raster(), &p, GIMG_DITHER_NONE, &g_out, &l); });
+  add("ops_transform_color", "options_reserved_set", [](Scratch & s) { GIMG_Color_Transform_Options o; gimg_color_transform_options_init_srgb(&o, sizeof o); o._reserved[4] = 1; return gimg_ops_transform_color(s.Raster(), &o, &g_out); });
+  add("ops_transform_color", "dest_reserved_set", [](Scratch & s) { GIMG_Color_Transform_Options o; gimg_color_transform_options_init_srgb(&o, sizeof o); o.dest._reserved[0] = 1; return gimg_ops_transform_color(s.Raster(), &o, &g_out); });
+  add("ops_transform_color", "limits_reserved_set", [](Scratch & s) { const GIMG_Limits l = ReservedLimits(); GIMG_Color_Transform_Options o; gimg_color_transform_options_init_srgb(&o, sizeof o); o.limits = &l; return gimg_ops_transform_color(s.Raster(), &o, &g_out); });
   return rows;
 }
 // clang-format on
@@ -654,6 +697,79 @@ INSTANTIATE_TEST_SUITE_P(EveryFunction, ArgumentErrors,
 // A refused setter leaves the object as it was, and one handed a value in
 // range stores it: a refusal that stored anyway, or a setter that refused a
 // value it should take, would each pass the rows above.
+/** Every byte of @p r zero. */
+template <size_t N> bool all_zero(const uint8_t (&r)[N]) {
+  for (uint8_t b : r) {
+    if (b != 0u) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The other half of the `_reserved` rows: what the library hands a caller to
+// fill holds zero there, so a struct it made is never refused for it. The
+// options' `*_INIT` macros and `*_default()` functions are held to zero past
+// their header by test_struct_headers.cpp; these are the rest.
+TEST(StructReserved, EveryInitialiserTheLibraryGivesZeroesIt) {
+  {
+    GIMG_Color_Transform_Options o;
+    std::memset(&o, 0xA5, sizeof o);
+    gimg_color_transform_options_init(&o, sizeof o);
+    EXPECT_TRUE(all_zero(o._reserved));
+    EXPECT_TRUE(all_zero(o.dest._reserved));
+    std::memset(&o, 0xA5, sizeof o);
+    gimg_color_transform_options_init_srgb(&o, sizeof o);
+    EXPECT_TRUE(all_zero(o._reserved));
+    EXPECT_TRUE(all_zero(o.dest._reserved));
+  }
+  {
+    GCOL_Color_Info i;
+    std::memset(&i, 0xA5, sizeof i);
+    gcol_color_info_default(&i);
+    EXPECT_TRUE(all_zero(i._reserved)) << "libs/color's default";
+  }
+  for (const GIMG_Pixel_Format * f : {&GIMG_PIXEL_RGBA8, &GIMG_PIXEL_RGBA16,
+           &GIMG_PIXEL_GRAY8, &GIMG_PIXEL_GRAY16, &GIMG_PIXEL_GRAY12,
+           &GIMG_PIXEL_RGBA12, &GIMG_PIXEL_CMYK8, &GIMG_PIXEL_CMYK12,
+           &GIMG_PIXEL_CMYK16, &GIMG_PIXEL_RGBAF32, &GIMG_PIXEL_GRAYF32}) {
+    EXPECT_TRUE(all_zero(f->_reserved));
+  }
+  for (uint8_t n : {1u, 2u, 4u, 9u}) {
+    GIMG_Pixel_Format f;
+    std::memset(&f, 0xA5, sizeof f);
+    ASSERT_EQ(gimg_pixel_format_multichannel(n, 8, &f), GIMG_OK);
+    EXPECT_TRUE(all_zero(f._reserved)) << (int)n << " channels";
+  }
+  {
+    Scratch s;
+    GIMG_Raster * r = s.Raster();
+    GIMG_Palette p;
+    std::memset(&p, 0xA5, sizeof p);
+    ASSERT_EQ(gimg_ops_palette_from_raster(r, 256, &p), GIMG_OK);
+    EXPECT_TRUE(all_zero(p._reserved)) << "palette_from_raster";
+    GIMG_Raster * out = nullptr;
+    EXPECT_EQ(gimg_ops_palette_apply(r, &p, GIMG_DITHER_NONE, &out), GIMG_OK)
+        << "a palette the library made is taken back";
+    gimg_raster_destroy(out);
+    const GIMG_Raster * a[1] = {r};
+    std::memset(&p, 0xA5, sizeof p);
+    ASSERT_EQ(gimg_ops_palette_build(a, 1, nullptr, &p), GIMG_OK);
+    EXPECT_TRUE(all_zero(p._reserved)) << "palette_build";
+    GIMG_Raster * q = nullptr;
+    std::memset(&p, 0xA5, sizeof p);
+    ASSERT_EQ(gimg_ops_quantize(r, nullptr, &q, &p), GIMG_OK);
+    EXPECT_TRUE(all_zero(p._reserved)) << "quantize";
+    gimg_raster_destroy(q);
+    // A raster's own format, which gimg_raster_format() hands back for a
+    // caller to pass on, is one a conversion takes.
+    EXPECT_TRUE(all_zero(gimg_raster_format(r)->_reserved));
+    EXPECT_EQ(gimg_ops_convert_pixel_format(r, gimg_raster_format(r), &out),
+        GIMG_OK);
+    gimg_raster_destroy(out);
+  }
+}
+
 TEST(SetterRefusals, LeaveTheObjectAsItWas) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(GIMG_OK, gimg_doc_create(&doc));

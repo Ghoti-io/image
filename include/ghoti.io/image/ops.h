@@ -335,7 +335,9 @@ typedef struct {
   uint32_t struct_magic; ///< Header: ::GIMG_RESIZE_OPTIONS_MAGIC.
   GIMG_Resample_Filter filter; ///< Default GIMG_FILTER_AUTO.
   GIMG_Resample_Space space;   ///< Default GIMG_RESAMPLE_SPACE_ENCODED.
-  uint8_t _reserved[8]; ///< Zero; room to grow.
+  /** Zero; room to grow. A byte other than zero is refused with
+   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[8];
   /**
    * Hold the resize to these limits (see the Memory note at the top of this
    * file): max_decoded_pixels bounds the destination, max_memory the
@@ -576,7 +578,9 @@ typedef struct {
   GCOL_Color_Info dest;           ///< Destination colour description.
   GCOL_Rendering_Intent intent;   ///< Rendering intent; defaults to relative colorimetric.
   uint32_t flags;                 ///< GCOL_TRANSFORM_* flags passed to libs/color.
-  uint8_t _reserved[8];           ///< Zero; room to grow.
+  /** Zero; room to grow. A byte other than zero is refused with
+   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[8];
   /**
    * Hold the transform to these limits (see the Memory note at the top of this
    * file): max_decoded_pixels bounds the result, max_memory the result, the
@@ -784,7 +788,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_alpha_unpremultiply(GIMG_Raster * raste
 typedef struct {
   uint8_t entries[GIMG_PALETTE_MAX_ENTRIES][4]; ///< R, G, B, A per entry.
   uint16_t count;                               ///< Entries in use, 1 to 256.
-  uint8_t _reserved[6];                         ///< Zero; room to grow.
+  /** Zero; room to grow. A byte other than zero is refused with
+   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[6];
 } GIMG_Palette;
 
 /**
@@ -838,7 +844,9 @@ typedef struct {
   uint16_t max_colors;
   GIMG_Quantize_Method method; ///< How to choose them.
   GIMG_Dither dither;          ///< What to do with the rounding error.
-  uint8_t _reserved[8];        ///< Zero; room to grow.
+  /** Zero; room to grow. A byte other than zero is refused with
+   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[8];
   /**
    * Hold the call to these limits (see the Memory note at the top of this
    * file). Read by gimg_ops_quantize(), which holds the histogram, the

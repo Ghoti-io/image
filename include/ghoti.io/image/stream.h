@@ -553,7 +553,9 @@ typedef struct GIMG_Limits {
    * so a cap cannot be stepped around by nesting a bitstream in a frame.
    */
   size_t max_chunk_size;
-  uint8_t _reserved[8]; ///< Zero; room to grow.
+  /** Zero; room to grow. A byte other than zero is refused with
+   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[8];
 } GIMG_Limits;
 
 /** GIMG_Limits.struct_magic. */
