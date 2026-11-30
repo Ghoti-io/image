@@ -1468,3 +1468,22 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
   *out_raster = raster;
   return GIMG_OK;
 }
+
+void gimg_tiff_ycbcr_to_rgba8(const double luma[3],
+    const double reference_black_white[6], const unsigned char * ycbcr,
+    size_t count, unsigned char * rgba) {
+  // The conversion a TIFF page's YCbCr gets, given only what it reads from
+  // the directory: one formula, whoever's samples they are.
+  gimg_tiff_ifd_t ifd;
+  memset(&ifd, 0, sizeof(ifd));
+  ifd.luma_red = luma[0];
+  ifd.luma_green = luma[1];
+  ifd.luma_blue = luma[2];
+  memcpy(ifd.reference_black_white, reference_black_white,
+      sizeof(ifd.reference_black_white));
+  for (size_t i = 0; i < count; i++) {
+    tiff_ycbcr_to_rgb(&ifd, ycbcr[(i * 3u)], ycbcr[(i * 3u) + 1u],
+        ycbcr[(i * 3u) + 2u], rgba + (i * 4u));
+    rgba[(i * 4u) + 3u] = 255u;
+  }
+}

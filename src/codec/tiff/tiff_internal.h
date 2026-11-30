@@ -689,4 +689,18 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
 
 void gimg_tiff_free_doc_state(GIMG_Codec * codec, void * codec_private);
 
+/**
+ * @p count YCbCr triples at @p ycbcr as RGBA8 at @p rgba (alpha 255), by
+ * the conversion a TIFF page's YCbCr gets (TIFF 6.0 sections 20 and 21:
+ * ReferenceBlackWhite's expansion, then the matrix @p luma's LumaRed,
+ * LumaGreen and LumaBlue make). @p luma and @p reference_black_white are
+ * the values a directory states, checked as the TIFF loader checks them
+ * (each coefficient in (0, 1); each reference pair black >= 0, white above
+ * it and at most 65535). An Exif thumbnail in TIFF 6.0 YCbCr form is read
+ * through this, so the two agree.
+ */
+void gimg_tiff_ycbcr_to_rgba8(const double luma[3],
+    const double reference_black_white[6], const unsigned char * ycbcr,
+    size_t count, unsigned char * rgba);
+
 #endif // GHOTI_IO_GIMG_SRC_CODEC_TIFF_TIFF_INTERNAL_H

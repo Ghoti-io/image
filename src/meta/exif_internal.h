@@ -76,11 +76,25 @@ extern "C" {
 #define GIMG_EXIF_TAG_JPEG_TABLES UINT16_C(0x015B)
 /** PlanarConfiguration: 1 chunky, 2 planar (TIFF 6.0 section 8). */
 #define GIMG_EXIF_TAG_PLANAR_CONFIGURATION UINT16_C(0x011C)
+/** SamplesPerPixel (IFD1 uncompressed). Exif 2.3's default is 3. */
+#define GIMG_EXIF_TAG_SAMPLES_PER_PIXEL UINT16_C(0x0115)
+/** RowsPerStrip (IFD1 uncompressed). Default: the whole image. */
+#define GIMG_EXIF_TAG_ROWS_PER_STRIP UINT16_C(0x0116)
+/** YCbCrCoefficients: 3 RATIONAL, LumaRed, LumaGreen, LumaBlue. */
+#define GIMG_EXIF_TAG_YCBCR_COEFFICIENTS UINT16_C(0x0211)
+/** YCbCrSubSampling: 2 SHORT, horizontal then vertical. */
+#define GIMG_EXIF_TAG_YCBCR_SUBSAMPLING UINT16_C(0x0212)
+/** YCbCrPositioning: 1 centered, 2 co-sited. */
+#define GIMG_EXIF_TAG_YCBCR_POSITIONING UINT16_C(0x0213)
+/** ReferenceBlackWhite: 6 RATIONAL. */
+#define GIMG_EXIF_TAG_REFERENCE_BLACK_WHITE UINT16_C(0x0214)
 
 /** TIFF type SHORT (16-bit). */
 #define GIMG_EXIF_TYPE_SHORT 3
 /** TIFF type LONG (32-bit). */
 #define GIMG_EXIF_TYPE_LONG 4
+/** TIFF type RATIONAL (two LONGs, numerator and denominator). */
+#define GIMG_EXIF_TYPE_RATIONAL 5
 /** TIFF type UNDEFINED (opaque bytes). */
 #define GIMG_EXIF_TYPE_UNDEFINED 7
 
@@ -180,18 +194,67 @@ GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_holds_thumbnail(
     const void * tiff, size_t size, bool * out_holds);
 
 /**
- * Whether IFD1 describes an uncompressed thumbnail in a form Exif 2.3 allows
- * (4.5.8: baseline TIFF RGB, or TIFF 6.0 YCbCr; PlanarConfiguration 1 or 2)
- * that gimg_exif_embedded_thumbnail_uncompressed() does not read: YCbCr, or
- * planar RGB. A thumbnail dropped for that is a valid one the document cannot
- * hold, not damage.
- *
- * @param out_allowed_unread Set to whether it does.
- * @return GIMG_OK; GIMG_ERR_CORRUPT when the directories up to IFD1's entry
- *   table cannot be read; GIMG_ERR_INTERNAL for a null argument.
+ * The samples of an uncompressed IFD1 thumbnail in a form
+ * gimg_exif_embedded_thumbnail_uncompressed() does not take: TIFF 6.0 YCbCr
+ * (PlanarConfiguration 1 or 2), or RGB with PlanarConfiguration 2 - the
+ * forms besides chunky RGB that Exif 2.3 4.5.8 and Table 21 allow.
  */
-GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_thumbnail_form(
-    const void * tiff, size_t size, bool * out_allowed_unread);
+typedef struct {
+  uint32_t width, height;
+  /** The samples are Y, Cb, Cr (chroma repeated over its subsampling
+   * unit); otherwise R, G, B. */
+  bool ycbcr;
+  /** The thumbnail breaks a rule of Exif 2.3 or TIFF 6.0 that leaves it a
+   * reading, and was read that way: no YCbCrSubSampling (mandatory in Exif;
+   * TIFF's default of 2, 2 is used), a subsampling other than Exif's 2, 1 and
+   * 2, 2 (1, 2, 3 or 4 in each field, read by section 21's layout), a size
+   * that is not a whole number of subsampling units (read padded), a
+   * YCbCrPositioning other than 1 or 2 (the reading does not depend on it),
+   * or YCbCrCoefficients or ReferenceBlackWhite that are not a conversion
+   * (the defaults are used, as the TIFF reader uses them). The caller says
+   * so, as damage. */
+  bool off_spec;
+  /** LumaRed, LumaGreen, LumaBlue: YCbCrCoefficients, else 0.299, 0.587,
+   * 0.114 (Exif 2.3's default, Annex D's sYCC, which is TIFF's). */
+  double luma[3];
+  /** ReferenceBlackWhite, else 0, 255, 128, 255, 128, 255: the full range,
+   * which is what TIFF readers take when the tag is absent. Exif 2.3 writes
+   * 0, 255, 0, 128, 0, 128 as its default, which under TIFF 6.0 section
+   * 20's expansion puts zero chroma at code 0 and none below it: no green
+   * is reachable and the 128 a writer gives a gray pixel reads as saturated
+   * magenta, which no Exif writer means; the one decoder of this form
+   * (libtiff, given the same directory) reads the full range. */
+  double reference_black_white[6];
+  /** width * height * 3 samples, chunky, allocated with the allocator. */
+  unsigned char * samples;
+} gimg_exif_thumb_samples_t;
+
+/**
+ * Read IFD1's uncompressed thumbnail when it is TIFF 6.0 YCbCr, chunky or
+ * planar, or planar RGB, by TIFF 6.0 section 21's layout (a chunky unit is
+ * the luma of h by v pixels, then Cb, then Cr; a planar image has a luma
+ * plane and two chroma planes 1/h as wide and 1/v as tall), strip by strip
+ * as RowsPerStrip divides it. The chroma of a unit is given to each of its
+ * pixels, which is the nearest-sample reconstruction for both positionings
+ * (Exif 2.3 lets a reader that does not tell them apart follow TIFF's
+ * default, and this reading does not depend on it).
+ *
+ * @param allocator Allocator for out->samples (NULL = default).
+ * @param max_pixels The most pixels a thumbnail may have; more is damage.
+ * @param out Set; out->samples NULL unless a thumbnail was read, and freed
+ *   by the caller with @p allocator.
+ * @return GIMG_OK with out->samples NULL when IFD1 holds none of these
+ *   forms; GIMG_OK with them when one was read; GIMG_ERR_CORRUPT when it
+ *   holds one that cannot be read (a size of zero or past @p max_pixels,
+ *   samples other than three of eight bits, a subsampling of 0 or past 4,
+ *   RowsPerStrip not a multiple of the vertical subsampling over several
+ *   strips, a strip table of the wrong length, a strip past the block or
+ *   shorter than its samples, a PlanarConfiguration other than 1 or 2);
+ *   GIMG_ERR_OOM; GIMG_ERR_INTERNAL for a NULL argument.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_thumbnail_samples(
+    const GIMG_Allocator * allocator, const void * tiff, size_t size,
+    size_t max_pixels, gimg_exif_thumb_samples_t * out);
 
 /**
  * Get embedded uncompressed thumbnail from Exif (IFD1 Compression=1) if

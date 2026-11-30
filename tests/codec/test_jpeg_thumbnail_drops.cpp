@@ -163,6 +163,7 @@ struct Exif {
 const uint16_t SHORT = 3, LONG = 4;
 const uint16_t WIDTH = 0x100, LENGTH = 0x101, BITS = 0x102, COMPRESSION = 0x103,
                PHOTOMETRIC = 0x106, STRIP_OFFSETS = 0x111, PLANAR = 0x11C,
+               YCC_SUB = 0x212,
                STRIP_BYTES = 0x117, JIF = 0x201, JIF_LENGTH = 0x202;
 
 /** An uncompressed IFD1: @p w x @p h, @p bits, @p photometric, one strip. */
@@ -240,6 +241,31 @@ std::vector<Case> cases() {
     e.ifd1.erase(e.ifd1.begin() + 2); // no BitsPerSample
     e.ifd1[4].value = e.data_at();
     exif("uncompressed, no BitsPerSample", e, unread);
+  }
+  // Uncompressed YCbCr and planar RGB thumbnails (read since 2026-11-30)
+  // that cannot be read: each breaks Exif 2.3 or TIFF 6.0.
+  {
+    auto with = [](Exif e, std::vector<Entry> more) {
+      e.ifd1.insert(e.ifd1.end(), more.begin(), more.end());
+      e.ifd1[5].value = e.data_at();
+      return e;
+    };
+    exif("YCbCr, a subsampling of 0",
+        with(uncompressed(4, 4, 8, 6, 24, 24), {{YCC_SUB, SHORT, 2, 0x20000u}}),
+        unread);
+    exif("YCbCr, a subsampling of 5",
+        with(uncompressed(4, 4, 8, 6, 24, 24), {{YCC_SUB, SHORT, 2, 0x10005u}}),
+        unread);
+    exif("YCbCr, a strip shorter than its units",
+        with(uncompressed(4, 4, 8, 6, 23, 23), {{YCC_SUB, SHORT, 2, 0x20002u}}),
+        unread);
+    exif("YCbCr at 16 bits",
+        with(uncompressed(4, 4, 16, 6, 48, 48), {{YCC_SUB, SHORT, 2, 0x20002u}}),
+        unread);
+    exif("planar RGB, one strip for three planes",
+        with(uncompressed(4, 4, 8, 2, 48, 48), {{PLANAR, SHORT, 1, 2}}), unread);
+    exif("RGB, PlanarConfiguration 3",
+        with(uncompressed(4, 4, 8, 2, 48, 48), {{PLANAR, SHORT, 1, 3}}), unread);
   }
   // A JPEG (Compression 6) thumbnail whose bytes lie past the block, and one
   // whose length is zero.
@@ -376,10 +402,18 @@ TEST(JpegThumbnailDrops, EveryDroppedThumbnailIsSaid) {
 // file was put together.
 TEST(JpegThumbnailDrops, TheSameShapesMadeGoodLoadTheirThumbnail) {
   const Bytes base = base_jpeg();
+  Exif ycc = uncompressed(4, 4, 8, 6, 24, 24);
+  ycc.ifd1.push_back({YCC_SUB, SHORT, 2, 0x20002u});
+  ycc.ifd1[5].value = ycc.data_at();
+  Exif planar_gray = uncompressed(4, 4, 8, 1, 16, 16);
+  planar_gray.ifd1.push_back({PLANAR, SHORT, 1, 2});
+  planar_gray.ifd1[5].value = planar_gray.data_at();
   const Exif shapes[] = {
       uncompressed(4, 4, 8, 2, 48, 48),
       uncompressed(4, 4, 8, 1, 16, 16),
       uncompressed(4, 4, 16, 1, 32, 32),
+      ycc,         // YCbCr 4:2:0, one sample of eight bits stated once
+      planar_gray, // one sample a pixel: the same bytes either way
   };
   for (const Exif & e : shapes) {
     const Loaded l = load(with_segment(base, 0xE1, e.payload()), true);
@@ -402,65 +436,9 @@ TEST(JpegThumbnailDrops, TheSameShapesMadeGoodLoadTheirThumbnail) {
 // A thumbnail behind another is not a drop: every thumbnail the file holds
 // is an item of its own (test_jpeg_jfif_exif.cpp).
 
-// Exif 2.3 4.5.8 allows an uncompressed thumbnail as baseline TIFF RGB or as
-// TIFF 6.0 YCbCr, chunky or planar (Table 21). This library reads RGB (and
-// gray) chunky. A YCbCr or planar RGB one is a valid file whose thumbnail the
-// document cannot hold: said, its cause UNREPRESENTABLE, and refused by a
-// strict load as GIMG_ERR_UNSUPPORTED, not as damage. A planar one used to
-// be read as though it were chunky, a thumbnail of the wrong colours said
-// nowhere. The controls: a PlanarConfiguration the TIFF field does not
-// define is damage, and a planar gray thumbnail (one sample a pixel, so the
-// same bytes either way) is read.
-TEST(JpegThumbnailDrops, AThumbnailExifAllowsInAFormNotReadIsUnrepresentable) {
-  const Bytes base = base_jpeg();
-  struct Form {
-    const char * name;
-    Exif e;
-    GIMG_Diag_Cause cause; ///< NONE: read, as item 1
-  };
-  std::vector<Form> forms;
-  {
-    Exif y = uncompressed(4, 4, 8, 6, 48, 48); // YCbCr, 4:4:4 bytes
-    forms.push_back({"YCbCr", y, GIMG_DIAG_CAUSE_UNREPRESENTABLE});
-    Exif p = uncompressed(4, 4, 8, 2, 48, 48);
-    p.ifd1.push_back({PLANAR, SHORT, 1, 2});
-    p.ifd1[5].value = p.data_at();
-    forms.push_back({"planar RGB", p, GIMG_DIAG_CAUSE_UNREPRESENTABLE});
-    Exif q = uncompressed(4, 4, 8, 2, 48, 48);
-    q.ifd1.push_back({PLANAR, SHORT, 1, 3});
-    q.ifd1[5].value = q.data_at();
-    forms.push_back({"control: PlanarConfiguration 3", q, GIMG_DIAG_CAUSE_DAMAGE});
-    Exif g = uncompressed(4, 4, 8, 1, 16, 16);
-    g.ifd1.push_back({PLANAR, SHORT, 1, 2});
-    g.ifd1[5].value = g.data_at();
-    forms.push_back({"control: planar gray", g, GIMG_DIAG_CAUSE_NONE});
-    Exif c = uncompressed(4, 4, 8, 2, 48, 48);
-    forms.push_back({"control: chunky RGB", c, GIMG_DIAG_CAUSE_NONE});
-  }
-  for (const Form & f : forms) {
-    SCOPED_TRACE(f.name);
-    const Bytes file = with_segment(base, 0xE1, f.e.payload());
-    const Loaded lenient = load(file, false);
-    ASSERT_EQ(lenient.load, GIMG_OK);
-    const Loaded strict = load(file, true);
-    if (f.cause == GIMG_DIAG_CAUSE_NONE) {
-      EXPECT_EQ(lenient.items, 2u);
-      EXPECT_TRUE(lenient.said.empty());
-      EXPECT_EQ(strict.load, GIMG_OK);
-      continue;
-    }
-    EXPECT_EQ(lenient.items, 1u) << "a thumbnail read in a form not read";
-    ASSERT_EQ(lenient.said.size(), 1u);
-    EXPECT_EQ(lenient.said[0], unread);
-    EXPECT_EQ(lenient.severity[0], GIMG_DIAG_WARNING);
-    EXPECT_EQ(lenient.cause[0], f.cause);
-    EXPECT_EQ(strict.load, f.cause == GIMG_DIAG_CAUSE_DAMAGE ? GIMG_ERR_CORRUPT
-                                                              : GIMG_ERR_UNSUPPORTED);
-    ASSERT_FALSE(strict.said.empty());
-    EXPECT_EQ(strict.severity.back(), GIMG_DIAG_ERROR);
-    EXPECT_EQ(strict.cause.back(), f.cause);
-  }
-}
+// Every uncompressed form Exif 2.3 allows is read (test_jpeg_jfif_exif.cpp);
+// until 2026-11-30 a YCbCr or planar RGB one was dropped as a valid file the
+// document could not hold.
 
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);

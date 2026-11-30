@@ -593,68 +593,6 @@ GIMG_NODISCARD GIMG_Result gimg_exif_normalize(const GIMG_Allocator * allocator,
   return GIMG_OK;
 }
 
-GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_thumbnail_form(
-    const void * tiff, size_t size, bool * out_allowed_unread) {
-  if (!tiff || !out_allowed_unread) {
-    return GIMG_ERR_INTERNAL;
-  }
-  *out_allowed_unread = false;
-  if (size < GIMG_EXIF_MIN_SIZE) {
-    return GIMG_OK;
-  }
-  const unsigned char * buf = (const unsigned char *)tiff;
-  int le = 0;
-  if (!exif_read_header(buf, &le)) {
-    return GIMG_ERR_CORRUPT;
-  }
-  uint32_t ifd0 = read_u32(buf + 4, le);
-  if (!exif_region_fits(ifd0, 2u, size)) {
-    return GIMG_ERR_CORRUPT;
-  }
-  uint16_t num0 = read_u16(buf + ifd0, le);
-  if (!exif_region_fits(ifd0, 2u + (uint64_t)num0 * 12u + 4u, size)) {
-    return GIMG_ERR_CORRUPT;
-  }
-  uint32_t ifd1 = read_u32(buf + ifd0 + 2 + (size_t)num0 * 12, le);
-  if (ifd1 == 0) {
-    return GIMG_OK;
-  }
-  if (!exif_region_fits(ifd1, 2u, size)) {
-    return GIMG_ERR_CORRUPT;
-  }
-  uint16_t num1 = read_u16(buf + ifd1, le);
-  if (!exif_region_fits(ifd1, 2u + (uint64_t)num1 * 12u, size)) {
-    return GIMG_ERR_CORRUPT;
-  }
-  uint16_t compression = 0, photometric = 0xFFFF, planar = 1;
-  for (uint16_t i = 0; i < num1; i++) {
-    const size_t off = ifd1 + 2 + (size_t)i * 12;
-    const uint16_t tag = read_u16(buf + off, le);
-    const uint16_t type = read_u16(buf + off + 2, le);
-    const uint32_t count = read_u32(buf + off + 4, le);
-    if (type != GIMG_EXIF_TYPE_SHORT || count != 1) {
-      continue;
-    }
-    const uint16_t v = read_u16(buf + off + 8, le);
-    if (tag == GIMG_EXIF_TAG_COMPRESSION) {
-      compression = v;
-    }
-    else if (tag == GIMG_EXIF_TAG_PHOTOMETRIC_INTERPRETATION) {
-      photometric = v;
-    }
-    else if (tag == GIMG_EXIF_TAG_PLANAR_CONFIGURATION) {
-      planar = v;
-    }
-  }
-  // Exif 2.3 4.5.8: an uncompressed thumbnail is baseline TIFF RGB or a TIFF
-  // 6.0 YCbCr image, chunky or planar (Table 21 lists PlanarConfiguration 1
-  // and 2). The reader takes RGB (and gray) chunky only.
-  *out_allowed_unread = compression == 1 &&
-      (photometric == 2 || photometric == 6) &&
-      (planar == 1 || planar == 2) && (photometric == 6 || planar == 2);
-  return GIMG_OK;
-}
-
 GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_holds_thumbnail(
     const void * tiff, size_t size, bool * out_holds) {
   if (!tiff || !out_holds) {
@@ -993,8 +931,8 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
   }
   // The strips of a planar thumbnail (Exif allows PlanarConfiguration 2) hold
   // one component after another, which the caller would copy as interleaved
-  // samples - a picture of the wrong colours, said nowhere. Not read here;
-  // gimg_exif_ifd1_thumbnail_form() says it is a form Exif allows.
+  // samples - a picture of the wrong colours, said nowhere. Not read here:
+  // gimg_exif_ifd1_thumbnail_samples() reads it.
   if (planar != 1 && photometric == 2) {
     return GIMG_OK; // One sample a pixel (gray) is the same either way.
   }
@@ -1036,6 +974,328 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
   *out_photometric = photometric;
   *out_data = out;
   *out_size = total_bytes;
+  return GIMG_OK;
+}
+
+/** One IFD1 entry: its type, count, and where its 12 bytes start. */
+typedef struct {
+  uint16_t type;
+  uint32_t count;
+  size_t at;
+  bool present;
+} exif_entry_t;
+
+/**
+ * Element @p i of a SHORT or LONG entry, bounds-checked; false for another
+ * type, an index past the count, or values past the block.
+ */
+static bool exif_entry_uint(const unsigned char * buf, size_t size, int le,
+    const exif_entry_t * e, uint32_t i, uint32_t * out) {
+  if (!e->present || i >= e->count ||
+      (e->type != GIMG_EXIF_TYPE_SHORT && e->type != GIMG_EXIF_TYPE_LONG)) {
+    return false;
+  }
+  const uint64_t w = e->type == GIMG_EXIF_TYPE_SHORT ? 2u : 4u;
+  uint64_t base = e->at + 8u;
+  if (w * e->count > 4u) {
+    base = read_u32(buf + e->at + 8u, le);
+  }
+  if (!exif_region_fits(base + w * i, w, size)) {
+    return false;
+  }
+  *out = w == 2u ? read_u16(buf + base + w * i, le)
+                 : read_u32(buf + base + w * i, le);
+  return true;
+}
+
+/**
+ * Element @p i of a RATIONAL entry as a double; false for another type, an
+ * index past the count, values past the block, or a zero denominator.
+ */
+static bool exif_entry_rational(const unsigned char * buf, size_t size,
+    int le, const exif_entry_t * e, uint32_t i, double * out) {
+  if (!e->present || i >= e->count || e->type != GIMG_EXIF_TYPE_RATIONAL) {
+    return false;
+  }
+  const uint64_t base = read_u32(buf + e->at + 8u, le) + 8u * (uint64_t)i;
+  if (!exif_region_fits(base, 8u, size)) {
+    return false;
+  }
+  const uint32_t num = read_u32(buf + base, le);
+  const uint32_t den = read_u32(buf + base + 4u, le);
+  if (den == 0u) {
+    return false;
+  }
+  *out = (double)num / (double)den;
+  return true;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_exif_ifd1_thumbnail_samples(
+    const GIMG_Allocator * allocator, const void * tiff, size_t size,
+    size_t max_pixels, gimg_exif_thumb_samples_t * out) {
+  if (!tiff || !out) {
+    return GIMG_ERR_INTERNAL;
+  }
+  memset(out, 0, sizeof(*out));
+  out->luma[0] = 0.299;
+  out->luma[1] = 0.587;
+  out->luma[2] = 0.114;
+  static const double full_range[6] = {0.0, 255.0, 128.0, 255.0, 128.0, 255.0};
+  memcpy(out->reference_black_white, full_range, sizeof(full_range));
+  if (size < GIMG_EXIF_MIN_SIZE) {
+    return GIMG_OK;
+  }
+  const unsigned char * buf = (const unsigned char *)tiff;
+  int le = 0;
+  if (!exif_read_header(buf, &le)) {
+    return GIMG_OK; // Not looked at here: the callers that read IFD1 say so.
+  }
+  const uint32_t ifd0 = read_u32(buf + 4, le);
+  if (!exif_region_fits(ifd0, 2u, size)) {
+    return GIMG_OK;
+  }
+  const uint16_t num0 = read_u16(buf + ifd0, le);
+  if (!exif_region_fits(ifd0, 2u + (uint64_t)num0 * 12u + 4u, size)) {
+    return GIMG_OK;
+  }
+  const uint32_t ifd1 = read_u32(buf + ifd0 + 2 + (size_t)num0 * 12, le);
+  if (ifd1 == 0u || !exif_region_fits(ifd1, 2u, size)) {
+    return GIMG_OK;
+  }
+  const uint16_t num1 = read_u16(buf + ifd1, le);
+  if (!exif_region_fits(ifd1, 2u + (uint64_t)num1 * 12u, size)) {
+    return GIMG_OK;
+  }
+  enum {
+    E_WIDTH, E_LENGTH, E_BITS, E_COMPRESSION, E_PHOTOMETRIC, E_OFFSETS,
+    E_SAMPLES, E_ROWS, E_COUNTS, E_PLANAR, E_COEFFS, E_SUBSAMPLING,
+    E_POSITIONING, E_REFERENCE, E_COUNT_
+  };
+  static const uint16_t tags[E_COUNT_] = {GIMG_EXIF_TAG_IMAGE_WIDTH,
+      GIMG_EXIF_TAG_IMAGE_LENGTH, GIMG_EXIF_TAG_BITS_PER_SAMPLE,
+      GIMG_EXIF_TAG_COMPRESSION, GIMG_EXIF_TAG_PHOTOMETRIC_INTERPRETATION,
+      GIMG_EXIF_TAG_STRIP_OFFSETS, GIMG_EXIF_TAG_SAMPLES_PER_PIXEL,
+      GIMG_EXIF_TAG_ROWS_PER_STRIP, GIMG_EXIF_TAG_STRIP_BYTE_COUNTS,
+      GIMG_EXIF_TAG_PLANAR_CONFIGURATION, GIMG_EXIF_TAG_YCBCR_COEFFICIENTS,
+      GIMG_EXIF_TAG_YCBCR_SUBSAMPLING, GIMG_EXIF_TAG_YCBCR_POSITIONING,
+      GIMG_EXIF_TAG_REFERENCE_BLACK_WHITE};
+  exif_entry_t e[E_COUNT_];
+  memset(e, 0, sizeof(e));
+  for (uint16_t i = 0; i < num1; i++) {
+    const size_t at = ifd1 + 2u + (size_t)i * 12u;
+    const uint16_t tag = read_u16(buf + at, le);
+    for (size_t k = 0; k < (size_t)E_COUNT_; k++) {
+      if (tags[k] == tag && !e[k].present) {
+        e[k].type = read_u16(buf + at + 2u, le);
+        e[k].count = read_u32(buf + at + 4u, le);
+        e[k].at = at;
+        e[k].present = true;
+      }
+    }
+  }
+  // The forms read here: Compression 1, and YCbCr, or RGB stored planar.
+  uint32_t compression = 0, photometric = 0, planar = 1;
+  if (!exif_entry_uint(buf, size, le, &e[E_COMPRESSION], 0, &compression) ||
+      compression != 1u ||
+      !exif_entry_uint(buf, size, le, &e[E_PHOTOMETRIC], 0, &photometric)) {
+    return GIMG_OK;
+  }
+  if (e[E_PLANAR].present &&
+      !exif_entry_uint(buf, size, le, &e[E_PLANAR], 0, &planar)) {
+    planar = 0; // Unreadable: refused below with the undefined values.
+  }
+  const bool ycbcr = photometric == 6u;
+  if (!ycbcr && !(photometric == 2u && planar != 1u)) {
+    return GIMG_OK; // Chunky RGB, gray, or no form Exif allows: not here.
+  }
+  if (planar != 1u && planar != 2u) {
+    return GIMG_ERR_CORRUPT; // TIFF 6.0 section 8 defines 1 and 2.
+  }
+  out->ycbcr = ycbcr;
+
+  uint32_t w = 0, h = 0;
+  if (!exif_entry_uint(buf, size, le, &e[E_WIDTH], 0, &w) ||
+      !exif_entry_uint(buf, size, le, &e[E_LENGTH], 0, &h) || w == 0u ||
+      h == 0u || (uint64_t)w * h > max_pixels) {
+    return GIMG_ERR_CORRUPT;
+  }
+  // Three samples of eight bits: the only depth Exif 2.3 gives these forms
+  // (4.5.2). BitsPerSample may say it once or once a sample.
+  uint32_t spp = 3; // Exif 2.3's default for SamplesPerPixel.
+  if (e[E_SAMPLES].present &&
+      (!exif_entry_uint(buf, size, le, &e[E_SAMPLES], 0, &spp) || spp != 3u)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  if (!e[E_BITS].present ||
+      (e[E_BITS].count != 1u && e[E_BITS].count != 3u)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  for (uint32_t k = 0; k < e[E_BITS].count; k++) {
+    uint32_t bits = 0;
+    if (!exif_entry_uint(buf, size, le, &e[E_BITS], k, &bits) || bits != 8u) {
+      return GIMG_ERR_CORRUPT;
+    }
+  }
+
+  uint32_t sh = 1, sv = 1;
+  if (ycbcr) {
+    if (!e[E_SUBSAMPLING].present) {
+      sh = 2; // Mandatory in Exif 2.3 (Table 21); TIFF 6.0's default.
+      sv = 2;
+      out->off_spec = true;
+    }
+    else if (!exif_entry_uint(buf, size, le, &e[E_SUBSAMPLING], 0, &sh) ||
+        !exif_entry_uint(buf, size, le, &e[E_SUBSAMPLING], 1, &sv) ||
+        sh == 0u || sv == 0u || sh > 4u || sv > 4u) {
+      return GIMG_ERR_CORRUPT; // No data unit section 21 lays out.
+    }
+    else if (!((sh == 2u && sv == 1u) || (sh == 2u && sv == 2u))) {
+      out->off_spec = true; // Exif 2.3 reserves every other value.
+    }
+    if (w % sh != 0u || h % sv != 0u) {
+      out->off_spec = true; // Section 21: whole units; read padded.
+    }
+    uint32_t pos = 1;
+    if (e[E_POSITIONING].present &&
+        (!exif_entry_uint(buf, size, le, &e[E_POSITIONING], 0, &pos) ||
+            (pos != 1u && pos != 2u))) {
+      out->off_spec = true;
+    }
+    if (e[E_COEFFS].present) {
+      double c[3];
+      bool ok = e[E_COEFFS].count >= 3u;
+      for (uint32_t k = 0; ok && k < 3u; k++) {
+        ok = exif_entry_rational(buf, size, le, &e[E_COEFFS], k, &c[k]) &&
+            c[k] > 0.0 && c[k] < 1.0;
+      }
+      if (ok) {
+        memcpy(out->luma, c, sizeof(c));
+      }
+      else {
+        out->off_spec = true;
+      }
+    }
+    if (e[E_REFERENCE].present) {
+      double r[6];
+      bool ok = e[E_REFERENCE].count >= 6u;
+      for (uint32_t k = 0; ok && k < 6u; k++) {
+        ok = exif_entry_rational(buf, size, le, &e[E_REFERENCE], k, &r[k]);
+      }
+      for (uint32_t k = 0; ok && k < 6u; k += 2u) {
+        ok = r[k] >= 0.0 && r[k + 1u] > r[k] && r[k + 1u] <= 65535.0;
+      }
+      if (ok) {
+        memcpy(out->reference_black_white, r, sizeof(r));
+      }
+      else {
+        out->off_spec = true;
+      }
+    }
+  }
+
+  // Strips: RowsPerStrip rows each (the whole image when absent), one table
+  // entry a strip, and for a planar image the strips of each plane in turn.
+  uint32_t rps = h;
+  if (e[E_ROWS].present &&
+      !exif_entry_uint(buf, size, le, &e[E_ROWS], 0, &rps)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  if (rps == 0u || rps > h) {
+    rps = h;
+  }
+  const uint32_t strips = (h + rps - 1u) / rps;
+  if (strips > 1u && rps % sv != 0u) {
+    return GIMG_ERR_CORRUPT; // Section 21: units do not cross strips.
+  }
+  const uint32_t planes = planar == 2u ? 3u : 1u;
+  const uint64_t entries = (uint64_t)strips * planes;
+  if (!e[E_OFFSETS].present || !e[E_COUNTS].present ||
+      e[E_OFFSETS].count != entries || e[E_COUNTS].count != entries) {
+    return GIMG_ERR_CORRUPT;
+  }
+  const uint32_t ua = (w + sh - 1u) / sh; // Units across (padded).
+  const size_t pixels = (size_t)w * h;    // Bounded by max_pixels above.
+  allocator = gimg_alloc_or_default(allocator);
+  unsigned char * px = (unsigned char *)gimg_malloc(allocator, pixels * 3u);
+  if (!px) {
+    return GIMG_ERR_OOM;
+  }
+  for (uint32_t p = 0; p < planes; p++) {
+    for (uint32_t s_ = 0; s_ < strips; s_++) {
+      const uint32_t y0 = s_ * rps;
+      const uint32_t rows = h - y0 < rps ? h - y0 : rps;
+      uint32_t so = 0, sc = 0;
+      const uint32_t index = p * strips + s_;
+      if (!exif_entry_uint(buf, size, le, &e[E_OFFSETS], index, &so) ||
+          !exif_entry_uint(buf, size, le, &e[E_COUNTS], index, &sc) ||
+          !exif_region_fits(so, sc, size)) {
+        gimg_free(allocator, px);
+        return GIMG_ERR_CORRUPT;
+      }
+      const unsigned char * src = buf + so;
+      // What this strip must hold, whose samples it is.
+      const uint32_t urows = (rows + sv - 1u) / sv;
+      uint64_t need;
+      if (planes == 1u) {
+        need = (uint64_t)urows * ua * (sh * sv + 2u);
+      }
+      else if (p == 0u || !ycbcr) {
+        need = (uint64_t)rows * w;
+      }
+      else {
+        need = (uint64_t)urows * ua;
+      }
+      if (sc < need) {
+        gimg_free(allocator, px);
+        return GIMG_ERR_CORRUPT; // Short: no thumbnail is half there.
+      }
+      if (planes == 1u) {
+        // Chunky YCbCr: unit rows of units, each h*v luma then Cb, Cr.
+        for (uint32_t uy = 0; uy < urows; uy++) {
+          for (uint32_t ux = 0; ux < ua; ux++) {
+            const unsigned char * unit =
+                src + ((size_t)uy * ua + ux) * (sh * sv + 2u);
+            for (uint32_t iy = 0; iy < sv; iy++) {
+              const uint32_t y = y0 + uy * sv + iy;
+              if (y >= y0 + rows) {
+                break;
+              }
+              for (uint32_t ix = 0; ix < sh; ix++) {
+                const uint32_t x = ux * sh + ix;
+                if (x >= w) {
+                  break;
+                }
+                unsigned char * d = px + ((size_t)y * w + x) * 3u;
+                d[0] = unit[iy * sh + ix];
+                d[1] = unit[sh * sv];
+                d[2] = unit[sh * sv + 1u];
+              }
+            }
+          }
+        }
+      }
+      else if (p == 0u || !ycbcr) {
+        // A full-size plane: luma, or one of R, G, B.
+        for (uint32_t y = 0; y < rows; y++) {
+          for (uint32_t x = 0; x < w; x++) {
+            px[((size_t)(y0 + y) * w + x) * 3u + p] = src[(size_t)y * w + x];
+          }
+        }
+      }
+      else {
+        // A chroma plane, 1/h as wide and 1/v as tall.
+        for (uint32_t y = 0; y < rows; y++) {
+          for (uint32_t x = 0; x < w; x++) {
+            px[((size_t)(y0 + y) * w + x) * 3u + p] =
+                src[(size_t)(y / sv) * ua + x / sh];
+          }
+        }
+      }
+    }
+  }
+  out->width = w;
+  out->height = h;
+  out->samples = px;
   return GIMG_OK;
 }
 

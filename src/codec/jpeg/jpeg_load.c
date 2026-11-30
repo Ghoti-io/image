@@ -58,6 +58,7 @@
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../codec_internal.h"
+#include "../tiff/tiff_internal.h"
 #include "jpeg_debug_internal.h"
 #include "jpeg_internal.h"
 #include "../../core/result_internal.h"
@@ -2808,8 +2809,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             fmt = NULL;
           }
         }
-        // A thumbnail that fails those checks is dropped below, with the
-        // ones IFD1 describes in a form not read here.
+        // A thumbnail that fails those checks is dropped below as damage;
+        // the YCbCr and planar RGB forms are read next.
         if (fmt) {
           GIMG_Raster * thumb_raster = NULL;
           r = jpeg_thumbnail_raster(alloc, tw, th, fmt, options, diagnostics,
@@ -2858,6 +2859,77 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       }
     }
 
+    // 2b) Compression=1 in the other forms Exif 2.3 4.5.8 allows: TIFF 6.0
+    // YCbCr, chunky or planar, and planar RGB. Until 2026-11-30 these were
+    // dropped as a form not read (and before that a planar RGB one was read
+    // as chunky, its colours wrong).
+    if (!thumb_added && !thumb_reported) {
+      gimg_exif_thumb_samples_t ts;
+      const GIMG_Result tr = gimg_exif_ifd1_thumbnail_samples(alloc,
+          exif_tiff, exif_tiff_len, GIMG_JPEG_MAX_THUMB_PIXELS, &ts);
+      if (tr != GIMG_OK) {
+        // Damage (a directory this form cannot be read from), or the memory
+        // for its samples refused.
+        r = jpeg_thumbnail_dropped(options, diagnostics,
+            state->app1_exif_offset, tr, &thumb_reported);
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
+        }
+      }
+      else if (ts.samples) {
+        GIMG_Raster * thumb_raster = NULL;
+        r = jpeg_thumbnail_raster(alloc, ts.width, ts.height,
+            &GIMG_PIXEL_RGBA8, options, diagnostics, state->app1_exif_offset,
+            &thumb_raster, &thumb_reported);
+        if (r != GIMG_OK) {
+          gimg_free(alloc, ts.samples);
+          gimg_doc_destroy(doc);
+          return r;
+        }
+        if (thumb_raster) {
+          unsigned char * pixels =
+              (unsigned char *)gimg_raster_pixels(thumb_raster);
+          const size_t stride = gimg_raster_stride_bytes(thumb_raster);
+          for (uint32_t y = 0; y < ts.height; y++) {
+            const unsigned char * src =
+                ts.samples + (size_t)y * ts.width * 3u;
+            unsigned char * dst = pixels + (size_t)y * stride;
+            if (ts.ycbcr) {
+              // The conversion a TIFF page's YCbCr gets, so the two agree.
+              gimg_tiff_ycbcr_to_rgba8(ts.luma, ts.reference_black_white,
+                  src, ts.width, dst);
+            }
+            else {
+              for (uint32_t x = 0; x < ts.width; x++) {
+                dst[(size_t)x * 4u] = src[(size_t)x * 3u];
+                dst[(size_t)x * 4u + 1u] = src[(size_t)x * 3u + 1u];
+                dst[(size_t)x * 4u + 2u] = src[(size_t)x * 3u + 2u];
+                dst[(size_t)x * 4u + 3u] = 255u;
+              }
+            }
+          }
+          r = jpeg_thumbnail_attach(doc, thumb_raster, options, diagnostics,
+              state->app1_exif_offset, &thumb_added, &thumb_reported);
+          if (r != GIMG_OK) {
+            gimg_free(alloc, ts.samples);
+            gimg_doc_destroy(doc);
+            return r;
+          }
+          if (thumb_added && ts.off_spec) {
+            jpeg_load_warn(diagnostics, state->app1_exif_offset, 0u,
+                "the Exif thumbnail breaks a rule of Exif 2.3 or TIFF 6.0 "
+                "that leaves it a reading (a YCbCr subsampling or "
+                "positioning Exif does not list, no YCbCrSubSampling, a "
+                "size that is not a whole number of subsampling units, or "
+                "YCbCrCoefficients or ReferenceBlackWhite that are not a "
+                "conversion), and was read that way");
+          }
+        }
+        gimg_free(alloc, ts.samples);
+      }
+    }
+
     // 3) Compression=7: TIFF TechNote 2 JPEG (reassembled or single strip)
     if (!thumb_added) {
       void * tiff_jpeg_buf = NULL;
@@ -2903,21 +2975,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             "hold was not looked for");
       }
       else if (ifd1_holds) {
-        // Damage (a directory that does not describe its thumbnail: strips
+        // Damage: a directory that does not describe its thumbnail (strips
         // past the block, short or overlapping, a tag of the wrong type, a
-        // form Exif does not allow), or a thumbnail Exif allows in a form
-        // this library does not read (YCbCr, or planar RGB:
-        // gimg_exif_ifd1_thumbnail_form()), which is a valid file the
-        // document cannot hold. Until 2026-11-30 both were damage.
-        bool allowed_unread = false;
-        if (gimg_exif_ifd1_thumbnail_form(
-                exif_tiff, exif_tiff_len, &allowed_unread) != GIMG_OK) {
-          allowed_unread = false;
-        }
+        // form Exif does not allow). Every form Exif 2.3 allows is read
+        // above; until 2026-11-30 the YCbCr and planar RGB ones were not,
+        // and were said as valid content the document could not hold.
         r = jpeg_thumbnail_dropped(options, diagnostics,
-            state->app1_exif_offset,
-            allowed_unread ? GIMG_ERR_UNSUPPORTED : GIMG_ERR_CORRUPT,
-            &thumb_reported);
+            state->app1_exif_offset, GIMG_ERR_CORRUPT, &thumb_reported);
         if (r != GIMG_OK) {
           gimg_doc_destroy(doc);
           return r;

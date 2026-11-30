@@ -45,6 +45,8 @@
  * removed.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <ghoti.io/image/codec.h>
@@ -629,6 +631,378 @@ TEST(JpegJfifExif, EachThumbnailReportsItsOwnRecoveries) {
       EXPECT_EQ(d.count, 0u);
     }
     gimg_diagnostics_destroy(&d);
+  }
+}
+
+namespace {
+
+/**
+ * One picture in TIFF 6.0 YCbCr: luma per pixel, chroma per h x v unit, and
+ * the parameters a directory states. Its expected RGB is computed here from
+ * sections 20 and 21: ReferenceBlackWhite expands each code to a full-range
+ * value, (code - black) * range / (white - black) with range 255 for Y and
+ * 127 for Cb and Cr, and then R = Y + (2 - 2 LumaRed) Cr,
+ * B = Y + (2 - 2 LumaBlue) Cb, G = (Y - LumaBlue B - LumaRed R) / LumaGreen,
+ * each rounded to the nearest code and clamped. The chroma of a unit is
+ * every one of its pixels' (the reconstruction that does not depend on
+ * YCbCrPositioning).
+ */
+struct Ycc {
+  uint32_t w, h, sh, sv;
+  std::vector<std::vector<uint8_t>> y, cb, cr; ///< cb, cr per unit
+  double luma[3] = {0.299, 0.587, 0.114};
+  double rbw[6] = {0, 255, 128, 255, 128, 255};
+
+  Ycc(uint32_t w_, uint32_t h_, uint32_t sh_, uint32_t sv_, uint32_t seed)
+      : w(w_), h(h_), sh(sh_), sv(sv_) {
+    const uint32_t ua = (w + sh - 1) / sh, ud = (h + sv - 1) / sv;
+    for (uint32_t r = 0; r < h; r++) {
+      y.emplace_back();
+      for (uint32_t c = 0; c < w; c++) {
+        y.back().push_back((uint8_t)((16 + 37 * c + 53 * r + seed) % 256));
+      }
+    }
+    for (uint32_t r = 0; r < ud; r++) {
+      cb.emplace_back();
+      cr.emplace_back();
+      for (uint32_t c = 0; c < ua; c++) {
+        cb.back().push_back((uint8_t)((90 + 41 * c + 23 * r + seed) % 256));
+        cr.back().push_back((uint8_t)((170 + 29 * c + 61 * r + seed) % 256));
+      }
+    }
+  }
+
+  static uint32_t code(double v) {
+    const double r = std::floor(v + 0.5);
+    return r < 0 ? 0u : r > 255 ? 255u : (uint32_t)r;
+  }
+
+  std::vector<uint32_t> rgb() const {
+    std::vector<uint32_t> out;
+    for (uint32_t r = 0; r < h; r++) {
+      for (uint32_t c = 0; c < w; c++) {
+        const double ey = (y[r][c] - rbw[0]) * 255.0 / (rbw[1] - rbw[0]);
+        const double eb =
+            (cb[r / sv][c / sh] - rbw[2]) * 127.0 / (rbw[3] - rbw[2]);
+        const double er =
+            (cr[r / sv][c / sh] - rbw[4]) * 127.0 / (rbw[5] - rbw[4]);
+        const double R = ey + (2 - 2 * luma[0]) * er;
+        const double B = ey + (2 - 2 * luma[2]) * eb;
+        const double G = (ey - luma[2] * B - luma[0] * R) / luma[1];
+        out.push_back(code(R) << 16 | code(G) << 8 | code(B));
+      }
+    }
+    return out;
+  }
+
+  /** Chunky data units, one strip a @p rps rows. */
+  std::vector<Bytes> chunky(uint32_t rps) const {
+    std::vector<Bytes> strips;
+    const uint32_t ua = (w + sh - 1) / sh;
+    for (uint32_t s0 = 0; s0 < h; s0 += rps) {
+      Bytes b;
+      const uint32_t rows = std::min(rps, h - s0);
+      for (uint32_t uy = s0 / sv; uy < (s0 + rows + sv - 1) / sv; uy++) {
+        for (uint32_t ux = 0; ux < ua; ux++) {
+          for (uint32_t iy = 0; iy < sv; iy++) {
+            for (uint32_t ix = 0; ix < sh; ix++) {
+              const uint32_t r = uy * sv + iy, c = ux * sh + ix;
+              b.push_back(r < h && c < w ? y[r][c] : 0); // padding
+            }
+          }
+          b.push_back(cb[uy][ux]);
+          b.push_back(cr[uy][ux]);
+        }
+      }
+      strips.push_back(b);
+    }
+    return strips;
+  }
+
+  /** Planar: the Y strips, then Cb's, then Cr's, @p rps image rows each. */
+  std::vector<Bytes> planar(uint32_t rps) const {
+    std::vector<Bytes> strips;
+    for (const auto * plane : {&y, &cb, &cr}) {
+      const uint32_t step = plane == &y ? rps : rps / sv;
+      for (uint32_t r0 = 0; r0 < plane->size(); r0 += step) {
+        Bytes b;
+        for (uint32_t r = r0; r < std::min<size_t>(r0 + step, plane->size());
+             r++) {
+          b.insert(b.end(), (*plane)[r].begin(), (*plane)[r].end());
+        }
+        strips.push_back(b);
+      }
+    }
+    return strips;
+  }
+};
+
+/** An IFD1 of an uncompressed thumbnail: @p photometric, @p planar (0:
+ * no tag), strips @p strips as blobs, @p rps rows each, and @p extra. */
+std::vector<Entry> uncompressed_ifd1(uint32_t w, uint32_t h,
+    uint32_t photometric, uint32_t planar, const std::vector<Bytes> & strips,
+    uint32_t rps, const std::vector<Entry> & extra) {
+  Entry offsets = {0x0111, LONG, {}};
+  Entry counts = {0x0117, LONG, {}};
+  for (uint32_t i = 0; i < strips.size(); i++) {
+    offsets.values.push_back(kBlob + i);
+    counts.values.push_back((uint32_t)strips[i].size());
+  }
+  std::vector<Entry> d = {{0x0100, SHORT, {w}}, {0x0101, SHORT, {h}},
+      {0x0102, SHORT, {8, 8, 8}}, {0x0103, SHORT, {1}},
+      {0x0106, SHORT, {photometric}}, offsets, {0x0115, SHORT, {3}},
+      {0x0116, SHORT, {rps}}, counts, {0x011A, RATIONAL, {72, 1}},
+      {0x011B, RATIONAL, {72, 1}}, {0x0128, SHORT, {2}}};
+  if (planar) {
+    d.push_back({0x011C, SHORT, {planar}});
+  }
+  d.insert(d.end(), extra.begin(), extra.end());
+  std::sort(d.begin(), d.end(),
+      [](const Entry & a, const Entry & b) { return a.tag < b.tag; });
+  return d;
+}
+
+/** A JPEG whose only APP segment is an Exif one with @p ifd1 and @p strips. */
+Bytes with_ifd1(const Base & base, const std::vector<Entry> & ifd1,
+    const std::vector<Bytes> & strips) {
+  return file_of(base, {exif(ifd0(1), ifd1, strips)});
+}
+
+std::vector<uint32_t> rgb_triples(const Bytes & r, const Bytes & g,
+    const Bytes & b) {
+  std::vector<uint32_t> out;
+  for (size_t i = 0; i < r.size(); i++) {
+    out.push_back((uint32_t)r[i] << 16 | (uint32_t)g[i] << 8 | b[i]);
+  }
+  return out;
+}
+
+const char * const kOffSpec =
+    "the Exif thumbnail breaks a rule of Exif 2.3 or TIFF 6.0 that leaves it "
+    "a reading (a YCbCr subsampling or positioning Exif does not list, no "
+    "YCbCrSubSampling, a size that is not a whole number of subsampling "
+    "units, or YCbCrCoefficients or ReferenceBlackWhite that are not a "
+    "conversion), and was read that way";
+
+} // namespace
+
+/**
+ * Exif 2.3 4.5.8 and Table 21 allow an uncompressed thumbnail as baseline
+ * TIFF RGB, chunky or planar, or as TIFF 6.0 YCbCr - which Table 21 lets be
+ * planar too - with YCbCrSubSampling 2, 1 or 2, 2 and either positioning.
+ * Each is read: a strict load takes the file, says nothing, and item 1 holds
+ * the picture sections 20 and 21 make of its samples. Until 2026-11-30 the
+ * YCbCr and planar RGB forms were dropped as a form not read.
+ *
+ * No other reader decodes these from a JPEG (ExifTool extracts only
+ * compressed thumbnails), so the expected pixels are computed here from the
+ * specification. libtiff, given the same directory as a TIFF of its own,
+ * reads the chunky forms to the same pixels with the full-range reference
+ * levels, and within two codes of them with headroom (it rounds each
+ * expanded value first); it does not read planar YCbCr.
+ */
+TEST(JpegJfifExif, EveryUncompressedFormExifAllowsIsRead) {
+  const Base base = base_jpeg();
+  struct Form {
+    std::string name;
+    Bytes file;
+    uint32_t w, h;
+    std::vector<uint32_t> want;
+  };
+  std::vector<Form> forms;
+  {
+    Ycc p(4, 2, 2, 1, 0);
+    forms.push_back({"YCbCr 4:2:2 co-sited",
+        with_ifd1(base,
+            uncompressed_ifd1(4, 2, 6, 0, p.chunky(2), 2,
+                {{0x0212, SHORT, {2, 1}}, {0x0213, SHORT, {2}}}),
+            p.chunky(2)),
+        4, 2, p.rgb()});
+  }
+  {
+    Ycc p(4, 4, 2, 2, 0);
+    forms.push_back({"YCbCr 4:2:0 centered, two strips",
+        with_ifd1(base,
+            uncompressed_ifd1(4, 4, 6, 1, p.chunky(2), 2,
+                {{0x0212, SHORT, {2, 2}}, {0x0213, SHORT, {1}}}),
+            p.chunky(2)),
+        4, 4, p.rgb()});
+  }
+  {
+    Ycc p(6, 3, 2, 1, 7);
+    forms.push_back({"YCbCr 4:2:2, no YCbCrPositioning (centered)",
+        with_ifd1(base,
+            uncompressed_ifd1(
+                6, 3, 6, 0, p.chunky(3), 3, {{0x0212, SHORT, {2, 1}}}),
+            p.chunky(3)),
+        6, 3, p.rgb()});
+  }
+  {
+    Ycc p(4, 4, 2, 2, 3);
+    forms.push_back({"YCbCr 4:2:0 planar",
+        with_ifd1(base,
+            uncompressed_ifd1(
+                4, 4, 6, 2, p.planar(4), 4, {{0x0212, SHORT, {2, 2}}}),
+            p.planar(4)),
+        4, 4, p.rgb()});
+  }
+  {
+    Ycc p(4, 4, 2, 2, 11);
+    forms.push_back({"YCbCr 4:2:0 planar, two strips a plane",
+        with_ifd1(base,
+            uncompressed_ifd1(
+                4, 4, 6, 2, p.planar(2), 2, {{0x0212, SHORT, {2, 2}}}),
+            p.planar(2)),
+        4, 4, p.rgb()});
+  }
+  {
+    // Stated coefficients (ITU-R BT.709) and CCIR 601.1's headroom.
+    Ycc p(4, 2, 2, 1, 9);
+    p.luma[0] = 0.2125;
+    p.luma[1] = 0.7154;
+    p.luma[2] = 0.0721;
+    const double r[6] = {15, 235, 128, 240, 128, 240};
+    std::copy(r, r + 6, p.rbw);
+    forms.push_back({"YCbCr 4:2:2, BT.709 coefficients, 601 headroom",
+        with_ifd1(base,
+            uncompressed_ifd1(4, 2, 6, 0, p.chunky(2), 2,
+                {{0x0211, RATIONAL, {2125, 10000, 7154, 10000, 721, 10000}},
+                    {0x0212, SHORT, {2, 1}},
+                    {0x0214, RATIONAL,
+                        {15, 1, 235, 1, 128, 1, 240, 1, 128, 1, 240, 1}}}),
+            p.chunky(2)),
+        4, 2, p.rgb()});
+  }
+  {
+    const Bytes r = {0, 40, 80, 7, 47, 87}, g = {3, 14, 25, 93, 104, 115},
+                b = {200, 170, 140, 150, 120, 90};
+    std::vector<Bytes> strips = {{r.begin(), r.begin() + 3},
+        {r.begin() + 3, r.end()}, {g.begin(), g.begin() + 3},
+        {g.begin() + 3, g.end()}, {b.begin(), b.begin() + 3},
+        {b.begin() + 3, b.end()}};
+    forms.push_back({"RGB planar, a strip a row",
+        with_ifd1(base, uncompressed_ifd1(3, 2, 2, 2, strips, 1, {}), strips),
+        3, 2, rgb_triples(r, g, b)});
+    std::vector<Bytes> one = {r, g, b};
+    forms.push_back({"RGB planar, one strip a plane",
+        with_ifd1(base, uncompressed_ifd1(3, 2, 2, 2, one, 2, {}), one), 3, 2,
+        rgb_triples(r, g, b)});
+  }
+  for (const Form & f : forms) {
+    SCOPED_TRACE(f.name);
+    for (const bool strict : {false, true}) {
+      SCOPED_TRACE(strict ? "strict" : "lenient");
+      Loaded l;
+      load(f.file, strict, l);
+      ASSERT_EQ(l.load, GIMG_OK);
+      EXPECT_TRUE(l.said.empty()) << (l.said.empty() ? "" : l.said[0]);
+      expect_items(l, {{f.w, f.h, f.want}});
+    }
+  }
+}
+
+/**
+ * A YCbCr thumbnail that breaks a rule of Exif 2.3 or TIFF 6.0 but leaves a
+ * reading is read that way and said, as damage: a lenient load has it as
+ * item 1 with one warning; a strict load refuses the file
+ * (GIMG_ERR_CORRUPT). Absent YCbCrSubSampling, which Table 21 makes
+ * mandatory, is read as TIFF's default of 2, 2; a subsampling Exif reserves
+ * by section 21's layout; a width that is not a whole number of units,
+ * padded; a positioning Exif reserves; coefficients and reference levels
+ * that are not a conversion, as their defaults.
+ */
+TEST(JpegJfifExif, AYcbcrThumbnailOffItsRulesIsReadAndSaid) {
+  const Base base = base_jpeg();
+  struct Form {
+    std::string name;
+    Bytes file;
+    uint32_t w, h;
+    std::vector<uint32_t> want;
+  };
+  std::vector<Form> forms;
+  {
+    Ycc p(4, 4, 2, 2, 1);
+    forms.push_back({"no YCbCrSubSampling",
+        with_ifd1(base, uncompressed_ifd1(4, 4, 6, 0, p.chunky(4), 4, {}),
+            p.chunky(4)),
+        4, 4, p.rgb()});
+  }
+  {
+    Ycc p(4, 2, 1, 1, 2);
+    forms.push_back({"subsampling 1, 1",
+        with_ifd1(base,
+            uncompressed_ifd1(
+                4, 2, 6, 0, p.chunky(2), 2, {{0x0212, SHORT, {1, 1}}}),
+            p.chunky(2)),
+        4, 2, p.rgb()});
+  }
+  {
+    Ycc p(8, 2, 4, 2, 4);
+    forms.push_back({"subsampling 4, 2",
+        with_ifd1(base,
+            uncompressed_ifd1(
+                8, 2, 6, 0, p.chunky(2), 2, {{0x0212, SHORT, {4, 2}}}),
+            p.chunky(2)),
+        8, 2, p.rgb()});
+  }
+  {
+    Ycc p(5, 2, 2, 1, 6);
+    forms.push_back({"five wide at 2, 1",
+        with_ifd1(base,
+            uncompressed_ifd1(
+                5, 2, 6, 0, p.chunky(2), 2, {{0x0212, SHORT, {2, 1}}}),
+            p.chunky(2)),
+        5, 2, p.rgb()});
+  }
+  {
+    Ycc p(4, 2, 2, 1, 8);
+    forms.push_back({"YCbCrPositioning 3",
+        with_ifd1(base,
+            uncompressed_ifd1(4, 2, 6, 0, p.chunky(2), 2,
+                {{0x0212, SHORT, {2, 1}}, {0x0213, SHORT, {3}}}),
+            p.chunky(2)),
+        4, 2, p.rgb()});
+  }
+  {
+    Ycc p(4, 2, 2, 1, 10);
+    forms.push_back({"coefficients with a zero denominator",
+        with_ifd1(base,
+            uncompressed_ifd1(4, 2, 6, 0, p.chunky(2), 2,
+                {{0x0211, RATIONAL, {299, 0, 587, 1000, 114, 1000}},
+                    {0x0212, SHORT, {2, 1}}}),
+            p.chunky(2)),
+        4, 2, p.rgb()});
+  }
+  {
+    Ycc p(4, 2, 2, 1, 12);
+    forms.push_back({"reference white below black",
+        with_ifd1(base,
+            uncompressed_ifd1(4, 2, 6, 0, p.chunky(2), 2,
+                {{0x0212, SHORT, {2, 1}},
+                    {0x0214, RATIONAL,
+                        {255, 1, 0, 1, 128, 1, 255, 1, 128, 1, 255, 1}}}),
+            p.chunky(2)),
+        4, 2, p.rgb()});
+  }
+  for (const Form & f : forms) {
+    SCOPED_TRACE(f.name);
+    Loaded l;
+    load(f.file, false, l);
+    ASSERT_EQ(l.load, GIMG_OK);
+    ASSERT_EQ(l.said.size(), 1u);
+    EXPECT_EQ(l.said[0], kOffSpec);
+    EXPECT_EQ(l.cause[0], GIMG_DIAG_CAUSE_DAMAGE);
+    ASSERT_EQ(l.items(), 2u);
+    const GIMG_Raster * t = gimg_item_raster(gimg_doc_item(l.doc, 1));
+    ASSERT_NE(t, nullptr);
+    EXPECT_EQ(gimg_raster_width(t), f.w);
+    EXPECT_EQ(gimg_raster_height(t), f.h);
+    EXPECT_EQ(rgb_of(t), f.want);
+    Loaded s;
+    load(f.file, true, s);
+    EXPECT_EQ(s.load, GIMG_ERR_CORRUPT);
+    ASSERT_FALSE(s.said.empty());
+    EXPECT_EQ(s.said.back(), kOffSpec);
   }
 }
 
