@@ -2104,7 +2104,9 @@ test-tsan: $(LIBVER_GEN)
 	@mkdir -p $(TSAN_DIR)/tests
 	@for t in $(TSAN_TESTS); do \
 		name=$$(basename $$t .cpp); \
-		$(CXX) $(TSAN_FLAGS) -std=c++20 $(INCLUDE) -c $$t \
+		$(CXX) $(TSAN_FLAGS) -std=c++20 $(INCLUDE) \
+			-DGIMG_TEST_DATA_ROOT=\"$(TEST_DATA_ROOT)\" -DGIMG_TEST_DATA_JPEG=\"$(TEST_DATA_JPEG)\" \
+			-DGIMG_TEST_DATA_PNG=\"$(TEST_DATA_PNG)\" -c $$t \
 			-o $(TSAN_DIR)/tests/$$name.o || exit 1; \
 		$(CXX) $(TSAN_FLAGS) -o $(TSAN_DIR)/tests/$$name \
 			$(TSAN_DIR)/tests/$$name.o $(TSAN_DIR)/*.o \
