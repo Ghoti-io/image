@@ -543,7 +543,7 @@ std::vector<PageSpec> source_pages() {
               shorts(296, {2}), rational(282, 300, 1), rational(283, 300, 1)},
           6u},
       // 5: RGB with no metadata, and pixels twice as wide as they are tall,
-      // which the document cannot keep beside the first page's square ones.
+      // beside the first page's square ones: a ratio of the page's own.
       {2u, 3u, {shorts(296, {1}), rational(282, 1, 1), rational(283, 2, 1)},
           5u},
   };
@@ -639,20 +639,26 @@ TEST(TiffPageMetadata, EachPageKeepsItsOwnMetadataOnLoad) {
     EXPECT_EQ(gimg_item_has_own_meta(gimg_doc_item(l.doc, i)), own[i])
         << "page " << i;
   }
-  // The one thing the document cannot keep per page is said, about the page.
-  size_t ratio = 0;
-  for (const GIMG_Diagnostic & d : l.diags) {
-    const std::string a = d.recommended_action ? d.recommended_action : "";
-    if (a.find("pixel aspect ratio") != std::string::npos) {
-      ratio++;
-      EXPECT_EQ(d.item_index, 5u);
-      EXPECT_EQ(d.severity, GIMG_DIAG_WARNING);
-      EXPECT_EQ(d.chunk_or_tag_id, 283u);
-    }
-  }
-  EXPECT_EQ(ratio, 1u);
-  EXPECT_EQ(l.diags.size(), 1u);
+  // The pixel aspect ratio is each page's too: the last page's 2:1 is its
+  // own, and every other page shares the first page's, which is none (a
+  // resolution in inches or centimetres states none). Nothing is lost, so
+  // nothing is said.
+  EXPECT_TRUE(l.diags.empty());
   EXPECT_EQ(gimg_doc_pixel_aspect_ratio(l.doc, nullptr, nullptr), 0);
+  for (size_t i = 0; i < 5; i++) {
+    EXPECT_EQ(gimg_item_has_own_pixel_aspect_ratio(gimg_doc_item(l.doc, i)), 0)
+        << "page " << i;
+    EXPECT_EQ(gimg_item_pixel_aspect_ratio(gimg_doc_item(l.doc, i), nullptr,
+                  nullptr),
+        0)
+        << "page " << i;
+  }
+  uint32_t num = 0, den = 0;
+  EXPECT_EQ(gimg_item_has_own_pixel_aspect_ratio(gimg_doc_item(l.doc, 5)), 1);
+  ASSERT_EQ(gimg_item_pixel_aspect_ratio(gimg_doc_item(l.doc, 5), &num, &den),
+      1);
+  EXPECT_EQ(num, 2u);
+  EXPECT_EQ(den, 1u);
 }
 
 TEST(TiffPageMetadata, AFileWhosePagesAgreeLoadsAsBefore) {
@@ -673,19 +679,73 @@ TEST(TiffPageMetadata, AFileWhosePagesAgreeLoadsAsBefore) {
   }
 }
 
-TEST(TiffPageMetadata, AStrictLoadRefusesTheRatioItCannotKeep) {
+TEST(TiffPageMetadata, AStrictLoadKeepsEachPagesRatio) {
+  // A page whose ratio is not the first page's was refused under strict
+  // while the document kept one ratio: it is a valid file, and now one the
+  // model holds.
   Load l;
   load(tiff_of(source_pages()), l, 1);
-  EXPECT_EQ(l.result, GIMG_ERR_CORRUPT);
-  ASSERT_EQ(l.diags.size(), 1u);
-  EXPECT_EQ(l.diags[0].severity, GIMG_DIAG_ERROR);
-  EXPECT_EQ(l.diags[0].item_index, 5u);
-  // Without that page, strict reads the rest.
+  ASSERT_EQ(l.result, GIMG_OK);
+  EXPECT_TRUE(l.diags.empty());
+  uint32_t num = 0, den = 0;
+  ASSERT_EQ(gimg_item_pixel_aspect_ratio(gimg_doc_item(l.doc, 5), &num, &den),
+      1);
+  EXPECT_EQ(num, 2u);
+  EXPECT_EQ(den, 1u);
+}
+
+TEST(TiffPageMetadata, EachPagesRatioIsItsOwnWhenTheFirstPageHasOne) {
+  // A first page of 2:1 pixels; then a page of the same, one of 1:3, one of
+  // square pixels, one with no resolution at all, and one in inches. The
+  // second shares the document's; the third states its own; the last three
+  // state "none", which is not the document's 2:1.
   std::vector<PageSpec> p = source_pages();
-  p.pop_back();
-  Load ok;
-  load(tiff_of(p), ok, 1);
-  EXPECT_EQ(ok.result, GIMG_OK);
+  const std::vector<Ent> two_to_one = {
+      shorts(296, {1}), rational(282, 1, 1), rational(283, 2, 1)};
+  p[0].extra = two_to_one;
+  p[1] = p[5];
+  p[1].extra = two_to_one;
+  p[2].extra = {shorts(296, {1}), rational(282, 3, 1), rational(283, 1, 1)};
+  p[3] = p[5];
+  p[3].extra = {shorts(296, {1}), rational(282, 5, 1), rational(283, 5, 1)};
+  p[4].extra = {};
+  p[5].extra = {shorts(296, {2}), rational(282, 72, 1), rational(283, 72, 1)};
+  Load l;
+  load(tiff_of(p), l, 1);
+  ASSERT_EQ(l.result, GIMG_OK);
+  EXPECT_TRUE(l.diags.empty());
+  const int own[] = {0, 0, 1, 1, 1, 1};
+  const int has[] = {1, 1, 1, 0, 0, 0};
+  const uint32_t want_num[] = {2, 2, 1, 0, 0, 0};
+  const uint32_t want_den[] = {1, 1, 3, 0, 0, 0};
+  for (size_t i = 0; i < 6; i++) {
+    const GIMG_Item * item = gimg_doc_item(l.doc, i);
+    uint32_t num = 0, den = 0;
+    EXPECT_EQ(gimg_item_has_own_pixel_aspect_ratio(item), own[i]) << i;
+    EXPECT_EQ(gimg_item_pixel_aspect_ratio(item, &num, &den), has[i]) << i;
+    EXPECT_EQ(num, want_num[i]) << i;
+    EXPECT_EQ(den, want_den[i]) << i;
+  }
+  // Written and read back, each page states what it stated.
+  const Saved t = save(l.doc);
+  ASSERT_EQ(t.result, GIMG_OK) << all(t);
+  EXPECT_TRUE(t.warnings.empty()) << all(t);
+  const tiff_walk::File f = tiff_walk::walk(t.file);
+  ASSERT_EQ(f.pages.size(), 6u);
+  EXPECT_EQ(f.pages[1].dir.value(283, 0), 2u);
+  EXPECT_EQ(f.pages[2].dir.value(282, 0), 3u);
+  EXPECT_EQ(f.pages[2].dir.value(283, 0), 1u);
+  Load back;
+  load(t.file, back, 1);
+  ASSERT_EQ(back.result, GIMG_OK);
+  for (size_t i = 0; i < 6; i++) {
+    const GIMG_Item * item = gimg_doc_item(back.doc, i);
+    uint32_t num = 0, den = 0;
+    EXPECT_EQ(gimg_item_has_own_pixel_aspect_ratio(item), own[i]) << i;
+    EXPECT_EQ(gimg_item_pixel_aspect_ratio(item, &num, &den), has[i]) << i;
+    EXPECT_EQ(num, want_num[i]) << i;
+    EXPECT_EQ(den, want_den[i]) << i;
+  }
 }
 
 TEST(TiffPageMetadata, ARoundTripKeepsEveryPagesMetadata) {
@@ -718,8 +778,13 @@ TEST(TiffPageMetadata, ARoundTripKeepsEveryPagesMetadata) {
         gimg_item_has_own_meta(gimg_doc_item(src.doc, i)))
         << "page " << i;
   }
-  // The ratio warned about on load is not in the written file either; a
-  // second round trip says nothing new.
+  // The last page's own ratio is in the written file, and read back as its
+  // own; a second round trip says nothing new.
+  EXPECT_EQ(f.pages[5].dir.value(296), 1u);
+  EXPECT_EQ(f.pages[5].dir.value(282, 0), 1u);
+  EXPECT_EQ(f.pages[5].dir.value(283, 0), 2u);
+  EXPECT_EQ(
+      gimg_item_has_own_pixel_aspect_ratio(gimg_doc_item(back.doc, 5)), 1);
   EXPECT_TRUE(back.diags.empty());
   const Saved again = save(back.doc);
   ASSERT_EQ(again.result, GIMG_OK);
@@ -728,8 +793,8 @@ TEST(TiffPageMetadata, ARoundTripKeepsEveryPagesMetadata) {
 
 TEST(TiffPageMetadata, TheRatioGoesOnThePagesWithoutAResolution) {
   // A first page stating a 2:1 pixel and a later page stating 300 dpi: the
-  // ratio is the document's and goes on the first page, the resolution is the
-  // second page's own, and nothing is lost either way.
+  // ratio is the first page's, and the second page states none (its
+  // resolution is in inches), and nothing is lost either way.
   std::vector<PageSpec> p = source_pages();
   p[0].extra = {shorts(296, {1}), rational(282, 1, 1), rational(283, 2, 1)};
   p[1].extra = {shorts(296, {2}), rational(282, 300, 1), rational(283, 300, 1)};
@@ -744,6 +809,9 @@ TEST(TiffPageMetadata, TheRatioGoesOnThePagesWithoutAResolution) {
   EXPECT_EQ(num, 2u);
   EXPECT_EQ(den, 1u);
   EXPECT_EQ(item_says(gimg_doc_item(l.doc, 1)), "270=(none) dpi=300x300");
+  EXPECT_EQ(gimg_item_pixel_aspect_ratio(gimg_doc_item(l.doc, 1), nullptr,
+                nullptr),
+      0);
   const Saved t = save(l.doc);
   ASSERT_EQ(t.result, GIMG_OK) << all(t);
   EXPECT_TRUE(t.warnings.empty()) << all(t);
@@ -754,8 +822,8 @@ TEST(TiffPageMetadata, TheRatioGoesOnThePagesWithoutAResolution) {
   EXPECT_EQ(f.pages[0].dir.value(283, 0), 2u);
   EXPECT_EQ(f.pages[1].dir.value(296), 2u);
   EXPECT_EQ(f.pages[1].dir.value(282, 0), 300u);
-  // The control: when every page states a resolution, no page has room for
-  // the ratio, and that is reported.
+  // The control: when the first page states a resolution too, it has no
+  // room for its ratio, and that is reported.
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(l.doc, &c), GIMG_OK);
   ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, 72u, 72u));
@@ -1026,6 +1094,10 @@ TEST(TiffPageMetadata, LibtiffReadsEachPagesTagsWhereTheLibraryDoes) {
       EXPECT_EQ(it->second[p].at("296"), "2");
       EXPECT_EQ(it->second[p].at("282"), "300.0000");
     }
+    // The last page's own 2:1 pixel, under ResolutionUnit 1.
+    EXPECT_EQ(it->second[5].at("296"), "1");
+    EXPECT_EQ(it->second[5].at("282"), "1.0000");
+    EXPECT_EQ(it->second[5].at("283"), "2.0000");
     if (n == "source.tif") {
       EXPECT_EQ(it->second[1].at("296"), "3");
       EXPECT_EQ(it->second[1].at("282"), "100.0000");

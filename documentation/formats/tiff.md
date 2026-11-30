@@ -420,15 +420,18 @@ has it in its own metadata.
 the two are pixels per some unit across (the ImageWidth direction) and down,
 so a pixel is 1/XResolution wide and 1/YResolution tall and its width over
 its height is YResolution / XResolution. That reaches
-`gimg_doc_pixel_aspect_ratio()` in lowest terms: XResolution 1 and YResolution
+`gimg_item_pixel_aspect_ratio()` in lowest terms: XResolution 1 and YResolution
 2 is 2/1, a pixel twice as wide as it is tall. Equal resolutions (the 1/1 the
 writer uses for "nothing to say") are square and are not reported; a ratio
 whose lowest terms do not fit 32 bits is ignored with a warning. **The ratio
-is the document's, the first page's**, not a page's: the library keeps one,
-and the writer states it on every page that has no resolution of its own. A
-later page with no resolution whose own ratio is another (square beside a
-first page that is not, included) is read with a warning naming the page,
-because a save would write it with the first page's; a strict load refuses it.
+is each page's**, as section 8 puts it in each directory: the first page's is
+the document's (`gimg_doc_pixel_aspect_ratio()`), a later page whose ratio is
+the same shares it, and a page whose ratio is another - square beside a first
+page that is not, and a page whose resolution is in inches or centimetres,
+which states none, included - is given a ratio of its own
+(`gimg_item_has_own_pixel_aspect_ratio()`). Until 2026-11-30 the document
+kept one ratio, and such a page was read with a warning and refused by a
+strict load.
 
 ## Save
 
@@ -529,13 +532,13 @@ associated alpha.
 XResolution, YResolution and ResolutionUnit are on every page, because
 baseline TIFF requires all three. A page with a resolution to state (the
 document carries DPI and the policy keeps it) says that DPI with
-ResolutionUnit 2, inches. A page without one whose document declares a pixel
-aspect ratio other than square, under a policy that keeps everything
+ResolutionUnit 2, inches. A page without one whose item's pixel aspect ratio
+(its own, or else the document's) is other than square, under a policy that keeps everything
 (`GIMG_META_PRESERVE_ALL`, `GIMG_META_STRIP_GPS`, `GIMG_META_NORMALIZE_EXIF`),
 states the ratio with ResolutionUnit 1, "no absolute unit": a pixel is
 YResolution / XResolution as wide as it is tall, so a ratio of 2:1 is written
 as 1 and 2. Any other page says 1/1 with ResolutionUnit 1, which states square
-pixels and no size. A ratio beside a DPI is left out, because the two share
+pixels and no size. A ratio beside a DPI on the same page is left out, because the two share
 the fields, and a save with `GIMG_Save_Report.diagnostics` set reports it. The
 reader turns neither form back into a resolution, and reads the ratio back
 (see "Pixel aspect ratio" above).
@@ -701,13 +704,16 @@ off it, and what is left is in **Not implemented** below.
   resolutions (inches and centimetres), XMP, informational strings and ink
   names, one keeping the first page's exactly, one differing in its raw tags
   alone, and one stating a pixel aspect
-  ratio the document cannot keep: each page's metadata on load, which pages
-  share the document's, the ratio's warning and its strict refusal, a round
+  ratio of its own: each page's metadata and ratio on load, which pages
+  share the document's, a strict load of the same, pages whose ratios are
+  another, square, absent or displaced by a resolution beside a first page of
+  2:1, a round
   trip read back by the library and by an independent walk of the written
   directories, every allocation of the load failed in turn, the policies page
   by page, what a page cannot carry reported, and libtiff's TIFFGetField
   reading of every page of the source and of the written file (classic and
-  big-endian BigTIFF) agreeing with what the library says describes each item.
+  big-endian BigTIFF) agreeing with what the library says describes each item,
+  the last page's own ratio included.
 - **Counts and sizes past 32 bits**, in `tests/codec/test_tiff_wide_counts.cpp`:
   a BigTIFF directory of all 65,536 tag numbers, directories claiming 65,537,
   2^32 + 1 and 2^64 - 1 entries, a value count of 2^32 + 4 whose low 32 bits

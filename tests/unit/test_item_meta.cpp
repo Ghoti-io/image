@@ -528,6 +528,221 @@ TEST(ItemMeta, ADecodedItemIsTurnedByItsOwnOrientation) {
   gimg_doc_destroy(src);
 }
 
+// ---------------------------------------------------------------------------
+// Per-item pixel aspect ratio: the same model as the metadata above. The
+// document's ratio is its first item's; a later item shares it or states its
+// own, a ratio or "none".
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** What the item says: "none", or "N/D", and whether it is its own. */
+std::string ratio_of(const GIMG_Item * item) {
+  uint32_t n = 0, d = 0;
+  std::string out = gimg_item_pixel_aspect_ratio(item, &n, &d)
+      ? std::to_string(n) + "/" + std::to_string(d)
+      : "none";
+  return out + (gimg_item_has_own_pixel_aspect_ratio(item) ? " own" : "");
+}
+
+bool reports_ratio(const Saved & s, const char * start) {
+  for (const std::string & w : s.warnings) {
+    if (w.rfind(start, 0) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+TEST(ItemAspect, ALaterItemSharesTheDocumentsRatioUntilItStatesItsOwn) {
+  GIMG_Doc * doc = doc_of(3);
+  ASSERT_NE(doc, nullptr);
+  GIMG_Item * first = gimg_doc_item(doc, 0);
+  GIMG_Item * second = gimg_doc_item(doc, 1);
+  GIMG_Item * third = gimg_doc_item(doc, 2);
+  EXPECT_EQ(ratio_of(second), "none");
+  ASSERT_EQ(gimg_doc_set_pixel_aspect_ratio(doc, 2, 1), GIMG_OK);
+  EXPECT_EQ(ratio_of(first), "2/1");
+  EXPECT_EQ(ratio_of(second), "2/1") << "a later item shares the document's";
+  // The first item's ratio is the document's, whichever call sets it.
+  ASSERT_EQ(gimg_item_set_pixel_aspect_ratio(first, 4, 3), GIMG_OK);
+  uint32_t n = 0, d = 0;
+  ASSERT_EQ(gimg_doc_pixel_aspect_ratio(doc, &n, &d), 1);
+  EXPECT_EQ(n * 10u + d, 43u);
+  EXPECT_EQ(ratio_of(first), "4/3");
+  EXPECT_EQ(ratio_of(third), "4/3");
+  // An own ratio, and an own "none", which is not the document's 4/3.
+  ASSERT_EQ(gimg_item_set_pixel_aspect_ratio(second, 1, 2), GIMG_OK);
+  ASSERT_EQ(gimg_item_clear_pixel_aspect_ratio(third), GIMG_OK);
+  EXPECT_EQ(ratio_of(second), "1/2 own");
+  EXPECT_EQ(ratio_of(third), "none own");
+  EXPECT_EQ(ratio_of(first), "4/3") << "an item's own touched the document's";
+  // A refused set leaves what the item stated.
+  EXPECT_EQ(gimg_item_set_pixel_aspect_ratio(second, 0, 2), GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_item_set_pixel_aspect_ratio(second, 3, 0), GIMG_ERR_INVALID);
+  EXPECT_EQ(ratio_of(second), "1/2 own");
+  // Sharing again follows the document.
+  ASSERT_EQ(gimg_item_share_doc_pixel_aspect_ratio(third), GIMG_OK);
+  EXPECT_EQ(ratio_of(third), "4/3");
+  ASSERT_EQ(gimg_item_clear_pixel_aspect_ratio(first), GIMG_OK);
+  EXPECT_EQ(gimg_doc_pixel_aspect_ratio(doc, nullptr, nullptr), 0);
+  EXPECT_EQ(ratio_of(third), "none");
+  EXPECT_EQ(ratio_of(second), "1/2 own");
+  // The first item never has its own, and sharing it is nothing to do.
+  ASSERT_EQ(gimg_item_share_doc_pixel_aspect_ratio(first), GIMG_OK);
+  EXPECT_EQ(gimg_item_has_own_pixel_aspect_ratio(first), 0);
+  // Growing the document keeps each item's statement; a new item shares.
+  ASSERT_EQ(gimg_doc_set_item_count(doc, 5), GIMG_OK);
+  EXPECT_EQ(ratio_of(gimg_doc_item(doc, 1)), "1/2 own");
+  EXPECT_EQ(ratio_of(gimg_doc_item(doc, 4)), "none");
+  gimg_doc_destroy(doc);
+}
+
+TEST(ItemAspect, NullArgumentsAreAnswered) {
+  uint32_t n = 7, d = 7;
+  EXPECT_EQ(gimg_item_pixel_aspect_ratio(nullptr, &n, &d), 0);
+  EXPECT_EQ(n + d, 14u) << "the outputs were written for a NULL item";
+  EXPECT_EQ(gimg_item_has_own_pixel_aspect_ratio(nullptr), 0);
+  EXPECT_EQ(gimg_item_set_pixel_aspect_ratio(nullptr, 1, 2), GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_item_clear_pixel_aspect_ratio(nullptr), GIMG_ERR_INVALID);
+  EXPECT_EQ(gimg_item_share_doc_pixel_aspect_ratio(nullptr), GIMG_ERR_INVALID);
+  // An item stating "none" leaves the outputs alone too.
+  GIMG_Doc * doc = doc_of(2);
+  ASSERT_NE(doc, nullptr);
+  ASSERT_EQ(gimg_doc_set_pixel_aspect_ratio(doc, 2, 1), GIMG_OK);
+  ASSERT_EQ(gimg_item_clear_pixel_aspect_ratio(gimg_doc_item(doc, 1)),
+      GIMG_OK);
+  EXPECT_EQ(gimg_item_pixel_aspect_ratio(gimg_doc_item(doc, 1), &n, &d), 0);
+  EXPECT_EQ(n + d, 14u);
+  gimg_doc_destroy(doc);
+}
+
+TEST(ItemAspect, CopiesCarryEachItemsOwnRatio) {
+  GIMG_Doc * doc = doc_of(3);
+  ASSERT_NE(doc, nullptr);
+  ASSERT_EQ(gimg_doc_set_pixel_aspect_ratio(doc, 2, 1), GIMG_OK);
+  ASSERT_EQ(gimg_item_set_pixel_aspect_ratio(gimg_doc_item(doc, 1), 1, 3),
+      GIMG_OK);
+  GIMG_Doc * copy = nullptr;
+  ASSERT_EQ(gimg_doc_copy(doc, &copy), GIMG_OK);
+  EXPECT_EQ(ratio_of(gimg_doc_item(copy, 0)), "2/1");
+  EXPECT_EQ(ratio_of(gimg_doc_item(copy, 1)), "1/3 own");
+  EXPECT_EQ(ratio_of(gimg_doc_item(copy, 2)), "2/1");
+  gimg_doc_destroy(copy);
+
+  // An item copy carries the relationship: an own ratio is copied, a shared
+  // one stays shared (with the destination's document), and a first item
+  // keeps its document's.
+  GIMG_Doc * other = doc_of(3);
+  ASSERT_NE(other, nullptr);
+  ASSERT_EQ(gimg_doc_set_pixel_aspect_ratio(other, 5, 4), GIMG_OK);
+  ASSERT_EQ(gimg_item_clear_pixel_aspect_ratio(gimg_doc_item(other, 2)),
+      GIMG_OK);
+  ASSERT_EQ(gimg_item_copy(gimg_doc_item(doc, 1), gimg_doc_item(other, 1)),
+      GIMG_OK);
+  EXPECT_EQ(ratio_of(gimg_doc_item(other, 1)), "1/3 own");
+  ASSERT_EQ(gimg_item_copy(gimg_doc_item(doc, 2), gimg_doc_item(other, 2)),
+      GIMG_OK);
+  EXPECT_EQ(ratio_of(gimg_doc_item(other, 2)), "5/4")
+      << "a source that shares leaves the destination sharing";
+  ASSERT_EQ(gimg_item_copy(gimg_doc_item(doc, 0), gimg_doc_item(other, 2)),
+      GIMG_OK);
+  EXPECT_EQ(ratio_of(gimg_doc_item(other, 2)), "5/4")
+      << "a first item, whose ratio is its document's, shares";
+  ASSERT_EQ(gimg_item_copy(gimg_doc_item(doc, 1), gimg_doc_item(other, 0)),
+      GIMG_OK);
+  EXPECT_EQ(ratio_of(gimg_doc_item(other, 0)), "5/4")
+      << "an item copy replaced a document's ratio";
+  gimg_doc_destroy(other);
+  gimg_doc_destroy(doc);
+}
+
+TEST(ItemAspect, AWriterOfOneRatioSaysWhenAnItemStatesAnother) {
+  // GIF, PNG and JPEG state one ratio for the file, the document's. GIF and
+  // PNG write every item as a frame, and JPEG its second as the thumbnail.
+  for (const char * w : {"png", "gif", "jpeg"}) {
+    SCOPED_TRACE(w);
+    GIMG_Doc * doc = doc_of(2);
+    ASSERT_NE(doc, nullptr);
+    if (std::strcmp(w, "gif") == 0) {
+      for (size_t i = 0; i < 2; i++) {
+        ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i),
+            gimg_test::make_raster(GIMG_PIXEL_RGBA8, 8, 8, 6u)));
+      }
+    }
+    ASSERT_EQ(gimg_doc_set_pixel_aspect_ratio(doc, 2, 1), GIMG_OK);
+    const char * lost = "Pixel aspect ratio dropped: the ";
+    // The control: sharing, or an own ratio equal to the document's.
+    Saved t = save(doc, w);
+    ASSERT_EQ(t.result, GIMG_OK) << all(t);
+    EXPECT_FALSE(reports_ratio(t, lost)) << all(t);
+    ASSERT_EQ(gimg_item_set_pixel_aspect_ratio(gimg_doc_item(doc, 1), 4, 2),
+        GIMG_OK);
+    t = save(doc, w);
+    EXPECT_FALSE(reports_ratio(t, lost)) << all(t);
+    // Another ratio, and "none" beside a document's 2:1, are lost.
+    ASSERT_EQ(gimg_item_set_pixel_aspect_ratio(gimg_doc_item(doc, 1), 1, 2),
+        GIMG_OK);
+    t = save(doc, w);
+    ASSERT_EQ(t.result, GIMG_OK) << all(t);
+    EXPECT_TRUE(reports_ratio(t, lost)) << all(t);
+    ASSERT_EQ(gimg_item_clear_pixel_aspect_ratio(gimg_doc_item(doc, 1)),
+        GIMG_OK);
+    t = save(doc, w);
+    EXPECT_TRUE(reports_ratio(t, lost)) << all(t);
+    // "None" beside a document with none says the same thing.
+    ASSERT_EQ(gimg_doc_clear_pixel_aspect_ratio(doc), GIMG_OK);
+    t = save(doc, w);
+    EXPECT_FALSE(reports_ratio(t, "Pixel aspect ratio dropped")) << all(t);
+    gimg_doc_destroy(doc);
+  }
+}
+
+TEST(ItemAspect, AWriterWithNoPlaceLosesAnItemsOwnRatio) {
+  // BMP, ICO and WebP state no ratio at all: an item's own is lost as the
+  // document's would be, and the control of none is silent.
+  for (const char * w : {"bmp", "ico", "webp"}) {
+    SCOPED_TRACE(w);
+    GIMG_Doc * doc = doc_of(2);
+    ASSERT_NE(doc, nullptr);
+    Saved t = save(doc, w);
+    ASSERT_EQ(t.result, GIMG_OK) << all(t);
+    EXPECT_FALSE(reports_ratio(t, "Pixel aspect ratio dropped")) << all(t);
+    ASSERT_EQ(gimg_item_set_pixel_aspect_ratio(gimg_doc_item(doc, 1), 3, 1),
+        GIMG_OK);
+    t = save(doc, w);
+    ASSERT_EQ(t.result, GIMG_OK) << all(t);
+    EXPECT_TRUE(reports_ratio(t, "Pixel aspect ratio dropped")) << all(t);
+    gimg_doc_destroy(doc);
+  }
+}
+
+TEST(ItemAspect, TheTiffWriterStatesEachPagesRatio) {
+  GIMG_Doc * doc = doc_of(3);
+  ASSERT_NE(doc, nullptr);
+  ASSERT_EQ(gimg_doc_set_pixel_aspect_ratio(doc, 2, 1), GIMG_OK);
+  ASSERT_EQ(gimg_item_set_pixel_aspect_ratio(gimg_doc_item(doc, 1), 1, 3),
+      GIMG_OK);
+  ASSERT_EQ(gimg_item_clear_pixel_aspect_ratio(gimg_doc_item(doc, 2)),
+      GIMG_OK);
+  const Saved t = save(doc, "tiff");
+  ASSERT_EQ(t.result, GIMG_OK) << all(t);
+  EXPECT_TRUE(t.warnings.empty()) << all(t);
+  GIMG_Stream * s = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(t.file.data(), t.file.size(), &s),
+      GIMG_OK);
+  GIMG_Doc * back = nullptr;
+  ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &back), GIMG_OK);
+  EXPECT_EQ(ratio_of(gimg_doc_item(back, 0)), "2/1");
+  EXPECT_EQ(ratio_of(gimg_doc_item(back, 1)), "1/3 own");
+  EXPECT_EQ(ratio_of(gimg_doc_item(back, 2)), "none own");
+  gimg_doc_destroy(back);
+  gimg_stream_destroy(s);
+  gimg_doc_destroy(doc);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

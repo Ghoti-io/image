@@ -305,6 +305,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_background_color(
  * file having said nothing - which is why this reports whether it was stated
  * rather than defaulting to 1.
  *
+ * This is the document's ratio, which is its first item's and every later
+ * item's that does not state its own (see gimg_item_pixel_aspect_ratio()).
+ *
  * Width over height means a pixel twice as wide as it is tall is 2/1. GIF's
  * byte states that quotient directly ((N + 15) / 64). PNG pHYs (unit 0),
  * JFIF (units 0) and TIFF (ResolutionUnit 1) state pixels per unit along X
@@ -336,6 +339,67 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_pixel_aspect_ratio(
  */
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_pixel_aspect_ratio(
     GIMG_Doc * doc);
+
+//
+// Per-item pixel aspect ratio.
+//
+// The document's ratio is its first item's, and every later item shares it
+// unless it states one of its own - a ratio, or "none", which is a statement
+// too: a page with no ratio in a file whose first page has one. GIF, PNG
+// (APNG included) and JPEG state one ratio for the whole file, so what they
+// load is the document's; a TIFF states one in each directory, and a page
+// whose ratio is not the first page's is loaded with a ratio of its own. The
+// TIFF writer writes each page's; every other writer states the document's,
+// and a save through one reports an item's own ratio that differs from it as
+// a dropped pixel aspect ratio.
+//
+
+/**
+ * @brief The pixel aspect ratio that describes @p item: its own when it
+ * states one, otherwise the document's (for the first item always the
+ * document's), as gimg_doc_pixel_aspect_ratio() reports it.
+ * @return 1 when there is a ratio, 0 when there is none (the item's own
+ *   statement is "none", or it shares a document that declares none) or
+ *   @p item is NULL; the outputs are untouched then.
+ */
+GIMG_API int gimg_item_pixel_aspect_ratio(
+    const GIMG_Item * item, uint32_t * out_num, uint32_t * out_den);
+
+/**
+ * @brief Whether @p item states a pixel aspect ratio of its own rather than
+ * sharing the document's: 1 or 0. Always 0 for the first item, whose ratio is
+ * the document's, and for NULL.
+ */
+GIMG_API int gimg_item_has_own_pixel_aspect_ratio(const GIMG_Item * item);
+
+/**
+ * @brief Give @p item a pixel aspect ratio of its own: @p num wide to @p den
+ * tall. For the first item this is gimg_doc_set_pixel_aspect_ratio(), which
+ * every item that shares the document's ratio then reports too.
+ * @return GIMG_OK, or GIMG_ERR_INVALID - the item then keeps what it stated -
+ *   for a NULL @p item or a zero in either term.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_pixel_aspect_ratio(
+    GIMG_Item * item, uint32_t num, uint32_t den);
+
+/**
+ * @brief Say that @p item has no pixel aspect ratio, whatever the
+ * document's is: its own statement, "none". For the first item this is
+ * gimg_doc_clear_pixel_aspect_ratio().
+ * @return GIMG_OK, or GIMG_ERR_INVALID for a NULL @p item.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_clear_pixel_aspect_ratio(
+    GIMG_Item * item);
+
+/**
+ * @brief Drop @p item's own pixel aspect ratio, so that it shares the
+ * document's again.
+ * @return GIMG_OK - with nothing to do for an item that already shares it and
+ *   for the first item, whose ratio is the document's - or GIMG_ERR_INVALID
+ *   for a NULL @p item.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_share_doc_pixel_aspect_ratio(
+    GIMG_Item * item);
 
 /**
  * @brief Get frame delay numerator and denominator (e.g. fcTL delay_num/den).

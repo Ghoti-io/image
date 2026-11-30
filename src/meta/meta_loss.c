@@ -646,6 +646,12 @@ typedef struct {
   bool webp_profile_off_raster;
 } inventory_t;
 
+/** The sentence for an item's own pixel aspect ratio that a writer stating
+ * one for the file cannot carry. */
+#define ITEM_ASPECT(F) \
+  "Pixel aspect ratio dropped: the " F " writer states one ratio for the " \
+  "file, the document's, and an item states another"
+
 static writer_t writer_of(const char * name) {
   if (!name) {
     return W_NONE;
@@ -800,6 +806,48 @@ bool gimg_save_loss_nonsquare_aspect(
   return true;
 }
 
+bool gimg_save_loss_item_nonsquare_aspect(
+    const GIMG_Item * item, uint32_t * num, uint32_t * den) {
+  uint32_t n = 0u, d = 0u;
+  if (!gimg_item_pixel_aspect_ratio(item, &n, &d) || n == 0u || d == 0u ||
+      n == d) {
+    return false;
+  }
+  if (num) {
+    *num = n;
+  }
+  if (den) {
+    *den = d;
+  }
+  return true;
+}
+
+/**
+ * Whether an item after the first states a pixel aspect ratio of its own
+ * that is not the document's. Square and none are one statement here, as
+ * they are to every format: neither is something to lose.
+ */
+static bool items_own_aspect_differs(const GIMG_Doc * doc) {
+  uint32_t dn = 1u, dd = 1u;
+  if (!gimg_save_loss_nonsquare_aspect(doc, &dn, &dd)) {
+    dn = dd = 1u;
+  }
+  for (size_t i = 1; i < doc->item_count; i++) {
+    const GIMG_Item * item = &doc->items[i];
+    if (!gimg_item_has_own_pixel_aspect_ratio(item)) {
+      continue;
+    }
+    uint32_t n = 1u, d = 1u;
+    if (!gimg_save_loss_item_nonsquare_aspect(item, &n, &d)) {
+      n = d = 1u;
+    }
+    if ((uint64_t)n * dd != (uint64_t)dn * d) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** What one set of metadata - the document's, or an item's own - holds. */
 static void take_metadata(inventory_t * inv, const GIMG_Meta_Common * common,
     const GIMG_Meta_Raw * raw) {
@@ -916,9 +964,17 @@ static void take_inventory(
   if (gimg_doc_background_color(doc, bg) && bg[3] != 0u) {
     inv->present |= K(GIMG_LOSS_BACKGROUND);
   }
+  // The document's ratio, or an item's own: either is a ratio a writer with
+  // no place for one loses.
   uint32_t par_num = 0u, par_den = 0u;
   if (gimg_save_loss_nonsquare_aspect(doc, &par_num, &par_den)) {
     inv->present |= K(GIMG_LOSS_ASPECT);
+  }
+  for (size_t i = 1; i < doc->item_count; i++) {
+    if (gimg_item_has_own_pixel_aspect_ratio(&doc->items[i]) &&
+        gimg_save_loss_item_nonsquare_aspect(&doc->items[i], NULL, NULL)) {
+      inv->present |= K(GIMG_LOSS_ASPECT);
+    }
   }
   for (size_t i = 0; i < doc->item_count; i++) {
     if (gimg_item_dispose_op(&doc->items[i]) != GIMG_DISPOSE_NONE) {
@@ -1149,6 +1205,19 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
     lost |= K(GIMG_LOSS_ITEM_METADATA);
   }
 
+  // A writer that states one ratio for the whole file (JPEG, PNG, GIF)
+  // states the document's, so an item whose own ratio is another loses it.
+  // TIFF states each page's.
+  const char * item_aspect_text = NULL;
+  if ((w == W_JPEG || w == W_PNG || w == W_GIF) &&
+      items_own_aspect_differs(doc) &&
+      !policy_removes(p, w, GIMG_LOSS_ASPECT)) {
+    lost |= K(GIMG_LOSS_ASPECT);
+    item_aspect_text = w == W_JPEG
+        ? ITEM_ASPECT("JPEG")
+        : w == W_PNG ? ITEM_ASPECT("PNG") : ITEM_ASPECT("GIF");
+  }
+
   // The background, the aspect ratio and the frame operations: a writer with
   // no field for one loses it; one with a field notes what it could not say.
   const gimg_loss_kind_t shown[] = {GIMG_LOSS_BACKGROUND, GIMG_LOSS_ASPECT,
@@ -1173,6 +1242,9 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
     }
     if (n <= 1u && one_frame_text((gimg_loss_kind_t)k, w)) {
       text = one_frame_text((gimg_loss_kind_t)k, w);
+    }
+    if (k == GIMG_LOSS_ASPECT && item_aspect_text) {
+      text = item_aspect_text;
     }
     if (scope && scope->reason[k]) {
       text = scope->reason[k]; // The writer's own account wins.

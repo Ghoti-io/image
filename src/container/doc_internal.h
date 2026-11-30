@@ -60,6 +60,14 @@ struct GIMG_Item {
    * first item, whose metadata is the document's. */
   GIMG_Meta_Raw * own_raw;
   GIMG_Meta_Common * own_common;
+  /** Whether the item states a pixel aspect ratio of its own rather than
+   * sharing the document's, which is the first item's: never set on the
+   * first item. When set, has_own_aspect says whether that statement is a
+   * ratio (aspect_num wide to aspect_den tall) or "none". */
+  int own_aspect;
+  int has_own_aspect;
+  uint32_t aspect_num;
+  uint32_t aspect_den;
 };
 
 /**
@@ -143,7 +151,9 @@ struct GIMG_Doc {
   /** The shape of a pixel, as a ratio of width to height, and whether the file
    * named one.  GIF's Pixel Aspect Ratio byte (89a 18) and PNG's pHYs with the
    * unit specifier set to "aspect ratio only" say the same thing; neither is a
-   * physical size, which is why this is not the DPI in GIMG_Meta_Common. */
+   * physical size, which is why this is not the DPI in GIMG_Meta_Common.
+   * It is the first item's, and every later item's that does not state one
+   * of its own (GIMG_Item.own_aspect): a TIFF page states its own. */
   uint32_t aspect_num;
   uint32_t aspect_den;
   int has_aspect;

@@ -135,10 +135,6 @@ static const char tiff_msg_ratio_too_wide[] =
     "the pixel aspect ratio XResolution and YResolution state under "
     "ResolutionUnit 1 has a term past 32 bits in lowest terms; it was "
     "ignored";
-static const char tiff_msg_ratio_not_kept[] =
-    "this page's pixel aspect ratio (ResolutionUnit 1) is not the first "
-    "page's, and a document keeps one ratio, the first page's; this page's "
-    "was not kept";
 static const char tiff_msg_bad_value[] =
     "a tag's value cannot be read (a zero denominator, the wrong type or "
     "too few values); it was ignored";
@@ -2572,10 +2568,16 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
   // 8), is what a file uses for pixels that may not be square and have no
   // meaningful size: XResolution and YResolution are then pixels per some
   // unit across and down, so a pixel's width over its height is YResolution
-  // over XResolution.  That is the document's pixel aspect ratio, which the
+  // over XResolution.  That is the page's pixel aspect ratio, which the
   // writer states the same way.  Equal resolutions are square, which is also
   // what the writer's 1/1 for "nothing to say" is, and are not recorded, as
   // JFIF's 1:1 is not.
+  //
+  // Each directory states its own, as it states its own metadata. The first
+  // directory's is the document's; a later one whose ratio is the same
+  // (square and none being one statement here) shares it, and one whose
+  // ratio is another - a page with a resolution in inches or centimetres
+  // states none - is given a ratio of its own, "none" included.
   uint32_t doc_num = 1u, doc_den = 1u;
   const int first_ratio = tiff_directory_ratio(first, &doc_num, &doc_den);
   if (first_ratio > 0) {
@@ -2588,25 +2590,27 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
     tiff_warn(diagnostics, 0u, (size_t)first->at, GIMG_TIFF_TAG_Y_RESOLUTION,
         tiff_msg_ratio_too_wide);
   }
-  // The ratio is the document's, not an item's, and the writer states it on
-  // every page that has no resolution of its own. So a later directory with
-  // no resolution whose own ratio is another - square, where the first page's
-  // is not, included - would be written with the first page's: it is said
-  // here, rather than lost in silence.
   for (size_t i = 1; i < st->ifd_count; i++) {
     const gimg_tiff_ifd_t * ifd = &st->ifds[i];
-    if (tiff_directory_has_dpi(ifd)) {
-      continue;
-    }
     uint32_t num = 1u, den = 1u;
-    const int ratio = tiff_directory_ratio(ifd, &num, &den);
+    int ratio = 0;
+    if (!tiff_directory_has_dpi(ifd)) {
+      ratio = tiff_directory_ratio(ifd, &num, &den);
+    }
     if (ratio < 0) {
       tiff_warn(diagnostics, i, (size_t)ifd->at, GIMG_TIFF_TAG_Y_RESOLUTION,
           tiff_msg_ratio_too_wide);
+      num = den = 1u;
     }
-    else if (num != doc_num || den != doc_den) {
-      tiff_warn(diagnostics, i, (size_t)ifd->at, GIMG_TIFF_TAG_Y_RESOLUTION,
-          tiff_msg_ratio_not_kept);
+    if (num == doc_num && den == doc_den) {
+      continue; // The document's, which the item shares.
+    }
+    GIMG_Item * item = gimg_doc_item(doc, i);
+    r = num != den
+        ? gimg_own_call(gimg_item_set_pixel_aspect_ratio(item, num, den))
+        : gimg_own_call(gimg_item_clear_pixel_aspect_ratio(item));
+    if (r != GIMG_OK) {
+      goto meta_failed;
     }
   }
 

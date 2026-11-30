@@ -315,7 +315,7 @@ appear.
 | Items | first, plus one Exif thumbnail | all | all | all | all | first only | image and alternate |
 | Item metadata (an item's own, see @ref api_options_item_meta) | no | no | each page's | no | no | no | no |
 | Background color | no | yes (a color the image's bKGD can name) | no | animation | yes (with room in the Global Color Table) | no | no |
-| Pixel aspect ratio | yes (in the JFIF header, without a resolution) | yes (without a resolution) | yes (without a resolution) | no | yes (16/64 to 270/64) | no | no |
+| Pixel aspect ratio | the document's (in the JFIF header, without a resolution) | the document's (without a resolution) | each page's (without a resolution) | no | the document's (16/64 to 270/64) | no | no |
 | Frame disposal | no | animation | no | animation | the writer's own | no | no |
 | Frame blending | no | no | no | no | no | no | no |
 
@@ -869,7 +869,9 @@ setters and clearers (`gimg_item_set_role()`, `_set_dispose_op()`,
 `_set_blend_op()`, `_set_frame_delay()`, `_set_hotspot()`, `_set_raster()`,
 `gimg_item_share_doc_meta()`, `gimg_doc_set_loop_count()` and its clear,
 `gimg_doc_set_background_color()` and its clear,
-`gimg_doc_set_pixel_aspect_ratio()` and its clear), the common-metadata setters
+`gimg_doc_set_pixel_aspect_ratio()` and its clear,
+`gimg_item_set_pixel_aspect_ratio()`, its clear and
+`gimg_item_share_doc_pixel_aspect_ratio()`), the common-metadata setters
 `gimg_meta_common_set_orientation()` and `gimg_meta_common_set_dpi()`, and the
 queries `gimg_item_frame_delay()`, `gimg_item_hotspot()`,
 `gimg_meta_common_dpi()` and `gimg_stream_output_buffer()`. Each is declared
@@ -953,7 +955,9 @@ wants to honour them can:
   format that cannot state the colour asked for writes nothing rather than the
   nearest thing it could say.
 - **Pixel aspect ratio:** `gimg_doc_pixel_aspect_ratio()` / `set` / `clear`,
-  as a width-over-height ratio. This is "is a pixel square", which is not a
+  as a width-over-height ratio; the document's is its first item's, and an
+  item may state its own (`gimg_item_pixel_aspect_ratio()`, see
+  \ref api_options_item_meta "Per-item metadata"). This is "is a pixel square", which is not a
   physical density: GIF states it in its Pixel Aspect Ratio byte and PNG in
   `pHYs` when the unit specifier says "aspect ratio only", and a density from
   either arrives separately through `gimg_meta_common_dpi()`. A ratio of 1/1 is
@@ -1156,11 +1160,23 @@ a first item as the destination keeps its document's metadata, since an item
 copy does not replace a document's. `gimg_doc_set_item_count()` frees the own
 metadata of the items it drops, and new items share.
 
-**What is not per item.** The pixel aspect ratio, the background color and the
-loop count are the document's. A TIFF page whose own aspect ratio is not the
-first page's is read with a warning naming the page (and refused under
-strict), since a save would state the first page's. An ICC profile is on each
-raster, so it was per item already.
+**The pixel aspect ratio is per item too**, by the same model:
+`gimg_item_pixel_aspect_ratio()` answers an item's own when it states one (a
+ratio, or none: `gimg_item_set_pixel_aspect_ratio()`,
+`gimg_item_clear_pixel_aspect_ratio()`), and otherwise the document's, which
+is its first item's; `gimg_item_share_doc_pixel_aspect_ratio()` goes back to
+sharing. A TIFF page whose ratio is not the first page's is loaded with its
+own, and the TIFF writer states each page's. GIF, PNG and JPEG state one ratio
+for the file, the document's, and a save through one of them reports an
+item's own that differs from it as a dropped pixel aspect ratio (square and
+none being one statement). Copies follow the metadata's rule: `gimg_doc_copy()`
+copies each item's own, and `gimg_item_copy()` copies the source's own or
+leaves the destination sharing, and never replaces a first item's, which is
+its document's. Until 2026-11-30 the ratio was the document's alone, and a
+TIFF page with another was read with a warning and refused by a strict load.
+
+**What is not per item.** The background color and the loop count are the
+document's. An ICC profile is on each raster, so it was per item already.
 
 ## What an item is: `GIMG_Item_Role`
 

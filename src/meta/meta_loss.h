@@ -160,6 +160,14 @@ void gimg_save_loss_report(const gimg_save_loss_t * scope, const GIMG_Doc * doc,
 bool gimg_save_loss_nonsquare_aspect(
     const GIMG_Doc * doc, uint32_t * num, uint32_t * den);
 
+/**
+ * gimg_save_loss_nonsquare_aspect() for one item: the ratio that describes
+ * it (gimg_item_pixel_aspect_ratio(): its own, or else the document's), for a
+ * writer that states each item's (TIFF).
+ */
+bool gimg_save_loss_item_nonsquare_aspect(
+    const GIMG_Item * item, uint32_t * num, uint32_t * den);
+
 /** The kinds a PNG-loaded document's chunk list holds (bit per kind). */
 uint32_t gimg_png_doc_loss_kinds(const GIMG_Doc * doc);
 

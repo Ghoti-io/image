@@ -305,6 +305,94 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_pixel_aspect_ratio(
   return GIMG_OK;
 }
 
+GIMG_API int gimg_item_pixel_aspect_ratio(
+    const GIMG_Item * item, uint32_t * out_num, uint32_t * out_den) {
+  if (!item) {
+    return 0;
+  }
+  if (!item->own_aspect) {
+    return gimg_doc_pixel_aspect_ratio(item->doc, out_num, out_den);
+  }
+  if (!item->has_own_aspect) {
+    return 0;
+  }
+  if (out_num) {
+    *out_num = item->aspect_num;
+  }
+  if (out_den) {
+    *out_den = item->aspect_den;
+  }
+  return 1;
+}
+
+GIMG_API int gimg_item_has_own_pixel_aspect_ratio(const GIMG_Item * item) {
+  return item && item->index != 0u && item->own_aspect ? 1 : 0;
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_pixel_aspect_ratio(
+    GIMG_Item * item, uint32_t num, uint32_t den) {
+  // The document's own refusal, for the same reason: a zero term is not a
+  // ratio.
+  if (!item || num == 0u || den == 0u) {
+    return GIMG_ERR_INVALID;
+  }
+  if (item->index == 0u) {
+    // The first item's ratio is the document's.
+    return gimg_doc_set_pixel_aspect_ratio(item->doc, num, den);
+  }
+  item->own_aspect = 1;
+  item->has_own_aspect = 1;
+  item->aspect_num = num;
+  item->aspect_den = den;
+  return GIMG_OK;
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_clear_pixel_aspect_ratio(
+    GIMG_Item * item) {
+  if (!item) {
+    return GIMG_ERR_INVALID;
+  }
+  if (item->index == 0u) {
+    return gimg_doc_clear_pixel_aspect_ratio(item->doc);
+  }
+  item->own_aspect = 1;
+  item->has_own_aspect = 0;
+  item->aspect_num = 0u;
+  item->aspect_den = 0u;
+  return GIMG_OK;
+}
+
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_share_doc_pixel_aspect_ratio(
+    GIMG_Item * item) {
+  if (!item) {
+    return GIMG_ERR_INVALID;
+  }
+  item->own_aspect = 0;
+  item->has_own_aspect = 0;
+  item->aspect_num = 0u;
+  item->aspect_den = 0u;
+  return GIMG_OK;
+}
+
+/**
+ * What @p src states about its pixel aspect ratio, given to @p dst: its own
+ * statement, or sharing @p dst's document's when @p src shares its own (the
+ * first item always does: its ratio is its document's). The rule
+ * item_copy_own_meta() follows, and for the same reason a first item as the
+ * destination is left alone: its ratio is its document's, which the copy of
+ * one item does not replace.
+ */
+static void item_copy_own_aspect(GIMG_Item * dst, const GIMG_Item * src) {
+  if (dst->index == 0u) {
+    return;
+  }
+  const bool own = src->index != 0u && src->own_aspect;
+  dst->own_aspect = own ? 1 : 0;
+  dst->has_own_aspect = own ? src->has_own_aspect : 0;
+  dst->aspect_num = own ? src->aspect_num : 0u;
+  dst->aspect_den = own ? src->aspect_den : 0u;
+}
+
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_frame_delay(
     const GIMG_Item * item, uint16_t * out_num, uint16_t * out_den) {
   if (!item || !out_num || !out_den) {
@@ -614,8 +702,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc
 // Document copy: duplicate structure and attached rasters for save variants or
 // moving to another doc. Copied: item count; per-item frame_delay, dispose_op,
 // blend_op; attached rasters (via gimg_raster_copy); each item's own metadata
-// (deep); meta_common (deep); meta_raw (deep); the document's loop count,
-// background colour and pixel aspect ratio. Not copied: loaded_by_codec,
+// (deep) and own pixel aspect ratio; meta_common (deep); meta_raw (deep); the
+// document's loop count, background colour and pixel aspect ratio. Not copied: loaded_by_codec,
 // codec_private — the result is
 // a synthetic document. Items without an attached raster (e.g. loaded but not
 // decoded) yield items with no raster in the copy. Caller owns the new doc.
@@ -683,6 +771,7 @@ GIMG_NODISCARD static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
       continue;
     }
     item_copy_fields(di, si);
+    item_copy_own_aspect(di, si);
     GIMG_Raster * sr = gimg_item_raster(si);
     if (sr) {
       GIMG_Raster * copy_r = NULL;
@@ -882,6 +971,7 @@ GIMG_NODISCARD static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
       return r;
     }
     item_copy_fields(dst_item, src_item);
+    item_copy_own_aspect(dst_item, src_item);
     gimg_item_adopt_raster(dst_item, copy_r);
   }
   else {
@@ -890,6 +980,7 @@ GIMG_NODISCARD static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
       return r;
     }
     item_copy_fields(dst_item, src_item);
+    item_copy_own_aspect(dst_item, src_item);
     gimg_item_adopt_raster(dst_item, NULL);
   }
   return GIMG_OK;
