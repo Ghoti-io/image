@@ -752,9 +752,11 @@ TEST(TiffOracle, NothingInTheLibtiffSampleSetIsReadDifferently) {
   }
 }
 
-/** One decoded image widened to RGBA16, the shape ImageMagick was asked for. */
+/** One decoded image widened to RGBA16, the shape ImageMagick was asked for,
+ * loaded with GIMG_Load_Options.tiff_narrowing @p narrowing. */
 std::vector<uint16_t> ours_rgba16(const std::string & dir,
-    const std::string & name, uint32_t * out_w, uint32_t * out_h) {
+    const std::string & name, uint32_t * out_w, uint32_t * out_h,
+    uint8_t narrowing = GIMG_TIFF_NARROW_ROUND) {
   std::vector<uint16_t> out;
   *out_w = *out_h = 0;
   std::ifstream f(dir + "/" + name, std::ios::binary);
@@ -767,7 +769,9 @@ std::vector<uint16_t> ours_rgba16(const std::string & dir,
   }
   GIMG_Doc * doc = nullptr;
   GIMG_Raster * raster = nullptr;
-  if (gimg_doc_load(s, nullptr, nullptr, &doc) == GIMG_OK && doc &&
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
+  lo.tiff_narrowing = narrowing;
+  if (gimg_doc_load(s, &lo, nullptr, &doc) == GIMG_OK && doc &&
       gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &raster) == GIMG_OK &&
       raster) {
     const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
@@ -819,9 +823,18 @@ std::vector<uint16_t> ours_rgba16(const std::string & dir,
  * rather than two sample readers.
  *
  * Three things were settled by running it, and none of them by argument:
- * the widening rounds and the narrowing truncates; a depth that does not
- * divide eight exactly belongs in a 16-bit raster; and at six bits an
- * eight-bit raster disagreed on 3,071 samples of 3,139.
+ * ImageMagick's widening rounds and its narrowing truncates; a depth that
+ * does not divide eight exactly belongs in a 16-bit raster; and at six bits
+ * an eight-bit raster disagreed on 3,071 samples of 3,139.
+ *
+ * The narrowing is the one place the library and ImageMagick part by
+ * default: above sixteen bits the library takes the code nearest the
+ * fraction the sample states, and ImageMagick the code below it. So both
+ * readings are pinned. With GIMG_TIFF_NARROW_TRUNCATE every file must agree
+ * exactly. With the default, a file of sixteen bits or fewer must still agree
+ * exactly, and a deeper one may differ only by one code where ImageMagick's
+ * is the one past the fraction - and the deeper files together must differ
+ * somewhere, or the two readings were not told apart.
  */
 TEST(TiffOracle, EveryBitDepthImageMagickReadsIsReadTheSameWay) {
   if (!oracle_gate::reachable("imagemagick")) {
@@ -849,40 +862,75 @@ TEST(TiffOracle, EveryBitDepthImageMagickReadsIsReadTheSameWay) {
          "ImageMagick.";
   std::printf("  %s\n", oracle_gate::provenance("imagemagick").c_str());
 
-  long agreed = 0, differed = 0;
+  long agreed = 0, differed = 0, deep = 0;
+  size_t deep_parted = 0; // Samples where the two readings part, deep files.
   for (const std::string & dump : dumps) {
     const std::string name = dump.substr(0, dump.size() - 5u);
-    uint32_t w = 0, h = 0;
-    const std::vector<uint16_t> mine =
-        ours_rgba16(corpus_dir() + "/depth", name, &w, &h);
-    ASSERT_FALSE(mine.empty()) << name << " did not decode";
     std::ifstream f(depth_dir() + "/" + dump, std::ios::binary);
     const std::vector<uint8_t> raw(
         (std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    ASSERT_EQ(raw.size(), mine.size() * 2u)
-        << name << ": ImageMagick's dump is " << raw.size()
-        << " bytes and ours is " << (mine.size() * 2u);
-    size_t bad = 0, first = (size_t)-1;
-    for (size_t i = 0; i < mine.size(); i++) {
-      const uint16_t theirs =
-          (uint16_t)(raw[i * 2u] | ((uint16_t)raw[(i * 2u) + 1u] << 8));
-      if (theirs != mine[i]) {
-        if (first == (size_t)-1) { first = i; }
-        bad++;
+    // The depth is in the name: flower-minisblack-24.tif.
+    const size_t dash = name.rfind('-');
+    const int depth = dash == std::string::npos
+        ? 0
+        : std::atoi(name.substr(dash + 1u).c_str());
+    ASSERT_GT(depth, 0) << name << ": no depth in the name";
+    for (const uint8_t narrowing :
+        {(uint8_t)GIMG_TIFF_NARROW_TRUNCATE, (uint8_t)GIMG_TIFF_NARROW_ROUND}) {
+      SCOPED_TRACE(narrowing == GIMG_TIFF_NARROW_ROUND ? "rounded"
+                                                       : "truncated");
+      uint32_t w = 0, h = 0;
+      const std::vector<uint16_t> mine =
+          ours_rgba16(corpus_dir() + "/depth", name, &w, &h, narrowing);
+      ASSERT_FALSE(mine.empty()) << name << " did not decode";
+      ASSERT_EQ(raw.size(), mine.size() * 2u)
+          << name << ": ImageMagick's dump is " << raw.size()
+          << " bytes and ours is " << (mine.size() * 2u);
+      const bool rounded_deep =
+          narrowing == GIMG_TIFF_NARROW_ROUND && depth > 16;
+      size_t bad = 0, above = 0, first = (size_t)-1;
+      for (size_t i = 0; i < mine.size(); i++) {
+        const uint16_t theirs =
+            (uint16_t)(raw[i * 2u] | ((uint16_t)raw[(i * 2u) + 1u] << 8));
+        // The nearest code, where ImageMagick takes the one below the
+        // fraction (above it for WhiteIsZero, complemented afterwards).
+        if (rounded_deep &&
+            (mine[i] == theirs + 1u || (uint32_t)mine[i] + 1u == theirs)) {
+          above++;
+          continue;
+        }
+        if (theirs != mine[i]) {
+          if (first == (size_t)-1) { first = i; }
+          bad++;
+        }
       }
+      if (rounded_deep) {
+        // A file may read the same both ways (the series' 24-bit files do,
+        // measured); the deeper files together must not.
+        deep++;
+        deep_parted += above;
+      }
+      if (bad == 0u) {
+        agreed++;
+        continue;
+      }
+      differed++;
+      ADD_FAILURE() << name << ": " << bad << " of " << mine.size()
+                    << " samples, first at pixel " << (first / 4u)
+                    << " channel " << (first % 4u) << ", ours " << mine[first];
     }
-    if (bad == 0u) {
-      agreed++;
-      continue;
-    }
-    differed++;
-    ADD_FAILURE() << name << ": " << bad << " of " << mine.size()
-                  << " samples, first at pixel " << (first / 4u) << " channel "
-                  << (first % 4u) << ", ours " << mine[first];
   }
-  std::printf("  depth series: %ld agreed, %ld differed\n", agreed, differed);
-  EXPECT_GT(agreed + differed, 15)
-      << "only " << (agreed + differed) << " depth files were compared";
+  std::printf("  depth series: %ld agreed, %ld differed, both readings; "
+              "%ld deeper than sixteen bits\n",
+      agreed, differed, deep);
+  EXPECT_GT(agreed + differed, 30)
+      << "only " << (agreed + differed) << " depth readings were compared";
+  EXPECT_GT(deep, 0) << "no file deeper than sixteen bits was compared";
+  std::printf("  the two readings part on %zu samples of the deeper files\n",
+      deep_parted);
+  EXPECT_GT(deep_parted, 0u)
+      << "the rounded reading agreed with ImageMagick's truncation on every "
+         "deeper file, so the two readings were not told apart";
 }
 
 /**

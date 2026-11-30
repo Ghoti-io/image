@@ -151,25 +151,30 @@ static uint8_t tiff_to_8(uint32_t v, unsigned bits) {
  * than a shift: a twelve-bit 4095 has to come back as 65535 and not as
  * 65520, or the brightest thing in the picture stops being white.
  *
- * **They round differently, and that is measured rather than chosen.**
- * Against ImageMagick 7.1.1 on the libtiff sample set's depth series, all
- * 3,139 samples of one picture at each depth:
+ * **Rounded, both ways, unless the load asked for truncation above sixteen
+ * bits.** The sample states the fraction v / max (TIFF 6.0), and the nearest
+ * code is the one within half a code of it. ImageMagick 7.1.1 narrows by
+ * truncating instead; on the libtiff sample set's depth series, all 3,139
+ * samples of one picture at each depth:
  *
  *   | depth | truncating | rounded |
  *   |---|---|---|
  *   | 10, 12, 14 | 1,587 of 3,139 | **3,139 of 3,139** |
  *   | 24, 32 | **3,139 of 3,139** | 535 of 3,139, off by up to 2 |
  *
- * So widening rounds and narrowing truncates. It reads as an inconsistency
- * and it is one - ImageMagick's - but the alternative to reproducing it is
- * disagreeing with the only reference that reads these depths at all.
+ * So ImageMagick widens by rounding and narrows by truncating. Until
+ * 2026-11-30 this library reproduced that; the specification's fraction is
+ * now the default and ImageMagick's reading is GIMG_TIFF_NARROW_TRUNCATE.
+ * Rounding never ties: max is odd and so is 65535, so v * 65535 / max is
+ * never a whole number and a half, and the complement WhiteIsZero takes
+ * afterwards is the rounded complement.
  */
-static uint16_t tiff_to_16(uint32_t v, unsigned bits) {
+static uint16_t tiff_to_16(uint32_t v, unsigned bits, bool truncate) {
   if (bits == 16u) {
     return (uint16_t)v;
   }
   const uint32_t max = tiff_sample_max(bits);
-  if (bits > 16u) {
+  if (bits > 16u && truncate) {
     return (uint16_t)(((uint64_t)v * 65535u) / max);
   }
   return (uint16_t)((((uint64_t)v * 65535u) + (max / 2u)) / max);
@@ -219,6 +224,9 @@ typedef struct {
   bool wide;         ///< 16-bit samples rather than 8.
   bool has_alpha;    ///< The output carries an alpha channel.
   bool source_alpha; ///< ...and the file supplies it.
+  /** Samples above sixteen bits truncated rather than rounded
+   * (GIMG_TIFF_NARROW_TRUNCATE). */
+  bool truncate;
 } tiff_output_t;
 
 static bool tiff_plan_output(
@@ -396,7 +404,7 @@ static void tiff_convert_row(const gimg_tiff_ifd_t * ifd,
       }
       const size_t at = (plane >= 0) ? i : (i * spp) + k;
       uint32_t v = gimg_tiff_sample(src, at, bits, be);
-      v = out->wide ? tiff_to_16(v, bits) : tiff_to_8(v, bits);
+      v = out->wide ? tiff_to_16(v, bits, out->truncate) : tiff_to_8(v, bits);
       if (invert) {
         v = full - v;
       }
@@ -1055,6 +1063,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
   if (!tiff_plan_output(ifd, &out)) {
     return GIMG_ERR_UNSUPPORTED;
   }
+  out.truncate = st->narrowing == GIMG_TIFF_NARROW_TRUNCATE;
 
   GIMG_Raster * raster = NULL;
   GIMG_Result r = gimg_raster_create_with_allocator(alloc, ifd->width,

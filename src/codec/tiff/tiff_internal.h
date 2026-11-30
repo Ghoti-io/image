@@ -513,6 +513,9 @@ typedef struct {
   gimg_tiff_ifd_t * ifds;
   size_t ifd_count;
   size_t retained; ///< Bytes the directories read so far hold.
+  /** GIMG_Load_Options.tiff_narrowing as the load was given it, for the
+   * decodes that come after. */
+  uint8_t narrowing;
 } gimg_tiff_doc_state_t;
 
 /** Read the header and say which byte order it declares.

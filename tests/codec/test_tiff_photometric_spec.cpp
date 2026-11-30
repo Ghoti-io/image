@@ -312,7 +312,7 @@ struct Decoded {
   std::vector<uint32_t> v;
 };
 
-Decoded decode(const Bytes & file) {
+Decoded decode(const Bytes & file, uint8_t narrowing = GIMG_TIFF_NARROW_ROUND) {
   Decoded d;
   GIMG_Stream * s = nullptr;
   if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) {
@@ -321,7 +321,9 @@ Decoded decode(const Bytes & file) {
   }
   GIMG_Doc * doc = nullptr;
   GIMG_Diagnostics ld = GIMG_DIAGNOSTICS_INIT, dd = GIMG_DIAGNOSTICS_INIT;
-  GIMG_Result r = gimg_doc_load(s, nullptr, &ld, &doc);
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
+  lo.tiff_narrowing = narrowing;
+  GIMG_Result r = gimg_doc_load(s, &lo, &ld, &doc);
   GIMG_Raster * raster = nullptr;
   if (r == GIMG_OK) {
     GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
@@ -823,16 +825,20 @@ unsigned out_depth(unsigned bits) { return bits <= 16u ? out_bits(bits) : 16u; }
 
 /**
  * A sample of 1 to 32 bits as the raster holds it. Up to sixteen bits that is
- * widen(). Above, the specification fixes only the fraction, v / (2^n - 1),
- * and a sixteen-bit raster cannot hold it exactly; the library takes the code
- * at or below it, floor(v * 65535 / (2^n - 1)) (tiff.md, the deviations
- * table: matched to the one reference that reads these depths). Callers also
- * check the specification's own claim, that the code is within one of the
- * fraction, so that the choice and the fraction are tested apart.
+ * widen(). Above, the specification fixes the fraction, v / (2^n - 1), which
+ * a sixteen-bit raster cannot hold exactly; by default the library takes the
+ * nearest code, floor(v * 65535 / (2^n - 1) + 1/2), and with
+ * GIMG_TIFF_NARROW_TRUNCATE the code at or below it, floor(v * 65535 /
+ * (2^n - 1)), which is ImageMagick's reading. Callers also check the
+ * specification's own claim against each - the nearest code within half a
+ * code of the fraction, the truncated one within one - so that the choice
+ * and the fraction are tested apart.
  */
-uint32_t sample_out(uint32_t v, unsigned bits) {
+uint32_t sample_out(uint32_t v, unsigned bits, bool truncate = false) {
   if (bits <= 16u) { return widen(v, bits); }
-  return (uint32_t)(((uint64_t)v * 65535u) / max_of(bits));
+  const uint64_t max = max_of(bits);
+  if (truncate) { return (uint32_t)(((uint64_t)v * 65535u) / max); }
+  return (uint32_t)((2u * (uint64_t)v * 65535u + max) / (2u * max));
 }
 
 /** |code - fraction * 65535| < 1, the fraction being @p num / max_of(bits). */
@@ -841,6 +847,30 @@ bool within_one_code(uint32_t code, uint64_t num, unsigned bits) {
   const int64_t max = (int64_t)max_of(bits);
   const int64_t diff = (int64_t)code * max - (int64_t)num * 65535;
   return diff > -max && diff < max;
+}
+
+/** |code - fraction * 65535| < 1/2: the nearest code, which never ties. */
+bool within_half_a_code(uint32_t code, uint64_t num, unsigned bits) {
+  const int64_t max = (int64_t)max_of(bits);
+  const int64_t diff = 2 * ((int64_t)code * max - (int64_t)num * 65535);
+  return diff > -max && diff < max;
+}
+
+/** The two readings of a deep sample, each checked against what it claims
+ * of the fraction. */
+struct Narrowing {
+  uint8_t option;
+  bool truncate;
+  const char * name;
+};
+const Narrowing k_narrowings[] = {
+    {GIMG_TIFF_NARROW_ROUND, false, "rounded (the default)"},
+    {GIMG_TIFF_NARROW_TRUNCATE, true, "truncated"},
+};
+
+bool claims_hold(uint32_t code, uint64_t num, unsigned bits, bool truncate) {
+  return truncate ? within_one_code(code, num, bits)
+                  : within_half_a_code(code, num, bits);
 }
 
 /** Random samples of @p bits bits, with both ends and their neighbours. */
@@ -859,24 +889,57 @@ const char * order_name(bool be) { return be ? "MM" : "II"; }
 } // namespace
 
 TEST(TiffPhotometricSpec, GrayFromSeventeenToThirtyTwoBits) {
+  for (const Narrowing & n : k_narrowings) {
   for (unsigned bits = 17; bits <= 32u; bits++) {
     for (bool be : {false, true}) {
       for (uint32_t photometric : {1u, 0u}) {
         SCOPED_TRACE(std::to_string(bits) + " bits, " + order_name(be) + ", " +
-            (photometric ? "BlackIsZero" : "WhiteIsZero"));
+            (photometric ? "BlackIsZero" : "WhiteIsZero") + ", " + n.name);
         const uint32_t w = 13, h = 3, max = max_of(bits);
         const std::vector<uint32_t> s = deep_samples(w * h, bits, bits * 4u + photometric + (be ? 2u : 0u));
         std::vector<uint32_t> want;
         for (uint32_t v : s) {
           // WhiteIsZero is complemented in the raster's width, as below sixteen.
-          const uint32_t code = photometric ? sample_out(v, bits) : 65535u - sample_out(v, bits);
-          ASSERT_TRUE(within_one_code(code, photometric ? v : (uint64_t)max - v, bits))
+          const uint32_t code = photometric ? sample_out(v, bits, n.truncate)
+                                            : 65535u - sample_out(v, bits, n.truncate);
+          ASSERT_TRUE(claims_hold(code, photometric ? v : (uint64_t)max - v, bits, n.truncate))
               << "the expectation itself, for " << v;
           want.push_back(code);
         }
-        expect_samples(decode(build(page(w, h, {bits}, photometric), {pack(s, bits, w, be)}, be)),
+        expect_samples(decode(build(page(w, h, {bits}, photometric), {pack(s, bits, w, be)}, be),
+                           n.option),
             want, w, h, 1, 16);
       }
+    }
+  }
+  }
+}
+
+TEST(TiffPhotometricSpec, TheTwoNarrowingsDifferAndOnlyAboveSixteenBits) {
+  // The control for the pair above: at every depth from 17 to 32 the two
+  // readings part on some sample of the fixture, by one code and in the
+  // direction each claims; at 16 bits and below the option changes nothing.
+  for (unsigned bits = 1; bits <= 32u; bits++) {
+    SCOPED_TRACE(std::to_string(bits) + " bits");
+    const uint32_t w = 13, h = 3;
+    const std::vector<uint32_t> s = deep_samples(w * h, bits, bits * 4u + 1u);
+    const Bytes file = build(page(w, h, {bits}, 1), {pack(s, bits, w)});
+    const Decoded r = decode(file, GIMG_TIFF_NARROW_ROUND);
+    const Decoded t = decode(file, GIMG_TIFF_NARROW_TRUNCATE);
+    ASSERT_TRUE(r.ok) << r.why;
+    ASSERT_TRUE(t.ok) << t.why;
+    ASSERT_EQ(r.v.size(), t.v.size());
+    size_t differ = 0;
+    for (size_t i = 0; i < r.v.size(); i++) {
+      if (r.v[i] != t.v[i]) {
+        differ++;
+        EXPECT_EQ(r.v[i], t.v[i] + 1u) << "sample " << i;
+      }
+    }
+    if (bits <= 16u) {
+      EXPECT_EQ(differ, 0u);
+    } else {
+      EXPECT_GT(differ, 0u);
     }
   }
 }
@@ -899,13 +962,20 @@ TEST(TiffPhotometricSpec, RgbFromSeventeenToThirtyTwoBitsChunkyAndPlanar) {
             strips.push_back(pack(plane, bits, w, be));
           }
         }
-        std::vector<uint32_t> want;
-        for (uint32_t i = 0; i < w * h; i++) {
-          for (unsigned c = 0; c < 3u; c++) { want.push_back(sample_out(s[3u * i + c], bits)); }
-          want.push_back(65535u);
+        for (const Narrowing & n : k_narrowings) {
+          SCOPED_TRACE(n.name);
+          std::vector<uint32_t> want;
+          for (uint32_t i = 0; i < w * h; i++) {
+            for (unsigned c = 0; c < 3u; c++) {
+              want.push_back(sample_out(s[3u * i + c], bits, n.truncate));
+              ASSERT_TRUE(claims_hold(want.back(), s[3u * i + c], bits, n.truncate));
+            }
+            want.push_back(65535u);
+          }
+          expect_samples(decode(build(page(w, h, {bits, bits, bits}, 2, planar), strips, be),
+                             n.option),
+              want, w, h, 4, 16);
         }
-        expect_samples(decode(build(page(w, h, {bits, bits, bits}, 2, planar), strips, be)), want,
-            w, h, 4, 16);
       }
     }
   }
@@ -931,9 +1001,12 @@ TEST(TiffPhotometricSpec, RgbWithAnUnassociatedAlphaAboveSixteenBits) {
         }
         std::vector<Ent> e = page(w, h, {bits, bits, bits, bits}, 2, planar);
         e.push_back(shorts(338, {2}));
-        std::vector<uint32_t> want;
-        for (uint32_t v : s) { want.push_back(sample_out(v, bits)); }
-        expect_samples(decode(build(e, strips, be)), want, w, h, 4, 16);
+        for (const Narrowing & n : k_narrowings) {
+          SCOPED_TRACE(n.name);
+          std::vector<uint32_t> want;
+          for (uint32_t v : s) { want.push_back(sample_out(v, bits, n.truncate)); }
+          expect_samples(decode(build(e, strips, be), n.option), want, w, h, 4, 16);
+        }
       }
     }
   }

@@ -53,7 +53,8 @@ bool gimg_load_options_in_range(const GIMG_Load_Options * options) {
     return true;
   }
   return options->strict <= 1u &&
-      options->bmp_rgb32_alpha <= GIMG_BMP_RGB32_ALPHA_HEURISTIC;
+      options->bmp_rgb32_alpha <= GIMG_BMP_RGB32_ALPHA_HEURISTIC &&
+      options->tiff_narrowing <= GIMG_TIFF_NARROW_TRUNCATE;
 }
 
 bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {

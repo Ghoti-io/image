@@ -251,6 +251,14 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
  * every one of them is zero. */
 #define GIMG_BMP_RGB32_ALPHA_HEURISTIC 1
 
+/** GIMG_Load_Options.tiff_narrowing: a TIFF sample of 17 to 32 bits as the
+ * nearest of the sixteen-bit raster's codes to the fraction it states,
+ * round(v * 65535 / (2^n - 1)). The default. */
+#define GIMG_TIFF_NARROW_ROUND 0
+/** The code at or below that fraction, floor(v * 65535 / (2^n - 1)), which is
+ * what ImageMagick reads such a file as. */
+#define GIMG_TIFF_NARROW_TRUNCATE 1
+
 /**
  * @brief Load options (limits, strict, etc.).
  * @see api_options
@@ -308,7 +316,25 @@ typedef struct {
    * GIMG_ERR_INVALID before anything is read, whatever the format.  Ignored
    * for non-BMP. */
   uint8_t bmp_rgb32_alpha;
-  uint8_t _reserved[7]; ///< Zero; room to grow.
+  /** TIFF: how a sample of 17 to 32 bits becomes one of the sixteen-bit
+   * raster's codes.
+   *
+   * TIFF 6.0 states a sample of n bits as the fraction v / (2^n - 1) of full
+   * scale (section 8's BitsPerSample, and the Compression field's "as
+   * tightly as possible"), and a sixteen-bit code cannot hold most such
+   * fractions. GIMG_TIFF_NARROW_ROUND (0, the default) takes the nearest
+   * code, round(v * 65535 / (2^n - 1)): the specification's fraction to
+   * within half a code, and the same map this library widens a narrower
+   * sample by. GIMG_TIFF_NARROW_TRUNCATE takes the code at or below it,
+   * floor(v * 65535 / (2^n - 1)), which is ImageMagick's reading of these
+   * depths: up to one code darker, and what a caller comparing with
+   * ImageMagick wants. The references disagree here, which is why it is an
+   * option rather than a choice. WhiteIsZero is complemented after either,
+   * in the raster's width. Depths of 16 bits and fewer are not affected.
+   * Any other value is refused with GIMG_ERR_INVALID before anything is
+   * read, whatever the format. Ignored for non-TIFF. */
+  uint8_t tiff_narrowing;
+  uint8_t _reserved[6]; ///< Zero; room to grow.
   /** Called when a file names an ICC profile rather than carrying one.
    *
    * BMP's PROFILE_LINKED is the case: the header holds a file path. This
@@ -374,7 +400,8 @@ GIMG_API void gimg_load_options_init(
  *
  * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, when @p options
  *   or its `limits` was not made by its initialiser (see
- *   \ref GIMG_STRUCT_HEADER_INIT) or `strict` or `bmp_rgb32_alpha` holds a
+ *   \ref GIMG_STRUCT_HEADER_INIT) or `strict`, `bmp_rgb32_alpha` or
+ *   `tiff_narrowing` holds a
  *   value its field does not define, and for @p diagnostics not made by its
  *   initialiser, a NULL @p stream or @p out_doc, or an output @p stream
  *   (the NULL arguments were GIMG_ERR_INTERNAL until 2026-11);

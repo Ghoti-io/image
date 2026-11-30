@@ -2357,6 +2357,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
   }
   st->allocator = alloc;
   st->file_size = size;
+  st->narrowing = options ? options->tiff_narrowing : GIMG_TIFF_NARROW_ROUND;
   st->file = (unsigned char *)gimg_malloc(alloc, size);
   if (!st->file) {
     gimg_tiff_free_doc_state(codec, st);

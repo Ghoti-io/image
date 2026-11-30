@@ -148,6 +148,11 @@ TEST(LoadOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                     o->bmp_rgb32_alpha = static_cast<uint8_t>(v);
                   }),
         (Values{GIMG_BMP_RGB32_ALPHA_IGNORE, GIMG_BMP_RGB32_ALPHA_HEURISTIC}));
+    EXPECT_EQ(sweep_load(file,
+                  [](GIMG_Load_Options * o, unsigned v) {
+                    o->tiff_narrowing = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_TIFF_NARROW_ROUND, GIMG_TIFF_NARROW_TRUNCATE}));
     files++;
   }
   EXPECT_EQ(files, 6u);
