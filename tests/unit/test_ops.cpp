@@ -137,6 +137,18 @@ TEST(Ops, BitdepthSampleConversions) {
   EXPECT_EQ(gimg_bitdepth_16_to_12(65535), 4095u);
 }
 
+/** A per-sample conversion has no result to return, so it answers every
+ * input: a 12-bit sample past 4095 is full scale, as 12 -> 8 always had it.
+ * 12 -> 16 masked it to its low twelve bits until 2026-11, so 4096 came back
+ * as black. */
+TEST(Ops, TwelveBitConversionsClampWhatIsPastTheirRange) {
+  EXPECT_EQ(gimg_bitdepth_12_to_16(4096), 65535u);
+  EXPECT_EQ(gimg_bitdepth_12_to_16(0xFFFF), 65535u);
+  EXPECT_EQ(gimg_bitdepth_12_to_16(5000), gimg_bitdepth_12_to_16(4095));
+  EXPECT_EQ(gimg_bitdepth_12_to_8(4096), 255);
+  EXPECT_EQ(gimg_bitdepth_12_to_8(0xFFFF), 255);
+}
+
 /** Every widening conversion replicates high bits, so each maps its maximum
  * onto the destination maximum and is monotonic.  A conversion that merely
  * left-justifies breaks both: it cannot reach the top of the range, and

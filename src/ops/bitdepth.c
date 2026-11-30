@@ -67,8 +67,12 @@ GIMG_API uint8_t gimg_bitdepth_12_to_8(uint16_t v) {
 // the usual spelling for widening a sample (PNG 1.2 section 13.12 gives the
 // same rule for its own depth conversions) and it keeps the endpoints exact:
 // 0 -> 0, 4095 -> 65535.
+//
+// A value past 4095 is not a 12-bit sample, and answers as 4095 does, which
+// is what 12_to_8 has always done. This one masked it to its low twelve bits
+// until 2026-11, so 4096 - one past full scale - came back as black.
 GIMG_API uint16_t gimg_bitdepth_12_to_16(uint16_t v) {
-  uint16_t x = (uint16_t)(v & 0x0FFFu);
+  const uint16_t x = v > 0x0FFFu ? (uint16_t)0x0FFFu : v;
   return (uint16_t)((uint16_t)(x << 4) | (uint16_t)(x >> 8));
 }
 
