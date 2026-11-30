@@ -79,9 +79,13 @@ struct Track {
   size_t peak = 0;
   size_t max_request = 0;
   size_t refuse_over = SIZE_MAX;
+  size_t calls = 0;  ///< Blocks taken (a realloc counts as one).
+  size_t asked = 0;  ///< Bytes asked for, summed over every call.
   static constexpr size_t kHead = 16;
 
   void seen(size_t request) {
+    calls++;
+    asked += request;
     if (request > max_request) {
       max_request = request;
     }
@@ -184,6 +188,8 @@ struct Subject {
   bool palette;  // few colours, for the format that needs them
   uint32_t w;
   uint32_t h;
+  uint8_t tiff_compression = GIMG_TIFF_COMPRESS_NONE;
+  uint32_t tiff_rows_per_strip = 0;  ///< 0: the writer's own choice.
 };
 
 /**
@@ -235,6 +241,11 @@ const std::vector<Subject> & subjects() {
       {"jpeg", "jpeg", -1, false, 192, 160},
       {"png", "png", -1, false, 192, 160},
       {"tiff", "tiff", -1, false, 192, 160},
+      {"tiff", "tiff packbits", -1, false, 192, 160,
+          GIMG_TIFF_COMPRESS_PACKBITS},
+      {"tiff", "tiff lzw", -1, false, 192, 160, GIMG_TIFF_COMPRESS_LZW},
+      {"tiff", "tiff deflate", -1, false, 192, 160,
+          GIMG_TIFF_COMPRESS_DEFLATE},
       {"webp", "webp lossless", GIMG_WEBP_COMPRESS_LOSSLESS, false, 192, 160},
       {"webp", "webp lossy", GIMG_WEBP_COMPRESS_LOSSY, false, 192, 160},
   };
@@ -248,6 +259,8 @@ struct SaveRun {
   size_t max_request = 0;
   size_t sink_bytes = 0;
   size_t bytes_written = 0;
+  size_t calls = 0;  ///< Blocks the save took.
+  size_t asked = 0;  ///< Bytes it asked for, in all.
   Bytes out;
 };
 
@@ -294,13 +307,19 @@ SaveRun save_in_memory(
     opts.webp_lossless = static_cast<uint8_t>(s.webp_mode);
     opts.webp_effort = 4;
   }
+  opts.tiff_compression = s.tiff_compression;
+  opts.tiff_rows_per_strip = s.tiff_rows_per_strip;
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   const size_t base = t.live;
   t.peak = t.live;
   t.max_request = 0;
+  t.calls = 0;
+  t.asked = 0;
   run.result = gimg_doc_save(doc, sink, s.codec, &opts, &report);
   run.peak = t.peak - base;
   run.max_request = t.max_request;
+  run.calls = t.calls;
+  run.asked = t.asked;
   const void * b = nullptr;
   size_t n = 0;
   gimg_stream_output_buffer(sink, &b, &n);
@@ -404,12 +423,14 @@ TEST(SaveMemory, WorkingSetGrowsWithThePictureAndStaysUnderTwelveRasters) {
             s.h, open.peak,
             static_cast<double>(open.peak) / static_cast<double>(raster_bytes));
       }
-      // The fixed part: 256 KiB, and a mebibyte for PNG, whose Deflate
-      // encoder (its window, hash chains and symbol buffers, about 830 KiB
-      // whatever the picture) has been counted since the compress library
-      // was given the library's allocator.
-      const size_t fixed =
-          std::strcmp(s.label, "png") == 0 ? (size_t)1 << 20 : 262144u;
+      // The fixed part: 256 KiB, and a mebibyte for PNG and Deflate TIFF,
+      // whose Deflate encoder (its window, hash chains and symbol buffers,
+      // about 830 KiB whatever the picture) has been counted since the
+      // compress library was given the library's allocator (the TIFF
+      // writer's since 2026-11-29, a while after PNG's).
+      const bool deflate = std::strcmp(s.label, "png") == 0 ||
+          s.tiff_compression == GIMG_TIFF_COMPRESS_DEFLATE;
+      const size_t fixed = deflate ? (size_t)1 << 20 : 262144u;
       EXPECT_LE(open.peak, raster_bytes * 12u + fixed) << s.label;
       EXPECT_GT(open.peak, previous) << s.label << ": peak did not grow";
       previous = open.peak;
@@ -419,6 +440,61 @@ TEST(SaveMemory, WorkingSetGrowsWithThePictureAndStaysUnderTwelveRasters) {
       const SaveRun fits = save_in_memory(s, open.peak);
       EXPECT_EQ(fits.result, GIMG_OK) << s.label << " " << s.w;
     }
+  }
+}
+
+/**
+ * The TIFF writer's compressors take their memory from the codec's allocator.
+ *
+ * Each compressed strip is handed to a Ghoti.io Compress encoder made for it,
+ * on a registry built on the codec's allocator (gimg_gcomp_open()), so the
+ * encoder's state, its LZW table and its Deflate window are counted against
+ * the save's cap and refused by the allocation-failure sweeps.  Until
+ * 2026-11-29 the writer used the compress library's default registry, and
+ * none of that reached the caller's allocator: a save could hold the better
+ * part of a mebibyte that no cap saw.
+ *
+ * The same picture is saved as one strip and as eight.  The writer's own
+ * blocks for a strip are two (the packed rows and the room for what they
+ * compress to), and its bytes barely move with the count, since the rows are
+ * the same rows (the destination's growth, also counted, follows the file,
+ * which is about as long either way); so seven more strips that cost no more
+ * than two blocks each,
+ * or (LZW) less than seven tables of 4,096 codes at two bytes a code (TIFF 6.0
+ * section 13 codes to twelve bits), or (Deflate) less than seven 32 KiB
+ * windows (RFC 1951 section 2: distances reach 32,768 bytes back), are
+ * strips whose encoders were fed from somewhere else.
+ */
+TEST(SaveMemory, TheTiffCompressorsTakeTheirMemoryFromTheCallersAllocator) {
+  struct Method {
+    const char * label;
+    uint8_t compression;
+    size_t per_strip;  ///< Least the encoder asks for, in bytes.
+  } methods[] = {
+      {"tiff packbits", GIMG_TIFF_COMPRESS_PACKBITS, 1u},
+      {"tiff lzw", GIMG_TIFF_COMPRESS_LZW, 4096u * 2u},
+      {"tiff deflate", GIMG_TIFF_COMPRESS_DEFLATE, 32768u},
+  };
+  for (const Method & m : methods) {
+    Subject one = {"tiff", m.label, -1, false, 16, 64, m.compression, 64u};
+    Subject eight = one;
+    eight.tiff_rows_per_strip = 8u;
+    const SaveRun a = save_in_memory(one, kHuge);
+    const SaveRun b = save_in_memory(eight, kHuge);
+    ASSERT_EQ(a.result, GIMG_OK) << m.label;
+    ASSERT_EQ(b.result, GIMG_OK) << m.label;
+    if (report_wanted()) {
+      std::printf("  %-14s one strip: %zu blocks, %zu bytes; eight: %zu "
+                  "blocks, %zu bytes\n",
+          m.label, a.calls, a.asked, b.calls, b.asked);
+    }
+    EXPECT_GT(b.calls, a.calls + 7u * 2u)
+        << m.label << ": seven more strips took " << (b.calls - a.calls)
+        << " more blocks from the codec's allocator, no more than the "
+           "writer's own two a strip";
+    EXPECT_GE(b.asked, a.asked + 7u * m.per_strip)
+        << m.label << ": seven more strips asked the codec's allocator for "
+        << (b.asked - a.asked) << " more bytes";
   }
 }
 

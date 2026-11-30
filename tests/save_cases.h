@@ -821,6 +821,56 @@ inline std::vector<SaveCase> save_cases(void) {
     cases.push_back({"gif description", "gif", &GIMG_PIXEL_RGBA8, o, 6u,
         attach_common, 0u, 0u});
   }
+  // The TIFF writer hands PackBits, LZW and Deflate strips to Ghoti.io
+  // Compress, on a registry built on the codec's allocator, so the encoders'
+  // own blocks are among the ones these sweeps refuse; with no TIFF case here
+  // none of them was. Each compression on its own, the two that take the
+  // predictor with it, and a Deflate page of four strips, which opens an
+  // encoder per strip and so refuses the later ones' as well.
+  {
+    GIMG_Save_Options o = opt();
+    cases.push_back({"tiff uncompressed", "tiff", &GIMG_PIXEL_RGBA8, o, 0u,
+        nullptr, 0u, 0u});
+  }
+  {
+    GIMG_Save_Options o = opt();
+    o.tiff_compression = GIMG_TIFF_COMPRESS_PACKBITS;
+    cases.push_back({"tiff packbits", "tiff", &GIMG_PIXEL_RGBA8, o, 0u,
+        nullptr, 0u, 0u});
+  }
+  {
+    GIMG_Save_Options o = opt();
+    o.tiff_compression = GIMG_TIFF_COMPRESS_LZW;
+    cases.push_back({"tiff lzw", "tiff", &GIMG_PIXEL_RGBA8, o, 0u, nullptr,
+        0u, 0u});
+  }
+  {
+    GIMG_Save_Options o = opt();
+    o.tiff_compression = GIMG_TIFF_COMPRESS_DEFLATE;
+    cases.push_back({"tiff deflate", "tiff", &GIMG_PIXEL_RGBA8, o, 0u, nullptr,
+        0u, 0u});
+  }
+  {
+    GIMG_Save_Options o = opt();
+    o.tiff_compression = GIMG_TIFF_COMPRESS_LZW;
+    o.tiff_predictor = 2u;
+    cases.push_back({"tiff lzw predictor", "tiff", &GIMG_PIXEL_GRAY16, o, 0u,
+        nullptr, 0u, 0u});
+  }
+  {
+    GIMG_Save_Options o = opt();
+    o.tiff_compression = GIMG_TIFF_COMPRESS_DEFLATE;
+    o.tiff_predictor = 2u;
+    cases.push_back({"tiff deflate predictor", "tiff", &GIMG_PIXEL_RGBA8, o,
+        0u, nullptr, 0u, 0u});
+  }
+  {
+    GIMG_Save_Options o = opt();
+    o.tiff_compression = GIMG_TIFF_COMPRESS_DEFLATE;
+    o.tiff_rows_per_strip = 8u;
+    cases.push_back({"tiff deflate four strips", "tiff", &GIMG_PIXEL_RGBA8, o,
+        0u, nullptr, 0u, 0u});
+  }
   return cases;
 }
 

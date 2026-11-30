@@ -62,6 +62,7 @@
 #include "../../core/safe_math_internal.h"
 #include "../../meta/meta_loss.h"
 #include "../codec_internal.h"
+#include "../shared/gcomp_alloc_internal.h"
 #include "tiff_internal.h"
 
 /** Roughly how many bytes one strip should hold, uncompressed.
@@ -575,25 +576,46 @@ GIMG_NODISCARD static GIMG_Result tiff_build_strips(const GIMG_Allocator * alloc
       gimg_free(alloc, raw);
       return GIMG_ERR_OOM;
     }
+    // The encoder's own blocks come from the save's allocator, like the
+    // strip's (gcomp_alloc_internal.h).
+    gimg_gcomp_t g;
+    GIMG_Result r = gimg_gcomp_open(&g, alloc, method);
     gcomp_options_t * opts = NULL;
-    if (compression == GIMG_TIFF_COMPRESS_LZW) {
-      if (gcomp_options_create(&opts) != GCOMP_OK ||
-          gcomp_options_set_string(opts, "lzw.format", "tiff") != GCOMP_OK ||
-          gcomp_options_set_uint64(opts, "lzw.lit_width", 8u) != GCOMP_OK) {
-        if (opts) {
-          gcomp_options_destroy(opts);
-        }
-        gimg_free(alloc, raw);
-        gimg_free(alloc, packed);
-        return GIMG_ERR_INTERNAL;
+    gcomp_status_t gs = GCOMP_OK;
+    if (r == GIMG_OK && compression == GIMG_TIFF_COMPRESS_LZW) {
+      r = gimg_gcomp_options(&g, &opts);
+      // Setting a value copies it into the options, which can be refused too.
+      if (r == GIMG_OK) {
+        gs = gcomp_options_set_string(opts, "lzw.format", "tiff");
+      }
+      if (r == GIMG_OK && gs == GCOMP_OK) {
+        gs = gcomp_options_set_uint64(opts, "lzw.lit_width", 8u);
+      }
+      if (r == GIMG_OK && gs != GCOMP_OK) {
+        r = gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
       }
     }
+    if (r != GIMG_OK) {
+      if (opts) {
+        gcomp_options_destroy(opts);
+      }
+      gimg_gcomp_close(&g);
+      gimg_free(alloc, raw);
+      gimg_free(alloc, packed);
+      return r;
+    }
     size_t written = 0;
-    const gcomp_status_t gs = gcomp_encode_buffer(gcomp_registry_default(),
-        method, opts, raw, raw_size, packed, room, &written);
+    gs = gcomp_encode_buffer(
+        g.registry, method, opts, raw, raw_size, packed, room, &written);
     if (opts) {
       gcomp_options_destroy(opts);
     }
+    // An encoder that settled for less for want of memory has not written
+    // what this save writes when nothing fails (gimg_gcomp_refused()).
+    if (gs == GCOMP_OK && gimg_gcomp_refused(&g, GIMG_OK) != GIMG_OK) {
+      gs = GCOMP_ERR_MEMORY;
+    }
+    gimg_gcomp_close(&g);
     gimg_free(alloc, raw);
     if (gs != GCOMP_OK) {
       gimg_free(alloc, packed);

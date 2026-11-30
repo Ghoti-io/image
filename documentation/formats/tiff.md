@@ -554,6 +554,20 @@ Everything in a TIFF is found by absolute offset, so a writer either computes
 its offsets before it writes a byte or seeks back to fix them up - and seeking
 back is not available, because an output stream here is append-only.
 
+**A compressor's memory is the save's.** The PackBits, LZW and Deflate
+encoders (Ghoti.io Compress) take their working memory - the encoder itself,
+LZW's code table, Deflate's window, hash chains and symbol buffers, about 840
+KiB - from the codec's allocator, and it counts against the save's
+`max_memory`, as the strips' own buffers do. An encoder is made for each strip
+and released before the next is compressed. A refusal there is
+`GIMG_ERR_OOM` (`GIMG_ERR_LIMIT` when the cap refused it). The compress
+library's encoders can settle for a weaker coding when a working buffer is
+refused, and still succeed; the writer returns `GIMG_ERR_OOM` instead, so a
+save that succeeds writes the bytes it writes when nothing fails. Until
+2026-11-29 the encoders used the compress library's default allocator: their
+memory was counted nowhere, and a refusal while the LZW options were set was
+`GIMG_ERR_INTERNAL`.
+
 ## Compliance checklist
 
 | Area | Supported | Rejected / limitation |

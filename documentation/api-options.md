@@ -560,11 +560,10 @@ the whole cap; a cap of `GIMG_LIMIT_NONE` keeps no account at all. Until 2026-11
 the cap applied to each allocation separately.
 
 What Ghoti.io Compress takes to decompress or compress a block is among the
-library's allocations: the GIF, PNG and TIFF decoders and the GIF and PNG
-writers hand it a registry built on the codec's allocator, so its working
-memory goes to that allocator and is counted against the cap (since
-2026-11-29; before, it went to the compress library's default allocator and
-was counted nowhere). The TIFF writer's compressor still uses the default.
+library's allocations: the GIF, PNG and TIFF decoders and writers hand it a
+registry built on the codec's allocator, so its working memory goes to that
+allocator and is counted against the cap (since 2026-11-29; before, it went
+to the compress library's default allocator and was counted nowhere).
 A refusal in there is `GIMG_ERR_OOM`, or `GIMG_ERR_LIMIT` when the cap made
 it. A compress encoder that is refused a working buffer can settle for a
 weaker coding and still succeed; a save does not accept that, because a save
@@ -656,9 +655,14 @@ it, because the library cannot tell what it held.)
 
 What a save holds, measured on an incompressible RGBA8 picture of 192 &times; 160
 (a 122,880-byte raster) with the destination a memory stream, in multiples of
-that raster: JPEG 1.1, BMP 2.1, TIFF 2.1, WebP lossy 2.3, PNG 2.6 (3.6 when the
-raster is premultiplied, which adds a straight copy), GIF 2.9, ICO 3.4 and
-WebP lossless 7.8. The working set grows with the picture, so a document
+that raster: JPEG 1.1, BMP 2.1, TIFF 2.1 (3.1 with PackBits or LZW), WebP lossy
+2.3, GIF 3.4, ICO 3.4 (at 128 &times; 96), WebP lossless 7.8, PNG 9.4 (10.4
+when the raster is premultiplied, which adds a straight copy) and TIFF with
+Deflate 9.5. Most of PNG's and Deflate TIFF's is the Deflate encoder's own
+working memory, about 840 KiB whatever the picture (a TIFF save holds one
+encoder at a time, for one strip after another); past it they grow by about
+2.6 and 2.0 rasters. Until 2026-11-29 the compress library's encoders were
+counted nowhere, and these read PNG 2.6 and GIF 2.9. The working set grows with the picture, so a document
 loaded with the two-gibibyte default reaches the cap in a lossless WebP save at
 a raster of about 270 MB (about 67 megapixels of RGBA8) and in a PNG save at
 about 800 MB; a picture past that needs a document loaded with a larger
