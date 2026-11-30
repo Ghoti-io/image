@@ -98,7 +98,7 @@ std::string save_once(uint32_t seed, const char * format, uint8_t quality) {
   if (gimg_doc_save(doc, out, format, &options, &report) == GIMG_OK) {
     const void * buffer = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &buffer, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buffer, &size));
     bytes.assign((const char *)buffer, size);
   }
   gimg_stream_destroy(out);

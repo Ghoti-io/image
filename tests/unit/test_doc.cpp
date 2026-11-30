@@ -44,7 +44,7 @@ TEST(Doc, ItemAnimationDefaults) {
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
   uint16_t num = 0xFFFF, den = 0xFFFF;
-  gimg_item_frame_delay(item, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item, &num, &den));
   EXPECT_EQ(num, 0u);
   EXPECT_EQ(den, 0u);
   EXPECT_EQ(gimg_item_dispose_op(item), GIMG_DISPOSE_NONE);
@@ -57,16 +57,16 @@ TEST(Doc, ItemAnimationSetGet) {
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   GIMG_Item * item = gimg_doc_item(doc, 0);
   ASSERT_NE(item, nullptr);
-  gimg_item_set_frame_delay(item, 50, 100);
-  gimg_item_set_dispose_op(item, GIMG_DISPOSE_BACKGROUND);
-  gimg_item_set_blend_op(item, GIMG_BLEND_OVER);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(item, 50, 100));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_dispose_op(item, GIMG_DISPOSE_BACKGROUND));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_blend_op(item, GIMG_BLEND_OVER));
   uint16_t num = 0, den = 0;
-  gimg_item_frame_delay(item, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item, &num, &den));
   EXPECT_EQ(num, 50u);
   EXPECT_EQ(den, 100u);
   EXPECT_EQ(gimg_item_dispose_op(item), GIMG_DISPOSE_BACKGROUND);
   EXPECT_EQ(gimg_item_blend_op(item), GIMG_BLEND_OVER);
-  gimg_item_set_dispose_op(item, GIMG_DISPOSE_PREVIOUS);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_dispose_op(item, GIMG_DISPOSE_PREVIOUS));
   EXPECT_EQ(gimg_item_dispose_op(item), GIMG_DISPOSE_PREVIOUS);
   gimg_doc_destroy(doc);
 }
@@ -81,21 +81,23 @@ TEST(Doc, SetItemCountMultiItemAnimation) {
     GIMG_Item * item = gimg_doc_item(doc, i);
     ASSERT_NE(item, nullptr);
     uint16_t num = 0xFFFF, den = 0xFFFF;
-    gimg_item_frame_delay(item, &num, &den);
+    ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item, &num, &den));
     EXPECT_EQ(num, 0u);
     EXPECT_EQ(den, 0u);
     EXPECT_EQ(gimg_item_dispose_op(item), GIMG_DISPOSE_NONE);
     EXPECT_EQ(gimg_item_blend_op(item), GIMG_BLEND_SOURCE);
   }
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 1, 10);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 2, 10);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 2), 3, 10);
-  gimg_item_set_dispose_op(gimg_doc_item(doc, 1), GIMG_DISPOSE_BACKGROUND);
-  gimg_item_set_blend_op(gimg_doc_item(doc, 2), GIMG_BLEND_OVER);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 1, 10));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 2, 10));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, 2), 3, 10));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_dispose_op(gimg_doc_item(doc, 1), GIMG_DISPOSE_BACKGROUND));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_blend_op(gimg_doc_item(doc, 2), GIMG_BLEND_OVER));
   uint16_t n0 = 0, d0 = 0, n1 = 0, d1 = 0, n2 = 0, d2 = 0;
-  gimg_item_frame_delay(gimg_doc_item(doc, 0), &n0, &d0);
-  gimg_item_frame_delay(gimg_doc_item(doc, 1), &n1, &d1);
-  gimg_item_frame_delay(gimg_doc_item(doc, 2), &n2, &d2);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(gimg_doc_item(doc, 0), &n0, &d0));
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(gimg_doc_item(doc, 1), &n1, &d1));
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(gimg_doc_item(doc, 2), &n2, &d2));
   EXPECT_EQ(n0, 1u);
   EXPECT_EQ(d0, 10u);
   EXPECT_EQ(n1, 2u);
@@ -128,17 +130,17 @@ TEST(Doc, DocCopyTwoItemsWithRasters) {
   for (size_t i = 0; i < 4 * 2; i++) {
     p1[i] = (unsigned char)(i + 20);
   }
-  gimg_item_set_raster(gimg_doc_item(src, 0), r0);
-  gimg_item_set_raster(gimg_doc_item(src, 1), r1);
-  gimg_item_set_frame_delay(gimg_doc_item(src, 0), 1, 10);
-  gimg_item_set_frame_delay(gimg_doc_item(src, 1), 2, 10);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src, 0), r0));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src, 1), r1));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(src, 0), 1, 10));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(src, 1), 2, 10));
   GIMG_Doc * copy = nullptr;
   ASSERT_EQ(gimg_doc_copy(src, &copy), GIMG_OK);
   ASSERT_NE(copy, nullptr);
   EXPECT_EQ(gimg_doc_item_count(copy), 2u);
   uint16_t n0 = 0, d0 = 0, n1 = 0, d1 = 0;
-  gimg_item_frame_delay(gimg_doc_item(copy, 0), &n0, &d0);
-  gimg_item_frame_delay(gimg_doc_item(copy, 1), &n1, &d1);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(gimg_doc_item(copy, 0), &n0, &d0));
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(gimg_doc_item(copy, 1), &n1, &d1));
   EXPECT_EQ(n0, 1u);
   EXPECT_EQ(d0, 10u);
   EXPECT_EQ(n1, 2u);
@@ -195,15 +197,15 @@ TEST(Doc, ItemCopyWithRaster) {
                 nullptr, 0, &r),
       GIMG_OK);
   ((unsigned char *)gimg_raster_pixels(r))[0] = 42;
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 5, 100);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 5, 100));
   ASSERT_EQ(gimg_item_copy(gimg_doc_item(doc, 0), gimg_doc_item(doc, 1)),
       GIMG_OK);
   GIMG_Raster * r1 = gimg_item_raster(gimg_doc_item(doc, 1));
   ASSERT_NE(r1, nullptr);
   EXPECT_TRUE(gimg_ops_raster_equal(r, r1));
   uint16_t n = 0, d = 0;
-  gimg_item_frame_delay(gimg_doc_item(doc, 1), &n, &d);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(gimg_doc_item(doc, 1), &n, &d));
   EXPECT_EQ(n, 5u);
   EXPECT_EQ(d, 100u);
   gimg_doc_destroy(doc);
@@ -217,7 +219,7 @@ TEST(Doc, ItemCopyNoRaster) {
   ASSERT_EQ(gimg_raster_create(1, 1, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED,
                 nullptr, 0, &r),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), r);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), r));
   ASSERT_EQ(gimg_item_copy(gimg_doc_item(doc, 0), gimg_doc_item(doc, 1)),
       GIMG_OK);
   EXPECT_EQ(gimg_item_raster(gimg_doc_item(doc, 1)), nullptr);
@@ -243,7 +245,7 @@ TEST(Doc, EnsureDecodedAlreadyHasRaster) {
   ASSERT_EQ(gimg_raster_create(1, 1, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,
                 nullptr, 0, &r),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Item * item = gimg_doc_item(doc, 0);
   GIMG_Result res = gimg_item_ensure_decoded(item, nullptr);
   EXPECT_EQ(res, GIMG_OK);
@@ -276,7 +278,7 @@ TEST(DocLoopCount, ANewDocumentDeclaresNone) {
 TEST(DocLoopCount, ZeroIsAnAnswerAndNotAnAbsence) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_doc_set_loop_count(doc, 0u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 0u));
   uint32_t count = 0xABCDu;
   EXPECT_EQ(gimg_doc_loop_count(doc, &count), 1) << "0 means forever, not unset";
   EXPECT_EQ(count, 0u);
@@ -286,11 +288,11 @@ TEST(DocLoopCount, ZeroIsAnAnswerAndNotAnAbsence) {
 TEST(DocLoopCount, ClearingReturnsToDeclaringNone) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_doc_set_loop_count(doc, 7u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 7u));
   uint32_t count = 0;
   ASSERT_EQ(gimg_doc_loop_count(doc, &count), 1);
   ASSERT_EQ(count, 7u);
-  gimg_doc_clear_loop_count(doc);
+  ASSERT_EQ(GIMG_OK, gimg_doc_clear_loop_count(doc));
   EXPECT_EQ(gimg_doc_loop_count(doc, &count), 0);
   gimg_doc_destroy(doc);
 }
@@ -300,7 +302,7 @@ TEST(DocLoopCount, ACopyKeepsIt) {
   // codec's state this would lose it - which is the whole reason it does not.
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_doc_set_loop_count(doc, 4u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 4u));
   GIMG_Doc * copy = nullptr;
   ASSERT_EQ(gimg_doc_copy(doc, &copy), GIMG_OK);
   uint32_t count = 0;
@@ -320,13 +322,13 @@ TEST(DocLoopCount, ACopyOfADocumentWithNoneDeclaresNone) {
   gimg_doc_destroy(doc);
 }
 
-TEST(DocLoopCount, NullsAreTolerated) {
+TEST(DocLoopCount, NullsAreReadAsNoneAndRefusedToSet) {
   EXPECT_EQ(gimg_doc_loop_count(nullptr, nullptr), 0);
-  gimg_doc_set_loop_count(nullptr, 1u);
-  gimg_doc_clear_loop_count(nullptr);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_set_loop_count(nullptr, 1u));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_clear_loop_count(nullptr));
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_doc_set_loop_count(doc, 2u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 2u));
   // A caller that only wants to know whether one was declared passes no
   // out-param at all.
   EXPECT_EQ(gimg_doc_loop_count(doc, nullptr), 1);
@@ -356,11 +358,11 @@ TEST(DocScreen, ABackgroundColourRoundTripsAndClears) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   const uint8_t want[4] = {10, 20, 30, 40};
-  gimg_doc_set_background_color(doc, want);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, want));
   uint8_t got[4] = {0, 0, 0, 0};
   ASSERT_EQ(gimg_doc_background_color(doc, got), 1);
   EXPECT_EQ(memcmp(got, want, 4), 0);
-  gimg_doc_clear_background_color(doc);
+  ASSERT_EQ(GIMG_OK, gimg_doc_clear_background_color(doc));
   EXPECT_EQ(gimg_doc_background_color(doc, nullptr), 0);
   gimg_doc_destroy(doc);
 }
@@ -368,7 +370,7 @@ TEST(DocScreen, ABackgroundColourRoundTripsAndClears) {
 TEST(DocScreen, ASquareRatioIsAnAnswerAndNotAnAbsence) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_doc_set_pixel_aspect_ratio(doc, 1u, 1u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 1u, 1u));
   uint32_t num = 0, den = 0;
   EXPECT_EQ(gimg_doc_pixel_aspect_ratio(doc, &num, &den), 1)
       << "square is something the file said, not the file saying nothing";
@@ -382,9 +384,9 @@ TEST(DocScreen, AZeroTermIsRefusedRatherThanStored) {
   // an answer the file gave.
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_doc_set_pixel_aspect_ratio(doc, 4u, 0u);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_set_pixel_aspect_ratio(doc, 4u, 0u));
   EXPECT_EQ(gimg_doc_pixel_aspect_ratio(doc, nullptr, nullptr), 0);
-  gimg_doc_set_pixel_aspect_ratio(doc, 0u, 4u);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_set_pixel_aspect_ratio(doc, 0u, 4u));
   EXPECT_EQ(gimg_doc_pixel_aspect_ratio(doc, nullptr, nullptr), 0);
   gimg_doc_destroy(doc);
 }
@@ -393,8 +395,8 @@ TEST(DocScreen, ACopyKeepsBoth) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   const uint8_t want[4] = {7, 8, 9, 255};
-  gimg_doc_set_background_color(doc, want);
-  gimg_doc_set_pixel_aspect_ratio(doc, 79u, 64u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, want));
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 79u, 64u));
   GIMG_Doc * copy = nullptr;
   ASSERT_EQ(gimg_doc_copy(doc, &copy), GIMG_OK);
   uint8_t got[4] = {0, 0, 0, 0};
@@ -408,16 +410,16 @@ TEST(DocScreen, ACopyKeepsBoth) {
   gimg_doc_destroy(doc);
 }
 
-TEST(DocScreen, NullsAreTolerated) {
+TEST(DocScreen, NullsAreReadAsNoneAndRefusedToSet) {
   EXPECT_EQ(gimg_doc_background_color(nullptr, nullptr), 0);
   EXPECT_EQ(gimg_doc_pixel_aspect_ratio(nullptr, nullptr, nullptr), 0);
-  gimg_doc_set_background_color(nullptr, nullptr);
-  gimg_doc_set_pixel_aspect_ratio(nullptr, 1u, 1u);
-  gimg_doc_clear_background_color(nullptr);
-  gimg_doc_clear_pixel_aspect_ratio(nullptr);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_set_background_color(nullptr, nullptr));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_set_pixel_aspect_ratio(nullptr, 1u, 1u));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_clear_background_color(nullptr));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_clear_pixel_aspect_ratio(nullptr));
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_doc_set_background_color(doc, nullptr);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_set_background_color(doc, nullptr));
   EXPECT_EQ(gimg_doc_background_color(doc, nullptr), 0);
   gimg_doc_destroy(doc);
 }
@@ -438,7 +440,7 @@ TEST(Doc, AnItemIsAnImageUntilSomethingSaysOtherwise) {
   }
   EXPECT_EQ(gimg_item_role(nullptr), GIMG_ITEM_IMAGE);
   EXPECT_EQ(gimg_item_role_subject(nullptr), 0u);
-  gimg_item_set_role(nullptr, GIMG_ITEM_FRAME, 0u);  // No-op, not a crash.
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_set_role(nullptr, GIMG_ITEM_FRAME, 0u));
   gimg_doc_destroy(doc);
 }
 
@@ -448,18 +450,18 @@ TEST(Doc, ASubjectIsKeptOnlyByARoleThatHasOne) {
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
   GIMG_Item * second = gimg_doc_item(doc, 1);
 
-  gimg_item_set_role(second, GIMG_ITEM_THUMBNAIL, 0u);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_role(second, GIMG_ITEM_THUMBNAIL, 0u));
   EXPECT_EQ(gimg_item_role(second), GIMG_ITEM_THUMBNAIL);
   EXPECT_EQ(gimg_item_role_subject(second), 0u);
 
   // A frame is not a thumbnail of anything, so the subject it is given is
   // discarded rather than kept as a stale answer to a question nobody should
   // be asking.
-  gimg_item_set_role(second, GIMG_ITEM_FRAME, 0u);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_role(second, GIMG_ITEM_FRAME, 0u));
   EXPECT_EQ(gimg_item_role_subject(second), 1u);
 
-  // A role outside the enum is ignored, not stored.
-  gimg_item_set_role(second, (GIMG_Item_Role)99, 0u);
+  // A role outside the enum is refused, not stored.
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_set_role(second, (GIMG_Item_Role)99, 0u));
   EXPECT_EQ(gimg_item_role(second), GIMG_ITEM_FRAME);
   gimg_doc_destroy(doc);
 }
@@ -468,7 +470,8 @@ TEST(Doc, ARoleSurvivesACopy) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-  gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_LEVEL, 0u);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_LEVEL, 0u));
 
   GIMG_Doc * copy = nullptr;
   ASSERT_EQ(gimg_doc_copy(doc, &copy), GIMG_OK);

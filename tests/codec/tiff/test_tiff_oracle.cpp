@@ -1090,7 +1090,7 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
         // every fixture alike: one error, and nothing written.
         const void * buf = nullptr;
         size_t size = 0;
-        gimg_stream_output_buffer(out, &buf, &size);
+        ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buf, &size));
         if (sr == GIMG_ERR_UNSUPPORTED && size == 0u && diag.count == 1u &&
             diag.items[0].severity == GIMG_DIAG_ERROR) {
           refused_as_asked++;
@@ -1106,7 +1106,7 @@ TEST(TiffOracle, EverythingWeWriteLibtiffReadsAndAgreesWith) {
       if (sr == GIMG_OK) {
         const void * buf = nullptr;
         size_t size = 0;
-        gimg_stream_output_buffer(out, &buf, &size);
+        ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buf, &size));
         const std::string name = fixture + "." + m.name + ".tif";
         std::ofstream f(written_dir + "/" + name, std::ios::binary);
         f.write((const char *)buf, (long)size);
@@ -1363,10 +1363,10 @@ TEST(TiffOracle, PyramidsWeWriteLibtiffWalksAsPagesAndSubIfds) {
         }
       }
       want.push_back(img);
-      gimg_item_set_raster(gimg_doc_item(doc, i), r);
+      ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), r));
       if (sh.items[i].level) {
-        gimg_item_set_role(
-            gimg_doc_item(doc, i), GIMG_ITEM_LEVEL, sh.items[i].subject);
+        ASSERT_EQ(GIMG_OK, gimg_item_set_role(
+            gimg_doc_item(doc, i), GIMG_ITEM_LEVEL, sh.items[i].subject));
       }
     }
     for (const Mode & m : modes) {
@@ -1381,7 +1381,7 @@ TEST(TiffOracle, PyramidsWeWriteLibtiffWalksAsPagesAndSubIfds) {
       ASSERT_EQ(gimg_doc_save(doc, out, "tiff", &opts, nullptr), GIMG_OK);
       const void * buf = nullptr;
       size_t size = 0;
-      gimg_stream_output_buffer(out, &buf, &size);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buf, &size));
       const std::string name =
           std::string(sh.name) + "." + m.name + ".tif";
       std::ofstream f(written_dir + "/" + name, std::ios::binary);

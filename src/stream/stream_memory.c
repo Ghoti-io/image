@@ -229,18 +229,21 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output_with_alloca
   return GIMG_OK;
 }
 
-GIMG_API void gimg_stream_output_buffer(const GIMG_Stream * stream,
-    const void ** out_data, size_t * out_size) {
-  if (!stream || !out_data || !out_size) {
-    return;
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_output_buffer(
+    const GIMG_Stream * stream, const void ** out_data, size_t * out_size) {
+  // Only a memory output stream has a buffer of the library's. An input
+  // stream, or one of the caller's callbacks, answered NULL and 0 until
+  // 2026-11 - which is also what an output stream with nothing written
+  // answers, so the wrong stream read as an empty file.
+  if (!stream || !out_data || !out_size || !stream->writable || stream->cb) {
+    return GIMG_ERR_INVALID;
   }
-  // A memory output stream only: a caller's stream has no buffer here, and
-  // its writes went to the callback.  The size is the high-water mark, not
-  // the write position, so a seek back to patch a header does not cut the
-  // file there (until 2026-11 it did, and the bytes after it were dropped).
-  const bool memory_output = stream->writable && !stream->cb;
-  *out_data = memory_output ? stream->data : NULL;
-  *out_size = memory_output ? stream->length : 0;
+  // The size is the high-water mark, not the write position, so a seek back
+  // to patch a header does not cut the file there (until 2026-11 it did, and
+  // the bytes after it were dropped).
+  *out_data = stream->data;
+  *out_size = stream->length;
+  return GIMG_OK;
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_callbacks(

@@ -73,7 +73,7 @@ Back round_trip(GCOL_CMYK_Polarity polarity, const std::vector<uint8_t> & icc,
   ci.icc_bytes = icc.empty() ? nullptr : icc.data();
   ci.icc_size = icc.size();
   EXPECT_EQ(gimg_raster_set_color_info(r, &ci), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
@@ -82,7 +82,7 @@ Back round_trip(GCOL_CMYK_Polarity polarity, const std::vector<uint8_t> & icc,
   if (b.save == GIMG_OK) {
     const void * buf = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &buf, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buf, &n));
     GIMG_Stream * in = nullptr;
     GIMG_Doc * back = nullptr;
     if (gimg_stream_create_memory(buf, n, &in) == GIMG_OK &&

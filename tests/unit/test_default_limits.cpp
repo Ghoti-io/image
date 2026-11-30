@@ -161,7 +161,7 @@ Bytes encode(const char * format) {
       p[3] = 255;
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
@@ -169,7 +169,7 @@ Bytes encode(const char * format) {
       << format;
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes file((const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);

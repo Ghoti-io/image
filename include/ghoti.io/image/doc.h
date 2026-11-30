@@ -113,15 +113,23 @@ GIMG_API size_t gimg_item_role_subject(const GIMG_Item * item);
 
 /**
  * @brief Say what this item is.
- * @param item Item to label; NULL is a no-op.
- * @param role The role. A value outside the enum is ignored.
+ * @param item Item to label.
+ * @param role The role.
  * @param subject The index of the item it is a thumbnail, level or alternate
- *   rendering of. Ignored - and set to the item's own index - for
- *   ::GIMG_ITEM_IMAGE and ::GIMG_ITEM_FRAME. Not bounds-checked against the
- *   document's item count, because a codec sets this while it is still
- *   building the item list.
+ *   rendering of: another item of the same document. Ignored - and set to the
+ *   item's own index - for ::GIMG_ITEM_IMAGE and ::GIMG_ITEM_FRAME.
+ * @return GIMG_OK, or GIMG_ERR_INVALID - the item then as it was - for a NULL
+ *   @p item, a @p role outside GIMG_Item_Role, or, for a thumbnail, level or
+ *   alternate, a @p subject that is not the index of another item of the
+ *   document (the item's own index, or one past the item count).
+ *
+ * A subject is checked against the document as it is when this is called. A
+ * later gimg_doc_set_item_count() that removes the subject, or a
+ * gimg_item_copy() into another document, can leave a subject that names no
+ * item, and a writer reading one treats it as naming nothing (the TIFF
+ * writer's levels hang off the nearest page before them).
  */
-GIMG_API void gimg_item_set_role(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_role(
     GIMG_Item * item, GIMG_Item_Role role, size_t subject);
 
 /**
@@ -188,10 +196,12 @@ GIMG_API int gimg_doc_loop_count(const GIMG_Doc * doc, uint32_t * out_count);
  * is why the option is an override rather than the source: a caller who wants
  * "for ever" on a document that says otherwise says so here, with a count of 0.
  *
- * @param doc Document; NULL is a no-op.
- * @param count Times to play; 0 means forever.
+ * @param doc Document.
+ * @param count Times to play; 0 means forever. Every value is one.
+ * @return GIMG_OK, or GIMG_ERR_INVALID for a NULL @p doc.
  */
-GIMG_API void gimg_doc_set_loop_count(GIMG_Doc * doc, uint32_t count);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_loop_count(
+    GIMG_Doc * doc, uint32_t count);
 
 /**
  * @brief Remove a loop count, so the document declares none.
@@ -207,9 +217,11 @@ GIMG_API void gimg_doc_set_loop_count(GIMG_Doc * doc, uint32_t count);
  * therefore gains an instruction it did not have; that is a limit of the
  * destination, not a choice made here.
  *
- * @param doc Document; NULL is a no-op.
+ * @param doc Document.
+ * @return GIMG_OK (a document that declares none is left so), or
+ *   GIMG_ERR_INVALID for a NULL @p doc.
  */
-GIMG_API void gimg_doc_clear_loop_count(GIMG_Doc * doc);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_loop_count(GIMG_Doc * doc);
 
 /**
  * @brief Get the colour the file says to put behind the image.
@@ -256,9 +268,11 @@ GIMG_API int gimg_doc_background_color(
  * nowhere to put one at all.
  *
  * An alpha of 0 is the same statement as declaring none, and GIF writes it as
- * such. A NULL @p doc or @p rgba is a no-op.
+ * such.
+ * @return GIMG_OK, or GIMG_ERR_INVALID - the document then as it was - for a
+ *   NULL @p doc or @p rgba.
  */
-GIMG_API void gimg_doc_set_background_color(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_background_color(
     GIMG_Doc * doc, const uint8_t * rgba);
 
 /**
@@ -267,9 +281,11 @@ GIMG_API void gimg_doc_set_background_color(
  * This is the only way to express "say nothing", which is a different output
  * from any colour: a PNG written for such a document carries no bKGD at all,
  * and a GIF names the entry its first frame marks transparent, which is the
- * nearest thing 89a 18 has to leaving the field out. NULL is a no-op.
+ * nearest thing 89a 18 has to leaving the field out.
+ * @return GIMG_OK, or GIMG_ERR_INVALID for a NULL @p doc.
  */
-GIMG_API void gimg_doc_clear_background_color(GIMG_Doc * doc);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_background_color(
+    GIMG_Doc * doc);
 
 /**
  * @brief Get the shape of a pixel, as a ratio of width to height.
@@ -300,45 +316,62 @@ GIMG_API void gimg_doc_clear_background_color(GIMG_Doc * doc);
 GIMG_API int gimg_doc_pixel_aspect_ratio(
     const GIMG_Doc * doc, uint32_t * out_num, uint32_t * out_den);
 
-/** @brief Say what shape a pixel is.  A zero in either term, or a NULL
- * @p doc, is ignored: the document keeps what it declared. */
-GIMG_API void gimg_doc_set_pixel_aspect_ratio(
+/**
+ * @brief Say what shape a pixel is: @p num wide to @p den tall.
+ * @return GIMG_OK, or GIMG_ERR_INVALID - the document then keeps what it
+ *   declared - for a NULL @p doc or a zero in either term, which is not a
+ *   ratio (gimg_doc_clear_pixel_aspect_ratio() says "none").
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_pixel_aspect_ratio(
     GIMG_Doc * doc, uint32_t num, uint32_t den);
 
-/** @brief Remove a pixel aspect ratio, so the document declares none. NULL is
- * a no-op. */
-GIMG_API void gimg_doc_clear_pixel_aspect_ratio(GIMG_Doc * doc);
+/**
+ * @brief Remove a pixel aspect ratio, so the document declares none.
+ * @return GIMG_OK, or GIMG_ERR_INVALID for a NULL @p doc.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_pixel_aspect_ratio(
+    GIMG_Doc * doc);
 
 /**
  * @brief Get frame delay numerator and denominator (e.g. fcTL delay_num/den).
  * @param item Item.
- * @param num On output, delay numerator (0 if item is NULL).
- * @param den On output, delay denominator (0 if item is NULL).
+ * @param out_num Receives the delay numerator.
+ * @param out_den Receives the delay denominator.
+ * @return GIMG_OK, or GIMG_ERR_INVALID - nothing then written - for a NULL
+ *   @p item, @p out_num or @p out_den.
  */
-GIMG_API void gimg_item_frame_delay(
-    const GIMG_Item * item, uint16_t * num, uint16_t * den);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_frame_delay(
+    const GIMG_Item * item, uint16_t * out_num, uint16_t * out_den);
 
 /**
  * @brief Set frame delay (e.g. for APNG fcTL).
- * @param item Item; NULL is a no-op.
+ * @param item Item.
  * @param num Delay numerator.
  * @param den Delay denominator (0 interpreted as 100 per APNG spec when used).
+ *   Every pair of values is one.
+ * @return GIMG_OK, or GIMG_ERR_INVALID for a NULL @p item.
  */
-GIMG_API void gimg_item_set_frame_delay(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_frame_delay(
     GIMG_Item * item, uint16_t num, uint16_t den);
 
 /**
  * @brief Cursor hotspot for a CUR entry (pixels from the top-left of the image).
  *
  * ICO entries leave both coordinates at zero. A non-zero hotspot on save makes
- * the written file a CUR (`type = 2`) rather than an ICO. A NULL @p item
- * reads as (0, 0); a NULL @p x or @p y is not written.
+ * the written file a CUR (`type = 2`) rather than an ICO.
+ * @return GIMG_OK, or GIMG_ERR_INVALID - nothing then written - for a NULL
+ *   @p item, @p out_x or @p out_y.
  */
-GIMG_API void gimg_item_hotspot(
-    const GIMG_Item * item, uint16_t * x, uint16_t * y);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_hotspot(
+    const GIMG_Item * item, uint16_t * out_x, uint16_t * out_y);
 
-/** @brief Set the cursor hotspot. NULL @p item is a no-op. */
-GIMG_API void gimg_item_set_hotspot(GIMG_Item * item, uint16_t x, uint16_t y);
+/**
+ * @brief Set the cursor hotspot. Every pair of values is one: the writer
+ * stores them as given (a hotspot outside the picture is the file's to state).
+ * @return GIMG_OK, or GIMG_ERR_INVALID for a NULL @p item.
+ */
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_hotspot(
+    GIMG_Item * item, uint16_t x, uint16_t y);
 
 /**
  * @brief Get frame dispose operation (APNG fcTL); GIMG_DISPOSE_NONE for a NULL
@@ -348,12 +381,14 @@ GIMG_API GIMG_Dispose_Op gimg_item_dispose_op(const GIMG_Item * item);
 
 /**
  * @brief Set frame dispose operation.
- * @param item Item; NULL is a no-op.
+ * @param item Item.
  * @param op Dispose op (GIMG_DISPOSE_NONE, GIMG_DISPOSE_BACKGROUND,
- * GIMG_DISPOSE_PREVIOUS). A value outside the enum is ignored: the item keeps
- * the op it had.
+ * GIMG_DISPOSE_PREVIOUS).
+ * @return GIMG_OK, or GIMG_ERR_INVALID - the item then keeps the op it had -
+ *   for a NULL @p item or an @p op outside GIMG_Dispose_Op.
  */
-GIMG_API void gimg_item_set_dispose_op(GIMG_Item * item, GIMG_Dispose_Op op);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_dispose_op(
+    GIMG_Item * item, GIMG_Dispose_Op op);
 
 /**
  * @brief Get frame blend operation (APNG fcTL); GIMG_BLEND_SOURCE for a NULL
@@ -363,11 +398,13 @@ GIMG_API GIMG_Blend_Op gimg_item_blend_op(const GIMG_Item * item);
 
 /**
  * @brief Set frame blend operation.
- * @param item Item; NULL is a no-op.
- * @param op Blend op (GIMG_BLEND_SOURCE or GIMG_BLEND_OVER). A value outside
- * the enum is ignored: the item keeps the op it had.
+ * @param item Item.
+ * @param op Blend op (GIMG_BLEND_SOURCE or GIMG_BLEND_OVER).
+ * @return GIMG_OK, or GIMG_ERR_INVALID - the item then keeps the op it had -
+ *   for a NULL @p item or an @p op outside GIMG_Blend_Op.
  */
-GIMG_API void gimg_item_set_blend_op(GIMG_Item * item, GIMG_Blend_Op op);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_blend_op(
+    GIMG_Item * item, GIMG_Blend_Op op);
 
 /**
  * @brief Get attached raster (for programmatically created documents).
@@ -381,11 +418,16 @@ GIMG_API GIMG_Raster * gimg_item_raster(const GIMG_Item * item);
  * @brief Attach a raster to an item (e.g. for saving a synthetic document).
  * The item takes ownership of the raster; any previously attached raster is
  * destroyed.
- * @param item Item; NULL is a no-op, and @p raster stays the caller's.
- * @param raster Raster to attach (may be NULL to clear). It must not be
- * attached to another item, or freed by the caller, afterwards.
+ * @param item Item.
+ * @param raster Raster to attach, or NULL to clear. Once attached it is the
+ *   item's: gimg_raster_destroy() of it does nothing (the item frees it), and
+ *   attaching it to another item is refused.
+ * @return GIMG_OK (attaching the raster the item already holds changes
+ *   nothing), or GIMG_ERR_INVALID - the item then as it was and @p raster
+ *   still its owner's - for a NULL @p item or a @p raster another item holds.
  */
-GIMG_API void gimg_item_set_raster(GIMG_Item * item, GIMG_Raster * raster);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_raster(
+    GIMG_Item * item, GIMG_Raster * raster);
 
 /**
  * @brief Create a minimal document with one item (uses default allocator).
@@ -503,9 +545,11 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_own_meta(GIMG_Item * item,
 
 /**
  * @brief Drop @p item's own metadata, so that it shares the document's again.
- * A no-op for an item that already shares it, for the first item, and for NULL.
+ * @return GIMG_OK - with nothing to do for an item that already shares it and
+ *   for the first item, whose metadata is the document's - or
+ *   GIMG_ERR_INVALID for a NULL @p item.
  */
-GIMG_API void gimg_item_share_doc_meta(GIMG_Item * item);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_share_doc_meta(GIMG_Item * item);
 
 /**
  * @brief Copy document: same item count, per-item frame delay/dispose/blend and

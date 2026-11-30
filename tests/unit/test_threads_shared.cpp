@@ -156,7 +156,7 @@ Bytes save_doc(const GIMG_Doc * doc, const char * format) {
   if (gimg_doc_save(doc, out, codec_name(format), &o, &report) == GIMG_OK) {
     const void * buffer = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &buffer, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buffer, &size));
     bytes.assign((const char *)buffer, size);
   }
   gimg_stream_destroy(out);
@@ -184,8 +184,9 @@ GIMG_Doc * make_animation(size_t frames, bool few_colours) {
   }
   for (size_t i = 0; i < frames; i++) {
     GIMG_Raster * r = make_raster(40, 30, (uint32_t)i + 1u, few_colours);
-    gimg_item_set_raster(gimg_doc_item(doc, i), r);
-    gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), r));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100));
   }
   return doc;
 }

@@ -88,7 +88,7 @@ GIMG_Result save_raster(GIMG_Raster * raster, const GIMG_Save_Options * options,
     return GIMG_ERR_OOM;
   }
   GIMG_Item * item = gimg_doc_item(doc, 0);
-  gimg_item_set_raster(item, raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
   if (prepare) {
     // The hook the document-level tests need: the raster is attached and the
     // document is about to be written, which is the only moment a property of
@@ -106,7 +106,7 @@ GIMG_Result save_raster(GIMG_Raster * raster, const GIMG_Save_Options * options,
   if (r == GIMG_OK) {
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &data, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &data, &size));
     out.assign(static_cast<const uint8_t *>(data),
         static_cast<const uint8_t *>(data) + size);
   }
@@ -134,8 +134,9 @@ GIMG_Result save_frames(const std::vector<GIMG_Raster *> & rasters,
     return GIMG_ERR_OOM;
   }
   for (size_t i = 0; i < rasters.size(); i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i), rasters[i]);
-    gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), rasters[i]));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100));
   }
   if (prepare) {
     prepare(doc);
@@ -151,7 +152,7 @@ GIMG_Result save_frames(const std::vector<GIMG_Raster *> & rasters,
   if (r == GIMG_OK) {
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &data, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &data, &size));
     out.assign(static_cast<const uint8_t *>(data),
         static_cast<const uint8_t *>(data) + size);
   }
@@ -697,7 +698,7 @@ TEST(GifEncode, SavingALoadedAnimationSurvivesAWarmCanvasCache) {
   ASSERT_EQ(gimg_doc_save(source.doc(), out, "gif", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> bytes(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);
@@ -833,7 +834,8 @@ TEST(GifEncode, AnAnimationCarriesItsDelayAndLoopCount) {
   ASSERT_EQ(img.load_bytes(bytes), GIMG_OK);
   ASSERT_EQ(gimg_doc_item_count(img.doc()), 2u);
   uint16_t num = 0, den = 0;
-  gimg_item_frame_delay(gimg_doc_item(img.doc(), 0), &num, &den);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_frame_delay(gimg_doc_item(img.doc(), 0), &num, &den));
   EXPECT_EQ(num, 5u) << "hundredths of a second, as written";
   EXPECT_EQ(den, 100u);
 
@@ -872,7 +874,7 @@ TEST(GifEncode, TheSaveOptionOverridesWhatTheDocumentDeclares) {
   options.gif_loop_count = 7;
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_frames(frames, &options, bytes,
-                [](GIMG_Doc * doc) { gimg_doc_set_loop_count(doc, 5u); }),
+                [](GIMG_Doc * doc) { ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 5u)); }),
       GIMG_OK);
 
   Loaded again;
@@ -894,7 +896,7 @@ TEST(GifEncode, ALoopCountSurvivesALoadAndSaveWithNoHelpFromTheCaller) {
   ASSERT_NE(frames[1], nullptr);
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_frames(frames, nullptr, bytes,
-                [](GIMG_Doc * doc) { gimg_doc_set_loop_count(doc, 5u); }),
+                [](GIMG_Doc * doc) { ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 5u)); }),
       GIMG_OK);
 
   Loaded again;
@@ -939,7 +941,7 @@ TEST(GifEncode, ALoopCountOnAStillImageIsKeptRatherThanDropped) {
   ASSERT_NE(raster, nullptr);
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_raster(raster, nullptr, bytes,
-                [](GIMG_Doc * doc) { gimg_doc_set_loop_count(doc, 5u); }),
+                [](GIMG_Doc * doc) { ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 5u)); }),
       GIMG_OK);
 
   Loaded again;
@@ -963,7 +965,7 @@ TEST(GifEncode, ACountWiderThanTheFieldIsClampedRatherThanTruncated) {
   ASSERT_NE(frames[1], nullptr);
   std::vector<uint8_t> bytes;
   ASSERT_EQ(save_frames(frames, nullptr, bytes,
-                [](GIMG_Doc * doc) { gimg_doc_set_loop_count(doc, 100000u); }),
+                [](GIMG_Doc * doc) { ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 100000u)); }),
       GIMG_OK);
 
   Loaded again;
@@ -1040,7 +1042,7 @@ TEST(GifEncode, TheBackgroundColourIsWrittenToTheScreenDescriptor) {
   ASSERT_EQ(save_frames(frames, nullptr, bytes,
                 [&](GIMG_Doc * doc) {
                   const uint8_t rgba[4] = {want.r, want.g, want.b, want.a};
-                  gimg_doc_set_background_color(doc, rgba);
+                  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, rgba));
                 }),
       GIMG_OK);
 
@@ -1076,7 +1078,7 @@ TEST(GifEncode, ABackgroundColourNoPixelUsesIsAddedToTheTable) {
   ASSERT_EQ(save_frames(frames, nullptr, bytes,
                 [&](GIMG_Doc * doc) {
                   const uint8_t rgba[4] = {want.r, want.g, want.b, want.a};
-                  gimg_doc_set_background_color(doc, rgba);
+                  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, rgba));
                 }),
       GIMG_OK);
 
@@ -1127,7 +1129,7 @@ TEST(GifEncode, ABackgroundAtAlphaZeroIsTheSameStatementAsNone) {
   ASSERT_EQ(save_frames(frames, nullptr, bytes,
                 [](GIMG_Doc * doc) {
                   const uint8_t rgba[4] = {200u, 100u, 50u, 0u};
-                  gimg_doc_set_background_color(doc, rgba);
+                  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, rgba));
                 }),
       GIMG_OK);
 
@@ -1159,7 +1161,7 @@ TEST(GifEncode, APixelAspectRatioSurvivesALoadAndSave) {
   ASSERT_EQ(gimg_doc_save(source.doc(), out, "gif", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> bytes(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);
@@ -1189,8 +1191,8 @@ TEST(GifEncode, ARatioTheFormatCannotHoldIsWrittenAsNoneRatherThanTheNearest) {
     std::vector<uint8_t> bytes;
     ASSERT_EQ(save_raster(raster, nullptr, bytes,
                   [&](GIMG_Doc * doc) {
-                    gimg_doc_set_pixel_aspect_ratio(doc, pair.first,
-                        pair.second);
+                    ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, pair.first,
+                        pair.second));
                   }),
         GIMG_OK);
     ASSERT_GT(bytes.size(), 12u);
@@ -1205,8 +1207,8 @@ TEST(GifEncode, ARatioTheFormatCannotHoldIsWrittenAsNoneRatherThanTheNearest) {
     std::vector<uint8_t> bytes;
     ASSERT_EQ(save_raster(raster, nullptr, bytes,
                   [&](GIMG_Doc * doc) {
-                    gimg_doc_set_pixel_aspect_ratio(doc, pair.first,
-                        pair.second);
+                    ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, pair.first,
+                        pair.second));
                   }),
         GIMG_OK);
     ASSERT_GT(bytes.size(), 12u);
@@ -1466,7 +1468,8 @@ TEST(GifEncode, EveryDelayReachesTheGceUnchangedIncludingTheNormalisedRange) {
     std::vector<uint8_t> bytes;
     ASSERT_EQ(save_frames({raster}, nullptr, bytes,
                   [&](GIMG_Doc * doc) {
-                    gimg_item_set_frame_delay(gimg_doc_item(doc, 0), want, 100);
+                    ASSERT_EQ(GIMG_OK,
+                        gimg_item_set_frame_delay(gimg_doc_item(doc, 0), want, 100));
                   }),
         GIMG_OK)
         << "delay " << want;
@@ -1505,7 +1508,8 @@ TEST(GifEncode, EveryDelayReachesTheGceUnchangedIncludingTheNormalisedRange) {
     Loaded img;
     ASSERT_EQ(img.load_bytes(bytes), GIMG_OK) << "delay " << want;
     uint16_t num = 0, den = 0;
-    gimg_item_frame_delay(gimg_doc_item(img.doc(), 0), &num, &den);
+    ASSERT_EQ(GIMG_OK,
+        gimg_item_frame_delay(gimg_doc_item(img.doc(), 0), &num, &den));
     EXPECT_EQ(num, want) << "delay " << want << " did not survive a round trip";
     EXPECT_EQ(den, 100u) << "delay " << want;
   }

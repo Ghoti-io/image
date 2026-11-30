@@ -255,7 +255,7 @@ GIMG_Result save_to(const GIMG_Doc * doc, const GIMG_Save_Options * opts,
   if (r == GIMG_OK) {
     const void * data = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(s, &data, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &data, &n));
     out.assign(static_cast<const uint8_t *>(data),
         static_cast<const uint8_t *>(data) + n);
   }

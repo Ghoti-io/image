@@ -1016,9 +1016,9 @@ GIMG_Doc * make_doc(Track & t) {
   EXPECT_EQ(gimg_doc_set_item_count(doc, 3), GIMG_OK);
   const uint32_t sizes[3][2] = {{20, 10}, {40, 30}, {16, 8}};
   for (size_t i = 0; i < 3; ++i) {
-    gimg_item_set_raster(gimg_doc_item(doc, i),
-        make_raster(t, sizes[i][0], sizes[i][1]));
-    gimg_item_set_frame_delay(gimg_doc_item(doc, i), 1, 10);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i),
+        make_raster(t, sizes[i][0], sizes[i][1])));
+    EXPECT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, i), 1, 10));
   }
   GIMG_Meta_Common * meta = nullptr;
   EXPECT_EQ(gimg_doc_ensure_meta_common(doc, &meta), GIMG_OK);

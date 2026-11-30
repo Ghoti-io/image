@@ -97,7 +97,7 @@ Saved save(const char * codec_name, const GIMG_Doc * doc,
   s.r = gimg_doc_save(doc, out, codec_name, options, &rep);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   s.file.assign(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   s.report = gimg_test::diag_summary(d);
@@ -159,8 +159,9 @@ void attach_thumbnail(GIMG_Doc * doc) {
   GIMG_Raster * t = gimg_test::make_raster(GIMG_PIXEL_RGBA8, 8, 6, 0u);
   ASSERT_NE(t, nullptr);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), t);
-  gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), t));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0));
 }
 
 /** What a TIFF carries as raw metadata: an XMP packet (700) and two of the
@@ -196,7 +197,7 @@ void attach_tiff_page_metadata(GIMG_Doc * doc) {
     GIMG_Raster * copy = nullptr;
     ASSERT_EQ(gimg_raster_copy(gimg_item_raster(gimg_doc_item(doc, 0)), &copy),
         GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, i), copy);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), copy));
   }
   GIMG_Meta_Raw * raw = nullptr;
   GIMG_Meta_Common * common = nullptr;

@@ -727,8 +727,9 @@ TEST(HostileInput, AGifDelayLongerThanTheFieldHoldsIsClampedNotWrapped) {
         q[3] = 255;
       }
     }
-    gimg_item_set_raster(gimg_doc_item(doc, k), ras);
-    gimg_item_set_frame_delay(gimg_doc_item(doc, k), 700, 1); // 70000 cs
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, k), ras));
+    ASSERT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, k), 700, 1)); // 70000 cs
   }
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -736,7 +737,7 @@ TEST(HostileInput, AGifDelayLongerThanTheFieldHoldsIsClampedNotWrapped) {
   ASSERT_EQ(gimg_doc_save(doc, out, "gif", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   const uint8_t * b = (const uint8_t *)data;
   size_t seen = 0;
   for (size_t at = 0; at + 8 <= size; at++) {
@@ -914,7 +915,7 @@ TEST(HostileInput, APngRoundTripDoesNotCarryARotationItAlreadyApplied) {
   ASSERT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   GIMG_Stream * back = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(data, size, &back), GIMG_OK);
   GIMG_Doc * again = nullptr;
@@ -1207,7 +1208,7 @@ TEST(HostileInput, EveryJpegWriterRefusesASizeItsOwnReaderRefuses) {
                   GIMG_RASTER_OWNED, nullptr, 0, &copy),
         GIMG_OK);
     memcpy(gimg_raster_pixels(copy), gimg_raster_pixels(ras), 65536);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), copy);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), copy));
     GIMG_Save_Options o;
     gimg_save_options_default(&o);
     o.jpeg_precision = m.precision;
@@ -1414,7 +1415,7 @@ TEST(HostileInput, ALossyWebpWhoseTokenPartitionIsCutShortIsRefused) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), ras));
   GIMG_Save_Options o;
   gimg_save_options_default(&o);
   o.webp_lossless = GIMG_WEBP_COMPRESS_LOSSY;
@@ -1424,7 +1425,7 @@ TEST(HostileInput, ALossyWebpWhoseTokenPartitionIsCutShortIsRefused) {
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &o, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   Bytes f((const uint8_t *)data, (const uint8_t *)data + size);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -1718,7 +1719,7 @@ TEST(HostileInput, APngWriterDoesNotCopyAChunkThatIsUnsafeToCopy) {
     EXPECT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     const std::string bytes((const char *)data, size);
     const bool found = bytes.find(type) != std::string::npos;
     gimg_stream_destroy(out);
@@ -1772,7 +1773,7 @@ TEST(HostileInput, StripGpsAlsoDropsTheXmpPacketAndRawProfilesOfAPng) {
     EXPECT_EQ(gimg_doc_save(doc, out, "png", &o, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     const std::string bytes((const char *)data, size);
     const bool found = bytes.find("iTXt") != std::string::npos;
     gimg_stream_destroy(out);
@@ -1853,7 +1854,7 @@ TEST(HostileInput, APremultipliedRasterIsWrittenAsStraightColour) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), ras));
   for (const char * format : {"png", "webp"}) {
     SCOPED_TRACE(format);
     GIMG_Save_Options o;
@@ -1864,7 +1865,7 @@ TEST(HostileInput, APremultipliedRasterIsWrittenAsStraightColour) {
     ASSERT_EQ(gimg_doc_save(doc, out, format, &o, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     Bytes f((const uint8_t *)data, (const uint8_t *)data + size);
     GIMG_Raster * back = nullptr;
     ASSERT_EQ(load_and_decode(f, 0, nullptr, &back), GIMG_OK);
@@ -2071,7 +2072,7 @@ TEST(HostileInput, StripGpsLeavesTheXmpPacketOutOfAJpeg) {
     EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &o, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     const std::string bytes((const char *)data, size);
     const bool found = bytes.find("GPSLatitude") != std::string::npos;
     gimg_stream_destroy(out);
@@ -2134,7 +2135,7 @@ TEST(HostileInput, ADocumentOfFramesThatDifferInSizeWritesNothingAsApng) {
     ASSERT_EQ(gimg_raster_create(k == 0 ? 8 : 4, k == 0 ? 8 : 4,
                   &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &ras),
         GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, k), ras);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, k), ras));
   }
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -2143,7 +2144,7 @@ TEST(HostileInput, ADocumentOfFramesThatDifferInSizeWritesNothingAsApng) {
       GIMG_ERR_UNSUPPORTED);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   EXPECT_EQ(size, 0u) << "a refusal leaves no part of a file behind";
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -2332,7 +2333,7 @@ TEST(HostileInput, ACallerSuppliedOutputStreamReceivesTheSameBytesAsMemory) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), ras));
 
   Sink sink;
   GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT;
@@ -2349,7 +2350,7 @@ TEST(HostileInput, ACallerSuppliedOutputStreamReceivesTheSameBytesAsMemory) {
   ASSERT_EQ(gimg_doc_save(doc, mem, "png", nullptr, &rep), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(mem, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(mem, &data, &size));
   EXPECT_EQ(sink.bytes, Bytes((const uint8_t *)data, (const uint8_t *)data + size));
   gimg_stream_destroy(mem);
   gimg_doc_destroy(doc);

@@ -261,7 +261,7 @@ std::vector<uint8_t> save_as_jpeg(GIMG_Doc * doc) {
   if (gimg_doc_save(doc, out, "jpeg", &opts, &report) == GIMG_OK) {
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
     bytes.assign(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
   }
@@ -365,7 +365,7 @@ TEST(CrossCodec, WhatTheCallerDecodedFirstDoesNotChangeTheFile) {
         if (gimg_doc_save(doc, out, fmt.c_str(), &opts, &report) == GIMG_OK) {
           const void * p = nullptr;
           size_t n = 0;
-          gimg_stream_output_buffer(out, &p, &n);
+          ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
           bytes.assign(static_cast<const uint8_t *>(p),
               static_cast<const uint8_t *>(p) + n);
         }
@@ -453,8 +453,9 @@ TEST(SelfRoundTrip, AnAnimationTooBigForOneChunkSurvivesToo) {
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, frames.size()), GIMG_OK);
   for (size_t i = 0; i < frames.size(); i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i), frames[i]);
-    gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), frames[i]));
+    ASSERT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100));
   }
 
   GIMG_Stream * out = nullptr;
@@ -466,7 +467,7 @@ TEST(SelfRoundTrip, AnAnimationTooBigForOneChunkSurvivesToo) {
   ASSERT_EQ(gimg_doc_save(doc, out, "png", &opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   const std::vector<uint8_t> bytes(static_cast<const uint8_t *>(p),
       static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
@@ -579,7 +580,7 @@ TEST(SelfRoundTrip, EveryFileWeWriteIsOneWeCanRead) {
       }
       const void * p = nullptr;
       size_t n = 0;
-      gimg_stream_output_buffer(out, &p, &n);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
       const std::vector<uint8_t> bytes(static_cast<const uint8_t *>(p),
           static_cast<const uint8_t *>(p) + n);
       gimg_stream_destroy(out);

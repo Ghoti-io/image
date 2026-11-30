@@ -106,7 +106,12 @@ int main(int argc, char ** argv) {
     std::fprintf(stderr, "encode_webp_lossy: decode failed (%d)\n", (int)r);
     return 1;
   }
-  gimg_item_set_raster(item, raster);
+  if (gimg_item_set_raster(item, raster) != GIMG_OK) {
+    gimg_raster_destroy(raster);
+    gimg_doc_destroy(doc);
+    std::fprintf(stderr, "encode_webp_lossy: could not attach the raster\n");
+    return 1;
+  }
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -138,8 +143,8 @@ int main(int argc, char ** argv) {
 
   const void * buf = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &buf, &n);
-  if (!buf || n == 0u || !write_file(out_path, buf, n)) {
+  if (gimg_stream_output_buffer(out, &buf, &n) != GIMG_OK || !buf ||
+      n == 0u || !write_file(out_path, buf, n)) {
     gimg_stream_destroy(out);
     gimg_doc_destroy(doc);
     std::fprintf(stderr, "encode_webp_lossy: write failed\n");

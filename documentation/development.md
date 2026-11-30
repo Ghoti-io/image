@@ -112,6 +112,7 @@ The library uses **GIMG_Result** for all API functions. Policy details (when to 
 Summary:
 
 - Use the most specific result code that fits: **GIMG_ERR_FORMAT** for invalid format/structure, **GIMG_ERR_CORRUPT** for corrupt payload (e.g. CRC), **GIMG_ERR_LIMIT** for limit exceeded, **GIMG_ERR_OOM** for allocation failure, **GIMG_ERR_INVALID** for every argument a caller gets wrong (a NULL pointer, a zero or out-of-range size, an enum value past its enum, arguments that disagree, an object in the wrong state), and **GIMG_ERR_INTERNAL** only for internal bugs - never for an argument.
+- A public function that changes an object returns a **GIMG_Result** declared `GIMG_NODISCARD`, and so does a query that answers through out-parameters; only accessors that return their answer, initialisers, releasers and per-sample conversions return something else, and each documents what it does with an argument it cannot use. Inside the library, a call of one of these on an object the library built, with values it checked, goes through `gimg_own_call()` (`src/core/result_internal.h`), which reports a refusal as **GIMG_ERR_INTERNAL**: it would be the library's mistake, not the caller's.
 - When the caller provides a non-NULL **GIMG_Diagnostics**, append diagnostics for meaningful failures (e.g. chunk CRC, limit hit) with an optional recommended_action.
 - On error, **output parameters** (e.g. `GIMG_Doc ** out_doc`, `GIMG_Raster ** out_raster`) are left **unchanged**; the implementation must not leak any partially allocated state.
 

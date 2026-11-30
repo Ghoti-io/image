@@ -811,8 +811,8 @@ static void take_metadata(inventory_t * inv, const GIMG_Meta_Common * common,
       has_description = true;
     }
     uint32_t x = 0, y = 0;
-    gimg_meta_common_dpi(common, &x, &y);
-    if (x > 0u && y > 0u) {
+    if (gimg_meta_common_dpi(common, &x, &y) == GIMG_OK && x > 0u &&
+        y > 0u) {
       inv->present |= K(GIMG_LOSS_RESOLUTION);
     }
   }
@@ -844,8 +844,10 @@ static bool items_own_meta_kept(const GIMG_Doc * doc, int p) {
     if (keep_common && item->own_common) {
       const char * desc = gimg_meta_common_description(item->own_common);
       uint32_t x = 0, y = 0;
-      gimg_meta_common_dpi(item->own_common, &x, &y);
-      if ((desc && desc[0] != '\0') || (x > 0u && y > 0u)) {
+      const bool dpi =
+          gimg_meta_common_dpi(item->own_common, &x, &y) == GIMG_OK &&
+          x > 0u && y > 0u;
+      if ((desc && desc[0] != '\0') || dpi) {
         return true;
       }
     }
@@ -896,14 +898,10 @@ static void take_inventory(
   }
   for (size_t i = 0; i < doc->item_count; i++) {
     const GIMG_Item * item = &doc->items[i];
-    uint16_t num = 0, den = 0;
-    gimg_item_frame_delay(item, &num, &den);
-    if (num != 0u) {
+    if (item->frame_delay_num != 0u) {
       inv->present |= K(GIMG_LOSS_FRAME_DELAY);
     }
-    uint16_t hx = 0, hy = 0;
-    gimg_item_hotspot(item, &hx, &hy);
-    if (hx || hy) {
+    if (item->hotspot_x || item->hotspot_y) {
       inv->present |= K(GIMG_LOSS_HOTSPOT);
     }
   }

@@ -966,7 +966,7 @@ TEST(BmpLoad, ReadsThePhysicalResolutionTheHeaderStates) {
   GIMG_Meta_Common * meta = gimg_doc_meta_common(img.doc());
   ASSERT_NE(meta, nullptr);
   uint32_t x_dpi = 0, y_dpi = 0;
-  gimg_meta_common_dpi(meta, &x_dpi, &y_dpi);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(meta, &x_dpi, &y_dpi));
   EXPECT_EQ(x_dpi, 72u);
   EXPECT_EQ(y_dpi, 72u);
 }
@@ -979,7 +979,7 @@ TEST(BmpLoad, StatesNoResolutionForACoreHeader) {
   GIMG_Meta_Common * meta = gimg_doc_meta_common(img.doc());
   if (meta) {
     uint32_t x_dpi = 0, y_dpi = 0;
-    gimg_meta_common_dpi(meta, &x_dpi, &y_dpi);
+    ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(meta, &x_dpi, &y_dpi));
     EXPECT_EQ(x_dpi, 0u);
     EXPECT_EQ(y_dpi, 0u);
   }
@@ -1303,7 +1303,7 @@ TEST(BmpToPng, AnEmbeddedProfileSurvivesTheConversion) {
 
   const void * buffer = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &buffer, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buffer, &size));
   std::vector<uint8_t> png(static_cast<const uint8_t *>(buffer),
       static_cast<const uint8_t *>(buffer) + size);
 
@@ -1339,7 +1339,7 @@ TEST(BmpToPng, ACalibratedGammaSurvivesAsGama) {
 
   const void * buffer = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &buffer, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buffer, &size));
   std::vector<uint8_t> png(static_cast<const uint8_t *>(buffer),
       static_cast<const uint8_t *>(buffer) + size);
 
@@ -1373,7 +1373,7 @@ TEST(BmpToPng, AGammaPngCannotStateIsNotWritten) {
 
   const void * buffer = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &buffer, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buffer, &size));
   std::vector<uint8_t> png(static_cast<const uint8_t *>(buffer),
       static_cast<const uint8_t *>(buffer) + size);
 

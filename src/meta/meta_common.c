@@ -64,11 +64,15 @@ GIMG_API void gimg_meta_common_destroy(GIMG_Meta_Common * meta) {
   gimg_free(meta->allocator, meta);
 }
 
-GIMG_API void gimg_meta_common_set_orientation(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_orientation(
     GIMG_Meta_Common * meta, GIMG_Orientation value) {
-  if (meta) {
-    meta->orientation = value;
+  // Stored as given until 2026-11, so a 9 reached the writers (which dropped
+  // it) and the decode's orientation step (which refused it).
+  if (!meta || (unsigned)value > (unsigned)GIMG_ORIENTATION_ROTATE_90_CCW) {
+    return GIMG_ERR_INVALID;
   }
+  meta->orientation = value;
+  return GIMG_OK;
 }
 
 GIMG_API GIMG_Orientation gimg_meta_common_orientation(
@@ -76,20 +80,24 @@ GIMG_API GIMG_Orientation gimg_meta_common_orientation(
   return meta ? meta->orientation : GIMG_ORIENTATION_UNKNOWN;
 }
 
-GIMG_API void gimg_meta_common_set_dpi(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_dpi(
     GIMG_Meta_Common * meta, uint32_t x_dpi, uint32_t y_dpi) {
-  if (meta) {
-    meta->x_dpi = x_dpi;
-    meta->y_dpi = y_dpi;
+  if (!meta) {
+    return GIMG_ERR_INVALID;
   }
+  meta->x_dpi = x_dpi;
+  meta->y_dpi = y_dpi;
+  return GIMG_OK;
 }
 
-GIMG_API void gimg_meta_common_dpi(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_dpi(
     const GIMG_Meta_Common * meta, uint32_t * out_x, uint32_t * out_y) {
-  if (meta && out_x && out_y) {
-    *out_x = meta->x_dpi;
-    *out_y = meta->y_dpi;
+  if (!meta || !out_x || !out_y) {
+    return GIMG_ERR_INVALID;
   }
+  *out_x = meta->x_dpi;
+  *out_y = meta->y_dpi;
+  return GIMG_OK;
 }
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_description(

@@ -57,9 +57,30 @@ extern "C" {
  * can pass produces it. Until 2026-11 most functions answered a NULL argument,
  * a zero size or an out-of-range rectangle with GIMG_ERR_INTERNAL instead.
  *
- * A function that returns a value rather than a result (an accessor, a
- * setter, a destructor) says in its own documentation what it does with an
- * argument it cannot use.
+ * **Every call that changes an object returns a GIMG_Result**, and so does
+ * every query that answers through out-parameters: each setter and clearer
+ * of a document, an item and common metadata, gimg_item_set_raster(),
+ * gimg_item_frame_delay(), gimg_item_hotspot(), gimg_meta_common_dpi() and
+ * gimg_stream_output_buffer(). Until 2026-11 these returned nothing, so a NULL
+ * object, an enum value past its end or a zero aspect term was ignored (or,
+ * for an orientation, stored) without a word. The functions that still return
+ * something other than a result are of four kinds, and each says in its own
+ * documentation what it does with an argument it cannot use:
+ *
+ * - **Accessors** that return their answer. The argument a caller can get
+ *   wrong is the object, and an index: a NULL object answers what the
+ *   function documents, which is either a value no real answer is (a width of
+ *   0, a NULL format, ::GIMG_STREAM_SIZE_UNKNOWN, a NULL item for an index out
+ *   of range) or the answer for an object with nothing set.
+ * - **Initialisers** (`*_init`, and the `*_default` macros that call them).
+ *   One handed a wrong `struct_size` leaves a header that every call taking
+ *   the struct refuses with GIMG_ERR_INVALID, so the mistake is reported by
+ *   the first call that would have used it; NULL does nothing.
+ * - **Releasers** (`*_destroy`, gimg_diagnostics_clear()). NULL is nothing to
+ *   release; what is not the caller's to free (a list its initialiser did
+ *   not make, a raster an item holds, a codec the registry holds) is left
+ *   alone.
+ * - **Per-sample conversions** (bitdepth.h), which answer every input.
  */
 typedef enum {
   GIMG_OK = 0,          ///< Operation succeeded.

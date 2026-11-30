@@ -86,7 +86,7 @@ GIMG_Result save_raster_as_png(const GIMG_Pixel_Format * fmt) {
   }
   memset(gimg_raster_pixels(raster), 0,
       gimg_raster_stride_bytes(raster) * 3u);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * sink = nullptr;
   if (gimg_stream_create_memory_output(&sink) != GIMG_OK) {
     gimg_doc_destroy(doc);
@@ -182,7 +182,7 @@ TEST(PngEncode, MetaCommonDescriptionWrittenAndReadAsText) {
 
   const void * out_data = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_s, &out_data, &out_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_data, &out_size));
   std::vector<uint8_t> saved(out_size, 0);
   if (out_size)
     memcpy(saved.data(), out_data, out_size);
@@ -215,7 +215,7 @@ std::vector<uint8_t> png_round_trip(GIMG_Doc * doc, GIMG_Doc ** out_doc,
   EXPECT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out_s, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &data, &size));
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out_s);
@@ -247,7 +247,7 @@ TEST(PngEncode, APixelAspectRatioIsWrittenAsAUnitZeroPhys) {
   // all - the accessor reported it and the file did not have it.
   GIMG_Doc * doc = png_gray_doc();
   ASSERT_NE(doc, nullptr);
-  gimg_doc_set_pixel_aspect_ratio(doc, 2u, 1u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2u, 1u));
 
   GIMG_Doc * back = nullptr;
   GIMG_Stream * keep = nullptr;
@@ -280,7 +280,7 @@ TEST(PngEncode, ASetAspectRatioBeatsThePhysTheFileArrivedWith) {
   ASSERT_EQ(num, 3u);
   ASSERT_EQ(den, 4u);
 
-  gimg_doc_set_pixel_aspect_ratio(source, 5u, 2u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(source, 5u, 2u));
   GIMG_Doc * back = nullptr;
   GIMG_Stream * keep = nullptr;
   png_round_trip(source, &back, &keep);
@@ -306,7 +306,7 @@ TEST(PngEncode, ClearingAnAspectRatioRemovesTheChunkTheFileArrivedWith) {
   GIMG_Doc * source = nullptr;
   ASSERT_EQ(gimg_doc_load(in_s, nullptr, nullptr, &source), GIMG_OK);
   ASSERT_EQ(gimg_doc_pixel_aspect_ratio(source, nullptr, nullptr), 1);
-  gimg_doc_clear_pixel_aspect_ratio(source);
+  ASSERT_EQ(GIMG_OK, gimg_doc_clear_pixel_aspect_ratio(source));
 
   GIMG_Doc * back = nullptr;
   GIMG_Stream * keep = nullptr;
@@ -327,8 +327,8 @@ TEST(PngEncode, APhysicalResolutionWinsOverAPixelAspectRatio) {
   ASSERT_NE(doc, nullptr);
   GIMG_Meta_Common * meta = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &meta), GIMG_OK);
-  gimg_meta_common_set_dpi(meta, 300u, 300u);
-  gimg_doc_set_pixel_aspect_ratio(doc, 2u, 1u);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(meta, 300u, 300u));
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2u, 1u));
 
   GIMG_Doc * back = nullptr;
   GIMG_Stream * keep = nullptr;
@@ -338,7 +338,7 @@ TEST(PngEncode, APhysicalResolutionWinsOverAPixelAspectRatio) {
   uint32_t x_dpi = 0, y_dpi = 0;
   GIMG_Meta_Common * rm = gimg_doc_meta_common(back);
   ASSERT_NE(rm, nullptr);
-  gimg_meta_common_dpi(rm, &x_dpi, &y_dpi);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(rm, &x_dpi, &y_dpi));
   EXPECT_EQ(x_dpi, 300u);
   EXPECT_EQ(y_dpi, 300u);
   // The ratio is not reported, because a unit 1 pHYs is a resolution.
@@ -379,7 +379,7 @@ TEST(PngEncode, SaveToMemoryOutputSucceeds) {
 
   const void * out_data = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_s, &out_data, &out_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_data, &out_size));
   EXPECT_GT(out_size, 8u);
   if (out_size >= 8u && out_data) {
     const unsigned char * sig = static_cast<const unsigned char *>(out_data);
@@ -422,7 +422,7 @@ TEST(PngEncode, RoundTrip1x1Gray) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -491,7 +491,7 @@ TEST(PngEncode, RoundTrip1x1Rgba) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -553,7 +553,7 @@ TEST(PngEncode, RoundTrip16BitGray) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -613,7 +613,7 @@ TEST(PngEncode, RoundTrip16BitRgba) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -673,7 +673,7 @@ TEST(PngEncode, RoundTrip1x1Rgb) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -735,7 +735,7 @@ TEST(PngEncode, RoundTrip16BitRgb) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -795,7 +795,7 @@ TEST(PngEncode, RoundTrip1x1Grayalpha) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -857,7 +857,7 @@ TEST(PngEncode, RoundTrip16BitGrayalpha) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -917,7 +917,7 @@ TEST(PngEncode, RoundTripPalette) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -978,7 +978,7 @@ TEST(PngEncode, SaveWithPreserveAllKeepsExif) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -1034,7 +1034,7 @@ TEST(PngEncode, SaveWithDropAllStripsMetadata) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -1098,7 +1098,7 @@ bool round_trip_exif(const std::vector<uint8_t> & exif,
 
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   std::vector<uint8_t> saved((const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out);
 
@@ -1142,7 +1142,7 @@ bool fresh_doc_exif(const std::vector<uint8_t> & exif, GIMG_Meta_Policy policy,
   }
   memset(gimg_raster_pixels(raster), 0x55,
       gimg_raster_stride_bytes(raster) * 3u);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   // A fresh doc has no raw-metadata block until something asks for one;
   // gimg_doc_meta_raw only reports what is there.
   GIMG_Meta_Raw * raw = nullptr;
@@ -1169,7 +1169,7 @@ bool fresh_doc_exif(const std::vector<uint8_t> & exif, GIMG_Meta_Policy policy,
   if (sr != GIMG_OK) { gimg_stream_destroy(out); return true; }
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   const std::vector<uint8_t> saved(
       (const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out);
@@ -1262,7 +1262,7 @@ TEST(PngEncode, ACopiedDocumentKeepsTheExifItsOriginalCarried) {
   gimg_doc_destroy(copy);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   const std::vector<uint8_t> saved(
       (const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out);
@@ -1369,7 +1369,7 @@ TEST(PngEncode, AnExifPolicyFailsOnExifItCannotParse) {
   ASSERT_EQ(gimg_doc_save(doc, out, "png", &keep, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   std::vector<uint8_t> saved((const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -1443,7 +1443,7 @@ TEST(PngEncode, SaveWithKeepRawOnlyOmitsKnownSemantic) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -1494,7 +1494,7 @@ TEST(PngEncode, SaveWithKeepCommonOnlyRoundTripsColorOnly) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -1554,7 +1554,7 @@ TEST(PngEncode, SaveInterlacedRoundTrip) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -1669,8 +1669,9 @@ TEST(PngEncode, ApngSequenceNumbersSurviveAFrameSplitAcrossChunks) {
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, frames.size()), GIMG_OK);
   for (size_t i = 0; i < frames.size(); i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i), frames[i]);
-    gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), frames[i]));
+    ASSERT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100));
   }
 
   GIMG_Stream * out_s = nullptr;
@@ -1681,7 +1682,7 @@ TEST(PngEncode, ApngSequenceNumbersSurviveAFrameSplitAcrossChunks) {
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * out_ptr = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &out_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &out_size));
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + out_size);
   gimg_stream_destroy(out_s);
@@ -1743,7 +1744,7 @@ TEST(PngEncode, ApngRoundTrip) {
 
   const void * out_ptr = nullptr;
   size_t saved_size = 0;
-  gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
   std::vector<uint8_t> saved_data(static_cast<const uint8_t *>(out_ptr),
       static_cast<const uint8_t *>(out_ptr) + saved_size);
   gimg_stream_destroy(out_s);
@@ -1766,13 +1767,13 @@ TEST(PngEncode, ApngRoundTrip) {
   ASSERT_NE(item1, nullptr);
 
   uint16_t num = 0, den = 0;
-  gimg_item_frame_delay(item0, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item0, &num, &den));
   EXPECT_EQ(num, 50u);
   EXPECT_EQ(den, 100u);
   EXPECT_EQ(gimg_item_dispose_op(item0), GIMG_DISPOSE_NONE);
   EXPECT_EQ(gimg_item_blend_op(item0), GIMG_BLEND_SOURCE);
 
-  gimg_item_frame_delay(item1, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item1, &num, &den));
   EXPECT_EQ(num, 25u);
   EXPECT_EQ(den, 100u);
   EXPECT_EQ(gimg_item_dispose_op(item1), GIMG_DISPOSE_BACKGROUND);
@@ -1879,7 +1880,7 @@ TEST(PngEncode, SamplesBelowEightBitsRoundTripAndKeepTheirDepth) {
 
     const void * out_ptr = nullptr;
     size_t saved_size = 0;
-    gimg_stream_output_buffer(out_s, &out_ptr, &saved_size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &out_ptr, &saved_size));
     std::vector<uint8_t> saved(static_cast<const uint8_t *>(out_ptr),
         static_cast<const uint8_t *>(out_ptr) + saved_size);
     gimg_stream_destroy(out_s);
@@ -1967,7 +1968,7 @@ std::vector<uint8_t> SaveWithFilter(
   if (r == GIMG_OK) {
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out_s, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
     saved.assign(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
   }
@@ -2197,7 +2198,7 @@ std::vector<uint8_t> LoadEditSave(
   if (r == GIMG_OK) {
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out_s, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
     saved.assign(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
   }
@@ -2498,7 +2499,7 @@ TEST(PngBackground, ChangingItChangesTheFileAndNotJustTheAccessor) {
   std::vector<uint8_t> saved =
       LoadEditSave("png_palette_trns_bkgd_hist.png", [](GIMG_Doc * doc) {
         const uint8_t green[4] = {0x00, 0xFF, 0x00, 0xFF};
-        gimg_doc_set_background_color(doc, green);
+        ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, green));
       });
   ASSERT_FALSE(saved.empty());
   uint8_t ct = 0, bd = 0;
@@ -2518,7 +2519,7 @@ TEST(PngBackground, ClearingItRemovesTheChunk) {
   // own chunk turned a deletion into a no-op.
   std::vector<uint8_t> saved =
       LoadEditSave("png_gray8_bkgd_sbit.png", [](GIMG_Doc * doc) {
-        gimg_doc_clear_background_color(doc);
+        ASSERT_EQ(GIMG_OK, gimg_doc_clear_background_color(doc));
       });
   ASSERT_FALSE(saved.empty());
   std::vector<uint8_t> bkgd;
@@ -2566,7 +2567,7 @@ TEST(PngBackground, AGrayImageStatesNoBackgroundItCannotHold) {
   std::vector<uint8_t> saved =
       LoadEditSave("png_gray8_bkgd_sbit.png", [](GIMG_Doc * doc) {
         const uint8_t green[4] = {0x00, 0xFF, 0x00, 0xFF};
-        gimg_doc_set_background_color(doc, green);
+        ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, green));
       });
   ASSERT_FALSE(saved.empty());
   uint8_t ct = 0, bd = 0;
@@ -2580,7 +2581,7 @@ TEST(PngBackground, AGrayImageStatesNoBackgroundItCannotHold) {
   std::vector<uint8_t> gray =
       LoadEditSave("png_gray8_bkgd_sbit.png", [](GIMG_Doc * doc) {
         const uint8_t v[4] = {0xC8, 0xC8, 0xC8, 0xFF};
-        gimg_doc_set_background_color(doc, v);
+        ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, v));
       });
   ASSERT_FALSE(gray.empty());
   ASSERT_TRUE(FindChunk(gray, "bKGD", bkgd));
@@ -2595,7 +2596,7 @@ TEST(PngBackground, APaletteCannotStateAColourItDoesNotHold) {
   std::vector<uint8_t> saved =
       LoadEditSave("png_palette_trns_bkgd_hist.png", [](GIMG_Doc * doc) {
         const uint8_t odd[4] = {0x01, 0x02, 0x03, 0xFF};
-        gimg_doc_set_background_color(doc, odd);
+        ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, odd));
       });
   ASSERT_FALSE(saved.empty());
   uint8_t ct = 0, bd = 0;
@@ -2626,7 +2627,7 @@ TEST(PngLoopCount, SettingItReachesTheFileAndNotJustTheAccessor) {
   // come from an APNG had no state to take it from and got zero.
   std::vector<uint8_t> saved =
       LoadEditSave("png_apng_3plays.png", [](GIMG_Doc * doc) {
-        gimg_doc_set_loop_count(doc, 7u);
+        ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 7u));
       });
   ASSERT_FALSE(saved.empty());
   EXPECT_EQ(ActlPlays(saved), 7u) << "the fixture arrived declaring 3";
@@ -2644,7 +2645,7 @@ TEST(PngLoopCount, ClearingItWritesForeverBecauseAPNGCannotSayNothing) {
   // the old number would make gimg_doc_clear_loop_count() a no-op.
   std::vector<uint8_t> saved =
       LoadEditSave("png_apng_3plays.png", [](GIMG_Doc * doc) {
-        gimg_doc_clear_loop_count(doc);
+        ASSERT_EQ(GIMG_OK, gimg_doc_clear_loop_count(doc));
       });
   ASSERT_FALSE(saved.empty());
   EXPECT_EQ(ActlPlays(saved), 0u) << "the fixture arrived declaring 3";
@@ -2724,7 +2725,7 @@ std::vector<uint8_t> SaveRgba(
   if (gimg_doc_save(doc, out_s, "png", &opts, &report) == GIMG_OK) {
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out_s, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
     saved.assign(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
   }
@@ -2975,7 +2976,7 @@ TEST(PngPalette, AnImageThatArrivedAsAPaletteIsStillWrittenAsOne) {
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out_s, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(p),
       static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out_s);
@@ -3088,7 +3089,7 @@ void FillPattern(GIMG_Raster * raster, unsigned int colors) {
   }
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out_s, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
   std::vector<uint8_t> png(static_cast<const uint8_t *>(p),
       static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out_s);
@@ -3304,7 +3305,7 @@ GIMG_Result save_png(GIMG_Raster * raster, GIMG_Meta_Policy policy,
     gimg_doc_destroy(doc);
     return r;
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * stream = nullptr;
   if ((r = gimg_stream_create_memory_output(&stream)) != GIMG_OK) {
@@ -3318,7 +3319,7 @@ GIMG_Result save_png(GIMG_Raster * raster, GIMG_Meta_Policy policy,
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &buffer, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &buffer, &size));
     const uint8_t * bytes = static_cast<const uint8_t *>(buffer);
     out.assign(bytes, bytes + size);
   }
@@ -3450,7 +3451,7 @@ TEST(PngEncode, TheChunkAPngArrivedWithWinsOverTheRastersColorInfo) {
 
   const void * buffer = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &buffer, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buffer, &size));
   const uint8_t * p = static_cast<const uint8_t *>(buffer);
   std::vector<uint8_t> written(p, p + size);
   EXPECT_EQ(color_chunks_of(written), "sRGB") << "exactly one, and the file's";
@@ -3535,7 +3536,7 @@ TEST(PngEncode, SavingFromADocumentWhoseRasterTheSaveOwnsReadsNoFreedColor) {
 
   GIMG_Doc * src = nullptr;
   ASSERT_EQ(gimg_doc_create(&src), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(src, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src, 0), raster));
   GIMG_Stream * bmp_out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&bmp_out), GIMG_OK);
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -3544,7 +3545,7 @@ TEST(PngEncode, SavingFromADocumentWhoseRasterTheSaveOwnsReadsNoFreedColor) {
   ASSERT_EQ(gimg_doc_save(src, bmp_out, "bmp", &opts, &report), GIMG_OK);
   const void * bmp_bytes = nullptr;
   size_t bmp_size = 0;
-  gimg_stream_output_buffer(bmp_out, &bmp_bytes, &bmp_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(bmp_out, &bmp_bytes, &bmp_size));
   std::vector<uint8_t> bmp(static_cast<const uint8_t *>(bmp_bytes),
       static_cast<const uint8_t *>(bmp_bytes) + bmp_size);
   gimg_stream_destroy(bmp_out);
@@ -3562,7 +3563,7 @@ TEST(PngEncode, SavingFromADocumentWhoseRasterTheSaveOwnsReadsNoFreedColor) {
   ASSERT_EQ(gimg_doc_save(doc, out, "png", &opts, &report), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
   std::vector<uint8_t> png(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + size);
   gimg_stream_destroy(out);
@@ -3776,7 +3777,7 @@ void flatten(const GIMG_Raster * r, ResavedPng & out) {
   }
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out_s, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
   out.bytes.assign((const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out_s);
   if (out.bytes.size() < 34u) {
@@ -4011,7 +4012,7 @@ std::vector<std::string> text_keywords(const std::vector<uint8_t> & png) {
   }
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out_s, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
   out.assign((const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out_s);
   return ::testing::AssertionSuccess();
@@ -4053,7 +4054,7 @@ namespace {
     if (r == GIMG_OK) {
       memset(gimg_raster_pixels(rgba), 0x40,
           gimg_raster_stride_bytes(rgba) * gimg_raster_height(rgba));
-      gimg_item_set_raster(item, rgba);
+      EXPECT_EQ(GIMG_OK, gimg_item_set_raster(item, rgba));
     }
     gimg_raster_destroy(gray);
     if (r != GIMG_OK) {
@@ -4075,7 +4076,7 @@ namespace {
   if (r == GIMG_OK) {
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out_s, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
     out.assign((const uint8_t *)p, (const uint8_t *)p + n);
   }
   gimg_stream_destroy(out_s);
@@ -4409,7 +4410,7 @@ NarrowResult save_after_editing(
     if (gimg_doc_save(doc, sink, "png", &opts, &report) == GIMG_OK) {
       const void * p = nullptr;
       size_t n = 0;
-      gimg_stream_output_buffer(sink, &p, &n);
+      EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(sink, &p, &n));
       out.assign((const uint8_t *)p, (const uint8_t *)p + n);
     }
     gimg_stream_destroy(sink);
@@ -4984,7 +4985,7 @@ bool resave_with(const std::vector<uint8_t> & png,
   *out_result = gimg_doc_save(doc, os, "png", options, &report);
   const void * buf = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(os, &buf, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &size));
   out.assign(static_cast<const uint8_t *>(buf),
       static_cast<const uint8_t *>(buf) + size);
   gimg_stream_destroy(os);
@@ -5087,7 +5088,7 @@ TEST(PngEncode, APaletteThePictureHasLeftIsReplacedUnlessTheCallerKeepsIt) {
       px[1] = 0x22;
       px[2] = 0x33;
       px[3] = 0xFF;
-      gimg_item_set_raster(item, ras);
+      ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, ras));
 
       GIMG_Stream * os = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
@@ -5100,7 +5101,7 @@ TEST(PngEncode, APaletteThePictureHasLeftIsReplacedUnlessTheCallerKeepsIt) {
 
       const void * buf = nullptr;
       size_t size = 0;
-      gimg_stream_output_buffer(os, &buf, &size);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &size));
       if (c.expect == GIMG_OK) {
         std::vector<uint8_t> saved(static_cast<const uint8_t *>(buf),
             static_cast<const uint8_t *>(buf) + size);

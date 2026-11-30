@@ -259,7 +259,7 @@ GIMG_Result save_bytes(const char * codec_name, const GIMG_Doc * doc,
     if (r == GIMG_OK && out) {
       const void * p = nullptr;
       size_t n = 0;
-      gimg_stream_output_buffer(os, &p, &n);
+      EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &p, &n));
       out->assign((const uint8_t *)p, (const uint8_t *)p + n);
     }
     gimg_stream_destroy(os);

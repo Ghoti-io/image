@@ -94,7 +94,7 @@ std::vector<uint8_t> resave(
       if (gimg_doc_save(doc, os, format, nullptr, &report) == GIMG_OK) {
         const void * buf = nullptr;
         size_t size = 0;
-        gimg_stream_output_buffer(os, &buf, &size);
+        EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &size));
         const uint8_t * p = (const uint8_t *)buf;
         out.assign(p, p + size);
       }

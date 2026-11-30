@@ -66,6 +66,7 @@
 #include "../../core/safe_math_internal.h"
 #include "../codec_internal.h"
 #include "bmp_internal.h"
+#include "../../core/result_internal.h"
 
 /** Append a load diagnostic tagged with the codec name and stream offset. */
 static void bmp_load_diag(GIMG_Diagnostics * d, size_t offset,
@@ -1055,8 +1056,14 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_load(GIMG_Codec * codec, GIMG_Stream * strea
     // devices, not pages of different pictures.  Which one to use is the
     // caller's choice, which is what GIMG_ITEM_ALTERNATE says; entry 0 is the
     // one they are alternatives to.
-    for (size_t i = 1; i < count; i++) {
-      gimg_item_set_role(gimg_doc_item(doc, i), GIMG_ITEM_ALTERNATE, 0u);
+    for (size_t i = 1; i < count && r == GIMG_OK; i++) {
+      r = gimg_own_call(
+          gimg_item_set_role(gimg_doc_item(doc, i), GIMG_ITEM_ALTERNATE, 0u));
+    }
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      gimg_bmp_free_doc_state(codec, state);
+      return r;
     }
     doc->loaded_by_codec = codec;
     doc->codec_private = state;
@@ -1361,9 +1368,13 @@ GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Str
       gimg_doc_destroy(doc);
       return r;
     }
-    gimg_meta_common_set_dpi(meta_common,
+    r = gimg_own_call(gimg_meta_common_set_dpi(meta_common,
         gimg_pixels_per_meter_to_dpi(header.x_ppm),
-        gimg_pixels_per_meter_to_dpi(header.y_ppm));
+        gimg_pixels_per_meter_to_dpi(header.y_ppm)));
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
+    }
   }
 
   *out_doc = doc;

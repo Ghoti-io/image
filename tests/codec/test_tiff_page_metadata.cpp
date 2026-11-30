@@ -91,7 +91,7 @@ Saved save(const GIMG_Doc * doc,
   out.result = gimg_doc_save(doc, s, format, &o, &rep);
   const void * buf = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(s, &buf, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &buf, &size));
   out.file.assign((const uint8_t *)buf, (const uint8_t *)buf + size);
   for (size_t i = 0; i < d.count; i++) {
     out.warnings.push_back(
@@ -162,8 +162,8 @@ GIMG_Doc * pages(size_t n) {
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, n), GIMG_OK);
   for (size_t i = 0; i < n; i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i),
-        gimg_test::make_raster(GIMG_PIXEL_RGBA8, 6, 4, 0u));
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i),
+        gimg_test::make_raster(GIMG_PIXEL_RGBA8, 6, 4, 0u)));
   }
   return doc;
 }
@@ -175,7 +175,7 @@ void first_page_metadata(GIMG_Doc * doc) {
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &c), GIMG_OK);
   ASSERT_EQ(gimg_meta_common_set_description(c, "first page"), GIMG_OK);
-  gimg_meta_common_set_dpi(c, 300u, 300u);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, 300u, 300u));
   GIMG_Meta_Raw * r = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_raw(doc, &r), GIMG_OK);
   ASSERT_EQ(gimg_meta_raw_attach(r, "tiff", 700u, kXmp0, sizeof(kXmp0) - 1u),
@@ -195,7 +195,7 @@ TEST(TiffPageMetadata, EachPageWritesItsOwnMetadata) {
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_item_ensure_own_meta(gimg_doc_item(doc, 1), &r, &c), GIMG_OK);
   ASSERT_EQ(gimg_meta_common_set_description(c, "second page"), GIMG_OK);
-  gimg_meta_common_set_dpi(c, 72u, 144u);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, 72u, 144u));
   ASSERT_EQ(gimg_meta_raw_remove(r, "tiff", 700u), GIMG_OK);
   ASSERT_EQ(gimg_meta_raw_remove(r, "tiff", 315u), GIMG_OK);
   ASSERT_EQ(gimg_meta_raw_attach(r, "tiff", 315u, "Artist B", 9u), GIMG_OK);
@@ -236,7 +236,7 @@ TEST(TiffPageMetadata, APageWithEmptyMetadataOfItsOwnCarriesNone) {
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_item_ensure_own_meta(gimg_doc_item(doc, 1), &r, &c), GIMG_OK);
   ASSERT_EQ(gimg_meta_common_set_description(c, nullptr), GIMG_OK);
-  gimg_meta_common_set_dpi(c, 0u, 0u);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, 0u, 0u));
   ASSERT_EQ(gimg_meta_raw_remove(r, "tiff", 700u), GIMG_OK);
   ASSERT_EQ(gimg_meta_raw_remove(r, "tiff", 315u), GIMG_OK);
   const Saved t = save(doc);
@@ -260,9 +260,12 @@ TEST(TiffPageMetadata, EachInkPageWritesTheNamesThatDescribeIt) {
   // document's names, which name three inks.
   GIMG_Doc * doc = pages(4);
   ASSERT_NE(doc, nullptr);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), ink_raster(3));
-  gimg_item_set_raster(gimg_doc_item(doc, 2), ink_raster(2));
-  gimg_item_set_raster(gimg_doc_item(doc, 3), ink_raster(3));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_raster(gimg_doc_item(doc, 1), ink_raster(3)));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_raster(gimg_doc_item(doc, 2), ink_raster(2)));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_raster(gimg_doc_item(doc, 3), ink_raster(3)));
   const std::string shared("Red\0Green\0Blue\0", 15);
   const std::string three("Gold\0Silver\0Bronze\0", 19);
   const std::string two("Spot 1\0Spot 2\0", 14);
@@ -340,7 +343,7 @@ TEST(TiffPageMetadata, EachPagesMetadataFollowsThePolicy) {
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_item_ensure_own_meta(gimg_doc_item(doc, 1), &r, &c), GIMG_OK);
   ASSERT_EQ(gimg_meta_common_set_description(c, "second page"), GIMG_OK);
-  gimg_meta_common_set_dpi(c, 72u, 72u);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, 72u, 72u));
   ASSERT_EQ(gimg_meta_raw_attach(r, "tiff", 700u, "<x/>", 4u), GIMG_OK);
   ASSERT_EQ(gimg_meta_raw_attach(r, "tiff", 315u, "B", 2u), GIMG_OK);
   struct Policy {
@@ -590,7 +593,7 @@ std::string item_says(const GIMG_Item * item) {
   const GIMG_Meta_Common * c = gimg_item_meta_common(item);
   const char * desc = gimg_meta_common_description(c);
   uint32_t x = 0, y = 0;
-  gimg_meta_common_dpi(c, &x, &y);
+  EXPECT_EQ(GIMG_OK, gimg_meta_common_dpi(c, &x, &y));
   o << "270=" << (desc ? desc : "(none)") << " dpi=" << x << "x" << y;
   const GIMG_Meta_Raw * r = gimg_item_meta_raw(item);
   for (uint32_t tag : {700u, 269u, 271u, 272u, 285u, 305u, 306u, 315u, 316u,
@@ -755,7 +758,7 @@ TEST(TiffPageMetadata, TheRatioGoesOnThePagesWithoutAResolution) {
   // the ratio, and that is reported.
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(l.doc, &c), GIMG_OK);
-  gimg_meta_common_set_dpi(c, 72u, 72u);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, 72u, 72u));
   const Saved u = save(l.doc);
   ASSERT_EQ(u.result, GIMG_OK) << all(u);
   EXPECT_NE(warned(u, "Pixel aspect ratio dropped"), "") << all(u);
@@ -767,8 +770,8 @@ TEST(TiffPageMetadata, AnotherFormatSaysItCannotCarryThePages) {
   ASSERT_EQ(src.result, GIMG_OK);
   // PNG writes the pages as frames of RGBA, so the ink pages are replaced.
   for (size_t i : {1u, 3u}) {
-    gimg_item_set_raster(gimg_doc_item(src.doc, i),
-        gimg_test::make_raster(GIMG_PIXEL_RGBA8, kW, kH, 0u));
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src.doc, i),
+        gimg_test::make_raster(GIMG_PIXEL_RGBA8, kW, kH, 0u)));
   }
   for (size_t i : {0u, 2u, 4u, 5u}) {
     GIMG_Raster * r = nullptr;
@@ -780,7 +783,7 @@ TEST(TiffPageMetadata, AnotherFormatSaysItCannotCarryThePages) {
     gimg_raster_destroy(r);
     std::memset(gimg_raster_pixels(rgba), 0x40 + (int)i,
         gimg_raster_stride_bytes(rgba) * kH);
-    gimg_item_set_raster(gimg_doc_item(src.doc, i), rgba);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src.doc, i), rgba));
   }
   const Saved t = save(src.doc, GIMG_META_PRESERVE_ALL, "png");
   ASSERT_EQ(t.result, GIMG_OK) << all(t);
@@ -992,7 +995,7 @@ TEST(TiffPageMetadata, LibtiffReadsEachPagesTagsWhereTheLibraryDoes) {
   ASSERT_EQ(gimg_doc_save(src.doc, s, "tiff", &o, nullptr), GIMG_OK);
   const void * buf = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(s, &buf, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &buf, &size));
   const Bytes big((const uint8_t *)buf, (const uint8_t *)buf + size);
   gimg_stream_destroy(s);
   const std::map<std::string, const Bytes *> files = {{"source.tif", &source},

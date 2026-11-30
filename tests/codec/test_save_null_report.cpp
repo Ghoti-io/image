@@ -69,7 +69,7 @@ GIMG_Doc * make_doc() {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Meta_Common * common = nullptr;
   EXPECT_EQ(gimg_doc_ensure_meta_common(doc, &common), GIMG_OK);
   EXPECT_EQ(gimg_meta_common_set_description(common, "null report"), GIMG_OK);
@@ -92,7 +92,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
   s.result = gimg_doc_save(doc, out, format, opts, with_report ? &report : nullptr);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   if (n > 0) {
     s.bytes.assign(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
@@ -153,7 +153,7 @@ TEST(SaveNullReport, ARefusedSaveStillSaysWhy) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   for (const char * w : {"bmp", "tiff"}) {
     const Saved with = save(doc, w, nullptr, true);
     const Saved without = save(doc, w, nullptr, false);

@@ -145,16 +145,33 @@ int main(int argc, char ** argv) {
     // Attach this raster to the item. The document takes ownership; it will
     // be freed when the document is destroyed. The PNG saver uses these
     // attached rasters when saving a synthetic document (no loaded_by_codec).
-    gimg_item_set_raster(item, raster);
+    // Each setter returns GIMG_ERR_INVALID for an argument it cannot use, so
+    // a frame whose timing or ops did not take is never written silently.
+    r = gimg_item_set_raster(item, raster);
+    if (r != GIMG_OK) {
+      gimg_raster_destroy(raster); // Still ours: the item did not take it.
+    }
 
     // APNG frame timing: display this frame for delay_num/delay_den seconds
     // (10/100 = 0.1 s per frame).
-    gimg_item_set_frame_delay(item, 10, 100);
+    if (r == GIMG_OK) {
+      r = gimg_item_set_frame_delay(item, 10, 100);
+    }
     // Before the next frame, clear this frame's region to background so the
     // next frame is drawn on a clean canvas (no leftover pixels).
-    gimg_item_set_dispose_op(item, GIMG_DISPOSE_BACKGROUND);
+    if (r == GIMG_OK) {
+      r = gimg_item_set_dispose_op(item, GIMG_DISPOSE_BACKGROUND);
+    }
     // This frame fully replaces the frame region (no alpha blend).
-    gimg_item_set_blend_op(item, GIMG_BLEND_SOURCE);
+    if (r == GIMG_OK) {
+      r = gimg_item_set_blend_op(item, GIMG_BLEND_SOURCE);
+    }
+    if (r != GIMG_OK) {
+      fprintf(stderr, "Error: Failed to set up frame %zu: %s\n", i,
+          gimg_result_string(r));
+      gimg_doc_destroy(doc);
+      return 1;
+    }
   }
 
   //
@@ -189,7 +206,12 @@ int main(int argc, char ** argv) {
 
   const void * out_data = NULL;
   size_t out_size = 0;
-  gimg_stream_output_buffer(stream, &out_data, &out_size);
+  r = gimg_stream_output_buffer(stream, &out_data, &out_size);
+  if (r != GIMG_OK) {
+    fprintf(stderr, "Error: Failed to read the output buffer\n");
+    gimg_stream_destroy(stream);
+    return 1;
+  }
 
   FILE * f = fopen(out_path, "wb");
   if (!f) {

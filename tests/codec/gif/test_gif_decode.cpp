@@ -189,7 +189,7 @@ TEST(GifDecode, FrameDelayAndDisposalReachTheItem) {
   GIMG_Item * item = gimg_doc_item(img.doc(), 0);
   ASSERT_NE(item, nullptr);
   uint16_t num = 0, den = 0;
-  gimg_item_frame_delay(item, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item, &num, &den));
   // GIF counts hundredths of a second (89a 23); the item model carries a
   // fraction, so the denominator has to say which unit the numerator is in.
   EXPECT_EQ(num, 10u);

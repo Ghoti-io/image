@@ -63,10 +63,12 @@ typedef enum {
 /**
  * @brief Set/get orientation on common metadata.
  *
- * The setter stores the value it is given and does nothing for a NULL
- * @p meta; the getter answers GIMG_ORIENTATION_UNKNOWN for a NULL @p meta.
+ * The setter returns GIMG_OK, or GIMG_ERR_INVALID - the metadata then as it
+ * was - for a NULL @p meta or a @p value outside GIMG_Orientation (0 to 8;
+ * GIMG_ORIENTATION_UNKNOWN says none). The getter answers
+ * GIMG_ORIENTATION_UNKNOWN for a NULL @p meta.
  */
-GIMG_API void gimg_meta_common_set_orientation(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_orientation(
     GIMG_Meta_Common * meta, GIMG_Orientation value);
 GIMG_API GIMG_Orientation gimg_meta_common_orientation(
     const GIMG_Meta_Common * meta);
@@ -74,13 +76,16 @@ GIMG_API GIMG_Orientation gimg_meta_common_orientation(
 /**
  * @brief DPI (0 = unknown).
  *
- * The setter does nothing for a NULL @p meta. The getter writes both values
- * only when @p meta, @p out_x and @p out_y are all non-NULL, and leaves them
- * untouched otherwise.
+ * Either value may be 0 on its own: a file can state a density along one axis
+ * only, and a writer then writes none (see each format's page). Every value is
+ * therefore one, and the setter returns GIMG_OK, or GIMG_ERR_INVALID - the
+ * metadata then as it was - for a NULL @p meta. The getter returns GIMG_OK, or
+ * GIMG_ERR_INVALID - nothing then written - for a NULL @p meta, @p out_x or
+ * @p out_y.
  */
-GIMG_API void gimg_meta_common_set_dpi(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_set_dpi(
     GIMG_Meta_Common * meta, uint32_t x_dpi, uint32_t y_dpi);
-GIMG_API void gimg_meta_common_dpi(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_meta_common_dpi(
     const GIMG_Meta_Common * meta, uint32_t * out_x, uint32_t * out_y);
 
 /**

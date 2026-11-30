@@ -380,7 +380,8 @@ TEST(Webp, LoadAnimationWalksNestedChunks) {
   EXPECT_EQ(gimg_item_role(gimg_doc_item(doc, 0)), GIMG_ITEM_FRAME);
   EXPECT_EQ(gimg_item_role(gimg_doc_item(doc, 1)), GIMG_ITEM_FRAME);
   uint16_t delay_num = 0, delay_den = 0;
-  gimg_item_frame_delay(gimg_doc_item(doc, 0), &delay_num, &delay_den);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_frame_delay(gimg_doc_item(doc, 0), &delay_num, &delay_den));
   EXPECT_EQ(delay_num, 100u);
   EXPECT_EQ(delay_den, 1000u);
   EXPECT_EQ(gimg_item_dispose_op(gimg_doc_item(doc, 0)), GIMG_DISPOSE_NONE);
@@ -575,14 +576,16 @@ TEST(Webp, SaveAnimationRoundTrip) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), red);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), blue);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 100, 1000);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 50, 100);
-  gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_BACKGROUND);
-  gimg_doc_set_loop_count(doc, 3);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), red));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), blue));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 100, 1000));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 50, 100));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_BACKGROUND));
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 3));
   const uint8_t bg[4] = { 1, 2, 3, 255 };
-  gimg_doc_set_background_color(doc, bg);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, bg));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -597,7 +600,7 @@ TEST(Webp, SaveAnimationRoundTrip) {
           std::chrono::steady_clock::now() - t0).count();
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + nbytes);
@@ -619,10 +622,12 @@ TEST(Webp, SaveAnimationRoundTrip) {
   EXPECT_TRUE(gimg_ops_raster_equal(blue, back1));
   uint16_t num = 0;
   uint16_t den = 0;
-  gimg_item_frame_delay(gimg_doc_item(round, 0), &num, &den);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_frame_delay(gimg_doc_item(round, 0), &num, &den));
   EXPECT_EQ(num, 100);
   EXPECT_EQ(den, 1000);
-  gimg_item_frame_delay(gimg_doc_item(round, 1), &num, &den);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_frame_delay(gimg_doc_item(round, 1), &num, &den));
   EXPECT_EQ(num, 500);
   EXPECT_EQ(den, 1000);
   EXPECT_EQ(gimg_item_dispose_op(gimg_doc_item(round, 0)),
@@ -678,12 +683,15 @@ TEST(Webp, SaveAnimationWritesTheChangedRectangle) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 3), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), base);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), dot);
-  gimg_item_set_raster(gimg_doc_item(doc, 2), nudge);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 20, 1000);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 20, 1000);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 2), 20, 1000);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), base));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), dot));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 2), nudge));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 20, 1000));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 20, 1000));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_frame_delay(gimg_doc_item(doc, 2), 20, 1000));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -698,7 +706,7 @@ TEST(Webp, SaveAnimationWritesTheChangedRectangle) {
           std::chrono::steady_clock::now() - t0).count();
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + nbytes);
@@ -752,10 +760,12 @@ TEST(Webp, SaveAnimationUnchangedFrameKeepsItsDuration) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), a);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), b);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 10, 1000);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 30, 1000);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), a));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), b));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 10, 1000));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 30, 1000));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -770,7 +780,7 @@ TEST(Webp, SaveAnimationUnchangedFrameKeepsItsDuration) {
           std::chrono::steady_clock::now() - t0).count();
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + nbytes);
@@ -789,7 +799,8 @@ TEST(Webp, SaveAnimationUnchangedFrameKeepsItsDuration) {
   EXPECT_EQ(st->frames[1].height, 1u);
   uint16_t num = 0;
   uint16_t den = 0;
-  gimg_item_frame_delay(gimg_doc_item(round, 1), &num, &den);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_frame_delay(gimg_doc_item(round, 1), &num, &den));
   EXPECT_EQ(num, 30);
   EXPECT_EQ(den, 1000);
   GIMG_Raster * back0 = nullptr;
@@ -817,9 +828,10 @@ TEST(Webp, SaveAnimationRefusesWhatTheFormatCannotHold) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), a);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), b);
-  gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_PREVIOUS);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), a));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), b));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_PREVIOUS));
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -828,10 +840,11 @@ TEST(Webp, SaveAnimationRefusesWhatTheFormatCannotHold) {
       GIMG_ERR_UNSUPPORTED);
   gimg_stream_destroy(out);
 
-  gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_NONE);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_NONE));
   b = solid_rgba(4, 4, 4, 5, 6, 255);
   ASSERT_NE(b, nullptr);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), b);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), b));
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   EXPECT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr),
       GIMG_ERR_UNSUPPORTED);
@@ -847,10 +860,12 @@ TEST(Webp, SaveAnimationLossyDecodable) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), red);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), green);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 40, 1000);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 40, 1000);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), red));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), green));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 40, 1000));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 40, 1000));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -865,7 +880,7 @@ TEST(Webp, SaveAnimationLossyDecodable) {
           std::chrono::steady_clock::now() - t0).count();
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + nbytes);
@@ -915,7 +930,7 @@ size_t save_webp(GIMG_Doc * doc, int effort, std::vector<uint8_t> * out,
   }
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(stream, &bytes, &nbytes);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &nbytes));
   out->assign(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + nbytes);
   gimg_stream_destroy(stream);
@@ -983,7 +998,7 @@ TEST(Webp, SaveLosslessRoundTrip) {
   ASSERT_NE(orig, nullptr);
   const uint32_t w = gimg_raster_width(orig);
   const uint32_t h = gimg_raster_height(orig);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), orig);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), orig));
   orig = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1001,7 +1016,7 @@ TEST(Webp, SaveLosslessRoundTrip) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
   ASSERT_GT(nbytes, 0u);
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(bytes),
@@ -1043,7 +1058,7 @@ TEST(Webp, SaveLosslessEffortShrinksGradient) {
   GIMG_Raster * raster = nullptr;
   ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   std::vector<uint8_t> literals;
   std::vector<uint8_t> predicted;
@@ -1091,7 +1106,7 @@ GIMG_Doc * doc_with_colors(int width, int height, int ncolors) {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   return doc;
 }
 
@@ -1141,7 +1156,7 @@ TEST(Webp, SaveLosslessRepeatedRowRoundTrip) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   std::vector<uint8_t> bytes;
   int64_t encode_us = 0;
   ASSERT_GT(save_webp(doc, 4, &bytes, &encode_us), 0u);
@@ -1171,7 +1186,7 @@ TEST(Webp, SaveLosslessSkewedHistogramRoundTrip) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   std::vector<uint8_t> bytes;
   int64_t encode_us = 0;
   ASSERT_GT(save_webp(doc, 0, &bytes, &encode_us), 0u);
@@ -1202,7 +1217,7 @@ TEST(Webp, SaveLossyDecodable) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1216,7 +1231,7 @@ TEST(Webp, SaveLossyDecodable) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
 
   GIMG_Stream * in = nullptr;
@@ -1273,7 +1288,7 @@ TEST(Webp, SaveLossyGradientKeepsDetail) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1285,7 +1300,7 @@ TEST(Webp, SaveLossyGradientKeepsDetail) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
 
   GIMG_Stream * in = nullptr;
@@ -1345,7 +1360,7 @@ TEST(Webp, SaveLossyRampPricesBits) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1357,7 +1372,7 @@ TEST(Webp, SaveLossyRampPricesBits) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
 
   GIMG_Stream * in = nullptr;
@@ -1417,7 +1432,7 @@ TEST(Webp, SaveLossyStepPricesVertical) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1429,7 +1444,7 @@ TEST(Webp, SaveLossyStepPricesVertical) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
 
   GIMG_Stream * in = nullptr;
@@ -1491,7 +1506,7 @@ TEST(Webp, SaveLossyCheckerUsesSubblocks) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1503,7 +1518,7 @@ TEST(Webp, SaveLossyCheckerUsesSubblocks) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
 
   GIMG_Stream * in = nullptr;
@@ -1561,7 +1576,7 @@ TEST(Webp, SaveLossySpikeDropsWeakCoeff) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1572,7 +1587,7 @@ TEST(Webp, SaveLossySpikeDropsWeakCoeff) {
   ASSERT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
   EXPECT_EQ(nbytes, 60u);
   {
@@ -1625,7 +1640,7 @@ TEST(Webp, SaveLossyAlphaKeepsPlane) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1637,7 +1652,7 @@ TEST(Webp, SaveLossyAlphaKeepsPlane) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
 
   GIMG_Stream * in = nullptr;
@@ -1741,7 +1756,7 @@ TEST(Webp, SaveLossySegmentsFlatBesideDetail) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1753,7 +1768,7 @@ TEST(Webp, SaveLossySegmentsFlatBesideDetail) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
   const auto * file = static_cast<const uint8_t *>(bytes);
   const uint8_t * vp8 = nullptr;
@@ -1830,7 +1845,7 @@ TEST(Webp, SaveLossySkipDropsEmptyTokens) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   raster = nullptr;
 
   GIMG_Stream * out = nullptr;
@@ -1842,7 +1857,7 @@ TEST(Webp, SaveLossySkipDropsEmptyTokens) {
 
   const void * bytes = nullptr;
   size_t nbytes = 0;
-  gimg_stream_output_buffer(out, &bytes, &nbytes);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
   ASSERT_NE(bytes, nullptr);
   EXPECT_EQ(nbytes, 48u);
   const auto * file = static_cast<const uint8_t *>(bytes);
@@ -1930,7 +1945,7 @@ TEST(Webp, SaveLossyFilterLevelFollowsError) {
     GIMG_Doc * doc = nullptr;
     EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
     EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
     GIMG_Stream * out = nullptr;
     EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
     GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -1939,7 +1954,7 @@ TEST(Webp, SaveLossyFilterLevelFollowsError) {
     EXPECT_EQ(gimg_doc_save(doc, out, "webp", &opts, nullptr), GIMG_OK);
     const void * bytes = nullptr;
     size_t nbytes = 0;
-    gimg_stream_output_buffer(out, &bytes, &nbytes);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &nbytes));
     EXPECT_NE(bytes, nullptr);
     const auto * file = static_cast<const uint8_t *>(bytes);
     const uint8_t * vp8 = nullptr;
@@ -2071,8 +2086,8 @@ TEST(WebpAnimation, AnAnimationOfThreeHundredFramesLoadsAgain) {
     px[0] = (unsigned char)(i & 0xFFu);
     px[1] = (unsigned char)(i >> 8);
     GIMG_Item * item = gimg_doc_item(doc, i);
-    gimg_item_set_raster(item, r);
-    gimg_item_set_frame_delay(item, 1u, 10u);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, r));
+    ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(item, 1u, 10u));
   }
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -2081,7 +2096,7 @@ TEST(WebpAnimation, AnAnimationOfThreeHundredFramesLoadsAgain) {
   gimg_doc_destroy(doc);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
 
   GIMG_Stream * in = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(p, n, &in), GIMG_OK);

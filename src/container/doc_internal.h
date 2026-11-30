@@ -62,6 +62,13 @@ struct GIMG_Item {
   GIMG_Meta_Common * own_common;
 };
 
+/**
+ * Attach @p raster (NULL clears) to @p item, which then owns it, freeing the
+ * one it held: gimg_item_set_raster() without the argument checks, for a
+ * raster the library has just made and no item holds.
+ */
+void gimg_item_adopt_raster(GIMG_Item * item, GIMG_Raster * raster);
+
 /** Free an item's own metadata, which leaves it sharing the document's. */
 void gimg_item_drop_own_meta(GIMG_Item * item);
 

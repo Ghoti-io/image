@@ -193,7 +193,7 @@ Bytes encode(GIMG_Raster * raster) {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -203,7 +203,7 @@ Bytes encode(GIMG_Raster * raster) {
   EXPECT_EQ(gimg_doc_save(doc, out, "png", &so, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes b(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -391,7 +391,7 @@ void round_trip(uint8_t color_type, const Samples & file_samples,
   ASSERT_EQ(gimg_doc_save(doc, out, "png", &so, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes again(
       static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
@@ -433,7 +433,7 @@ TEST(Png16BitContract, RoundTripGrayKeepsItsKeyInBigEndian) {
   ASSERT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes again(
       static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
@@ -455,7 +455,7 @@ TEST(Png16BitContract, RoundTripRgbKeepsItsKeyInBigEndian) {
   ASSERT_EQ(gimg_doc_save(doc, out, "png", nullptr, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes again(
       static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);

@@ -1276,7 +1276,7 @@ Bytes gray_jpeg(uint32_t w, uint32_t h) {
   EXPECT_EQ(gimg_doc_save(doc, s, "jpeg", nullptr, &rep), GIMG_OK);
   const void * data = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(s, &data, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &data, &n));
   Bytes out((const uint8_t *)data, (const uint8_t *)data + n);
   gimg_stream_destroy(s);
   gimg_doc_destroy(doc);
@@ -3013,7 +3013,7 @@ Bytes save_webp(const GIMG_Doc * doc, uint8_t compress) {
   EXPECT_EQ(gimg_doc_save(doc, out, "webp", &opts, &rep), GIMG_OK);
   const void * b = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &b, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &b, &n));
   Bytes file(
       static_cast<const uint8_t *>(b), static_cast<const uint8_t *>(b) + n);
   gimg_stream_destroy(out);
@@ -3059,7 +3059,8 @@ Bytes bitstream(uint32_t seed, uint8_t compress) {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), picture(seed));
+  EXPECT_EQ(GIMG_OK,
+      gimg_item_set_raster(gimg_doc_item(doc, 0), picture(seed)));
   const Bytes file = save_webp(doc, compress);
   gimg_doc_destroy(doc);
   return chunk_payload(file, compress ? "VP8 " : "VP8L");
@@ -3148,7 +3149,8 @@ TEST(DecodeDiagWebp, AFrameDurationOverTheItemsRangeIsClampedAndReported) {
   load(file, l);
   expect_load_warning(l, {"webp", 1u, GIMG_DIAG_NO_INDEX, at[1], kAnmf});
   uint16_t num = 0, den = 0;
-  gimg_item_frame_delay(gimg_doc_item(l.doc, 1), &num, &den);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_frame_delay(gimg_doc_item(l.doc, 1), &num, &den));
   EXPECT_EQ(num, 65535u);
   EXPECT_EQ(den, 1000u);
   Loaded fine;
@@ -3249,7 +3251,7 @@ TEST(DecodeDiagWebp, AVp8lStreamCutInsideItsLastCopyIsRefused) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   const Bytes bits = chunk_payload(save_webp(doc, 0), "VP8L");
   gimg_doc_destroy(doc);
   ASSERT_GT(bits.size(), 8u);

@@ -247,26 +247,33 @@ GIMG_Doc * make_doc(const Spec & s) {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, s.animated ? 2 : 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), make_raster());
+  EXPECT_EQ(GIMG_OK,
+      gimg_item_set_raster(gimg_doc_item(doc, 0), make_raster()));
   if (s.animated) {
-    gimg_item_set_raster(gimg_doc_item(doc, 1), make_raster());
-    gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0);
-    gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 10, 100);
-    gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 10, 100);
-    gimg_item_set_hotspot(gimg_doc_item(doc, 0), 3, 2);
-    gimg_doc_set_loop_count(doc, 3);
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_raster(gimg_doc_item(doc, 1), make_raster()));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 10, 100));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 10, 100));
+    EXPECT_EQ(GIMG_OK, gimg_item_set_hotspot(gimg_doc_item(doc, 0), 3, 2));
+    EXPECT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 3));
   }
   if (s.presentation) {
     const uint8_t bg[4] = {10, 20, 30, 255};
-    gimg_doc_set_background_color(doc, bg);
-    gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
-    gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_BACKGROUND);
-    gimg_item_set_blend_op(gimg_doc_item(doc, 0), GIMG_BLEND_OVER);
+    EXPECT_EQ(GIMG_OK, gimg_doc_set_background_color(doc, bg));
+    EXPECT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_BACKGROUND));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_blend_op(gimg_doc_item(doc, 0), GIMG_BLEND_OVER));
   }
   if (s.common) {
     GIMG_Meta_Common * common = nullptr;
     EXPECT_EQ(gimg_doc_ensure_meta_common(doc, &common), GIMG_OK);
-    gimg_meta_common_set_dpi(common, 300, 300);
+    EXPECT_EQ(GIMG_OK, gimg_meta_common_set_dpi(common, 300, 300));
     EXPECT_EQ(gimg_meta_common_set_description(common, MARK_DESC), GIMG_OK);
   }
   GIMG_Meta_Raw * raw = nullptr;
@@ -332,7 +339,7 @@ Saved save(const GIMG_Doc * doc, const char * format, GIMG_Meta_Policy policy,
   if (s.result == GIMG_OK) {
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
     s.bytes.assign(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
     EXPECT_EQ(report.bytes_written, n) << format;
@@ -468,7 +475,7 @@ Set present_in(const Bytes & file, const GIMG_Doc * source = nullptr) {
   GIMG_Meta_Common * common = gimg_doc_meta_common(doc);
   if (common) {
     uint32_t x = 0, y = 0;
-    gimg_meta_common_dpi(common, &x, &y);
+    EXPECT_EQ(GIMG_OK, gimg_meta_common_dpi(common, &x, &y));
     k[RES] = x > 0 && y > 0;
   }
   k[DESC] = contains(file, MARK_DESC);
@@ -480,12 +487,13 @@ Set present_in(const Bytes & file, const GIMG_Doc * source = nullptr) {
   const size_t n = gimg_doc_item_count(doc);
   for (size_t i = 0; i < n; i++) {
     uint16_t num = 0, den = 0;
-    gimg_item_frame_delay(gimg_doc_item(doc, i), &num, &den);
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_frame_delay(gimg_doc_item(doc, i), &num, &den));
     if (num != 0) {
       k[DELAY] = true;
     }
     uint16_t hx = 0, hy = 0;
-    gimg_item_hotspot(gimg_doc_item(doc, i), &hx, &hy);
+    EXPECT_EQ(GIMG_OK, gimg_item_hotspot(gimg_doc_item(doc, i), &hx, &hy));
     if (hx != 0 || hy != 0) {
       k[HOTSPOT] = true;
     }

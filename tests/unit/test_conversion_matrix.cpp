@@ -179,7 +179,7 @@ GIMG_Result convert(const std::vector<uint8_t> & bytes, const char * format,
   if (r == GIMG_OK) {
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(sink, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(sink, &p, &n));
     out.assign((const uint8_t *)p, (const uint8_t *)p + n);
   }
   gimg_stream_destroy(sink);

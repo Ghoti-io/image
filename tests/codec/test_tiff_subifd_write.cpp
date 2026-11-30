@@ -71,6 +71,29 @@ uint16_t sample(size_t item, uint32_t x, uint32_t y, unsigned c) {
       (item * 4099u + y * 257u + x * 31u + c * 77u) & 0xFFFFu);
 }
 
+/**
+ * Make item @p i of @p doc a level whose subject is @p subject, which names
+ * nothing in @p doc: the item itself, or an index past its end.
+ * gimg_item_set_role() refuses both, so the item is copied from one that is
+ * a level of @p subject in a document that has it - gimg_item_copy() keeps a
+ * subject as it stands, which is one of the two ways such a subject arises
+ * (shrinking the document is the other). Before the raster is attached:
+ * the copy replaces it.
+ */
+void make_level_of_nothing(GIMG_Doc * doc, size_t i, size_t subject) {
+  GIMG_Doc * from = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_doc_create(&from));
+  const size_t k = subject == 0u ? 1u : 0u;
+  ASSERT_EQ(GIMG_OK,
+      gimg_doc_set_item_count(from, (subject > k ? subject : k) + 1u));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(from, k), GIMG_ITEM_LEVEL, subject));
+  EXPECT_EQ(GIMG_OK, gimg_item_copy(gimg_doc_item(from, k), gimg_doc_item(doc, i)));
+  EXPECT_EQ(GIMG_ITEM_LEVEL, gimg_item_role(gimg_doc_item(doc, i)));
+  EXPECT_EQ(subject, gimg_item_role_subject(gimg_doc_item(doc, i)));
+  gimg_doc_destroy(from);
+}
+
 GIMG_Doc * make_doc(const std::vector<ItemSpec> & items,
     const GIMG_Pixel_Format * fmt) {
   GIMG_Doc * doc = nullptr;
@@ -99,10 +122,15 @@ GIMG_Doc * make_doc(const std::vector<ItemSpec> & items,
         }
       }
     }
-    gimg_item_set_raster(gimg_doc_item(doc, i), r);
-    if (items[i].level) {
-      gimg_item_set_role(
-          gimg_doc_item(doc, i), GIMG_ITEM_LEVEL, items[i].subject);
+    const bool nowhere = items[i].level &&
+        (items[i].subject == i || items[i].subject >= items.size());
+    if (nowhere) {
+      make_level_of_nothing(doc, i, items[i].subject);
+    }
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), r));
+    if (items[i].level && !nowhere) {
+      EXPECT_EQ(GIMG_OK, gimg_item_set_role(
+          gimg_doc_item(doc, i), GIMG_ITEM_LEVEL, items[i].subject));
     }
   }
   return doc;
@@ -140,7 +168,7 @@ Bytes save(const GIMG_Doc * doc, const Mode & m) {
   EXPECT_EQ(gimg_doc_save(doc, out, "tiff", &opts, nullptr), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes b(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
   return b;

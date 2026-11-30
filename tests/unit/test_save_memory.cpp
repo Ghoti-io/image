@@ -290,7 +290,7 @@ SaveRun save_in_memory(
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create_with_allocator(&t.a, &doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), ras));
   if (cap != 0) {
     memset(&doc->load_limits, 0, sizeof(doc->load_limits));
     doc->load_limits.max_decoded_pixels = GIMG_LIMIT_NONE;
@@ -322,7 +322,7 @@ SaveRun save_in_memory(
   run.asked = t.asked;
   const void * b = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(sink, &b, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(sink, &b, &n));
   run.sink_bytes = n;
   run.bytes_written = report.bytes_written;
   if (n) {
@@ -592,7 +592,7 @@ SaveRun save_loaded(const char * from, const Bytes & file, size_t load_cap,
   run.max_request = t.max_request;
   const void * b = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(sink, &b, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(sink, &b, &n));
   run.sink_bytes = n;
   gimg_stream_destroy(sink);
   gimg_doc_destroy(doc);
@@ -672,7 +672,7 @@ TEST(SaveMemory, ASaveToAFailingSinkStillReportsTheSinkNotTheCap) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), ras));
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   // A read-only stream has no write.
   const uint8_t one = 0;

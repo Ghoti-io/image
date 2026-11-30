@@ -65,7 +65,7 @@ inline std::vector<uint8_t> jpeg_file_bytes(
   EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &options, nullptr), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> b(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);
@@ -105,8 +105,9 @@ inline std::vector<Thumbnail_file> thumbnail_files(bool with_compressed) {
     attach_exif(doc);
     GIMG_Raster * t = make_raster(GIMG_PIXEL_RGBA8, 8, 6, 0u);
     EXPECT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, 1), t);
-    gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), t));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0));
     GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
     o.exif_thumbnail_format = f.format;
     out.push_back({f.name, jpeg_file_bytes(doc, o)});

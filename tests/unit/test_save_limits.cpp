@@ -281,7 +281,7 @@ SaveRun save_doc(const Subject & s, const GIMG_Limits * limits,
                   &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &ras),
         GIMG_OK);
     fill(static_cast<uint8_t *>(gimg_raster_pixels(ras)), s.w, s.h, s.palette);
-    gimg_item_set_raster(gimg_doc_item(doc, i), ras);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), ras));
   }
   if (remembered) {
     gimg_limits_resolve(remembered, &doc->load_limits);
@@ -316,7 +316,7 @@ SaveRun save_doc(const Subject & s, const GIMG_Limits * limits,
   if (probe_sizes.empty()) {
     const void * b = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(sink, &b, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(sink, &b, &n));
     run.sink_bytes = n;
     if (n) {
       run.out.assign(

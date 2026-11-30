@@ -580,8 +580,8 @@ static inline void fuzz_encode_save(GIMG_Doc * doc, const char * fmt,
   }
   const void * buf = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &buf, &n);
-  if (sr != GIMG_OK || buf == nullptr || n == 0) {
+  const GIMG_Result br = gimg_stream_output_buffer(out, &buf, &n);
+  if (sr != GIMG_OK || br != GIMG_OK || buf == nullptr || n == 0) {
     gimg_stream_destroy(out);
     return;
   }
@@ -710,7 +710,11 @@ static inline void fuzz_encode_unit(const char * fmt, const uint8_t * data,
   }
   const GIMG_Raster * source = nullptr;
   if (first != nullptr) {
-    gimg_item_set_raster(gimg_doc_item(doc, 0), first);
+    if (gimg_item_set_raster(gimg_doc_item(doc, 0), first) != GIMG_OK) {
+      gimg_raster_destroy(first);
+      gimg_doc_destroy(doc);
+      return; // Not reached: a new document's item takes a new raster.
+    }
     source = gimg_item_raster(gimg_doc_item(doc, 0));
   }
   const bool gif_ok = std::string_view(fmt) != "gif" ||

@@ -355,14 +355,14 @@ TEST(TiffAlpha, APremultipliedRasterIsSavedAsStraightAndTaggedUnassociated) {
 
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
   ASSERT_EQ(gimg_doc_save(doc, out, "tiff", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   const Bytes file((const uint8_t *)data, (const uint8_t *)data + size);
   gimg_stream_destroy(out);
   // The document the caller holds is untouched.

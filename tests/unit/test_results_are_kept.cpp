@@ -354,8 +354,9 @@ Bytes apng_with_profile() {
     EXPECT_EQ(gimg_raster_copy(r, &copy), GIMG_OK);
     // The second frame differs, so the writer has a rectangle to write.
     static_cast<uint8_t *>(gimg_raster_pixels(copy))[0] ^= (uint8_t)(i * 0x55u);
-    gimg_item_set_raster(gimg_doc_item(doc, i), copy);
-    gimg_item_set_role(gimg_doc_item(doc, i), GIMG_ITEM_FRAME, i);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), copy));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_role(gimg_doc_item(doc, i), GIMG_ITEM_FRAME, i));
   }
   gimg_raster_destroy(r);
   GIMG_Stream * out = nullptr;
@@ -363,7 +364,7 @@ Bytes apng_with_profile() {
   EXPECT_EQ(gimg_doc_save(doc, out, "png", nullptr, nullptr), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   Bytes b(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);
@@ -438,7 +439,7 @@ Bytes png_with_unreadable_description() {
   EXPECT_EQ(gimg_doc_save(doc, out, "png", nullptr, nullptr), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   Bytes png(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);
@@ -610,7 +611,7 @@ TEST(ResultsAreKept, ASaveWhoseReportCannotBeRecordedFailsBeforeWriting) {
     const GIMG_Result res = gimg_doc_save(doc, out, "bmp", nullptr, &rep);
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     if (with_failure) {
       EXPECT_EQ(res, GIMG_ERR_OOM);
       EXPECT_EQ(size, 0u) << "a refused save wrote to the stream";

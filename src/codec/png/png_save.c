@@ -91,6 +91,7 @@
 #include "../shared/gcomp_alloc_internal.h"
 #include "../../core/resolution_internal.h"
 #include "png_internal.h"
+#include "../../core/result_internal.h"
 
 /**
  * Map raster format to PNG color_type and bit_depth.
@@ -2365,8 +2366,8 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
     GIMG_Meta_Common * common_meta = gimg_doc_meta_common(doc);
     if (common_meta) {
       uint32_t x_dpi = 0, y_dpi = 0;
-      gimg_meta_common_dpi(common_meta, &x_dpi, &y_dpi);
-      if (x_dpi > 0 && y_dpi > 0) {
+      if (gimg_meta_common_dpi(common_meta, &x_dpi, &y_dpi) == GIMG_OK &&
+          x_dpi > 0 && y_dpi > 0) {
         unsigned char phys[9];
         gimg_png_build_phys(phys, gimg_dpi_to_pixels_per_meter(x_dpi),
             gimg_dpi_to_pixels_per_meter(y_dpi));
@@ -2463,8 +2464,9 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
           const unsigned char * pp =
               (const unsigned char *)state->ancillary[i].payload;
           uint32_t doc_x = 0u, doc_y = 0u;
-          if (meta_common) {
-            gimg_meta_common_dpi(meta_common, &doc_x, &doc_y);
+          if (!meta_common ||
+              gimg_meta_common_dpi(meta_common, &doc_x, &doc_y) != GIMG_OK) {
+            doc_x = doc_y = 0u; // No common metadata, no resolution.
           }
           if (have_phys_from_ancillary || !pp ||
               state->ancillary[i].payload_size != 9u ||
@@ -2581,8 +2583,8 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
     // JPEG's JFIF density.
     if (!have_phys_from_ancillary && meta_common) {
       uint32_t x_dpi = 0, y_dpi = 0;
-      gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi);
-      if (x_dpi > 0 && y_dpi > 0) {
+      if (gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi) == GIMG_OK &&
+          x_dpi > 0 && y_dpi > 0) {
         unsigned char phys[9];
         gimg_png_build_phys(phys, gimg_dpi_to_pixels_per_meter(x_dpi),
             gimg_dpi_to_pixels_per_meter(y_dpi));
@@ -2605,8 +2607,9 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
     }
     if (!have_phys_from_ancillary) {
       uint32_t x_dpi = 0, y_dpi = 0;
-      if (meta_common) {
-        gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi);
+      if (!meta_common ||
+          gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi) != GIMG_OK) {
+        x_dpi = y_dpi = 0u; // No common metadata, no resolution.
       }
       uint32_t par_x = 0, par_y = 0;
       if ((x_dpi > 0 && y_dpi > 0) &&
@@ -2966,7 +2969,12 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   if (is_apng) {
     GIMG_Item * frame_item = gimg_doc_item((GIMG_Doc *)doc, 0);
     uint16_t delay_num = 0, delay_den = 0;
-    gimg_item_frame_delay(frame_item, &delay_num, &delay_den);
+    r = gimg_own_call(
+        gimg_item_frame_delay(frame_item, &delay_num, &delay_den));
+    if (r != GIMG_OK) {
+      gimg_free(gimg_alloc_or_default(codec->allocator), zlib_buf);
+      return r;
+    }
     if (delay_den == 0) {
       delay_den = 100;
     }
@@ -3098,7 +3106,14 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       }
     }
     uint16_t delay_num = 0, delay_den = 0;
-    gimg_item_frame_delay(frame_item, &delay_num, &delay_den);
+    r = gimg_own_call(
+        gimg_item_frame_delay(frame_item, &delay_num, &delay_den));
+    if (r != GIMG_OK) {
+      if (frame_raster_owned) {
+        gimg_raster_destroy(frame_raster);
+      }
+      return r;
+    }
     if (delay_den == 0) {
       delay_den = 100;
     }
@@ -3230,8 +3245,10 @@ GIMG_NODISCARD GIMG_Result gimg_png_save(GIMG_Codec * codec, const GIMG_Doc * do
   if (r == GIMG_OK) {
     const void * data = NULL;
     size_t size = 0;
-    gimg_stream_output_buffer(staged, &data, &size);
-    r = png_flush(stream, (const unsigned char *)data, size);
+    r = gimg_own_call(gimg_stream_output_buffer(staged, &data, &size));
+    if (r == GIMG_OK) {
+      r = png_flush(stream, (const unsigned char *)data, size);
+    }
     if (r == GIMG_OK) {
       report->bytes_written = size;
     }

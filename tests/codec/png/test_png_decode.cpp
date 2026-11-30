@@ -386,13 +386,13 @@ TEST(PngDecode, ApngTwoFramesLoadAndDecode) {
 
   uint16_t num = 0;
   uint16_t den = 0;
-  gimg_item_frame_delay(item0, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item0, &num, &den));
   EXPECT_EQ(num, 50u) << "frame 0 delay_num";
   EXPECT_EQ(den, 100u) << "frame 0 delay_den";
   EXPECT_EQ(gimg_item_dispose_op(item0), GIMG_DISPOSE_NONE);
   EXPECT_EQ(gimg_item_blend_op(item0), GIMG_BLEND_SOURCE);
 
-  gimg_item_frame_delay(item1, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item1, &num, &den));
   EXPECT_EQ(num, 25u) << "frame 1 delay_num";
   EXPECT_EQ(den, 100u) << "frame 1 delay_den";
   EXPECT_EQ(gimg_item_dispose_op(item1), GIMG_DISPOSE_BACKGROUND);
@@ -453,19 +453,19 @@ TEST(PngDecode, ApngThreeFramesLoadAndDecode) {
   ASSERT_NE(item1, nullptr);
   ASSERT_NE(item2, nullptr);
 
-  gimg_item_frame_delay(item0, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item0, &num, &den));
   EXPECT_EQ(num, 50u);
   EXPECT_EQ(den, 100u);
   EXPECT_EQ(gimg_item_dispose_op(item0), GIMG_DISPOSE_NONE);
   EXPECT_EQ(gimg_item_blend_op(item0), GIMG_BLEND_SOURCE);
 
-  gimg_item_frame_delay(item1, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item1, &num, &den));
   EXPECT_EQ(num, 25u);
   EXPECT_EQ(den, 100u);
   EXPECT_EQ(gimg_item_dispose_op(item1), GIMG_DISPOSE_BACKGROUND);
   EXPECT_EQ(gimg_item_blend_op(item1), GIMG_BLEND_OVER);
 
-  gimg_item_frame_delay(item2, &num, &den);
+  ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item2, &num, &den));
   EXPECT_EQ(num, 10u);
   EXPECT_EQ(den, 100u);
   EXPECT_EQ(gimg_item_dispose_op(item2), GIMG_DISPOSE_PREVIOUS);
@@ -1292,7 +1292,7 @@ TEST(PngDecode, AFlatImageRoundTripsThroughSaveAndLoad) {
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", nullptr, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out_s, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(p),
       static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out_s);
@@ -1484,7 +1484,7 @@ TEST(PngDecode, ThirdEditionChunksSurviveARoundTrip) {
         << c.filename;
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out_s, &p, &n);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
     std::vector<uint8_t> saved(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
     gimg_stream_destroy(out_s);
@@ -1617,7 +1617,7 @@ public:
             data.size()) == GIMG_OK) {
       const void * p = nullptr;
       size_t n = 0;
-      gimg_stream_output_buffer(s, &p, &n);
+      EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &p, &n));
       const auto * b = static_cast<const uint8_t *>(p);
       bytes_.insert(bytes_.end(), b, b + n);
     }
@@ -2152,7 +2152,7 @@ void LoadDpi(const std::vector<uint8_t> & png, uint32_t * x, uint32_t * y) {
   ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
   GIMG_Meta_Common * m = gimg_doc_meta_common(doc);
   if (m) {
-    gimg_meta_common_dpi(m, x, y);
+    ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(m, x, y));
   }
   gimg_doc_destroy(doc);
   gimg_stream_destroy(s);
@@ -2196,7 +2196,7 @@ TEST(PngPhys, ADpiTheDocumentCarriesIsWrittenOut) {
   gimg_raster_destroy(raster);
   GIMG_Meta_Common * meta = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &meta), GIMG_OK);
-  gimg_meta_common_set_dpi(meta, 300u, 300u);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(meta, 300u, 300u));
 
   for (GIMG_Meta_Policy policy :
       {GIMG_META_PRESERVE_ALL, GIMG_META_KEEP_COMMON_ONLY}) {
@@ -2208,7 +2208,7 @@ TEST(PngPhys, ADpiTheDocumentCarriesIsWrittenOut) {
     ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out_s, &p, &n);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
     std::vector<uint8_t> saved(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
     gimg_stream_destroy(out_s);
@@ -2240,7 +2240,7 @@ TEST(PngPhys, TheChunkTheFileCameWithIsTheOneWrittenBack) {
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out_s, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
   std::vector<uint8_t> saved(static_cast<const uint8_t *>(p),
       static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out_s);
@@ -2281,7 +2281,7 @@ TEST(PngPhys, AResolutionSurvivesTheTripFromJpeg) {
   GIMG_Meta_Common * meta = gimg_doc_meta_common(doc);
   ASSERT_NE(meta, nullptr);
   uint32_t jx = 0, jy = 0;
-  gimg_meta_common_dpi(meta, &jx, &jy);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(meta, &jx, &jy));
   ASSERT_EQ(jx, 300u) << "the JPEG half of this is the other suite's business";
 
   GIMG_Stream * out_s = nullptr;
@@ -2292,7 +2292,7 @@ TEST(PngPhys, AResolutionSurvivesTheTripFromJpeg) {
   ASSERT_EQ(gimg_doc_save(doc, out_s, "png", &opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out_s, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &p, &n));
   std::vector<uint8_t> png(static_cast<const uint8_t *>(p),
       static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out_s);
@@ -2504,7 +2504,7 @@ TEST(PngScreen, APhysAspectOnlyChunkIsReportedAsARatio) {
   GIMG_Meta_Common * common = gimg_doc_meta_common(doc);
   if (common) {
     uint32_t x_dpi = 0, y_dpi = 0;
-    gimg_meta_common_dpi(common, &x_dpi, &y_dpi);
+    ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(common, &x_dpi, &y_dpi));
     EXPECT_EQ(x_dpi, 0u);
     EXPECT_EQ(y_dpi, 0u);
   }

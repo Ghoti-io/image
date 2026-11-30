@@ -530,7 +530,7 @@ std::vector<uint8_t> tagged_animation(const char * codec, size_t frames,
   if (!doc) { return out; }
   EXPECT_EQ(gimg_doc_set_item_count(doc, frames), GIMG_OK);
   GIMG_Item * item0 = gimg_doc_item(doc, 0);
-  gimg_item_set_frame_delay(item0, 10u, 100u);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_frame_delay(item0, 10u, 100u));
   for (size_t i = 1; i < frames; i++) {
     GIMG_Item * item = gimg_doc_item(doc, i);
     EXPECT_EQ(gimg_item_copy(item0, item), GIMG_OK);
@@ -555,7 +555,7 @@ std::vector<uint8_t> tagged_animation(const char * codec, size_t frames,
   EXPECT_EQ(gimg_doc_save(doc, os, codec, &so, &report), GIMG_OK) << codec;
   const void * bytes = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(os, &bytes, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &bytes, &n));
   out.assign((const uint8_t *)bytes, (const uint8_t *)bytes + n);
   gimg_stream_destroy(os);
   gimg_doc_destroy(doc);

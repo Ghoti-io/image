@@ -59,6 +59,7 @@
 #include "../codec_internal.h"
 #include "jpeg_debug_internal.h"
 #include "jpeg_internal.h"
+#include "../../core/result_internal.h"
 
 /** If GIMG_JPEG_DEBUG_LOAD is set, log why we're returning FORMAT. */
 static void jpeg_load_fmt_debug(const char * action, size_t offset,
@@ -675,7 +676,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_attach(GIMG_Doc * doc,
     gimg_raster_destroy(thumb_raster);
     return jpeg_thumbnail_dropped(options, diagnostics, at, r, reported);
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
+  gimg_item_adopt_raster(gimg_doc_item(doc, 1), thumb_raster);
   *added = 1;
   return GIMG_OK;
 }
@@ -771,7 +772,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
       if (r == GIMG_OK) {
         r = gimg_doc_set_item_count(doc, 2);
         if (r == GIMG_OK) {
-          gimg_item_set_raster(gimg_doc_item(doc, 1), copy_raster);
+          gimg_item_adopt_raster(gimg_doc_item(doc, 1), copy_raster);
           *added = 1;
         }
         else {
@@ -2551,7 +2552,11 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         gimg_doc_destroy(doc);
         return r;
       }
-      gimg_meta_common_set_orientation(meta_common, orient);
+      r = gimg_own_call(gimg_meta_common_set_orientation(meta_common, orient));
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
+      }
     }
   }
   if (state->app0_jfif && state->app0_jfif_len >= 14) {
@@ -2567,15 +2572,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         return r;
       }
     }
+    GIMG_Result set = GIMG_OK;
     if (units == 1) {
-      gimg_meta_common_set_dpi(meta_common, xd, yd);
+      set = gimg_own_call(gimg_meta_common_set_dpi(meta_common, xd, yd));
     }
     else if (units == 2) {
       // Dots per centimetre (JFIF 1.02), converted the way PNG's pixels per
       // metre are.  It used to be ignored, so the file's resolution never
       // reached the document (and a writer could not carry it on).
-      gimg_meta_common_set_dpi(meta_common, gimg_dots_per_cm_to_dpi(xd, 1u),
-          gimg_dots_per_cm_to_dpi(yd, 1u));
+      set = gimg_own_call(gimg_meta_common_set_dpi(meta_common,
+          gimg_dots_per_cm_to_dpi(xd, 1u), gimg_dots_per_cm_to_dpi(yd, 1u)));
     }
     else if (units == 0 && xd > 0u && yd > 0u && xd != yd) {
       // JFIF 1.02: units 0 means the density fields are not a resolution at
@@ -2593,7 +2599,11 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       // pixel's width over its height - the document's ratio - is Ydensity
       // over Xdensity.  This read Xdensity over Ydensity until 2026-11-28,
       // the inverse of what GIF and TIFF said for the same pixel.
-      gimg_doc_set_pixel_aspect_ratio(doc, yd, xd);
+      set = gimg_own_call(gimg_doc_set_pixel_aspect_ratio(doc, yd, xd));
+    }
+    if (set != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return set;
     }
   }
   // Populate meta_common description from first COM when 7-bit ASCII text.
@@ -3085,7 +3095,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
   // Labelled once here rather than at each, so a path added later cannot
   // forget to.
   if (gimg_doc_item_count(doc) > 1u) {
-    gimg_item_set_role(gimg_doc_item(doc, 1u), GIMG_ITEM_THUMBNAIL, 0u);
+    r = gimg_own_call(
+        gimg_item_set_role(gimg_doc_item(doc, 1u), GIMG_ITEM_THUMBNAIL, 0u));
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
+    }
   }
   *out_doc = doc;
   return GIMG_OK;

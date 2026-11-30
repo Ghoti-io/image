@@ -35,6 +35,7 @@
 #include "../../core/diagnostics_internal.h"
 #include "../codec_internal.h"
 #include "ico_internal.h"
+#include "../../core/result_internal.h"
 
 static void ico_load_diag(GIMG_Diagnostics * d, size_t offset,
     GIMG_Diag_Severity severity, const char * action) {
@@ -218,12 +219,18 @@ GIMG_NODISCARD GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * strea
     return r;
   }
 
-  for (size_t i = 1; i < count; i++) {
-    gimg_item_set_role(gimg_doc_item(doc, i), GIMG_ITEM_ALTERNATE, 0u);
+  for (size_t i = 1; i < count && r == GIMG_OK; i++) {
+    r = gimg_own_call(
+        gimg_item_set_role(gimg_doc_item(doc, i), GIMG_ITEM_ALTERNATE, 0u));
   }
-  for (size_t i = 0; i < count; i++) {
-    gimg_item_set_hotspot(gimg_doc_item(doc, i), entries[i].hotspot_x,
-        entries[i].hotspot_y);
+  for (size_t i = 0; i < count && r == GIMG_OK; i++) {
+    r = gimg_own_call(gimg_item_set_hotspot(gimg_doc_item(doc, i),
+        entries[i].hotspot_x, entries[i].hotspot_y));
+  }
+  if (r != GIMG_OK) {
+    gimg_doc_destroy(doc);
+    gimg_ico_free_doc_state(codec, state);
+    return r;
   }
 
   doc->loaded_by_codec = codec;

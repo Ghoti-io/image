@@ -113,8 +113,8 @@ inline std::string doc_summary(const GIMG_Doc * doc) {
   for (size_t i = 0; i < gimg_doc_item_count(doc); i++) {
     const GIMG_Item * it = gimg_doc_item(doc, i);
     uint16_t num = 0, den = 0, hx = 0, hy = 0;
-    gimg_item_frame_delay(it, &num, &den);
-    gimg_item_hotspot(it, &hx, &hy);
+    EXPECT_EQ(GIMG_OK, gimg_item_frame_delay(it, &num, &den));
+    EXPECT_EQ(GIMG_OK, gimg_item_hotspot(it, &hx, &hy));
     s += "item " + std::to_string(i) + " role " +
         std::to_string((int)gimg_item_role(it)) + " delay " +
         std::to_string(num) + "/" + std::to_string(den) + " dispose " +
@@ -138,7 +138,7 @@ inline std::string doc_summary(const GIMG_Doc * doc) {
   const GIMG_Meta_Common * mc = gimg_doc_meta_common(doc);
   if (mc) {
     uint32_t x = 0, y = 0;
-    gimg_meta_common_dpi(mc, &x, &y);
+    EXPECT_EQ(GIMG_OK, gimg_meta_common_dpi(mc, &x, &y));
     const char * d = gimg_meta_common_description(mc);
     s += "common orientation " +
         std::to_string((int)gimg_meta_common_orientation(mc)) + " dpi " +

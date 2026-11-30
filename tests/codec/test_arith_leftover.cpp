@@ -157,7 +157,7 @@ Bytes saved(const GIMG_Pixel_Format & fmt, uint32_t w, uint32_t h,
   EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, nullptr), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   Bytes b(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);

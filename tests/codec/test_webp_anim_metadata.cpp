@@ -70,7 +70,7 @@ Bytes save_doc(const GIMG_Doc * doc, const GIMG_Save_Options * opts,
   EXPECT_EQ(gimg_doc_save(doc, out, "webp", opts, report), GIMG_OK);
   const void * b = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &b, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &b, &n));
   Bytes file(
       static_cast<const uint8_t *>(b), static_cast<const uint8_t *>(b) + n);
   gimg_stream_destroy(out);
@@ -97,7 +97,7 @@ Bytes lossless_payload(uint32_t seed) {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.webp_lossless = GIMG_WEBP_COMPRESS_LOSSLESS;
   const Bytes file = save_doc(doc, &opts);
@@ -231,7 +231,7 @@ TEST(WebpAnimMetadata, FrameFlagsAndDurationsBecomeDisposeBlendAndDelay) {
         (frames[i].flags & 2u) ? GIMG_BLEND_SOURCE : GIMG_BLEND_OVER)
         << i;
     uint16_t num = 0, den = 0;
-    gimg_item_frame_delay(item, &num, &den);
+    ASSERT_EQ(GIMG_OK, gimg_item_frame_delay(item, &num, &den));
     EXPECT_EQ(den, 1000u) << i;
     // The delay is sixteen bits; a longer frame is reported as the longest.
     EXPECT_EQ(num, frames[i].duration_ms > 65535u ? 65535u : frames[i].duration_ms)
@@ -246,7 +246,8 @@ TEST(WebpAnimMetadata, ASingleFrameAnimationIsOneImageThatStillCarriesIt) {
   ASSERT_EQ(gimg_doc_item_count(l.doc), 1u);
   EXPECT_EQ(gimg_item_role(gimg_doc_item(l.doc, 0)), GIMG_ITEM_IMAGE);
   uint16_t num = 0, den = 0;
-  gimg_item_frame_delay(gimg_doc_item(l.doc, 0), &num, &den);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_frame_delay(gimg_doc_item(l.doc, 0), &num, &den));
   EXPECT_EQ(num, 80u);
   uint32_t loop = 0;
   EXPECT_EQ(gimg_doc_loop_count(l.doc, &loop), 1);

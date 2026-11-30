@@ -137,7 +137,7 @@ Bytes png_file() {
   EXPECT_EQ(gimg_doc_save(doc, out, "png", nullptr, nullptr), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   Bytes b(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out);
@@ -427,7 +427,7 @@ SaveOutcome save(const GIMG_Doc * doc, const GIMG_Save_Options * o,
   so.r = gimg_doc_save(doc, out, "png", o, rep);
   const void * data = nullptr;
   so.written = 0;
-  gimg_stream_output_buffer(out, &data, &so.written);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &so.written));
   gimg_stream_destroy(out);
   return so;
 }

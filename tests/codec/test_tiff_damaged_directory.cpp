@@ -259,7 +259,7 @@ TEST(TiffPyramidWrite, ALevelIsWrittenBackAsALevel) {
   ASSERT_EQ(gimg_doc_save(l.doc, out, "tiff", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
 
   Loaded again;
   load(Bytes((const uint8_t *)data, (const uint8_t *)data + size), again);
@@ -281,7 +281,7 @@ TEST(TiffPyramidWrite, ThePlainPagesStayPictures) {
   ASSERT_EQ(gimg_doc_save(l.doc, out, "tiff", nullptr, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   Loaded again;
   load(Bytes((const uint8_t *)data, (const uint8_t *)data + size), again);
   gimg_stream_destroy(out);

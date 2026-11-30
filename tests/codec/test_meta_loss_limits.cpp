@@ -84,7 +84,7 @@ GIMG_Doc * doc_of(std::vector<GIMG_Raster *> rasters) {
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, rasters.size()), GIMG_OK);
   for (size_t i = 0; i < rasters.size(); i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i), rasters[i]);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), rasters[i]));
   }
   return doc;
 }
@@ -92,7 +92,7 @@ GIMG_Doc * doc_of(std::vector<GIMG_Raster *> rasters) {
 void set_dpi(GIMG_Doc * doc, uint32_t x, uint32_t y) {
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &c), GIMG_OK);
-  gimg_meta_common_set_dpi(c, x, y);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, x, y));
 }
 
 struct Saved {
@@ -122,7 +122,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
   s.result = gimg_doc_save(doc, out, format, &opts, &report);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   if (n) {
     s.bytes.assign(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
@@ -201,12 +201,12 @@ TEST(MetaLossLimits, AJpegWithoutAJfifHeaderLosesItsDensityAndSaysSo) {
     Loaded l(s.bytes);
     uint32_t x = 0, y = 0;
     if (GIMG_Meta_Common * c = gimg_doc_meta_common(l.doc)) {
-      gimg_meta_common_dpi(c, &x, &y);
+      ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(c, &x, &y));
     }
     EXPECT_EQ(x, 0u);
   }
   // A ratio goes the same way.
-  gimg_doc_set_pixel_aspect_ratio(cmyk, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(cmyk, 2, 1));
   set_dpi(cmyk, 0, 0);
   s = save(cmyk, "jpeg");
   EXPECT_EQ(s.warnings,
@@ -230,7 +230,7 @@ TEST(MetaLossLimits, AJpegWithoutAJfifHeaderLosesItsDensityAndSaysSo) {
 
 TEST(MetaLossLimits, AJpegRatioBesideAResolutionOrPastSixteenBitsIsReported) {
   GIMG_Doc * doc = doc_of({raster(8, 8, &GIMG_PIXEL_RGBA8)});
-  gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
   Saved s = save(doc, "jpeg");
   EXPECT_TRUE(s.warnings.empty()) << "the control: a ratio alone is written";
   {
@@ -244,7 +244,7 @@ TEST(MetaLossLimits, AJpegRatioBesideAResolutionOrPastSixteenBitsIsReported) {
       (Strings{"Pixel aspect ratio dropped: the JFIF density states the "
                "resolution, which takes the ratio's place"}));
   set_dpi(doc, 0, 0);
-  gimg_doc_set_pixel_aspect_ratio(doc, 70000, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 70000, 1));
   EXPECT_EQ(save(doc, "jpeg").warnings,
       (Strings{"Pixel aspect ratio dropped: a term is past the 16 bits of a "
                "JFIF density field"}));
@@ -350,7 +350,7 @@ TEST(MetaLossLimits, APngBackgroundItsImageCannotNameIsReported) {
   };
   // Truecolor: bKGD states any color.
   GIMG_Doc * rgb = doc_of({raster(64, 64, &GIMG_PIXEL_RGBA8, 64, true)});
-  gimg_doc_set_background_color(rgb, bg);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(rgb, bg));
   Saved s = save(rgb, "png", GIMG_META_PRESERVE_ALL, GIMG_PNG_PALETTE_NEVER);
   ASSERT_EQ(s.result, GIMG_OK);
   EXPECT_TRUE(s.warnings.empty());
@@ -370,7 +370,7 @@ TEST(MetaLossLimits, APngBackgroundItsImageCannotNameIsReported) {
 
   // Grayscale: only a gray can be stated.
   GIMG_Doc * gray = doc_of({raster(8, 8, &GIMG_PIXEL_GRAY8, 256)});
-  gimg_doc_set_background_color(gray, bg);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(gray, bg));
   s = save(gray, "png", GIMG_META_PRESERVE_ALL, GIMG_PNG_PALETTE_NEVER);
   ASSERT_EQ(s.result, GIMG_OK);
   EXPECT_EQ(s.warnings,
@@ -378,17 +378,17 @@ TEST(MetaLossLimits, APngBackgroundItsImageCannotNameIsReported) {
                "gray background"}));
   EXPECT_FALSE(stated(s.bytes, bg));
   const uint8_t grey[4] = {90, 90, 90, 255};
-  gimg_doc_set_background_color(gray, grey);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(gray, grey));
   s = save(gray, "png", GIMG_META_PRESERVE_ALL, GIMG_PNG_PALETTE_NEVER);
   EXPECT_TRUE(s.warnings.empty()) << "a gray is stated";
   EXPECT_TRUE(stated(s.bytes, grey));
   // Alpha 0 is "nothing behind this", which is nothing to lose.
   const uint8_t none[4] = {10, 200, 30, 0};
-  gimg_doc_set_background_color(gray, none);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(gray, none));
   EXPECT_TRUE(save(gray, "png", GIMG_META_PRESERVE_ALL, GIMG_PNG_PALETTE_NEVER)
                   .warnings.empty());
   // The policies that drop it are not warned of.
-  gimg_doc_set_background_color(gray, bg);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(gray, bg));
   EXPECT_TRUE(save(gray, "png", GIMG_META_KEEP_COMMON_ONLY,
       GIMG_PNG_PALETTE_NEVER).warnings.empty());
   gimg_doc_destroy(gray);
@@ -396,21 +396,21 @@ TEST(MetaLossLimits, APngBackgroundItsImageCannotNameIsReported) {
 
 TEST(MetaLossLimits, APngRatioBesideAResolutionIsReported) {
   GIMG_Doc * doc = doc_of({raster(8, 8, &GIMG_PIXEL_RGBA8)});
-  gimg_doc_set_pixel_aspect_ratio(doc, 3, 2);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 3, 2));
   EXPECT_TRUE(save(doc, "png").warnings.empty());
   set_dpi(doc, 72, 72);
   EXPECT_EQ(save(doc, "png").warnings,
       (Strings{"Pixel aspect ratio dropped: the pHYs chunk states the "
                "resolution, which takes the ratio's place"}));
   // Square is what a file says by saying nothing, so it is not a loss.
-  gimg_doc_set_pixel_aspect_ratio(doc, 5, 5);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 5, 5));
   EXPECT_TRUE(save(doc, "png").warnings.empty());
   gimg_doc_destroy(doc);
 }
 
 TEST(MetaLossLimits, AGifRatioOutsideItsByteIsReported) {
   GIMG_Doc * doc = doc_of({raster(8, 8, &GIMG_PIXEL_RGBA8)});
-  gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
   Saved s = save(doc, "gif");
   ASSERT_EQ(s.result, GIMG_OK);
   EXPECT_TRUE(s.warnings.empty());
@@ -420,7 +420,7 @@ TEST(MetaLossLimits, AGifRatioOutsideItsByteIsReported) {
     ASSERT_TRUE(gimg_doc_pixel_aspect_ratio(l.doc, &n, &d));
     EXPECT_EQ(n, 2u * d);
   }
-  gimg_doc_set_pixel_aspect_ratio(doc, 10, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 10, 1));
   s = save(doc, "gif");
   EXPECT_EQ(s.warnings,
       (Strings{"Pixel aspect ratio dropped: outside the 16/64 to 270/64 a "
@@ -445,7 +445,7 @@ TEST(MetaLossLimits, AGifBackgroundWithNoTableEntryForItIsReported) {
   // A still GIF is written with a Local Color Table only, so the Background
   // Color Index has nothing to name.
   GIMG_Doc * still = doc_of({raster(8, 8, &GIMG_PIXEL_RGBA8, 4)});
-  gimg_doc_set_background_color(still, bg);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(still, bg));
   Saved s = save(still, "gif");
   ASSERT_EQ(s.result, GIMG_OK);
   EXPECT_EQ(s.warnings,
@@ -457,7 +457,7 @@ TEST(MetaLossLimits, AGifBackgroundWithNoTableEntryForItIsReported) {
   // An animation shares one table, and with room in it the color is added.
   GIMG_Doc * few = doc_of({raster(8, 8, &GIMG_PIXEL_RGBA8, 4),
       raster(8, 8, &GIMG_PIXEL_RGBA8, 4)});
-  gimg_doc_set_background_color(few, bg);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(few, bg));
   s = save(few, "gif");
   ASSERT_EQ(s.result, GIMG_OK);
   EXPECT_TRUE(s.warnings.empty());
@@ -467,7 +467,7 @@ TEST(MetaLossLimits, AGifBackgroundWithNoTableEntryForItIsReported) {
   // 255 colors fill it (index 0 is the transparent entry).
   GIMG_Doc * full = doc_of({raster(16, 16, &GIMG_PIXEL_RGBA8, 255),
       raster(16, 16, &GIMG_PIXEL_RGBA8, 255)});
-  gimg_doc_set_background_color(full, bg);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_background_color(full, bg));
   s = save(full, "gif");
   ASSERT_EQ(s.result, GIMG_OK);
   EXPECT_EQ(s.warnings,
@@ -515,7 +515,7 @@ TEST(MetaLossLimits, AGifCommentBlockThatDoesNotAddUpIsReported) {
 
 TEST(MetaLossLimits, ATiffStatesARatioAsAUnitlessResolution) {
   GIMG_Doc * doc = doc_of({raster(8, 8, &GIMG_PIXEL_RGBA8)});
-  gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
   Saved s = save(doc, "tiff");
   ASSERT_EQ(s.result, GIMG_OK);
   EXPECT_TRUE(s.warnings.empty());
@@ -550,10 +550,12 @@ TEST(MetaLossLimits, ATiffStatesARatioAsAUnitlessResolution) {
 TEST(MetaLossLimits, BlendAndDisposalAreReportedWhereTheFileDoesNotCarryThem) {
   GIMG_Doc * doc = doc_of({raster(8, 8, &GIMG_PIXEL_RGBA8, 3),
       raster(8, 8, &GIMG_PIXEL_RGBA8, 5)});
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 1, 10);
-  gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 1, 10);
-  gimg_item_set_blend_op(gimg_doc_item(doc, 1), GIMG_BLEND_OVER);
-  gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_BACKGROUND);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, 0), 1, 10));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_frame_delay(gimg_doc_item(doc, 1), 1, 10));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_blend_op(gimg_doc_item(doc, 1), GIMG_BLEND_OVER));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_dispose_op(gimg_doc_item(doc, 0), GIMG_DISPOSE_BACKGROUND));
   // APNG writes the item's disposal and always replaces.
   Saved s = save(doc, "png");
   ASSERT_EQ(s.result, GIMG_OK);
@@ -585,7 +587,8 @@ TEST(MetaLossLimits, BlendAndDisposalAreReportedWhereTheFileDoesNotCarryThem) {
   // GIF: disposal "restore to previous" on a frame the writer gives its own.
   GIMG_Doc * gif = doc_of({raster(8, 8, &GIMG_PIXEL_RGBA8, 3),
       raster(8, 8, &GIMG_PIXEL_RGBA8, 5)});
-  gimg_item_set_dispose_op(gimg_doc_item(gif, 0), GIMG_DISPOSE_PREVIOUS);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_dispose_op(gimg_doc_item(gif, 0), GIMG_DISPOSE_PREVIOUS));
   s = save(gif, "gif");
   ASSERT_EQ(s.result, GIMG_OK);
   EXPECT_EQ(s.warnings,

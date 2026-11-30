@@ -1202,8 +1202,8 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     GIMG_Meta_Common * common = gimg_item_meta_common(item);
     if (common) {
       uint32_t x = 0, y = 0;
-      gimg_meta_common_dpi(common, &x, &y);
-      if (use_common && x > 0u && y > 0u) {
+      if (use_common && gimg_meta_common_dpi(common, &x, &y) == GIMG_OK &&
+          x > 0u && y > 0u) {
         page->x_dpi = x;
         page->y_dpi = y;
         page->has_dpi = true;

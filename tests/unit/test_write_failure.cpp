@@ -110,7 +110,7 @@ TEST(WriteFailure, EveryTruncationPointIsReported) {
           save_into(c.codec, doc, &c.options, out, probe, &length);
       const void * data = nullptr;
       size_t size = 0;
-      gimg_stream_output_buffer(out, &data, &size);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
       length = size;
       gimg_stream_destroy(out);
       ASSERT_EQ(r, GIMG_OK) << c.name << " must save into a stream with room";
@@ -280,7 +280,7 @@ TEST(WriteFailure, EveryTruncationPointIsReportedWhenRewritingAFile) {
         first = gimg_doc_save(doc, out, d.codec, &opts, &report);
         const void * data = nullptr;
         size_t size = 0;
-        gimg_stream_output_buffer(out, &data, &size);
+        ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
         length = size;
         gimg_stream_destroy(out);
       }

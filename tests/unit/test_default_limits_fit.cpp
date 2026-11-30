@@ -281,7 +281,8 @@ Bytes save(const char * format, uint32_t w, uint32_t h,
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, frames), GIMG_OK);
   for (size_t i = 0; i < frames; i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i), raster_of(w, h, pf, content));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_raster(gimg_doc_item(doc, i), raster_of(w, h, pf, content)));
   }
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -297,7 +298,7 @@ Bytes save(const char * format, uint32_t w, uint32_t h,
   EXPECT_EQ(r, GIMG_OK) << format << " " << w << "x" << h;
   const void * b = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &b, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &b, &n));
   Bytes file;
   if (r == GIMG_OK) {
     file.assign(
@@ -674,7 +675,7 @@ Peaks measure(const char * codec, const Bytes & file, GIMG_Orientation turn) {
       p.why = "no metadata to carry an orientation";
       return p;
     }
-    gimg_meta_common_set_orientation(meta, turn);
+    EXPECT_EQ(GIMG_OK, gimg_meta_common_set_orientation(meta, turn));
   }
   GIMG_Item * item = gimg_doc_item(doc, gimg_doc_item_count(doc) - 1);
   auto decode_ok = [&](size_t cap, bool * other) {

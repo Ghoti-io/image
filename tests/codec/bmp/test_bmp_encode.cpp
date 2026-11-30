@@ -82,7 +82,7 @@ GIMG_Result save_raster(GIMG_Raster * raster, std::vector<uint8_t> & out) {
     return r;
   }
   // The document takes ownership of the raster.
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * stream = nullptr;
   r = gimg_stream_create_memory_output(&stream);
@@ -96,7 +96,7 @@ GIMG_Result save_raster(GIMG_Raster * raster, std::vector<uint8_t> & out) {
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &buffer, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &buffer, &size));
     const uint8_t * bytes = static_cast<const uint8_t *>(buffer);
     out.assign(bytes, bytes + size);
     EXPECT_EQ(report.bytes_written, size)
@@ -122,7 +122,7 @@ GIMG_Result save_raster_with_dpi(GIMG_Raster * raster, uint32_t x_dpi,
     gimg_doc_destroy(doc);
     return r;
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Meta_Common * meta = nullptr;
   r = gimg_doc_ensure_meta_common(doc, &meta);
@@ -130,7 +130,7 @@ GIMG_Result save_raster_with_dpi(GIMG_Raster * raster, uint32_t x_dpi,
     gimg_doc_destroy(doc);
     return r;
   }
-  gimg_meta_common_set_dpi(meta, x_dpi, y_dpi);
+  EXPECT_EQ(GIMG_OK, gimg_meta_common_set_dpi(meta, x_dpi, y_dpi));
 
   GIMG_Stream * stream = nullptr;
   r = gimg_stream_create_memory_output(&stream);
@@ -143,7 +143,7 @@ GIMG_Result save_raster_with_dpi(GIMG_Raster * raster, uint32_t x_dpi,
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &buffer, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &buffer, &size));
     const uint8_t * bytes = static_cast<const uint8_t *>(buffer);
     out.assign(bytes, bytes + size);
   }
@@ -364,7 +364,7 @@ GIMG_Result save_raster_with_options(GIMG_Raster * raster,
     gimg_doc_destroy(doc);
     return r;
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * stream = nullptr;
   r = gimg_stream_create_memory_output(&stream);
@@ -377,7 +377,7 @@ GIMG_Result save_raster_with_options(GIMG_Raster * raster,
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &buffer, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &buffer, &size));
     const uint8_t * bytes = static_cast<const uint8_t *>(buffer);
     out.assign(bytes, bytes + size);
     EXPECT_EQ(report.bytes_written, size)
@@ -622,7 +622,7 @@ TEST(BmpEncode, ResolutionSurvivesASaveAndLoad) {
     GIMG_Meta_Common * meta = gimg_doc_meta_common(back.doc());
     ASSERT_NE(meta, nullptr) << "dpi " << dpi;
     uint32_t x_dpi = 0, y_dpi = 0;
-    gimg_meta_common_dpi(meta, &x_dpi, &y_dpi);
+    ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(meta, &x_dpi, &y_dpi));
     EXPECT_EQ(x_dpi, dpi);
     EXPECT_EQ(y_dpi, dpi);
   }
@@ -1348,7 +1348,7 @@ GIMG_Result save_raster_with_policy(GIMG_Raster * raster,
   if (r != GIMG_OK) {
     return r;
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * stream = nullptr;
   r = gimg_stream_create_memory_output(&stream);
   if (r != GIMG_OK) {
@@ -1362,7 +1362,7 @@ GIMG_Result save_raster_with_policy(GIMG_Raster * raster,
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &buffer, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &buffer, &size));
     const uint8_t * bytes = static_cast<const uint8_t *>(buffer);
     out.assign(bytes, bytes + size);
     EXPECT_EQ(report.bytes_written, size)
@@ -1794,7 +1794,7 @@ TEST(BmpEncode, SavingFromADocumentWhoseRasterTheSaveOwnsWritesTheRightProfile) 
   ASSERT_EQ(gimg_doc_save(doc, out, "bmp", nullptr, &report), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
   std::vector<uint8_t> second(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + size);
   gimg_stream_destroy(out);
@@ -2051,7 +2051,7 @@ TEST(BmpEncode, ADocumentOfSeveralItemsIsSavedAsItsFirstOne) {
       << "not an error: the items past the first are dropped in silence";
   const void * buf = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &buf, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buf, &size));
   std::vector<uint8_t> bytes(static_cast<const uint8_t *>(buf),
       static_cast<const uint8_t *>(buf) + size);
   gimg_stream_destroy(out);

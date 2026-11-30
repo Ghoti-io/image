@@ -48,6 +48,7 @@
 #include "../../core/safe_math_internal.h"
 #include "../codec_internal.h"
 #include "gif_internal.h"
+#include "../../core/result_internal.h"
 
 static void gif_load_diag(
     GIMG_Diagnostics * d, size_t offset, const char * action) {
@@ -773,9 +774,11 @@ GIMG_NODISCARD GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * strea
     // still image from a sequence, and a caller counting GIMG_ITEM_IMAGE to
     // find the pictures in a document has to get the same answer here as it
     // does for a still PNG.
-    gimg_item_set_role(
+    GIMG_Result set = gimg_item_set_role(
         item, state->frame_count > 1u ? GIMG_ITEM_FRAME : GIMG_ITEM_IMAGE, i);
-    gimg_item_set_frame_delay(item, f->delay_cs, 100u);
+    if (set == GIMG_OK) {
+      set = gimg_item_set_frame_delay(item, f->delay_cs, 100u);
+    }
     if (f->has_control && f->disposal > GIMG_GIF_DISPOSAL_PREVIOUS) {
       // 89a 23 reserves 4 to 7.  Treated as 0, no disposal specified, which
       // is what browsers do.
@@ -783,14 +786,24 @@ GIMG_NODISCARD GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * strea
           "a graphic control extension names a reserved disposal method; no "
           "disposal was applied");
     }
-    gimg_item_set_dispose_op(item,
-        f->disposal == GIMG_GIF_DISPOSAL_BACKGROUND ? GIMG_DISPOSE_BACKGROUND
-            : f->disposal == GIMG_GIF_DISPOSAL_PREVIOUS ? GIMG_DISPOSE_PREVIOUS
-                                                        : GIMG_DISPOSE_NONE);
+    if (set == GIMG_OK) {
+      set = gimg_item_set_dispose_op(item,
+          f->disposal == GIMG_GIF_DISPOSAL_BACKGROUND ? GIMG_DISPOSE_BACKGROUND
+              : f->disposal == GIMG_GIF_DISPOSAL_PREVIOUS
+              ? GIMG_DISPOSE_PREVIOUS
+              : GIMG_DISPOSE_NONE);
+    }
     // Every GIF pixel replaces what is under it; a transparent index leaves
     // the previous frame showing, which the compositor in decode does by not
     // writing that pixel rather than by blending it.
-    gimg_item_set_blend_op(item, GIMG_BLEND_SOURCE);
+    if (set == GIMG_OK) {
+      set = gimg_item_set_blend_op(item, GIMG_BLEND_SOURCE);
+    }
+    if (set != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      gimg_gif_free_doc_state(codec, state);
+      return gimg_own_call(set);
+    }
   }
 
   // The background colour is resolved here rather than reported as the index
@@ -830,14 +843,19 @@ GIMG_NODISCARD GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * strea
         state->frames[0].has_control && state->frames[0].has_transparency &&
         state->frames[0].transparent_index == state->background_index;
     const uint8_t rgba[4] = {bg->r, bg->g, bg->b, masked ? 0x00u : 0xFFu};
-    gimg_doc_set_background_color(doc, rgba);
+    r = gimg_own_call(gimg_doc_set_background_color(doc, rgba));
   }
 
   // Pixel Aspect Ratio (89a 18): zero means the file says nothing, and any
   // other value N means the pixel is (N + 15) / 64 as wide as it is tall.
-  if (state->aspect_ratio != 0u) {
-    gimg_doc_set_pixel_aspect_ratio(
-        doc, (uint32_t)state->aspect_ratio + 15u, 64u);
+  if (r == GIMG_OK && state->aspect_ratio != 0u) {
+    r = gimg_own_call(gimg_doc_set_pixel_aspect_ratio(
+        doc, (uint32_t)state->aspect_ratio + 15u, 64u));
+  }
+  if (r != GIMG_OK) {
+    gimg_doc_destroy(doc);
+    gimg_gif_free_doc_state(codec, state);
+    return r;
   }
 
   // Comments reach the caller two ways, because one of them is lossy on
@@ -892,7 +910,12 @@ GIMG_NODISCARD GIMG_Result gimg_gif_load(GIMG_Codec * codec, GIMG_Stream * strea
   // codec's private state.  A GIF that carries no such block declares nothing,
   // which is not the same as declaring zero: zero means forever.
   if (state->has_loop) {
-    gimg_doc_set_loop_count(doc, state->loop_count);
+    r = gimg_own_call(gimg_doc_set_loop_count(doc, state->loop_count));
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      gimg_gif_free_doc_state(codec, state);
+      return r;
+    }
   }
 
   // The checkpoints are sized now that the frame count is known.  Failing to

@@ -362,7 +362,9 @@ static uint32_t frame_duration_ms(const GIMG_Item * item) {
   uint16_t den = 0;
   uint32_t den_u;
   uint32_t ms;
-  gimg_item_frame_delay(item, &num, &den);
+  if (gimg_item_frame_delay(item, &num, &den) != GIMG_OK) {
+    return 0u; // Not reached: the item is one of the document's.
+  }
   den_u = den == 0u ? 100u : (uint32_t)den;
   ms = ((uint32_t)num * 1000u) / den_u;
   if (ms > 65535u) {

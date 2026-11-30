@@ -94,7 +94,7 @@ GIMG_Doc * round_trip(GIMG_Doc * doc, GIMG_Stream ** keep,
   }
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out_s, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_s, &data, &size));
   saved.assign(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   gimg_stream_destroy(out_s);
@@ -130,7 +130,7 @@ TEST(JpegEncode, AJfifDensityWithUnitsZeroIsAPixelAspectRatio) {
   GIMG_Meta_Common * meta = gimg_doc_meta_common(doc);
   if (meta) {
     uint32_t x_dpi = 0, y_dpi = 0;
-    gimg_meta_common_dpi(meta, &x_dpi, &y_dpi);
+    ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(meta, &x_dpi, &y_dpi));
     EXPECT_EQ(x_dpi, 0u) << "units 0 says nothing about physical size";
     EXPECT_EQ(y_dpi, 0u);
   }
@@ -176,7 +176,7 @@ TEST(JpegEncode, APixelAspectRatioSurvivesASaveAndCanBeChangedAndCleared) {
     gimg_stream_destroy(k2);
   }
   // Update.
-  gimg_doc_set_pixel_aspect_ratio(doc, 5u, 4u);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 5u, 4u));
   {
     GIMG_Stream * k2 = nullptr;
     std::vector<uint8_t> saved;
@@ -190,7 +190,7 @@ TEST(JpegEncode, APixelAspectRatioSurvivesASaveAndCanBeChangedAndCleared) {
     gimg_stream_destroy(k2);
   }
   // Delete.
-  gimg_doc_clear_pixel_aspect_ratio(doc);
+  ASSERT_EQ(GIMG_OK, gimg_doc_clear_pixel_aspect_ratio(doc));
   {
     GIMG_Stream * k2 = nullptr;
     std::vector<uint8_t> saved;
@@ -225,7 +225,7 @@ TEST(JpegEncode, SaveGrayscaleThenLoadDecode) {
       pixels[y * stride + x] = (unsigned char)((x + y) & 0xFF);
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out_stream = nullptr;
   r = gimg_stream_create_memory_output(&out_stream);
@@ -244,7 +244,8 @@ TEST(JpegEncode, SaveGrayscaleThenLoadDecode) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   ASSERT_NE(jpeg_data, nullptr);
   EXPECT_GT(jpeg_size, 0u);
   EXPECT_GE(jpeg_size, 2u);
@@ -321,7 +322,7 @@ TEST(JpegEncode, SaveRgbThenLoadDecode) {
       pixels[y * stride + x * 4 + 3] = 255;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -335,7 +336,8 @@ TEST(JpegEncode, SaveRgbThenLoadDecode) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   const unsigned char * jpeg_bytes = (const unsigned char *)jpeg_data;
   std::vector<uint8_t> jpeg_copy(jpeg_bytes, jpeg_bytes + jpeg_size);
   gimg_stream_destroy(out_stream);
@@ -402,7 +404,7 @@ TEST(JpegEncode, SaveRgb1x1ThenLoadDecode) {
   unsigned char * px = (unsigned char *)gimg_raster_pixels(raster);
   px[0] = px[1] = px[2] = 128;
   px[3] = 255;
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -416,7 +418,8 @@ TEST(JpegEncode, SaveRgb1x1ThenLoadDecode) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       static_cast<const uint8_t *>(jpeg_data),
       static_cast<const uint8_t *>(jpeg_data) + jpeg_size);
@@ -452,7 +455,7 @@ TEST(JpegEncode, SameInputSameOutputDeterministic) {
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
@@ -470,8 +473,8 @@ TEST(JpegEncode, SameInputSameOutputDeterministic) {
 
   const void *d1 = nullptr, *d2 = nullptr;
   size_t s1 = 0, s2 = 0;
-  gimg_stream_output_buffer(out1, &d1, &s1);
-  gimg_stream_output_buffer(out2, &d2, &s2);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out1, &d1, &s1));
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out2, &d2, &s2));
   EXPECT_EQ(s1, s2) << "Same input and options should produce same size";
   if (s1 == s2 && d1 && d2) {
     EXPECT_EQ(memcmp(d1, d2, s1), 0)
@@ -492,7 +495,7 @@ TEST(JpegEncode, QualityOptionUsedWhenNonZero) {
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
@@ -507,7 +510,8 @@ TEST(JpegEncode, QualityOptionUsedWhenNonZero) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out_stream);
@@ -559,7 +563,7 @@ static GIMG_Doc * create_doc_with_raster_only() {
     return nullptr;
   }
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   return doc;
 }
 
@@ -595,7 +599,7 @@ static GIMG_Doc * create_doc_with_raster_and_exif() {
     return nullptr;
   }
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   return doc;
 }
 
@@ -614,7 +618,8 @@ TEST(JpegEncode, MetadataPreserveAllRoundTrip) {
 
   const void * out_data = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_stream, &out_data, &out_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &out_data, &out_size));
   std::vector<uint8_t> saved(out_size, 0);
   if (out_size)
     memcpy(saved.data(), out_data, out_size);
@@ -658,7 +663,7 @@ TEST(JpegEncode, SaveGray16WithExifThenLoadMeta) {
   uint16_t * px = (uint16_t *)gimg_raster_pixels(raster);
   for (size_t i = 0; i < 8 * 8; i++)
     px[i] = 0x8000;
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -671,7 +676,8 @@ TEST(JpegEncode, SaveGray16WithExifThenLoadMeta) {
 
   const void * out_data = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_stream, &out_data, &out_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &out_data, &out_size));
   std::vector<uint8_t> saved(out_size, 0);
   if (out_size)
     memcpy(saved.data(), out_data, out_size);
@@ -710,7 +716,7 @@ TEST(JpegEncode, ComRoundTrip) {
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -723,7 +729,8 @@ TEST(JpegEncode, ComRoundTrip) {
 
   const void * out_data = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_stream, &out_data, &out_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &out_data, &out_size));
   std::vector<uint8_t> saved(out_size, 0);
   if (out_size)
     memcpy(saved.data(), out_data, out_size);
@@ -764,7 +771,7 @@ TEST(JpegEncode, MetaCommonDescriptionWrittenAsCom) {
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -777,7 +784,8 @@ TEST(JpegEncode, MetaCommonDescriptionWrittenAsCom) {
 
   const void * out_data = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_stream, &out_data, &out_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &out_data, &out_size));
   std::vector<uint8_t> saved(out_size, 0);
   if (out_size)
     memcpy(saved.data(), out_data, out_size);
@@ -807,7 +815,7 @@ TEST(JpegEncode, MetadataDropAllStripsExif) {
                 16, 16, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 16 * 16);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -820,7 +828,8 @@ TEST(JpegEncode, MetadataDropAllStripsExif) {
 
   const void * out_data = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_stream, &out_data, &out_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &out_data, &out_size));
   std::vector<uint8_t> saved(out_size, 0);
   if (out_size)
     memcpy(saved.data(), out_data, out_size);
@@ -859,7 +868,8 @@ TEST(JpegEncode, MetadataKeepCommonOnlyNoExif) {
 
   const void * out_data = nullptr;
   size_t out_size = 0;
-  gimg_stream_output_buffer(out_stream, &out_data, &out_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &out_data, &out_size));
   std::vector<uint8_t> saved(out_size, 0);
   if (out_size)
     memcpy(saved.data(), out_data, out_size);
@@ -891,7 +901,7 @@ TEST(JpegEncode, SavedDhtMatchesSharedTableHeader) {
   ASSERT_EQ(gimg_raster_create(
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -904,7 +914,7 @@ TEST(JpegEncode, SavedDhtMatchesSharedTableHeader) {
 
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out_stream, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &data, &size));
   ASSERT_GE(size, 2u);
   const uint8_t * p = (const uint8_t *)data;
   if (p[0] != 0xFF || p[1] != 0xD8) {
@@ -1022,7 +1032,7 @@ static bool save_cmyk_pattern(uint32_t w, uint32_t h, uint8_t transform,
     return false;
   }
   fill_cmyk_pattern(raster);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * out_stream = nullptr;
   if (gimg_stream_create_memory_output(&out_stream) != GIMG_OK) {
     gimg_doc_destroy(doc);
@@ -1044,7 +1054,7 @@ static bool save_cmyk_pattern(uint32_t w, uint32_t h, uint8_t transform,
   if (r == GIMG_OK) {
     const void * buf = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out_stream, &buf, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &buf, &n));
     out.assign((const uint8_t *)buf, (const uint8_t *)buf + n);
   }
   gimg_doc_destroy(doc);
@@ -1207,7 +1217,7 @@ TEST(JpegEncode, FourComponentFrameAlwaysCarriesItsAdobeMarker) {
                     GIMG_RASTER_OWNED, NULL, 0, &raster),
           GIMG_OK);
       fill_cmyk_pattern(raster);
-      gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+      ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
       GIMG_Stream * out_stream = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
       GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -1219,7 +1229,7 @@ TEST(JpegEncode, FourComponentFrameAlwaysCarriesItsAdobeMarker) {
           GIMG_OK);
       const void * buf = nullptr;
       size_t n = 0;
-      gimg_stream_output_buffer(out_stream, &buf, &n);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &buf, &n));
       const uint8_t * b = (const uint8_t *)buf;
       // Find APP14 and read its transform byte (payload index 11).
       int found_transform = -1;
@@ -1323,7 +1333,8 @@ TEST(JpegEncode, SmallRestartIntervalsChangeNothingButWhereTheCoderResets) {
                 }
               }
             }
-            gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+            ASSERT_EQ(GIMG_OK,
+                gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
             GIMG_Stream * os = nullptr;
             ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
             GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -1353,7 +1364,7 @@ TEST(JpegEncode, SmallRestartIntervalsChangeNothingButWhereTheCoderResets) {
                 << " was not";
             const void * buf = nullptr;
             size_t bn = 0;
-            gimg_stream_output_buffer(os, &buf, &bn);
+            ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &bn));
             std::vector<uint8_t> written(
                 (const uint8_t *)buf, (const uint8_t *)buf + bn);
             gimg_doc_destroy(doc);
@@ -1453,7 +1464,8 @@ TEST(JpegEncode, FourComponentHierarchicalSequences) {
               }
             }
           }
-          gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+          ASSERT_EQ(GIMG_OK,
+              gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
           GIMG_Stream * os = nullptr;
           ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
           GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -1467,7 +1479,7 @@ TEST(JpegEncode, FourComponentHierarchicalSequences) {
               << "a four-component sequence is legal in every process";
           const void * buf = nullptr;
           size_t bn = 0;
-          gimg_stream_output_buffer(os, &buf, &bn);
+          ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &bn));
           std::vector<uint8_t> written(
               (const uint8_t *)buf, (const uint8_t *)buf + bn);
           gimg_doc_destroy(doc);
@@ -1571,7 +1583,7 @@ TEST(JpegEncode, EveryHierarchicalWidthTheWriterAcceptsIsReadBack) {
             }
           }
         }
-        gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+        ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
         GIMG_Stream * os = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
@@ -1585,7 +1597,7 @@ TEST(JpegEncode, EveryHierarchicalWidthTheWriterAcceptsIsReadBack) {
         const GIMG_Result sr = gimg_doc_save(doc, os, "jpeg", &so, &rep);
         const void * buf = nullptr;
         size_t bn = 0;
-        gimg_stream_output_buffer(os, &buf, &bn);
+        ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &bn));
         const std::vector<uint8_t> file(
             (const uint8_t *)buf, (const uint8_t *)buf + bn);
         gimg_doc_destroy(doc);
@@ -1661,7 +1673,7 @@ TEST(JpegEncode, HierarchicalRefusesASequenceWiderThanAScan) {
         GIMG_OK);
     memset(gimg_raster_pixels(raster), 0x40,
         gimg_raster_stride_bytes(raster) * 16);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
     GIMG_Stream * os = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
     GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -1733,7 +1745,8 @@ TEST(JpegEncode, LosslessFramesOfAnyComponentCountAreExact) {
               }
             }
           }
-          gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+          ASSERT_EQ(GIMG_OK,
+              gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
           GIMG_Stream * os = nullptr;
           ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
           GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -1745,7 +1758,7 @@ TEST(JpegEncode, LosslessFramesOfAnyComponentCountAreExact) {
               << "a lossless frame of " << n << " components is legal";
           const void * buf = nullptr;
           size_t bn = 0;
-          gimg_stream_output_buffer(os, &buf, &bn);
+          ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &bn));
           std::vector<uint8_t> written(
               (const uint8_t *)buf, (const uint8_t *)buf + bn);
 
@@ -1867,7 +1880,7 @@ TEST(JpegEncode, TwelveBitFramesOfAnyComponentCount) {
           }
         }
       }
-      gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+      ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
       GIMG_Stream * os = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
       GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -1879,7 +1892,7 @@ TEST(JpegEncode, TwelveBitFramesOfAnyComponentCount) {
           << "a twelve-bit frame of " << n << " components is legal";
       const void * buf = nullptr;
       size_t bn = 0;
-      gimg_stream_output_buffer(os, &buf, &bn);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &bn));
       std::vector<uint8_t> written(
           (const uint8_t *)buf, (const uint8_t *)buf + bn);
 
@@ -1952,7 +1965,7 @@ TEST(JpegEncode, AbbreviatedStreamsOfB4) {
             p[3] = 255;
           }
         }
-        gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+        ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
         GIMG_Stream * os = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
         GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -1965,7 +1978,7 @@ TEST(JpegEncode, AbbreviatedStreamsOfB4) {
         ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &so, &rep), GIMG_OK);
         const void * buf = nullptr;
         size_t bn = 0;
-        gimg_stream_output_buffer(os, &buf, &bn);
+        ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &bn));
         out[mode].assign((const uint8_t *)buf, (const uint8_t *)buf + bn);
         gimg_doc_destroy(doc);
         gimg_stream_destroy(os);
@@ -2065,7 +2078,7 @@ TEST(JpegEncode, AbbreviatedRefusesWhatCannotBeSplit) {
         GIMG_OK);
     memset(gimg_raster_pixels(raster), 0x40,
         gimg_raster_stride_bytes(raster) * 16);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
     GIMG_Stream * os = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
     GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -2118,7 +2131,7 @@ TEST(JpegEncode, FramesWiderThanOneScanCanNameAreWritten) {
         }
       }
     }
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
     GIMG_Stream * out_stream = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
     GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -2129,7 +2142,7 @@ TEST(JpegEncode, FramesWiderThanOneScanCanNameAreWritten) {
         << "a frame of " << n << " components is legal and must be writable";
     const void * buf = nullptr;
     size_t bn = 0;
-    gimg_stream_output_buffer(out_stream, &buf, &bn);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &buf, &bn));
     std::vector<uint8_t> written(
         (const uint8_t *)buf, (const uint8_t *)buf + bn);
     gimg_doc_destroy(doc);
@@ -2242,7 +2255,7 @@ TEST(JpegEncode, WideFramesProgressiveAndArithmetic) {
             }
           }
         }
-        gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+        ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
         GIMG_Stream * out_stream = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
         GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -2255,7 +2268,7 @@ TEST(JpegEncode, WideFramesProgressiveAndArithmetic) {
             gimg_doc_save(doc, out_stream, "jpeg", &opts, &report), GIMG_OK);
         const void * buf = nullptr;
         size_t bn = 0;
-        gimg_stream_output_buffer(out_stream, &buf, &bn);
+        ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &buf, &bn));
         std::vector<uint8_t> written(
             (const uint8_t *)buf, (const uint8_t *)buf + bn);
         gimg_doc_destroy(doc);
@@ -2396,13 +2409,13 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat6) {
   ASSERT_EQ(gimg_raster_create(kMainW, kMainH, &GIMG_PIXEL_RGBA8,
                 GIMG_RASTER_OWNED, NULL, 0, &main_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster));
 
   GIMG_Raster * thumb_raster = nullptr;
   ASSERT_EQ(gimg_raster_create(kThumbW, kThumbH, &GIMG_PIXEL_GRAY8,
                 GIMG_RASTER_OWNED, NULL, 0, &thumb_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -2420,7 +2433,8 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat6) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(static_cast<const uint8_t *>(jpeg_data),
       static_cast<const uint8_t *>(jpeg_data) + jpeg_size);
   gimg_stream_destroy(out_stream);
@@ -2471,13 +2485,13 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat1) {
   ASSERT_EQ(gimg_raster_create(kMainW, kMainH, &GIMG_PIXEL_RGBA8,
                 GIMG_RASTER_OWNED, NULL, 0, &main_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster));
 
   GIMG_Raster * thumb_raster = nullptr;
   ASSERT_EQ(gimg_raster_create(kThumbW, kThumbH, &GIMG_PIXEL_GRAY8,
                 GIMG_RASTER_OWNED, NULL, 0, &thumb_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -2495,7 +2509,8 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat1) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(static_cast<const uint8_t *>(jpeg_data),
       static_cast<const uint8_t *>(jpeg_data) + jpeg_size);
   gimg_stream_destroy(out_stream);
@@ -2538,13 +2553,13 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat7) {
   ASSERT_EQ(gimg_raster_create(kMainW, kMainH, &GIMG_PIXEL_RGBA8,
                 GIMG_RASTER_OWNED, NULL, 0, &main_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster));
 
   GIMG_Raster * thumb_raster = nullptr;
   ASSERT_EQ(gimg_raster_create(kThumbW, kThumbH, &GIMG_PIXEL_GRAY8,
                 GIMG_RASTER_OWNED, NULL, 0, &thumb_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -2562,7 +2577,8 @@ TEST(JpegEncode, SaveTwoItemsExifThumbnailFormat7) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(static_cast<const uint8_t *>(jpeg_data),
       static_cast<const uint8_t *>(jpeg_data) + jpeg_size);
   gimg_stream_destroy(out_stream);
@@ -2603,12 +2619,12 @@ TEST(JpegEncode, RoundTripExifThumbnailFormat1) {
   ASSERT_EQ(gimg_raster_create(8, 8, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL,
                 0, &main_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster));
   GIMG_Raster * thumb_raster = nullptr;
   ASSERT_EQ(gimg_raster_create(kThumbW, kThumbH, &GIMG_PIXEL_GRAY8,
                 GIMG_RASTER_OWNED, NULL, 0, &thumb_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -2622,7 +2638,7 @@ TEST(JpegEncode, RoundTripExifThumbnailFormat1) {
   ASSERT_EQ(r, GIMG_OK);
   const void * buf1 = nullptr;
   size_t size1 = 0;
-  gimg_stream_output_buffer(out_stream, &buf1, &size1);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &buf1, &size1));
   std::vector<uint8_t> jpeg1(static_cast<const uint8_t *>(buf1),
       static_cast<const uint8_t *>(buf1) + size1);
   gimg_stream_destroy(out_stream);
@@ -2651,7 +2667,7 @@ TEST(JpegEncode, RoundTripExifThumbnailFormat1) {
   ASSERT_EQ(r, GIMG_OK);
   const void * buf2 = nullptr;
   size_t size2 = 0;
-  gimg_stream_output_buffer(out_stream, &buf2, &size2);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &buf2, &size2));
   std::vector<uint8_t> jpeg2(static_cast<const uint8_t *>(buf2),
       static_cast<const uint8_t *>(buf2) + size2);
   guard_rt1_first.s = nullptr;
@@ -2689,12 +2705,12 @@ TEST(JpegEncode, RoundTripExifThumbnailFormat7) {
   ASSERT_EQ(gimg_raster_create(8, 8, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, NULL,
                 0, &main_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), main_raster));
   GIMG_Raster * thumb_raster = nullptr;
   ASSERT_EQ(gimg_raster_create(kThumbW, kThumbH, &GIMG_PIXEL_GRAY8,
                 GIMG_RASTER_OWNED, NULL, 0, &thumb_raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), thumb_raster));
 
   GIMG_Stream * out_stream = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_stream), GIMG_OK);
@@ -2708,7 +2724,7 @@ TEST(JpegEncode, RoundTripExifThumbnailFormat7) {
   ASSERT_EQ(r, GIMG_OK);
   const void * buf1 = nullptr;
   size_t size1 = 0;
-  gimg_stream_output_buffer(out_stream, &buf1, &size1);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &buf1, &size1));
   std::vector<uint8_t> jpeg1(static_cast<const uint8_t *>(buf1),
       static_cast<const uint8_t *>(buf1) + size1);
   gimg_stream_destroy(out_stream);
@@ -2737,7 +2753,7 @@ TEST(JpegEncode, RoundTripExifThumbnailFormat7) {
   ASSERT_EQ(r, GIMG_OK);
   const void * buf2 = nullptr;
   size_t size2 = 0;
-  gimg_stream_output_buffer(out_stream, &buf2, &size2);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out_stream, &buf2, &size2));
   std::vector<uint8_t> jpeg2(static_cast<const uint8_t *>(buf2),
       static_cast<const uint8_t *>(buf2) + size2);
   guard_rt7_first.s = nullptr;
@@ -2875,7 +2891,7 @@ TEST(JpegEncode, RoundTripExifThumbnailPreserved) {
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * buf = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &buf, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buf, &size));
     std::vector<uint8_t> saved(static_cast<const uint8_t *>(buf),
         static_cast<const uint8_t *>(buf) + size);
     gimg_stream_destroy(out);
@@ -2948,7 +2964,7 @@ TEST(JpegEncode, ChromaSubsamplingOption) {
       pixels[y * stride + x * 4 + 3] = 255;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   auto save_and_size = [doc](unsigned chroma) {
     GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -2984,7 +3000,7 @@ TEST(JpegEncode, ChromaSubsamplingOption) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -3051,7 +3067,7 @@ TEST(JpegEncode, EncodeRestartIntervalThenLoadDecodeAndLibjpegOracle) {
       pixels[y * stride + x] = (unsigned char)((x + y) & 0xFF);
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -3063,7 +3079,7 @@ TEST(JpegEncode, EncodeRestartIntervalThenLoadDecodeAndLibjpegOracle) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -3137,7 +3153,7 @@ TEST(JpegEncode, Chroma422RoundTripAndLibjpegOracle) {
       pixels[y * stride + x * 4 + 3] = 255;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -3149,7 +3165,7 @@ TEST(JpegEncode, Chroma422RoundTripAndLibjpegOracle) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -3217,7 +3233,7 @@ TEST(JpegEncode, Chroma444RoundTripAndLibjpegOracle) {
       pixels[y * stride + x * 4 + 3] = 255;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -3229,7 +3245,7 @@ TEST(JpegEncode, Chroma444RoundTripAndLibjpegOracle) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -3297,7 +3313,7 @@ TEST(JpegEncode, ProgressiveDefaultConfigDecodeMatchesBaseline) {
       pixels[y * stride + x * 4 + 3] = 255;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out_baseline = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_baseline), GIMG_OK);
@@ -3310,7 +3326,8 @@ TEST(JpegEncode, ProgressiveDefaultConfigDecodeMatchesBaseline) {
       GIMG_OK);
   const void * baseline_data = nullptr;
   size_t baseline_size = 0;
-  gimg_stream_output_buffer(out_baseline, &baseline_data, &baseline_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_baseline, &baseline_data, &baseline_size));
   std::vector<uint8_t> baseline_copy((const uint8_t *)baseline_data,
       (const uint8_t *)baseline_data + baseline_size);
   gimg_stream_destroy(out_baseline);
@@ -3327,7 +3344,8 @@ TEST(JpegEncode, ProgressiveDefaultConfigDecodeMatchesBaseline) {
   ASSERT_EQ(gimg_doc_save(doc, out_prog, "jpeg", &opts_prog, &report), GIMG_OK);
   const void * prog_data = nullptr;
   size_t prog_size = 0;
-  gimg_stream_output_buffer(out_prog, &prog_data, &prog_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_prog, &prog_data, &prog_size));
   std::vector<uint8_t> prog_copy(
       (const uint8_t *)prog_data, (const uint8_t *)prog_data + prog_size);
   gimg_stream_destroy(out_prog);
@@ -3424,7 +3442,7 @@ TEST(JpegEncode, ProgressiveCustomScanScriptDecodeMatches) {
       pixels[y * stride + x] = (unsigned char)((x + y * 8) & 0xFF);
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   static const GIMG_JPEG_Progressive_Scan custom_scans[] = {
       {0, 0, 0, 0},
@@ -3446,7 +3464,7 @@ TEST(JpegEncode, ProgressiveCustomScanScriptDecodeMatches) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -3486,7 +3504,7 @@ TEST(JpegEncode, ProgressiveInvalidScriptReturnsError) {
   ASSERT_EQ(gimg_raster_create(
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_JPEG_Progressive_Scan bad_scan = {5, 3, 0, 0};
   GIMG_JPEG_Progressive_Config bad_config = {
@@ -3519,7 +3537,7 @@ TEST(JpegEncode, ProgressiveInvalidScriptSsSeOutOfRangeReturnsError) {
   ASSERT_EQ(gimg_raster_create(
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_JPEG_Progressive_Scan bad_scan = {64, 63, 0, 0};  // Ss=64 > 63
   GIMG_JPEG_Progressive_Config bad_config = {
@@ -3551,7 +3569,7 @@ TEST(JpegEncode, ProgressiveInvalidScriptAhAlOutOfRangeReturnsError) {
   ASSERT_EQ(gimg_raster_create(
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_JPEG_Progressive_Scan bad_scan = {1, 63, 16, 0};  // Ah=16 > 15
   GIMG_JPEG_Progressive_Config bad_config = {
@@ -3584,7 +3602,7 @@ TEST(JpegEncode, ProgressiveInvalidScriptOverlappingSpectralBandsReturnsError) {
   ASSERT_EQ(gimg_raster_create(
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   /* Two initial AC scans with overlapping [Ss,Se]: [1,30] and [25,63]. */
   static const GIMG_JPEG_Progressive_Scan overlap_scans[] = {
@@ -3634,7 +3652,7 @@ TEST(JpegEncode, ProgressiveChromaSubsampling420_422_444) {
       pixels[y * stride + x * 4 + 3] = 255;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   for (uint8_t chroma : {GIMG_JPEG_CHROMA_420, GIMG_JPEG_CHROMA_422,
                           GIMG_JPEG_CHROMA_444}) {
@@ -3650,7 +3668,7 @@ TEST(JpegEncode, ProgressiveChromaSubsampling420_422_444) {
         << "progressive save chroma " << (int)chroma;
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     std::vector<uint8_t> copy((const uint8_t *)data, (const uint8_t *)data + size);
     gimg_stream_destroy(out);
 
@@ -3682,7 +3700,7 @@ TEST(JpegEncode, ProgressiveWithRestartIntervalRoundTrip) {
                 32, 32, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 32 * 32);
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -3696,7 +3714,7 @@ TEST(JpegEncode, ProgressiveWithRestartIntervalRoundTrip) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> copy((const uint8_t *)data, (const uint8_t *)data + size);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -3730,7 +3748,7 @@ TEST(JpegEncode, ProgressiveMinimalDimensions8x8And16x16) {
                   &raster),
         GIMG_OK);
     memset(gimg_raster_pixels(raster), 128, (size_t)(w * h));
-    gimg_item_set_raster(item, raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -3744,7 +3762,7 @@ TEST(JpegEncode, ProgressiveMinimalDimensions8x8And16x16) {
         << "progressive save " << w << "x" << h;
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     std::vector<uint8_t> copy((const uint8_t *)data, (const uint8_t *)data + size);
     gimg_stream_destroy(out);
     gimg_doc_destroy(doc);
@@ -3791,7 +3809,7 @@ TEST(JpegEncode, ProgressiveWithRefinementScanDecodeMatchesBaseline) {
       pixels[y * stride + x] = (unsigned char)((x + y * 16) & 0xFF);
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out_baseline = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out_baseline), GIMG_OK);
@@ -3804,7 +3822,8 @@ TEST(JpegEncode, ProgressiveWithRefinementScanDecodeMatchesBaseline) {
       GIMG_OK);
   const void * baseline_data = nullptr;
   size_t baseline_size = 0;
-  gimg_stream_output_buffer(out_baseline, &baseline_data, &baseline_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_baseline, &baseline_data, &baseline_size));
   std::vector<uint8_t> baseline_copy((const uint8_t *)baseline_data,
       (const uint8_t *)baseline_data + baseline_size);
   gimg_stream_destroy(out_baseline);
@@ -3831,7 +3850,8 @@ TEST(JpegEncode, ProgressiveWithRefinementScanDecodeMatchesBaseline) {
       gimg_doc_save(doc, out_refine, "jpeg", &opts_refine, &report), GIMG_OK);
   const void * refine_data = nullptr;
   size_t refine_size = 0;
-  gimg_stream_output_buffer(out_refine, &refine_data, &refine_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_refine, &refine_data, &refine_size));
   std::vector<uint8_t> refine_copy(
       (const uint8_t *)refine_data, (const uint8_t *)refine_data + refine_size);
   gimg_stream_destroy(out_refine);
@@ -3906,7 +3926,7 @@ TEST(JpegEncode, SaveGray16ThenLoadDecode) {
       pixels[y * stride_el + x] = (uint16_t)((x + y * 16) * 256);
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -3918,7 +3938,7 @@ TEST(JpegEncode, SaveGray16ThenLoadDecode) {
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -3976,7 +3996,7 @@ TEST(JpegEncode, SaveRgb16ThenLoadDecode) {
       pixels[y * stride_el + x * 4 + 3] = 65535;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -3989,7 +4009,7 @@ TEST(JpegEncode, SaveRgb16ThenLoadDecode) {
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -4047,7 +4067,7 @@ TEST(JpegEncode, SaveRgb16ProgressiveThenLoadDecode) {
       pixels[y * stride_el + x * 4 + 3] = 65535;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -4061,7 +4081,7 @@ TEST(JpegEncode, SaveRgb16ProgressiveThenLoadDecode) {
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -4115,7 +4135,7 @@ TEST(JpegEncode, SaveGray16ProgressiveThenLoadDecode) {
       pixels[y * stride_el + x] = (uint16_t)((x * 17 + y * 31) & 0xFFFF);
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -4127,7 +4147,7 @@ TEST(JpegEncode, SaveGray16ProgressiveThenLoadDecode) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -4181,7 +4201,7 @@ TEST(JpegEncode, SaveGray16QualityVariation) {
       pixels[y * stride_el + x] = (uint16_t)((x + y * 16) * 256);
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   // A GRAY16 raster is written at 12-bit (T.81 has no 16-bit DCT frame), so the
   // 12-bit quality range applies here.  This test used to run only qualities 50
@@ -4201,7 +4221,7 @@ TEST(JpegEncode, SaveGray16QualityVariation) {
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * data = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &data, &n);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &n));
     if (q == 50) size_50 = n;
     else if (q == 85) size_85 = n;
     else if (q == 100) size_100 = n;
@@ -4281,7 +4301,7 @@ TEST(JpegEncode, Save12BitColorFlatFieldsKeepTheirValue) {
         px[y * stride_el + x * 4 + 3] = 4095;
       }
     }
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -4294,7 +4314,7 @@ TEST(JpegEncode, Save12BitColorFlatFieldsKeepTheirValue) {
         << "rgb (" << c.r << ", " << c.g << ", " << c.b << ")";
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     std::vector<uint8_t> jpeg((const uint8_t *)data, (const uint8_t *)data + size);
     gimg_stream_destroy(out);
     gimg_doc_destroy(doc);
@@ -4357,7 +4377,7 @@ TEST(JpegEncode, Save12BitQuality100RoundTrips) {
       px[y * stride_el + x] = ((x + y) & 1u) ? 4095u : 0u;
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -4370,7 +4390,7 @@ TEST(JpegEncode, Save12BitQuality100RoundTrips) {
   EXPECT_GT(report.bytes_written, 0u);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> jpeg((const uint8_t *)data, (const uint8_t *)data + size);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -4472,7 +4492,7 @@ TEST(JpegEncode, LosslessRoundTripsExactly) {
             }
           }
         }
-        gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+        ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
         GIMG_Stream * st = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&st), GIMG_OK);
@@ -4486,7 +4506,7 @@ TEST(JpegEncode, LosslessRoundTripsExactly) {
             << f.what << " psv " << psv;
         const void * data = nullptr;
         size_t size = 0;
-        gimg_stream_output_buffer(st, &data, &size);
+        ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(st, &data, &size));
         std::vector<uint8_t> jpeg(
             (const uint8_t *)data, (const uint8_t *)data + size);
         gimg_stream_destroy(st);
@@ -4614,7 +4634,7 @@ TEST(JpegEncode, ArithmeticAndHuffmanEncodeTheSameImage) {
         p[3] = 255;
       }
     }
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
     GIMG_Stream * st = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&st), GIMG_OK);
     GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -4626,7 +4646,7 @@ TEST(JpegEncode, ArithmeticAndHuffmanEncodeTheSameImage) {
     ASSERT_EQ(gimg_doc_save(doc, st, "jpeg", &opts, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(st, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(st, &data, &size));
     out.assign((const uint8_t *)data, (const uint8_t *)data + size);
     gimg_stream_destroy(st);
     gimg_doc_destroy(doc);
@@ -4707,7 +4727,7 @@ TEST(JpegEncode, ProgressiveArithmeticWritesSof10) {
       px[y * stride + x] = (unsigned char)((x * 8 + y * 3) & 0xFF);
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * st = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&st), GIMG_OK);
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -4719,7 +4739,7 @@ TEST(JpegEncode, ProgressiveArithmeticWritesSof10) {
   ASSERT_EQ(gimg_doc_save(doc, st, "jpeg", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(st, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(st, &data, &size));
   std::vector<uint8_t> jpeg((const uint8_t *)data, (const uint8_t *)data + size);
   gimg_stream_destroy(st);
   gimg_doc_destroy(doc);
@@ -4784,7 +4804,7 @@ TEST(JpegEncode, Save12BitFlatFieldsKeepTheirValue) {
         px[y * stride_el + x] = c.sample;
       }
     }
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -4796,7 +4816,7 @@ TEST(JpegEncode, Save12BitFlatFieldsKeepTheirValue) {
         << "sample " << c.sample << " quality " << c.jpeg_quality;
     const void * data = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &data, &n);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &n));
 
     GIMG_Stream * in = nullptr;
     ASSERT_EQ(gimg_stream_create_memory((const uint8_t *)data, n, &in), GIMG_OK);
@@ -4845,7 +4865,7 @@ TEST(JpegEncode, Save12BitRampKeepsItsContrast) {
       px[y * stride_el + x] = (uint16_t)(x * 65u);  // 0 .. 4095
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -4855,7 +4875,7 @@ TEST(JpegEncode, Save12BitRampKeepsItsContrast) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &data, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &n));
   GIMG_Stream * in = nullptr;
   ASSERT_EQ(gimg_stream_create_memory((const uint8_t *)data, n, &in), GIMG_OK);
   GIMG_Doc * loaded = nullptr;
@@ -4902,7 +4922,7 @@ TEST(JpegEncode, SaveGray12ThenLoadDecode) {
       if (pixels[y * stride_el + x] > 4095) pixels[y * stride_el + x] = 4095;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -4914,7 +4934,7 @@ TEST(JpegEncode, SaveGray12ThenLoadDecode) {
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -4974,7 +4994,7 @@ TEST(JpegEncode, SaveRgb12ThenLoadDecode) {
       pixels[y * stride_el + x * 4 + 3] = 4095;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -4987,7 +5007,7 @@ TEST(JpegEncode, SaveRgb12ThenLoadDecode) {
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5043,7 +5063,7 @@ TEST(JpegEncode, SaveGray16WithPrecision12ThenLoadDecode) {
       pixels[y * stride_el + x] = (uint16_t)((x + y * 16) * 256);
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5056,7 +5076,7 @@ TEST(JpegEncode, SaveGray16WithPrecision12ThenLoadDecode) {
   EXPECT_GT(report.bytes_written, 0u);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5111,7 +5131,7 @@ TEST(JpegEncode, SaveGray12ProgressiveThenLoadDecode) {
       pixels[y * stride_el + x] = v;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5123,7 +5143,7 @@ TEST(JpegEncode, SaveGray12ProgressiveThenLoadDecode) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5180,7 +5200,7 @@ TEST(JpegEncode, SaveRgb12ProgressiveThenLoadDecode) {
       pixels[y * stride_el + x * 4 + 3] = 4095;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5193,7 +5213,7 @@ TEST(JpegEncode, SaveRgb12ProgressiveThenLoadDecode) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5249,7 +5269,7 @@ TEST(JpegEncode, SaveGray12QualityVariation) {
       pixels[y * stride_el + x] = v;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   /* Quality 100 used to be rejected at P=12 (GIMG_ERR_UNSUPPORTED) because the
    * file it produced could not be decoded; the fault was in the extended
@@ -5266,7 +5286,7 @@ TEST(JpegEncode, SaveGray12QualityVariation) {
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * data = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &data, &n);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &n));
     if (q == 50) size_50 = n;
     else if (q == 85) size_85 = n;
     else if (q == 100) size_100 = n;
@@ -5324,7 +5344,7 @@ TEST(JpegEncode, SaveRgb16Chroma420_422_444) {
       pixels[y * stride_el + x * 4 + 3] = 0xFFFF;
     }
   }
-  gimg_item_set_raster(item, raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, raster));
 
   for (uint8_t chroma : {GIMG_JPEG_CHROMA_420, GIMG_JPEG_CHROMA_422,
                           GIMG_JPEG_CHROMA_444}) {
@@ -5339,7 +5359,7 @@ TEST(JpegEncode, SaveRgb16Chroma420_422_444) {
         << "16-bit RGB chroma " << (int)chroma;
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     std::vector<uint8_t> copy((const uint8_t *)data, (const uint8_t *)data + size);
     gimg_stream_destroy(out);
 
@@ -5377,7 +5397,7 @@ TEST(JpegEncode, SaveGray16WritesTwelveBitFrame) {
                 NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 0, 8 * 8 * 2);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5388,7 +5408,7 @@ TEST(JpegEncode, SaveGray16WritesTwelveBitFrame) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> copy((const uint8_t *)data, (const uint8_t *)data + size);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -5422,7 +5442,7 @@ TEST(JpegEncode, SavePrecision16Unsupported) {
                 NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 0, 8 * 8 * 2);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5455,7 +5475,7 @@ TEST(JpegEncode, Large640x480BaselineGrayscale) {
       pixels[y * stride + x] = (unsigned char)((x + y) & 0xFF);
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5466,7 +5486,7 @@ TEST(JpegEncode, Large640x480BaselineGrayscale) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5532,7 +5552,7 @@ TEST(JpegEncode, Large640x480BaselineRgb420) {
       pixels[y * stride + x * 4 + 3] = 255;
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5544,7 +5564,7 @@ TEST(JpegEncode, Large640x480BaselineRgb420) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5607,7 +5627,7 @@ TEST(JpegEncode, Large640x480ProgressiveGrayscale) {
       pixels[y * stride + x] = (unsigned char)((x + y) & 0xFF);
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5619,7 +5639,7 @@ TEST(JpegEncode, Large640x480ProgressiveGrayscale) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5685,7 +5705,7 @@ TEST(JpegEncode, Large640x480ProgressiveRgb420) {
       pixels[y * stride + x * 4 + 3] = 255;
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5698,7 +5718,7 @@ TEST(JpegEncode, Large640x480ProgressiveRgb420) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5761,7 +5781,7 @@ TEST(JpegEncode, Large640x480BaselineWithRestart) {
       pixels[y * stride + x] = (unsigned char)((x + y) & 0xFF);
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -5773,7 +5793,7 @@ TEST(JpegEncode, Large640x480BaselineWithRestart) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out);
@@ -5911,7 +5931,7 @@ TEST(JpegEncode, QualityZeroUsesDefault) {
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
@@ -5926,7 +5946,8 @@ TEST(JpegEncode, QualityZeroUsesDefault) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out_stream);
@@ -5956,7 +5977,7 @@ TEST(JpegEncode, Quality100ProducesValidJpeg) {
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Save_Options save_opts = GIMG_SAVE_OPTIONS_INIT;
   save_opts.metadata_policy = GIMG_META_PRESERVE_ALL;
@@ -5971,7 +5992,8 @@ TEST(JpegEncode, Quality100ProducesValidJpeg) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out_stream);
@@ -6004,7 +6026,7 @@ TEST(JpegEncode, QualityOver100IsRefusedAndOneHundredIsWritten) {
                 8, 8, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED, NULL, 0, &raster),
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 128, 8 * 8);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   for (unsigned q : {101u, 150u, 255u, 1000u}) {
     SCOPED_TRACE("quality " + std::to_string(q));
@@ -6031,7 +6053,8 @@ TEST(JpegEncode, QualityOver100IsRefusedAndOneHundredIsWritten) {
 
   const void * jpeg_data = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(out_stream, &jpeg_data, &jpeg_size));
   std::vector<uint8_t> jpeg_copy(
       (const uint8_t *)jpeg_data, (const uint8_t *)jpeg_data + jpeg_size);
   gimg_stream_destroy(out_stream);
@@ -6148,7 +6171,7 @@ TEST(JpegEncode, AdobeMarkerDescribesTheFrameThatWasWritten) {
     ASSERT_EQ(gimg_doc_save(in.d, out, "jpeg", &so, &rep), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     std::vector<uint8_t> enc(
         (const uint8_t *)data, (const uint8_t *)data + size);
     gimg_stream_destroy(out);
@@ -6226,7 +6249,7 @@ TEST(JpegEncode, HierarchicalRoundTrip) {
           px[y * stride + x * 4 + 3] = 255;
         }
       }
-      gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+      ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
       GIMG_Stream * out = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -6240,7 +6263,7 @@ TEST(JpegEncode, HierarchicalRoundTrip) {
       ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &so, &rep), GIMG_OK);
       const void * data = nullptr;
       size_t size = 0;
-      gimg_stream_output_buffer(out, &data, &size);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
       std::vector<uint8_t> enc(
           (const uint8_t *)data, (const uint8_t *)data + size);
       gimg_stream_destroy(out);
@@ -6397,7 +6420,8 @@ TEST(JpegEncode, LosslessHierarchicalSequenceIsExactlyLossless) {
               }
             }
           }
-          gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+          ASSERT_EQ(GIMG_OK,
+              gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
           GIMG_Stream * out = nullptr;
           ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
           GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -6408,7 +6432,7 @@ TEST(JpegEncode, LosslessHierarchicalSequenceIsExactlyLossless) {
           ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &so, &rep), GIMG_OK);
           const void * buf = nullptr;
           size_t bn = 0;
-          gimg_stream_output_buffer(out, &buf, &bn);
+          ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buf, &bn));
           std::vector<uint8_t> written(
               (const uint8_t *)buf, (const uint8_t *)buf + bn);
           gimg_doc_destroy(doc);
@@ -6523,7 +6547,7 @@ TEST(JpegEncode, ProgressiveHierarchicalSequenceMatchesTheSequentialOne) {
             }
           }
         }
-        gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+        ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
         GIMG_Stream * out = nullptr;
         ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
         GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
@@ -6535,7 +6559,7 @@ TEST(JpegEncode, ProgressiveHierarchicalSequenceMatchesTheSequentialOne) {
         ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &so, &rep), GIMG_OK);
         const void * buf = nullptr;
         size_t bn = 0;
-        gimg_stream_output_buffer(out, &buf, &bn);
+        ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &buf, &bn));
         std::vector<uint8_t> written(
             (const uint8_t *)buf, (const uint8_t *)buf + bn);
         gimg_doc_destroy(doc);
@@ -6633,7 +6657,7 @@ TEST(JpegEncode, HierarchicalRefusesACombinationItCannotWrite) {
         GIMG_OK);
     memset(gimg_raster_pixels(raster), 0x40,
         gimg_raster_stride_bytes(raster) * 16);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -6842,7 +6866,7 @@ TEST(JpegEncode, NonInterleavedAndInterleavedDecodeToTheSamePixels) {
       ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &o, &rep), GIMG_OK);
       const void * d = nullptr;
       size_t n = 0;
-      gimg_stream_output_buffer(os, &d, &n);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &d, &n));
       std::vector<uint8_t> file((const uint8_t *)d, (const uint8_t *)d + n);
       gimg_stream_destroy(os);
       gimg_doc_destroy(doc);
@@ -7066,7 +7090,7 @@ static GIMG_Result save_raster_as_jpeg(const GCOL_Color_Info & color,
     gimg_doc_destroy(doc);
     return r;
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * stream = nullptr;
   r = gimg_stream_create_memory_output(&stream);
@@ -7081,7 +7105,7 @@ static GIMG_Result save_raster_as_jpeg(const GCOL_Color_Info & color,
   if (r == GIMG_OK) {
     const void * buffer = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &buffer, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &buffer, &size));
     const uint8_t * bytes = static_cast<const uint8_t *>(buffer);
     out.assign(bytes, bytes + size);
   }
@@ -7309,7 +7333,7 @@ TEST(JpegEncode, ADocumentAnotherCodecLoadedCanBeSavedAsJpeg) {
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 96, 8u * 8u * 4u);
   ASSERT_EQ(gimg_raster_set_color_info(raster, &color), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(src, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src, 0), raster));
 
   GIMG_Stream * png_out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&png_out), GIMG_OK);
@@ -7319,7 +7343,7 @@ TEST(JpegEncode, ADocumentAnotherCodecLoadedCanBeSavedAsJpeg) {
   ASSERT_EQ(gimg_doc_save(src, png_out, "png", &opts, &report), GIMG_OK);
   const void * png_bytes = nullptr;
   size_t png_size = 0;
-  gimg_stream_output_buffer(png_out, &png_bytes, &png_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(png_out, &png_bytes, &png_size));
   std::vector<uint8_t> png(static_cast<const uint8_t *>(png_bytes),
       static_cast<const uint8_t *>(png_bytes) + png_size);
   gimg_stream_destroy(png_out);
@@ -7337,7 +7361,8 @@ TEST(JpegEncode, ADocumentAnotherCodecLoadedCanBeSavedAsJpeg) {
   EXPECT_EQ(gimg_doc_save(loaded, jpeg_out, "jpeg", &opts, &report), GIMG_OK);
   const void * jpeg_bytes = nullptr;
   size_t jpeg_size = 0;
-  gimg_stream_output_buffer(jpeg_out, &jpeg_bytes, &jpeg_size);
+  ASSERT_EQ(GIMG_OK,
+      gimg_stream_output_buffer(jpeg_out, &jpeg_bytes, &jpeg_size));
   EXPECT_GT(jpeg_size, 0u);
 
   gimg_stream_destroy(jpeg_out);
@@ -7383,7 +7408,7 @@ TEST(JpegEncode, SavingFromADocumentWhoseRasterTheSaveOwnsReadsNoFreedColor) {
 
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
   std::vector<uint8_t> jpeg(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + size);
   // The source carried no profile, so neither may the result: an APP2 here
@@ -7415,7 +7440,7 @@ TEST(JpegEncode, AProfileSurvivesASaveThatOwnsItsRaster) {
       GIMG_OK);
   memset(gimg_raster_pixels(raster), 200, 8u * 8u * 4u);
   ASSERT_EQ(gimg_raster_set_color_info(raster, &color), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(src, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src, 0), raster));
 
   GIMG_Stream * bmp_out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&bmp_out), GIMG_OK);
@@ -7425,7 +7450,7 @@ TEST(JpegEncode, AProfileSurvivesASaveThatOwnsItsRaster) {
   ASSERT_EQ(gimg_doc_save(src, bmp_out, "bmp", &opts, &report), GIMG_OK);
   const void * bmp_bytes = nullptr;
   size_t bmp_size = 0;
-  gimg_stream_output_buffer(bmp_out, &bmp_bytes, &bmp_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(bmp_out, &bmp_bytes, &bmp_size));
   std::vector<uint8_t> bmp(static_cast<const uint8_t *>(bmp_bytes),
       static_cast<const uint8_t *>(bmp_bytes) + bmp_size);
   gimg_stream_destroy(bmp_out);
@@ -7442,7 +7467,7 @@ TEST(JpegEncode, AProfileSurvivesASaveThatOwnsItsRaster) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
   std::vector<uint8_t> jpeg(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + size);
   EXPECT_EQ(icc_from_segments(app2_icc_segments(jpeg)), profile)
@@ -7486,7 +7511,7 @@ TEST(JpegEncode, ACmykRasterLabelledTheOtherWayRoundIsWrittenRightWayUp) {
     ci.cmyk_polarity = reflection ? GCOL_CMYK_POLARITY_REFLECTION
                                   : GCOL_CMYK_POLARITY_INK;
     ASSERT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -7496,7 +7521,7 @@ TEST(JpegEncode, ACmykRasterLabelledTheOtherWayRoundIsWrittenRightWayUp) {
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * bytes = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &bytes, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
     std::vector<uint8_t> & into = reflection ? as_reflection : as_ink;
     into.assign(static_cast<const uint8_t *>(bytes),
         static_cast<const uint8_t *>(bytes) + size);
@@ -7547,7 +7572,7 @@ TEST(JpegEncode, ACmykRasterThatStatesNoPolarityIsWrittenAsItStands) {
   for (int i = 0; i < 16; i++) {
     px[i] = (uint8_t)(i * 16);
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -7557,7 +7582,7 @@ TEST(JpegEncode, ACmykRasterThatStatesNoPolarityIsWrittenAsItStands) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
   std::vector<uint8_t> jpeg(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + size);
   gimg_stream_destroy(out);
@@ -7609,7 +7634,7 @@ TEST(JpegEncode, TheCmykPolarityFlipWorksAtTwelveBitsToo) {
     ci.cmyk_polarity = reflection ? GCOL_CMYK_POLARITY_REFLECTION
                                   : GCOL_CMYK_POLARITY_INK;
     ASSERT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
     GIMG_Stream * out = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -7619,7 +7644,7 @@ TEST(JpegEncode, TheCmykPolarityFlipWorksAtTwelveBitsToo) {
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * bytes = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &bytes, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
     std::vector<uint8_t> & into = reflection ? as_reflection : as_ink;
     into.assign(static_cast<const uint8_t *>(bytes),
         static_cast<const uint8_t *>(bytes) + size);
@@ -7667,7 +7692,7 @@ GIMG_Result jpeg_save_with_exif(const std::vector<uint8_t> & exif,
   if (r == GIMG_OK && out_saved) {
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
     out_saved->assign((const uint8_t *)p, (const uint8_t *)p + n);
   }
   gimg_stream_destroy(out);
@@ -7999,7 +8024,7 @@ TEST(JpegEncode, ASuccessiveApproximationProgressionSaysWhatLibjpegReads) {
     ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     const std::vector<uint8_t> bytes(
         (const uint8_t *)data, (const uint8_t *)data + size);
     gimg_stream_destroy(out);
@@ -8047,7 +8072,7 @@ TEST(JpegEncode, ASuccessiveApproximationProgressionSaysWhatLibjpegReads) {
         << "libjpeg's own progression must be writable";
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     const std::vector<uint8_t> written(
         (const uint8_t *)data, (const uint8_t *)data + size);
     gimg_stream_destroy(out);
@@ -8175,7 +8200,7 @@ TEST(JpegEncode, AProgressionThatBreaksTheRefinementChainIsRefused) {
       // rule is only moving the failure rather than catching it.
       const void * data = nullptr;
       size_t size = 0;
-      gimg_stream_output_buffer(out, &data, &size);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
       const std::vector<uint8_t> bytes(
           (const uint8_t *)data, (const uint8_t *)data + size);
       DocStreamGuard in;
@@ -8260,7 +8285,7 @@ TEST(JpegEncode, ASuccessiveApproximationAtTwelveBitsIsTheSameAsOnePass) {
     }
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
     const std::vector<uint8_t> bytes(
         (const uint8_t *)p, (const uint8_t *)p + n);
     gimg_stream_destroy(out);
@@ -8369,7 +8394,7 @@ GIMG_Raster * pyramid_source(bool colour) {
   }
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   const std::vector<uint8_t> bytes(
       (const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out);
@@ -8683,7 +8708,7 @@ TEST(JpegEncode, AFrameCarriesAsManyComponentsAsItSays) {
           }
         }
       }
-      gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+      ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
       GIMG_Stream * os = nullptr;
       ASSERT_EQ(gimg_stream_create_memory_output(&os), GIMG_OK);
@@ -8696,7 +8721,7 @@ TEST(JpegEncode, AFrameCarriesAsManyComponentsAsItSays) {
       ASSERT_EQ(sr, GIMG_OK) << "a frame this many components wide is legal";
       const void * buf = nullptr;
       size_t bn = 0;
-      gimg_stream_output_buffer(os, &buf, &bn);
+      ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &bn));
       const std::vector<uint8_t> file(
           (const uint8_t *)buf, (const uint8_t *)buf + bn);
       gimg_doc_destroy(doc);
@@ -9021,7 +9046,7 @@ namespace {
       p[3] = 255;
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * os = nullptr;
   if (gimg_stream_create_memory_output(&os) != GIMG_OK) {
     gimg_doc_destroy(doc);
@@ -9032,7 +9057,7 @@ namespace {
   if (r == GIMG_OK) {
     const void * buf = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(os, &buf, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &n));
     out.assign((const uint8_t *)buf, (const uint8_t *)buf + n);
   }
   gimg_stream_destroy(os);
@@ -9289,7 +9314,7 @@ TEST(JpegEncode, APrecisionTheConversionCannotReachIsReported) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.jpeg_precision = 8;
@@ -9304,7 +9329,7 @@ TEST(JpegEncode, APrecisionTheConversionCannotReachIsReported) {
     ASSERT_EQ(gimg_doc_save(doc, os, "jpeg", &opts, &rep), GIMG_OK);
     const void * buf = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(os, &buf, &n);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &buf, &n));
     // SOF0's sample precision is the byte after the segment length (T.81
     // B.2.2), which is the first 0xFFC0 in a baseline file.
     const auto * b = static_cast<const uint8_t *>(buf);
@@ -9392,7 +9417,7 @@ Saved save_jpeg_with(
     out.result = gimg_doc_save(doc, os, "jpeg", &opts, &rep);
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(os, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(os, &p, &n));
     out.bytes.assign(
         static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
     gimg_stream_destroy(os);

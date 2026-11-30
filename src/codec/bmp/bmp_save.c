@@ -84,6 +84,7 @@
 #include "../../meta/meta_loss.h"
 #include "../codec_internal.h"
 #include "bmp_internal.h"
+#include "../../core/result_internal.h"
 
 /** Append a little-endian 16-bit value to a byte cursor. */
 static void bmp_write_u16(unsigned char * p, uint16_t value) {
@@ -631,7 +632,7 @@ GIMG_NODISCARD static GIMG_Result bmp_save_wrapper(GIMG_Stream * stream,
     }
     return r;
   }
-  gimg_item_set_raster(gimg_doc_item(inner, 0), copy); // Takes ownership.
+  gimg_item_adopt_raster(gimg_doc_item(inner, 0), copy); // Takes ownership.
 
   GIMG_Stream * payload = NULL;
   r = gimg_stream_create_memory_output(&payload);
@@ -650,7 +651,12 @@ GIMG_NODISCARD static GIMG_Result bmp_save_wrapper(GIMG_Stream * stream,
 
   const void * bytes = NULL;
   size_t size = 0;
-  gimg_stream_output_buffer(payload, &bytes, &size);
+  r = gimg_own_call(gimg_stream_output_buffer(payload, &bytes, &size));
+  if (r != GIMG_OK) {
+    gimg_stream_destroy(payload);
+    gimg_doc_destroy(inner);
+    return r;
+  }
 
   uint32_t width = gimg_raster_width(raster);
   uint32_t height = gimg_raster_height(raster);
@@ -1228,8 +1234,8 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
       const GIMG_Meta_Common * meta_common = gimg_doc_meta_common(doc);
       if (meta_common) {
         uint32_t x_dpi = 0, y_dpi = 0;
-        gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi);
-        if (x_dpi > 0 && y_dpi > 0) {
+        if (gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi) == GIMG_OK &&
+            x_dpi > 0 && y_dpi > 0) {
           x_ppm = gimg_dpi_to_pixels_per_meter(x_dpi);
           y_ppm = gimg_dpi_to_pixels_per_meter(y_dpi);
         }

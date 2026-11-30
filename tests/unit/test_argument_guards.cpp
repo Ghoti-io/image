@@ -138,26 +138,27 @@ TEST(ArgumentGuards, WritingToAReadOnlyStreamIsInvalid) {
   gimg_stream_destroy(out);
 }
 
-TEST(ArgumentGuards, TheVoidReturningStreamCallsSurviveANullArgument) {
-  // Nothing to assert but the absence of a crash, which is the whole point:
-  // these have no way to report a refusal, so the guard is the contract.
+TEST(ArgumentGuards, TheStreamCallsWithoutAResultSurviveANullArgument) {
+  // Nothing to assert for these but the absence of a crash: a destroy and an
+  // initialiser have no refusal to report, so the guard is the contract.
   gimg_stream_destroy(nullptr);
+  gimg_limits_init(nullptr, sizeof(GIMG_Limits));
 
+  // gimg_stream_output_buffer() reports one (it returned nothing until
+  // 2026-11), and writes nothing when it does.
   const void * data = kPoison;
   size_t size = 4242;
-  gimg_stream_output_buffer(nullptr, &data, &size);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_stream_output_buffer(nullptr, &data, &size));
   EXPECT_EQ(data, kPoison) << "a refused call must not write its outputs";
   EXPECT_EQ(size, 4242u);
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  gimg_stream_output_buffer(out, nullptr, &size);
-  gimg_stream_output_buffer(out, &data, nullptr);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_stream_output_buffer(out, nullptr, &size));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_stream_output_buffer(out, &data, nullptr));
   EXPECT_EQ(data, kPoison);
   EXPECT_EQ(size, 4242u);
   gimg_stream_destroy(out);
-
-  gimg_limits_init(nullptr, sizeof(GIMG_Limits));
 }
 
 // ------------------------------------------------------------------ colour
@@ -201,18 +202,15 @@ TEST(ArgumentGuards, DocumentAccessorsRefuseANullDocumentOrItem) {
 
   EXPECT_EQ(gimg_item_copy(nullptr, nullptr), GIMG_ERR_INVALID);
 
-  // A void setter and a void getter, neither of which can report anything.
-  gimg_item_set_raster(nullptr, nullptr);
-
-  // Not a refusal: a null item has no delay, and saying so by zeroing the
-  // outputs is more useful than leaving the caller's stack as it found it.
-  // Asserted because it is a contract either way, and the first draft of this
-  // test asserted the opposite and failed.
+  // A setter and a query that returned nothing until 2026-11, when a null
+  // item's delay was written as 0/0; both refuse it now, and the query
+  // writes nothing.
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_set_raster(nullptr, nullptr));
   uint16_t num = 111, den = 222;
-  gimg_item_frame_delay(nullptr, &num, &den);
-  EXPECT_EQ(num, 0) << "no item means no delay, stated rather than implied";
-  EXPECT_EQ(den, 0);
-  gimg_item_frame_delay(nullptr, nullptr, nullptr);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_frame_delay(nullptr, &num, &den));
+  EXPECT_EQ(num, 111);
+  EXPECT_EQ(den, 222);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_frame_delay(nullptr, nullptr, nullptr));
 }
 
 // --------------------------------------------------------------- metadata

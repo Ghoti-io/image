@@ -340,8 +340,10 @@ Bytes webp_animation() {
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 3), GIMG_OK);
   for (size_t i = 0; i < 3; i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i), noise(8, 6, (uint32_t)i + 1));
-    gimg_item_set_frame_delay(gimg_doc_item(doc, i), 100, 1000);
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_raster(gimg_doc_item(doc, i), noise(8, 6, (uint32_t)i + 1)));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, i), 100, 1000));
   }
   GIMG_Save_Options o;
   gimg_save_options_default(&o);
@@ -353,7 +355,7 @@ Bytes webp_animation() {
   EXPECT_EQ(gimg_doc_save(doc, out, "webp", &o, &rep), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes b(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);

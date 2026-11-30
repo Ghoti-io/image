@@ -346,7 +346,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_allocator_and_limits
 
 /**
  * @brief Destroy a raster and, if owned, its buffer.
- * @param raster Raster to destroy (no-op if NULL).
+ * @param raster Raster to destroy. NULL, and a raster attached to an item with
+ *   gimg_item_set_raster(), are left alone: the item owns an attached raster
+ *   and frees it with its document, so destroying it here as well would free
+ *   it twice.
  */
 GIMG_API void gimg_raster_destroy(GIMG_Raster * raster);
 

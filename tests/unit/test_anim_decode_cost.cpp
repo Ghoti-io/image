@@ -330,12 +330,12 @@ std::vector<uint8_t> build_animation(const char * format, size_t frames,
       memcpy(dst + y * stride, &canvas[(size_t)y * kSide * 4u], kSide * 4u);
     }
     GIMG_Item * item = gimg_doc_item(doc, k);
-    gimg_item_set_raster(item, r);
-    gimg_item_set_frame_delay(item, 40, 1000);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(item, r));
+    EXPECT_EQ(GIMG_OK, gimg_item_set_frame_delay(item, 40, 1000));
     const uint32_t d = next_rand(seed) % (allow_previous ? 3u : 2u);
-    gimg_item_set_dispose_op(item,
+    EXPECT_EQ(GIMG_OK, gimg_item_set_dispose_op(item,
         d == 0 ? GIMG_DISPOSE_NONE
-               : d == 1 ? GIMG_DISPOSE_BACKGROUND : GIMG_DISPOSE_PREVIOUS);
+               : d == 1 ? GIMG_DISPOSE_BACKGROUND : GIMG_DISPOSE_PREVIOUS));
   }
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -349,7 +349,7 @@ std::vector<uint8_t> build_animation(const char * format, size_t frames,
   EXPECT_EQ(saved, GIMG_OK) << format;
   const void * bytes = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &bytes, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &n));
   std::vector<uint8_t> v;
   if (saved == GIMG_OK) {
     v.assign(static_cast<const uint8_t *>(bytes),

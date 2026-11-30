@@ -468,6 +468,7 @@ GIMG_NODISCARD static GIMG_Result raster_build(const GIMG_Allocator * allocator,
   gcol_color_info_default(&r->color_info);
   r->color_icc_owned = NULL;
   r->color_icc_linked_path_owned = NULL;
+  r->attached = false;
 
   if (plan->ownership == GIMG_RASTER_OWNED) {
     if (plan->buffer) {
@@ -536,7 +537,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_raster_create_with_limits(const GIMG_Li
 }
 
 GIMG_API void gimg_raster_destroy(GIMG_Raster * raster) {
-  if (!raster) {
+  // One an item holds is the item's to free, and freeing it here would leave
+  // the item holding a freed raster that its document frees again.
+  if (!raster || raster->attached) {
     return;
   }
   const GIMG_Allocator * alloc = raster->allocator;
@@ -552,6 +555,13 @@ GIMG_API void gimg_raster_destroy(GIMG_Raster * raster) {
     gimg_free(alloc, raster->pixels);
   }
   gimg_free(alloc, raster);
+}
+
+void gimg_raster_destroy_attached(GIMG_Raster * raster) {
+  if (raster) {
+    raster->attached = false;
+    gimg_raster_destroy(raster);
+  }
 }
 
 GIMG_API uint32_t gimg_raster_width(const GIMG_Raster * raster) {

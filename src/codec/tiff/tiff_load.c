@@ -60,6 +60,7 @@
 #include "../../meta/meta_internal.h"
 #include "../codec_internal.h"
 #include "tiff_internal.h"
+#include "../../core/result_internal.h"
 
 /**
  * A file offset as a diagnostic carries one.
@@ -2144,8 +2145,8 @@ GIMG_NODISCARD static GIMG_Result tiff_directory_meta(
     r = gimg_meta_common_create_with_allocator(alloc, &common);
   }
   if (r == GIMG_OK && has_orientation) {
-    gimg_meta_common_set_orientation(
-        common, (GIMG_Orientation)ifd->orientation);
+    r = gimg_own_call(gimg_meta_common_set_orientation(
+        common, (GIMG_Orientation)ifd->orientation));
   }
   if (r == GIMG_OK && has_description) {
     r = gimg_meta_common_set_description(common, ifd->description);
@@ -2155,14 +2156,14 @@ GIMG_NODISCARD static GIMG_Result tiff_directory_meta(
   // dpi came out as 299.
   if (r == GIMG_OK && has_dpi) {
     if (ifd->resolution_unit == 2u) {
-      gimg_meta_common_set_dpi(common,
+      r = gimg_own_call(gimg_meta_common_set_dpi(common,
           gimg_rational_to_dpi(ifd->x_res_num, ifd->x_res_den),
-          gimg_rational_to_dpi(ifd->y_res_num, ifd->y_res_den));
+          gimg_rational_to_dpi(ifd->y_res_num, ifd->y_res_den)));
     }
     else {
-      gimg_meta_common_set_dpi(common,
+      r = gimg_own_call(gimg_meta_common_set_dpi(common,
           gimg_dots_per_cm_to_dpi(ifd->x_res_num, ifd->x_res_den),
-          gimg_dots_per_cm_to_dpi(ifd->y_res_num, ifd->y_res_den));
+          gimg_dots_per_cm_to_dpi(ifd->y_res_num, ifd->y_res_den)));
     }
   }
   // The raw blocks, in one order for every directory, which is what lets the
@@ -2390,11 +2391,17 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
   // GIMG_ITEM_IMAGE; a reduced-resolution subfile is a GIMG_ITEM_LEVEL of the
   // page it belongs to. See the note on the decode model: one item is one
   // picture, and a pyramid level is not another picture.
-  for (size_t i = 0; i < st->ifd_count; i++) {
+  for (size_t i = 0; i < st->ifd_count && r == GIMG_OK; i++) {
     if (st->ifds[i].role == GIMG_ITEM_LEVEL) {
-      gimg_item_set_role(gimg_doc_item(doc, i), GIMG_ITEM_LEVEL,
-          st->ifds[i].role_subject);
+      // The subject is a directory read before this one, so another item.
+      r = gimg_own_call(gimg_item_set_role(gimg_doc_item(doc, i),
+          GIMG_ITEM_LEVEL, st->ifds[i].role_subject));
     }
+  }
+  if (r != GIMG_OK) {
+    gimg_doc_destroy(doc);
+    gimg_tiff_free_doc_state(codec, st);
+    return r;
   }
 
   const gimg_tiff_ifd_t * first = &st->ifds[0];
@@ -2455,7 +2462,10 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_load(GIMG_Codec * codec, GIMG_Stream * stre
   uint32_t doc_num = 1u, doc_den = 1u;
   const int first_ratio = tiff_directory_ratio(first, &doc_num, &doc_den);
   if (first_ratio > 0) {
-    gimg_doc_set_pixel_aspect_ratio(doc, doc_num, doc_den);
+    r = gimg_own_call(gimg_doc_set_pixel_aspect_ratio(doc, doc_num, doc_den));
+    if (r != GIMG_OK) {
+      goto meta_failed;
+    }
   }
   else if (first_ratio < 0) {
     tiff_warn(diagnostics, 0u, (size_t)first->at, GIMG_TIFF_TAG_Y_RESOLUTION,

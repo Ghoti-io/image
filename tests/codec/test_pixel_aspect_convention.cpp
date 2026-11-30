@@ -225,7 +225,7 @@ struct Loaded {
     uint32_t x = 0, y = 0;
     if (doc) {
       if (const GIMG_Meta_Common * c = gimg_doc_meta_common(doc)) {
-        gimg_meta_common_dpi(c, &x, &y);
+        EXPECT_EQ(GIMG_OK, gimg_meta_common_dpi(c, &x, &y));
       }
     }
     return {x, y};
@@ -254,7 +254,7 @@ GIMG_Doc * doc_8x8(uint32_t w = 8, uint32_t h = 8) {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   return doc;
 }
 
@@ -267,7 +267,7 @@ Bytes save(const GIMG_Doc * doc, const char * format) {
       << format;
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes b(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
   return b;
@@ -443,7 +443,7 @@ TEST(PixelAspectConvention, BmpPixelsPerMetreAreAResolutionXAcross) {
 
 TEST(PixelAspectConvention, ATwiceAsWidePixelIsWrittenAsEachFormatSaysIt) {
   GIMG_Doc * doc = doc_8x8();
-  gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
 
   const Bytes gif = save(doc, "gif");
   ASSERT_GT(gif.size(), 13u);
@@ -472,7 +472,7 @@ TEST(PixelAspectConvention, ATwiceAsWidePixelIsWrittenAsEachFormatSaysIt) {
 
 TEST(PixelAspectConvention, ATwiceAsTallPixelIsTheMirrorImage) {
   GIMG_Doc * doc = doc_8x8();
-  gimg_doc_set_pixel_aspect_ratio(doc, 1, 2);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 1, 2));
   const Bytes gif = save(doc, "gif");
   EXPECT_EQ(gif[12], 17u) << "(17 + 15) / 64 = 1/2";
   const Bytes png = save(doc, "png");
@@ -495,7 +495,7 @@ TEST(PixelAspectConvention, AResolutionIsWrittenXAcrossInEveryFormat) {
   GIMG_Doc * doc = doc_8x8();
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &c), GIMG_OK);
-  gimg_meta_common_set_dpi(c, 36, 72);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, 36, 72));
   const Bytes png = save(doc, "png");
   // 36 dpi is 1417.3 per metre and 72 is 2834.6.
   EXPECT_EQ(phys_of(png), (Bytes{0, 0, 0x05, 0x89, 0, 0, 0x0B, 0x13, 1}));
@@ -535,7 +535,7 @@ TEST(PixelAspectConvention, TheRatioCrossesFormatsAsTheSameShape) {
                                                 l.doc, 0)),
                   &GIMG_PIXEL_RGBA8, &rgba),
         GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(l.doc, 0), rgba);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(l.doc, 0), rgba));
     for (const char * to : {"gif", "png", "jpeg", "tiff"}) {
       Loaded back(save(l.doc, to));
       EXPECT_TRUE(same_ratio(back.ratio(), 2, 1))
@@ -547,7 +547,7 @@ TEST(PixelAspectConvention, TheRatioCrossesFormatsAsTheSameShape) {
 
 TEST(PixelAspectConvention, WebpCannotCarryARatioAndSaysSo) {
   GIMG_Doc * doc = doc_8x8();
-  gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Diagnostics diag = GIMG_DIAGNOSTICS_INIT;
@@ -564,7 +564,7 @@ TEST(PixelAspectConvention, WebpCannotCarryARatioAndSaysSo) {
   EXPECT_TRUE(said);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Loaded back(Bytes(static_cast<const uint8_t *>(p),
       static_cast<const uint8_t *>(p) + n));
   EXPECT_EQ(back.ratio(), std::make_pair(0u, 0u));

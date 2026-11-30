@@ -16,7 +16,8 @@ TEST(MetaCommon, CreateSetGetOrientation) {
   ASSERT_EQ(r, GIMG_OK);
   ASSERT_NE(m, nullptr);
   EXPECT_EQ(gimg_meta_common_orientation(m), GIMG_ORIENTATION_UNKNOWN);
-  gimg_meta_common_set_orientation(m, GIMG_ORIENTATION_ROTATE_90_CW);
+  ASSERT_EQ(GIMG_OK,
+      gimg_meta_common_set_orientation(m, GIMG_ORIENTATION_ROTATE_90_CW));
   EXPECT_EQ(gimg_meta_common_orientation(m), GIMG_ORIENTATION_ROTATE_90_CW);
   gimg_meta_common_destroy(m);
 }
@@ -24,9 +25,9 @@ TEST(MetaCommon, CreateSetGetOrientation) {
 TEST(MetaCommon, SetGetDpi) {
   GIMG_Meta_Common * m = nullptr;
   EXPECT_EQ(gimg_meta_common_create(&m), GIMG_OK);
-  gimg_meta_common_set_dpi(m, 300, 150);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(m, 300, 150));
   uint32_t x = 0, y = 0;
-  gimg_meta_common_dpi(m, &x, &y);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(m, &x, &y));
   EXPECT_EQ(x, 300u);
   EXPECT_EQ(y, 150u);
   gimg_meta_common_destroy(m);

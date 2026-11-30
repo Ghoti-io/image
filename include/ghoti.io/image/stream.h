@@ -371,16 +371,21 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_create_memory_output_with_alloca
 
 /**
  * @brief Get the buffer and size written to a memory output stream.
- * Only valid for streams created with gimg_stream_create_memory_output*.
  * The size is gimg_stream_size()'s, the high-water mark of the writes, and
  * every byte below it was written or zero-filled; until 2026-11 it was the
  * write position, so a seek back cut the file there. The buffer is owned by
- * the stream and invalid after gimg_stream_destroy or the next write.
- * Any other stream answers NULL and 0 (until 2026-11 an output stream of the
- * caller's answered NULL and its byte count). A NULL argument writes nothing.
+ * the stream and invalid after gimg_stream_destroy or the next write. A
+ * stream with nothing written answers a size of 0 (and may answer a NULL
+ * buffer).
+ * @return GIMG_OK, or GIMG_ERR_INVALID - nothing then written - for a NULL
+ *   argument or a @p stream gimg_stream_create_memory_output*() did not make
+ *   (an input stream, or a stream of the caller's callbacks, holds no buffer
+ *   of the library's). Until 2026-11 this returned nothing, and such a stream
+ *   answered NULL and 0 (an output stream of the caller's, NULL and its byte
+ *   count).
  */
-GIMG_API void gimg_stream_output_buffer(const GIMG_Stream * stream,
-    const void ** out_data, size_t * out_size);
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_stream_output_buffer(
+    const GIMG_Stream * stream, const void ** out_data, size_t * out_size);
 
 /**
  * @brief Destroy stream and release resources.

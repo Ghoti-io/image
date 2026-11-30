@@ -13,6 +13,11 @@
  * once, and is its own test, named for the function and the class, so a
  * regression names the row.
  *
+ * The setters and the queries that answer through out-parameters are here
+ * too: until 2026-11 they returned nothing, so their rows could not be
+ * written, and the SetterRefusals tests check what the rows cannot - that a
+ * refusal leaves the object as it was, and that every value in range is taken.
+ *
  * Until 2026-11 most of these returned GIMG_ERR_INTERNAL; some returned
  * GIMG_ERR_UNSUPPORTED or GIMG_ERR_FORMAT, and three answered with a result
  * that hid the mistake (an output stream that read as empty, or peeked as the
@@ -28,6 +33,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <gtest/gtest.h>
@@ -110,14 +116,14 @@ struct Scratch {
         }
         unsigned char * px = static_cast<unsigned char *>(gimg_raster_pixels(r));
         px[0] = static_cast<unsigned char>(40u * i); // frames that differ
-        gimg_item_set_raster(gimg_doc_item(src, i), r);
-        gimg_item_set_role(gimg_doc_item(src, i),
+        EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src, i), r));
+        EXPECT_EQ(GIMG_OK, gimg_item_set_role(gimg_doc_item(src, i),
             std::strcmp(format, "tiff") == 0 ? GIMG_ITEM_IMAGE : GIMG_ITEM_FRAME,
-            0);
+            0));
       }
-      gimg_item_set_role(gimg_doc_item(src, 0),
+      EXPECT_EQ(GIMG_OK, gimg_item_set_role(gimg_doc_item(src, 0),
           std::strcmp(format, "tiff") == 0 ? GIMG_ITEM_IMAGE : GIMG_ITEM_FRAME,
-          0);
+          0));
     }
     GIMG_Stream * out = Output();
     if (gimg_doc_save(src, out, format, nullptr, nullptr) != GIMG_OK) {
@@ -126,7 +132,7 @@ struct Scratch {
     }
     const void * data = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(out, &data, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
     buffers.emplace_back(static_cast<const unsigned char *>(data),
         static_cast<const unsigned char *>(data) + size);
     GIMG_Stream * in = Input(buffers.back().data(), buffers.back().size());
@@ -383,6 +389,53 @@ std::vector<Row> Rows() {
   add("meta_raw_copy", "null_out", [](Scratch & s) { return gimg_meta_raw_copy(s.Raw(), nullptr); });
   add("meta_raw_copy_with_allocator", "null_out", [](Scratch & s) { return gimg_meta_raw_copy_with_allocator(nullptr, s.Raw(), nullptr); });
 
+  // ------------------------------------------------- setters and out-parameter queries
+  // Void until 2026-11: each ignored these (the orientation setter stored
+  // its value), so a caller's mistake was lost without a word.
+  add("item_set_role", "null_item", [](Scratch &) { return gimg_item_set_role(nullptr, GIMG_ITEM_IMAGE, 0); });
+  add("item_set_role", "role_out_of_range", [](Scratch & s) { return gimg_item_set_role(gimg_doc_item(s.Doc(), 0), GIMG_ITEM_ROLE_COUNT, 0); });
+  add("item_set_role", "negative_role", [](Scratch & s) { return gimg_item_set_role(gimg_doc_item(s.Doc(), 0), (GIMG_Item_Role)-1, 0); });
+  add("item_set_role", "subject_is_itself", [](Scratch & s) { GIMG_Doc * d = s.Doc(); if (gimg_doc_set_item_count(d, 2) != GIMG_OK) return GIMG_ERR_OOM; return gimg_item_set_role(gimg_doc_item(d, 1), GIMG_ITEM_THUMBNAIL, 1); });
+  add("item_set_role", "subject_past_the_end", [](Scratch & s) { GIMG_Doc * d = s.Doc(); if (gimg_doc_set_item_count(d, 2) != GIMG_OK) return GIMG_ERR_OOM; return gimg_item_set_role(gimg_doc_item(d, 1), GIMG_ITEM_LEVEL, 2); });
+  add("item_set_role", "subject_of_a_lone_item", [](Scratch & s) { return gimg_item_set_role(gimg_doc_item(s.Doc(), 0), GIMG_ITEM_ALTERNATE, 0); });
+  add("item_set_dispose_op", "null_item", [](Scratch &) { return gimg_item_set_dispose_op(nullptr, GIMG_DISPOSE_NONE); });
+  add("item_set_dispose_op", "op_out_of_range", [](Scratch & s) { return gimg_item_set_dispose_op(gimg_doc_item(s.Doc(), 0), GIMG_DISPOSE_OP_COUNT); });
+  add("item_set_dispose_op", "negative_op", [](Scratch & s) { return gimg_item_set_dispose_op(gimg_doc_item(s.Doc(), 0), (GIMG_Dispose_Op)-1); });
+  add("item_set_blend_op", "null_item", [](Scratch &) { return gimg_item_set_blend_op(nullptr, GIMG_BLEND_SOURCE); });
+  add("item_set_blend_op", "op_out_of_range", [](Scratch & s) { return gimg_item_set_blend_op(gimg_doc_item(s.Doc(), 0), GIMG_BLEND_OP_COUNT); });
+  add("item_set_frame_delay", "null_item", [](Scratch &) { return gimg_item_set_frame_delay(nullptr, 1, 10); });
+  add("item_frame_delay", "null_item", [](Scratch &) { uint16_t n = 0, d = 0; return gimg_item_frame_delay(nullptr, &n, &d); });
+  add("item_frame_delay", "null_num", [](Scratch & s) { uint16_t d = 0; return gimg_item_frame_delay(gimg_doc_item(s.Doc(), 0), nullptr, &d); });
+  add("item_frame_delay", "null_den", [](Scratch & s) { uint16_t n = 0; return gimg_item_frame_delay(gimg_doc_item(s.Doc(), 0), &n, nullptr); });
+  add("item_set_hotspot", "null_item", [](Scratch &) { return gimg_item_set_hotspot(nullptr, 1, 1); });
+  add("item_hotspot", "null_item", [](Scratch &) { uint16_t x = 0, y = 0; return gimg_item_hotspot(nullptr, &x, &y); });
+  add("item_hotspot", "null_x", [](Scratch & s) { uint16_t y = 0; return gimg_item_hotspot(gimg_doc_item(s.Doc(), 0), nullptr, &y); });
+  add("item_hotspot", "null_y", [](Scratch & s) { uint16_t x = 0; return gimg_item_hotspot(gimg_doc_item(s.Doc(), 0), &x, nullptr); });
+  add("item_set_raster", "null_item", [](Scratch & s) { return gimg_item_set_raster(nullptr, s.Raster()); });
+  add("item_set_raster", "raster_another_item_holds", [](Scratch & s) { GIMG_Doc * d = s.Doc(); return gimg_item_set_raster(gimg_doc_item(s.EmptyDoc(), 0), gimg_item_raster(gimg_doc_item(d, 0))); });
+  add("item_share_doc_meta", "null_item", [](Scratch &) { return gimg_item_share_doc_meta(nullptr); });
+  add("doc_set_loop_count", "null_doc", [](Scratch &) { return gimg_doc_set_loop_count(nullptr, 1); });
+  add("doc_clear_loop_count", "null_doc", [](Scratch &) { return gimg_doc_clear_loop_count(nullptr); });
+  add("doc_set_background_color", "null_doc", [](Scratch &) { const uint8_t c[4] = {1, 2, 3, 4}; return gimg_doc_set_background_color(nullptr, c); });
+  add("doc_set_background_color", "null_rgba", [](Scratch & s) { return gimg_doc_set_background_color(s.Doc(), nullptr); });
+  add("doc_clear_background_color", "null_doc", [](Scratch &) { return gimg_doc_clear_background_color(nullptr); });
+  add("doc_set_pixel_aspect_ratio", "null_doc", [](Scratch &) { return gimg_doc_set_pixel_aspect_ratio(nullptr, 1, 1); });
+  add("doc_set_pixel_aspect_ratio", "zero_width_term", [](Scratch & s) { return gimg_doc_set_pixel_aspect_ratio(s.Doc(), 0, 1); });
+  add("doc_set_pixel_aspect_ratio", "zero_height_term", [](Scratch & s) { return gimg_doc_set_pixel_aspect_ratio(s.Doc(), 1, 0); });
+  add("doc_clear_pixel_aspect_ratio", "null_doc", [](Scratch &) { return gimg_doc_clear_pixel_aspect_ratio(nullptr); });
+  add("meta_common_set_orientation", "null_meta", [](Scratch &) { return gimg_meta_common_set_orientation(nullptr, GIMG_ORIENTATION_NORMAL); });
+  add("meta_common_set_orientation", "value_out_of_range", [](Scratch & s) { return gimg_meta_common_set_orientation(s.Common(), (GIMG_Orientation)9); });
+  add("meta_common_set_orientation", "negative_value", [](Scratch & s) { return gimg_meta_common_set_orientation(s.Common(), (GIMG_Orientation)-1); });
+  add("meta_common_set_dpi", "null_meta", [](Scratch &) { return gimg_meta_common_set_dpi(nullptr, 72, 72); });
+  add("meta_common_dpi", "null_meta", [](Scratch &) { uint32_t x = 0, y = 0; return gimg_meta_common_dpi(nullptr, &x, &y); });
+  add("meta_common_dpi", "null_x", [](Scratch & s) { uint32_t y = 0; return gimg_meta_common_dpi(s.Common(), nullptr, &y); });
+  add("meta_common_dpi", "null_y", [](Scratch & s) { uint32_t x = 0; return gimg_meta_common_dpi(s.Common(), &x, nullptr); });
+  add("stream_output_buffer", "null_stream", [](Scratch &) { const void * p = nullptr; return gimg_stream_output_buffer(nullptr, &p, &g_n); });
+  add("stream_output_buffer", "null_data", [](Scratch & s) { return gimg_stream_output_buffer(s.WrittenOutput(), nullptr, &g_n); });
+  add("stream_output_buffer", "null_size", [](Scratch & s) { const void * p = nullptr; return gimg_stream_output_buffer(s.WrittenOutput(), &p, nullptr); });
+  add("stream_output_buffer", "input_stream", [](Scratch & s) { const void * p = nullptr; return gimg_stream_output_buffer(s.Input(), &p, &g_n); });
+  add("stream_output_buffer", "callback_output_stream", [](Scratch & s) { GIMG_Stream_Callbacks cb = GIMG_STREAM_CALLBACKS_INIT; cb.write = [](void *, const void *, size_t n, size_t * w) { *w = n; return GIMG_OK; }; GIMG_Stream * st = nullptr; if (gimg_stream_create_callbacks(&cb, &st) != GIMG_OK) return GIMG_ERR_OOM; s.streams.push_back(st); const void * p = nullptr; return gimg_stream_output_buffer(st, &p, &g_n); });
+
   // ---------------------------------------------------------------- diagnostics
   add("diagnostics_append", "null_list", [](Scratch &) { return gimg_diagnostics_append(nullptr, "png", 0, 0, GIMG_DIAG_WARNING, nullptr); });
   add("diagnostics_append", "not_initialised", [](Scratch &) { GIMG_Diagnostics d; std::memset(&d, 0, sizeof d); return gimg_diagnostics_append(&d, "png", 0, 0, GIMG_DIAG_WARNING, nullptr); });
@@ -420,7 +473,7 @@ std::vector<Row> Rows() {
   add("item_decode", "null_item", [](Scratch &) { return gimg_item_decode(nullptr, nullptr, &g_out); });
   add("item_decode", "null_out", [](Scratch & s) { return gimg_item_decode(gimg_doc_item(s.Loaded("png"), 0), nullptr, nullptr); });
   add("item_decode", "built_in_memory", [](Scratch & s) { return gimg_item_decode(gimg_doc_item(s.EmptyDoc(), 0), nullptr, &g_out); });
-  add("item_decode", "copied_document", [](Scratch & s) { GIMG_Doc * c = nullptr; if (gimg_doc_copy(s.Loaded("png"), &c) != GIMG_OK) return GIMG_ERR_OOM; s.docs.push_back(c); gimg_item_set_raster(gimg_doc_item(c, 0), nullptr); return gimg_item_decode(gimg_doc_item(c, 0), nullptr, &g_out); });
+  add("item_decode", "copied_document", [](Scratch & s) { GIMG_Doc * c = nullptr; if (gimg_doc_copy(s.Loaded("png"), &c) != GIMG_OK) return GIMG_ERR_OOM; s.docs.push_back(c); if (gimg_item_set_raster(gimg_doc_item(c, 0), nullptr) != GIMG_OK) return GIMG_ERR_INTERNAL; return gimg_item_decode(gimg_doc_item(c, 0), nullptr, &g_out); });
   add("item_decode", "options_not_initialised", [](Scratch & s) { GIMG_Decode_Options o; std::memset(&o, 0, sizeof o); return gimg_item_decode(gimg_doc_item(s.Loaded("png"), 0), &o, &g_out); });
   add("item_ensure_decoded", "null_item", [](Scratch &) { return gimg_item_ensure_decoded(nullptr, nullptr); });
   add("item_ensure_decoded", "built_in_memory", [](Scratch & s) { return gimg_item_ensure_decoded(gimg_doc_item(s.EmptyDoc(), 0), nullptr); });
@@ -587,6 +640,205 @@ TEST_P(ArgumentErrors, ReturnsTheCodeTheContractGivesIt) {
 INSTANTIATE_TEST_SUITE_P(EveryFunction, ArgumentErrors,
     testing::ValuesIn(AllRows()), RowName);
 
+// ------------------------------------------------------ setters, past the code
+
+// A refused setter leaves the object as it was, and one handed a value in
+// range stores it: a refusal that stored anyway, or a setter that refused a
+// value it should take, would each pass the rows above.
+TEST(SetterRefusals, LeaveTheObjectAsItWas) {
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_doc_create(&doc));
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_item_count(doc, 3));
+  GIMG_Item * item = gimg_doc_item(doc, 2);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_dispose_op(item, GIMG_DISPOSE_PREVIOUS));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_blend_op(item, GIMG_BLEND_OVER));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_role(item, GIMG_ITEM_THUMBNAIL, 0));
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
+
+  EXPECT_EQ(GIMG_ERR_INVALID,
+      gimg_item_set_dispose_op(item, GIMG_DISPOSE_OP_COUNT));
+  EXPECT_EQ(GIMG_DISPOSE_PREVIOUS, gimg_item_dispose_op(item));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_set_blend_op(item, GIMG_BLEND_OP_COUNT));
+  EXPECT_EQ(GIMG_BLEND_OVER, gimg_item_blend_op(item));
+  EXPECT_EQ(GIMG_ERR_INVALID,
+      gimg_item_set_role(item, GIMG_ITEM_ROLE_COUNT, 0));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_set_role(item, GIMG_ITEM_LEVEL, 2));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_set_role(item, GIMG_ITEM_LEVEL, 3));
+  EXPECT_EQ(GIMG_ITEM_THUMBNAIL, gimg_item_role(item));
+  EXPECT_EQ(0u, gimg_item_role_subject(item));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_doc_set_pixel_aspect_ratio(doc, 0, 3));
+  uint32_t num = 0, den = 0;
+  EXPECT_EQ(1, gimg_doc_pixel_aspect_ratio(doc, &num, &den));
+  EXPECT_EQ(2u, num);
+  EXPECT_EQ(1u, den);
+
+  GIMG_Meta_Common * meta = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_doc_ensure_meta_common(doc, &meta));
+  ASSERT_EQ(GIMG_OK,
+      gimg_meta_common_set_orientation(meta, GIMG_ORIENTATION_ROTATE_180));
+  EXPECT_EQ(GIMG_ERR_INVALID,
+      gimg_meta_common_set_orientation(meta, (GIMG_Orientation)9));
+  EXPECT_EQ(GIMG_ORIENTATION_ROTATE_180, gimg_meta_common_orientation(meta));
+
+  // Out-parameters are not written when the call is refused.
+  uint16_t a = 7, b = 7;
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_frame_delay(nullptr, &a, &b));
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_hotspot(nullptr, &a, &b));
+  EXPECT_EQ(7u, a);
+  EXPECT_EQ(7u, b);
+  uint32_t x = 7, y = 7;
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_meta_common_dpi(nullptr, &x, &y));
+  EXPECT_EQ(7u, x);
+  EXPECT_EQ(7u, y);
+  gimg_doc_destroy(doc);
+}
+
+// The edges of every range are accepted, and each value set is read back.
+TEST(SetterRefusals, TakeEveryValueTheirRangeHolds) {
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_doc_create(&doc));
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_item_count(doc, 2));
+  GIMG_Item * item = gimg_doc_item(doc, 1);
+  for (int op = 0; op < GIMG_DISPOSE_OP_COUNT; op++) {
+    EXPECT_EQ(GIMG_OK, gimg_item_set_dispose_op(item, (GIMG_Dispose_Op)op));
+    EXPECT_EQ(op, (int)gimg_item_dispose_op(item));
+  }
+  for (int op = 0; op < GIMG_BLEND_OP_COUNT; op++) {
+    EXPECT_EQ(GIMG_OK, gimg_item_set_blend_op(item, (GIMG_Blend_Op)op));
+    EXPECT_EQ(op, (int)gimg_item_blend_op(item));
+  }
+  for (int role = 0; role < GIMG_ITEM_ROLE_COUNT; role++) {
+    // A subject that is not the item: ignored for an image and a frame.
+    EXPECT_EQ(GIMG_OK, gimg_item_set_role(item, (GIMG_Item_Role)role, 0));
+    EXPECT_EQ(role, (int)gimg_item_role(item));
+    const bool of = role != GIMG_ITEM_IMAGE && role != GIMG_ITEM_FRAME;
+    EXPECT_EQ(of ? 0u : 1u, gimg_item_role_subject(item));
+  }
+  // An image or a frame names no subject, so any number is fine there.
+  EXPECT_EQ(GIMG_OK, gimg_item_set_role(item, GIMG_ITEM_FRAME, 99));
+  EXPECT_EQ(1u, gimg_item_role_subject(item));
+  GIMG_Meta_Common * meta = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_doc_ensure_meta_common(doc, &meta));
+  for (int o = GIMG_ORIENTATION_UNKNOWN; o <= GIMG_ORIENTATION_ROTATE_90_CCW;
+       o++) {
+    EXPECT_EQ(GIMG_OK, gimg_meta_common_set_orientation(meta, (GIMG_Orientation)o));
+    EXPECT_EQ(o, (int)gimg_meta_common_orientation(meta));
+  }
+  // A density along one axis only is a file's to state, and is kept.
+  EXPECT_EQ(GIMG_OK, gimg_meta_common_set_dpi(meta, 0, 300));
+  uint32_t x = 1, y = 1;
+  EXPECT_EQ(GIMG_OK, gimg_meta_common_dpi(meta, &x, &y));
+  EXPECT_EQ(0u, x);
+  EXPECT_EQ(300u, y);
+  EXPECT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, UINT32_MAX, 1));
+  EXPECT_EQ(GIMG_OK, gimg_doc_clear_pixel_aspect_ratio(doc));
+  EXPECT_EQ(0, gimg_doc_pixel_aspect_ratio(doc, nullptr, nullptr));
+  EXPECT_EQ(GIMG_OK, gimg_item_set_frame_delay(item, UINT16_MAX, 0));
+  uint16_t n = 1, d = 1;
+  EXPECT_EQ(GIMG_OK, gimg_item_frame_delay(item, &n, &d));
+  EXPECT_EQ(UINT16_MAX, n);
+  EXPECT_EQ(0u, d);
+  EXPECT_EQ(GIMG_OK, gimg_item_share_doc_meta(gimg_doc_item(doc, 0)));
+  gimg_doc_destroy(doc);
+}
+
+// gimg_stream_output_buffer() answers a memory output stream with nothing
+// written - which is what every refused stream used to look like - as OK.
+TEST(SetterRefusals, AnEmptyOutputStreamIsNotAnError) {
+  GIMG_Stream * out = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_stream_create_memory_output(&out));
+  const void * p = nullptr;
+  size_t n = 99;
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
+  EXPECT_EQ(0u, n);
+  gimg_stream_destroy(out);
+}
+
+/** An allocator that counts the blocks it has given out and not had back. */
+struct Counting {
+  GIMG_Allocator a{};
+  long outstanding = 0;
+  long frees = 0;
+  Counting() {
+    a.ctx = this;
+    a.malloc_fn = [](void * c, size_t n) -> void * {
+      static_cast<Counting *>(c)->outstanding++;
+      return std::malloc(n ? n : 1u);
+    };
+    a.calloc_fn = [](void * c, size_t k, size_t n) -> void * {
+      static_cast<Counting *>(c)->outstanding++;
+      return std::calloc(k ? k : 1u, n ? n : 1u);
+    };
+    a.realloc_fn = [](void * c, void * p, size_t n) -> void * {
+      if (!p) {
+        static_cast<Counting *>(c)->outstanding++;
+      }
+      return std::realloc(p, n ? n : 1u);
+    };
+    a.free_fn = [](void * c, void * p) {
+      if (p) {
+        static_cast<Counting *>(c)->outstanding--;
+        static_cast<Counting *>(c)->frees++;
+      }
+      std::free(p);
+    };
+  }
+};
+
+// An attached raster is its item's. Attaching it again, or destroying it, used
+// to free it while the item still held it (a use after free, then a double
+// free when the document went); attaching it to a second item did the same.
+TEST(SetterRefusals, AnAttachedRasterIsTheItemsAlone) {
+  Counting c;
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_raster_create_with_allocator(&c.a, 4, 4,
+      &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r));
+  GIMG_Doc * one = nullptr;
+  GIMG_Doc * two = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_doc_create(&one));
+  ASSERT_EQ(GIMG_OK, gimg_doc_create(&two));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(one, 0), r));
+  const long held = c.outstanding;
+
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(one, 0), r));
+  // ASSERT: past a free, r is not memory the test may read.
+  ASSERT_EQ(0, c.frees) << "attaching the raster an item holds freed it";
+  EXPECT_EQ(r, gimg_item_raster(gimg_doc_item(one, 0)));
+
+  gimg_raster_destroy(r);
+  ASSERT_EQ(0, c.frees) << "destroying an attached raster freed it";
+
+  // ASSERT: two items holding one raster would free it twice.
+  ASSERT_EQ(GIMG_ERR_INVALID, gimg_item_set_raster(gimg_doc_item(two, 0), r));
+  EXPECT_EQ(nullptr, gimg_item_raster(gimg_doc_item(two, 0)));
+  EXPECT_EQ(held, c.outstanding);
+
+  // Cleared, it is freed once, by the item.
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(one, 0), nullptr));
+  EXPECT_EQ(0, c.outstanding);
+  gimg_doc_destroy(two);
+  gimg_doc_destroy(one);
+  EXPECT_EQ(0, c.outstanding);
+}
+
+// What makes a raster an item's is the item holding it, not where it came
+// from: a copy of an attached raster is the caller's to attach or destroy.
+TEST(SetterRefusals, ACopyOfAnAttachedRasterIsTheCallers) {
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_doc_create(&doc));
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_raster_create(2, 2, &GIMG_PIXEL_GRAY8,
+      GIMG_RASTER_OWNED, nullptr, 0, &r));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
+  GIMG_Raster * copy = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_raster_copy(r, &copy));
+  GIMG_Doc * other = nullptr;
+  ASSERT_EQ(GIMG_OK, gimg_doc_create(&other));
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(other, 0), copy));
+  gimg_doc_destroy(other);
+  gimg_doc_destroy(doc);
+}
+
 // ------------------------------------------------------------------- sweeps
 
 /** Every raster format a caller can build, the built-ins and odd ones. */
@@ -655,14 +907,15 @@ TEST(ArgumentErrorSweeps, NoSaveOfADocumentWithEmptyOrOddItemsIsInternal) {
         ASSERT_EQ(gimg_doc_set_item_count(d, 3), GIMG_OK);
         for (size_t i = 1; i < 3; i++) {
           GIMG_Item * item = gimg_doc_item(d, i);
-          gimg_item_set_role(item, static_cast<GIMG_Item_Role>(role), 0);
+          ASSERT_EQ(GIMG_OK,
+              gimg_item_set_role(item, static_cast<GIMG_Item_Role>(role), 0));
           if (filled) {
             GIMG_Raster * r = nullptr;
             ASSERT_EQ(gimg_raster_create(i == 1 ? 9 : 2, i == 1 ? 9 : 2,
                           i == 1 ? &GIMG_PIXEL_RGBA8 : &GIMG_PIXEL_GRAY8,
                           GIMG_RASTER_OWNED, nullptr, 0, &r),
                 GIMG_OK);
-            gimg_item_set_raster(item, r);
+            ASSERT_EQ(GIMG_OK, gimg_item_set_raster(item, r));
           }
         }
         const GIMG_Result r = gimg_doc_save(d, s.Output(), f, nullptr, nullptr);

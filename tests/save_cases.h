@@ -152,7 +152,7 @@ inline void attach_common(GIMG_Doc * doc) {
   GIMG_Meta_Common * meta = nullptr;
   if (gimg_doc_ensure_meta_common(doc, &meta) != GIMG_OK || !meta) { return; }
   EXPECT_EQ(gimg_meta_common_set_description(meta, "a description worth writing"), GIMG_OK);
-  gimg_meta_common_set_dpi(meta, 300u, 300u);
+  EXPECT_EQ(GIMG_OK, gimg_meta_common_set_dpi(meta, 300u, 300u));
 }
 
 /**
@@ -226,9 +226,9 @@ inline void make_animation(GIMG_Doc * doc) {
   if (gimg_doc_set_item_count(doc, 3u) != GIMG_OK) { return; }
   first = gimg_doc_item(doc, 0);
   if (!first) { return; }
-  gimg_item_set_frame_delay(first, 10u, 100u);
-  gimg_item_set_dispose_op(first, GIMG_DISPOSE_NONE);
-  gimg_item_set_blend_op(first, GIMG_BLEND_SOURCE);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_frame_delay(first, 10u, 100u));
+  EXPECT_EQ(GIMG_OK, gimg_item_set_dispose_op(first, GIMG_DISPOSE_NONE));
+  EXPECT_EQ(GIMG_OK, gimg_item_set_blend_op(first, GIMG_BLEND_SOURCE));
   const GIMG_Dispose_Op dispose[2] = {
       GIMG_DISPOSE_BACKGROUND, GIMG_DISPOSE_PREVIOUS};
   const GIMG_Blend_Op blend[2] = {GIMG_BLEND_OVER, GIMG_BLEND_SOURCE};
@@ -259,11 +259,12 @@ inline void make_animation(GIMG_Doc * doc) {
         }
       }
     }
-    gimg_item_set_frame_delay(item, (uint16_t)(20u * i), 100u);
-    gimg_item_set_dispose_op(item, dispose[i - 1u]);
-    gimg_item_set_blend_op(item, blend[i - 1u]);
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(item, (uint16_t)(20u * i), 100u));
+    EXPECT_EQ(GIMG_OK, gimg_item_set_dispose_op(item, dispose[i - 1u]));
+    EXPECT_EQ(GIMG_OK, gimg_item_set_blend_op(item, blend[i - 1u]));
   }
-  gimg_doc_set_loop_count(doc, 3u);
+  EXPECT_EQ(GIMG_OK, gimg_doc_set_loop_count(doc, 3u));
 }
 
 /**

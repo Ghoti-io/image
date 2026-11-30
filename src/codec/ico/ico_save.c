@@ -38,6 +38,7 @@
 #include "../codec_internal.h"
 #include "../../meta/meta_loss.h"
 #include "ico_internal.h"
+#include "../../core/result_internal.h"
 
 static void ico_write_u16(unsigned char * p, uint16_t v) {
   p[0] = (unsigned char)(v & 0xFFu);
@@ -230,8 +231,8 @@ GIMG_NODISCARD static GIMG_Result ico_encode_png(const GIMG_Allocator * alloc,
   }
   const void * data = NULL;
   size_t n = 0;
-  gimg_stream_output_buffer(stream, &data, &n);
-  if (!data || n == 0u) {
+  if (gimg_stream_output_buffer(stream, &data, &n) != GIMG_OK || !data ||
+      n == 0u) {
     gimg_stream_destroy(stream);
     return GIMG_ERR_INTERNAL;
   }
@@ -291,7 +292,10 @@ GIMG_NODISCARD GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * do
       continue;
     }
     uint16_t hx = 0, hy = 0;
-    gimg_item_hotspot(item, &hx, &hy);
+    if (gimg_item_hotspot(item, &hx, &hy) != GIMG_OK) {
+      gimg_free(alloc, indices);
+      return GIMG_ERR_INTERNAL; // An item of the document: never NULL.
+    }
     if (hx || hy) {
       any_hotspot = 1;
     }
@@ -355,7 +359,14 @@ GIMG_NODISCARD GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * do
     }
     payloads[i].width = gimg_raster_width(raster);
     payloads[i].height = gimg_raster_height(raster);
-    gimg_item_hotspot(item, &payloads[i].hotspot_x, &payloads[i].hotspot_y);
+    r = gimg_own_call(gimg_item_hotspot(
+        item, &payloads[i].hotspot_x, &payloads[i].hotspot_y));
+    if (r != GIMG_OK) {
+      if (owned) {
+        gimg_raster_destroy(raster);
+      }
+      break;
+    }
     // A directory entry states a size in one byte, where 0 means 256; a
     // larger picture cannot be described, and its DIB would disagree with
     // the entry that points at it.

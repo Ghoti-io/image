@@ -73,14 +73,14 @@ Bytes file_of(const char * format) {
   }
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Stream * out = nullptr;
   EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   EXPECT_EQ(gimg_doc_save(doc, out, format, nullptr, nullptr), GIMG_OK)
       << format;
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes b(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);

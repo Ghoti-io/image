@@ -35,6 +35,7 @@
 #include "../core/alloc_internal.h"
 #include "../core/limits_guard_internal.h"
 #include "../core/safe_math_internal.h"
+#include "../raster/raster_internal.h"
 #include "doc_internal.h"
 
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_create(GIMG_Doc ** out_doc) {
@@ -93,7 +94,7 @@ GIMG_API void gimg_doc_destroy(GIMG_Doc * doc) {
   if (doc->items) {
     for (size_t i = 0; i < doc->item_count; i++) {
       if (doc->items[i].raster) {
-        gimg_raster_destroy(doc->items[i].raster);
+        gimg_raster_destroy_attached(doc->items[i].raster);
         doc->items[i].raster = NULL;
       }
       gimg_item_drop_own_meta(&doc->items[i]);
@@ -154,7 +155,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_item_count(GIMG_Doc * doc, size
   if (count < doc->item_count) {
     for (size_t i = count; i < doc->item_count; i++) {
       if (doc->items[i].raster) {
-        gimg_raster_destroy(doc->items[i].raster);
+        gimg_raster_destroy_attached(doc->items[i].raster);
       }
       gimg_item_drop_own_meta(&doc->items[i]);
     }
@@ -184,20 +185,23 @@ GIMG_API int gimg_doc_loop_count(const GIMG_Doc * doc, uint32_t * out_count) {
   return 1;
 }
 
-GIMG_API void gimg_doc_set_loop_count(GIMG_Doc * doc, uint32_t count) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_loop_count(
+    GIMG_Doc * doc, uint32_t count) {
   if (!doc) {
-    return;
+    return GIMG_ERR_INVALID;
   }
   doc->loop_count = count;
   doc->has_loop_count = 1;
+  return GIMG_OK;
 }
 
-GIMG_API void gimg_doc_clear_loop_count(GIMG_Doc * doc) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_loop_count(GIMG_Doc * doc) {
   if (!doc) {
-    return;
+    return GIMG_ERR_INVALID;
   }
   doc->loop_count = 0;
   doc->has_loop_count = 0;
+  return GIMG_OK;
 }
 
 GIMG_API int gimg_doc_background_color(
@@ -211,21 +215,24 @@ GIMG_API int gimg_doc_background_color(
   return 1;
 }
 
-GIMG_API void gimg_doc_set_background_color(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_background_color(
     GIMG_Doc * doc, const uint8_t * rgba) {
   if (!doc || !rgba) {
-    return;
+    return GIMG_ERR_INVALID;
   }
   memcpy(doc->background, rgba, sizeof(doc->background));
   doc->has_background = 1;
+  return GIMG_OK;
 }
 
-GIMG_API void gimg_doc_clear_background_color(GIMG_Doc * doc) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_background_color(
+    GIMG_Doc * doc) {
   if (!doc) {
-    return;
+    return GIMG_ERR_INVALID;
   }
   memset(doc->background, 0, sizeof(doc->background));
   doc->has_background = 0;
+  return GIMG_OK;
 }
 
 GIMG_API int gimg_doc_pixel_aspect_ratio(
@@ -242,103 +249,126 @@ GIMG_API int gimg_doc_pixel_aspect_ratio(
   return 1;
 }
 
-GIMG_API void gimg_doc_set_pixel_aspect_ratio(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_set_pixel_aspect_ratio(
     GIMG_Doc * doc, uint32_t num, uint32_t den) {
   // A zero term is not a ratio, and storing one would hand the caller a
   // division by zero later dressed up as an answer.
   if (!doc || num == 0u || den == 0u) {
-    return;
+    return GIMG_ERR_INVALID;
   }
   doc->aspect_num = num;
   doc->aspect_den = den;
   doc->has_aspect = 1;
+  return GIMG_OK;
 }
 
-GIMG_API void gimg_doc_clear_pixel_aspect_ratio(GIMG_Doc * doc) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_clear_pixel_aspect_ratio(
+    GIMG_Doc * doc) {
   if (!doc) {
-    return;
+    return GIMG_ERR_INVALID;
   }
   doc->aspect_num = 0;
   doc->aspect_den = 0;
   doc->has_aspect = 0;
+  return GIMG_OK;
 }
 
-GIMG_API void gimg_item_frame_delay(
-    const GIMG_Item * item, uint16_t * num, uint16_t * den) {
-  if (!item) {
-    if (num) {
-      *num = 0;
-    }
-    if (den) {
-      *den = 0;
-    }
-    return;
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_frame_delay(
+    const GIMG_Item * item, uint16_t * out_num, uint16_t * out_den) {
+  if (!item || !out_num || !out_den) {
+    return GIMG_ERR_INVALID;
   }
-  if (num) {
-    *num = item->frame_delay_num;
-  }
-  if (den) {
-    *den = item->frame_delay_den;
-  }
+  *out_num = item->frame_delay_num;
+  *out_den = item->frame_delay_den;
+  return GIMG_OK;
 }
 
-GIMG_API void gimg_item_set_frame_delay(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_frame_delay(
     GIMG_Item * item, uint16_t num, uint16_t den) {
-  if (item) {
-    item->frame_delay_num = num;
-    item->frame_delay_den = den;
+  if (!item) {
+    return GIMG_ERR_INVALID;
   }
+  item->frame_delay_num = num;
+  item->frame_delay_den = den;
+  return GIMG_OK;
 }
 
-GIMG_API void gimg_item_hotspot(
-    const GIMG_Item * item, uint16_t * x, uint16_t * y) {
-  if (x) {
-    *x = item ? item->hotspot_x : 0u;
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_hotspot(
+    const GIMG_Item * item, uint16_t * out_x, uint16_t * out_y) {
+  if (!item || !out_x || !out_y) {
+    return GIMG_ERR_INVALID;
   }
-  if (y) {
-    *y = item ? item->hotspot_y : 0u;
-  }
+  *out_x = item->hotspot_x;
+  *out_y = item->hotspot_y;
+  return GIMG_OK;
 }
 
-GIMG_API void gimg_item_set_hotspot(GIMG_Item * item, uint16_t x, uint16_t y) {
-  if (item) {
-    item->hotspot_x = x;
-    item->hotspot_y = y;
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_hotspot(
+    GIMG_Item * item, uint16_t x, uint16_t y) {
+  if (!item) {
+    return GIMG_ERR_INVALID;
   }
+  item->hotspot_x = x;
+  item->hotspot_y = y;
+  return GIMG_OK;
 }
 
 GIMG_API GIMG_Dispose_Op gimg_item_dispose_op(const GIMG_Item * item) {
   return item ? item->dispose_op : GIMG_DISPOSE_NONE;
 }
 
-GIMG_API void gimg_item_set_dispose_op(GIMG_Item * item, GIMG_Dispose_Op op) {
-  if (item && (unsigned)op < (unsigned)GIMG_DISPOSE_OP_COUNT) {
-    item->dispose_op = op;
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_dispose_op(
+    GIMG_Item * item, GIMG_Dispose_Op op) {
+  if (!item || (unsigned)op >= (unsigned)GIMG_DISPOSE_OP_COUNT) {
+    return GIMG_ERR_INVALID;
   }
+  item->dispose_op = op;
+  return GIMG_OK;
 }
 
 GIMG_API GIMG_Blend_Op gimg_item_blend_op(const GIMG_Item * item) {
   return item ? item->blend_op : GIMG_BLEND_SOURCE;
 }
 
-GIMG_API void gimg_item_set_blend_op(GIMG_Item * item, GIMG_Blend_Op op) {
-  if (item && (unsigned)op < (unsigned)GIMG_BLEND_OP_COUNT) {
-    item->blend_op = op;
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_blend_op(
+    GIMG_Item * item, GIMG_Blend_Op op) {
+  if (!item || (unsigned)op >= (unsigned)GIMG_BLEND_OP_COUNT) {
+    return GIMG_ERR_INVALID;
   }
+  item->blend_op = op;
+  return GIMG_OK;
 }
 
 GIMG_API GIMG_Raster * gimg_item_raster(const GIMG_Item * item) {
   return item ? item->raster : NULL;
 }
 
-GIMG_API void gimg_item_set_raster(GIMG_Item * item, GIMG_Raster * raster) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_raster(
+    GIMG_Item * item, GIMG_Raster * raster) {
   if (!item) {
+    return GIMG_ERR_INVALID;
+  }
+  if (raster && raster == item->raster) {
+    // Destroying the old raster first would leave the item holding a freed
+    // one, which is what this did until 2026-11.
+    return GIMG_OK;
+  }
+  if (raster && raster->attached) {
+    return GIMG_ERR_INVALID; // Another item's: both would free it.
+  }
+  gimg_item_adopt_raster(item, raster);
+  return GIMG_OK;
+}
+
+void gimg_item_adopt_raster(GIMG_Item * item, GIMG_Raster * raster) {
+  if (raster == item->raster) {
     return;
   }
-  if (item->raster) {
-    gimg_raster_destroy(item->raster);
-  }
+  gimg_raster_destroy_attached(item->raster);
   item->raster = raster;
+  if (raster) {
+    raster->attached = true;
+  }
 }
 
 GIMG_API GIMG_Meta_Raw * gimg_doc_meta_raw(const GIMG_Doc * doc) {
@@ -509,8 +539,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_own_meta(GIMG_Item * item,
   return GIMG_OK;
 }
 
-GIMG_API void gimg_item_share_doc_meta(GIMG_Item * item) {
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_share_doc_meta(GIMG_Item * item) {
+  if (!item) {
+    return GIMG_ERR_INVALID;
+  }
   gimg_item_drop_own_meta(item);
+  return GIMG_OK;
 }
 
 /**
@@ -553,6 +587,32 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_copy(const GIMG_Doc * src, GIMG_Doc
 // codec_private — the result is
 // a synthetic document. Items without an attached raster (e.g. loaded but not
 // decoded) yield items with no raster in the copy. Caller owns the new doc.
+/** Whether @p role is one that is *of* another item, which it names. */
+static bool role_has_subject(GIMG_Item_Role role) {
+  return role != GIMG_ITEM_IMAGE && role != GIMG_ITEM_FRAME;
+}
+
+/**
+ * Copy what an item says about itself - frame delay, dispose and blend ops,
+ * role and hotspot - but not its raster or metadata. The one copy of these,
+ * for gimg_doc_copy() and gimg_item_copy() both: each used to spell them out
+ * field by field, and the role was very nearly added to only one. Assigned
+ * rather than set: the values are an item's, so already in range, and a
+ * subject is copied as it stands even where it names nothing in @p dst's
+ * document (see gimg_item_set_role()).
+ */
+static void item_copy_fields(GIMG_Item * dst, const GIMG_Item * src) {
+  dst->frame_delay_num = src->frame_delay_num;
+  dst->frame_delay_den = src->frame_delay_den;
+  dst->dispose_op = src->dispose_op;
+  dst->blend_op = src->blend_op;
+  dst->role = src->role;
+  dst->role_subject =
+      role_has_subject(src->role) ? src->role_subject : dst->index;
+  dst->hotspot_x = src->hotspot_x;
+  dst->hotspot_y = src->hotspot_y;
+}
+
 GIMG_NODISCARD static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
     const gimg_limits_guard_t * guard, const GIMG_Doc * src,
     GIMG_Doc ** out_doc) {
@@ -574,40 +634,25 @@ GIMG_NODISCARD static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
       return r;
     }
   }
-  uint8_t background[4];
-  if (gimg_doc_background_color(src, background)) {
-    gimg_doc_set_background_color(doc, background);
-  }
-  uint32_t aspect_num = 0, aspect_den = 0;
-  if (gimg_doc_pixel_aspect_ratio(src, &aspect_num, &aspect_den)) {
-    gimg_doc_set_pixel_aspect_ratio(doc, aspect_num, aspect_den);
-  }
-  uint32_t loop = 0;
-  if (gimg_doc_loop_count(src, &loop)) {
-    // Unlike codec_private, this is a property of the animation rather than of
-    // the codec that read it, so it survives into the synthetic copy - which
-    // is what makes "load, copy, save" preserve how many times to play.
-    gimg_doc_set_loop_count(doc, loop);
-  }
+  // Unlike codec_private, the loop count, background and pixel shape are
+  // properties of the picture rather than of the codec that read it, so they
+  // survive into the synthetic copy - which is what makes "load, copy, save"
+  // preserve how many times to play. Assigned, as the item fields are below:
+  // they are a document's, so already ones the setters accept.
+  memcpy(doc->background, src->background, sizeof(doc->background));
+  doc->has_background = src->has_background;
+  doc->aspect_num = src->aspect_num;
+  doc->aspect_den = src->aspect_den;
+  doc->has_aspect = src->has_aspect;
+  doc->loop_count = src->loop_count;
+  doc->has_loop_count = src->has_loop_count;
   for (size_t i = 0; i < n; i++) {
     const GIMG_Item * si = gimg_doc_item(src, i);
     GIMG_Item * di = gimg_doc_item(doc, i);
     if (!si || !di) {
       continue;
     }
-    uint16_t num = 0, den = 0;
-    gimg_item_frame_delay(si, &num, &den);
-    gimg_item_set_frame_delay(di, num, den);
-    gimg_item_set_dispose_op(di, gimg_item_dispose_op(si));
-    gimg_item_set_blend_op(di, gimg_item_blend_op(si));
-    // This loop copies an item field by field, and so does gimg_item_copy()
-    // thirty lines below.  Two spellings of one operation: a field added to
-    // GIMG_Item has to be added to both, and the role was very nearly added
-    // to only one.
-    gimg_item_set_role(di, gimg_item_role(si), gimg_item_role_subject(si));
-    uint16_t hx = 0, hy = 0;
-    gimg_item_hotspot(si, &hx, &hy);
-    gimg_item_set_hotspot(di, hx, hy);
+    item_copy_fields(di, si);
     GIMG_Raster * sr = gimg_item_raster(si);
     if (sr) {
       GIMG_Raster * copy_r = NULL;
@@ -620,7 +665,7 @@ GIMG_NODISCARD static GIMG_Result doc_copy(const GIMG_Allocator * allocator,
         *out_doc = NULL;
         return r;
       }
-      gimg_item_set_raster(di, copy_r);
+      gimg_item_adopt_raster(di, copy_r);
     }
     r = item_copy_own_meta(si, di);
     if (r != GIMG_OK) {
@@ -712,7 +757,7 @@ GIMG_NODISCARD static GIMG_Result doc_from_raster(const GIMG_Allocator * allocat
     *out_doc = NULL;
     return r;
   }
-  gimg_item_set_raster(gimg_doc_item(*out_doc, 0), copy_r);
+  gimg_item_adopt_raster(gimg_doc_item(*out_doc, 0), copy_r);
   return GIMG_OK;
 }
 
@@ -761,18 +806,24 @@ GIMG_API size_t gimg_item_role_subject(const GIMG_Item * item) {
   return item ? item->role_subject : 0u;
 }
 
-GIMG_API void gimg_item_set_role(
+GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_set_role(
     GIMG_Item * item, GIMG_Item_Role role, size_t subject) {
-  if (!item || role < 0 || role >= GIMG_ITEM_ROLE_COUNT) {
-    return;
+  if (!item || (unsigned)role >= (unsigned)GIMG_ITEM_ROLE_COUNT) {
+    return GIMG_ERR_INVALID;
+  }
+  // A thumbnail, level or alternate is of another item of its document: of
+  // itself, or of an index past the end, it is of nothing.
+  if (role_has_subject(role) &&
+      (subject == item->index || !item->doc ||
+          subject >= item->doc->item_count)) {
+    return GIMG_ERR_INVALID;
   }
   item->role = role;
   // IMAGE and FRAME are not *of* anything, so the subject is the item itself
   // rather than whatever the caller happened to pass.  That way a caller may
   // read gimg_item_role_subject() without first testing the role.
-  item->role_subject =
-      (role == GIMG_ITEM_IMAGE || role == GIMG_ITEM_FRAME) ? item->index
-                                                           : subject;
+  item->role_subject = role_has_subject(role) ? subject : item->index;
+  return GIMG_OK;
 }
 
 GIMG_NODISCARD static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
@@ -780,13 +831,6 @@ GIMG_NODISCARD static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
   if (!src_item || !dst_item) {
     return GIMG_ERR_INVALID;
   }
-  gimg_item_set_frame_delay(dst_item,
-      (uint16_t)(src_item->frame_delay_num),
-      (uint16_t)(src_item->frame_delay_den));
-  gimg_item_set_dispose_op(dst_item, src_item->dispose_op);
-  gimg_item_set_blend_op(dst_item, src_item->blend_op);
-  gimg_item_set_role(dst_item, src_item->role, src_item->role_subject);
-  gimg_item_set_hotspot(dst_item, src_item->hotspot_x, src_item->hotspot_y);
   GIMG_Raster * sr = gimg_item_raster(src_item);
   if (sr) {
     const GIMG_Allocator * alloc = dst_item->doc ? dst_item->doc->allocator
@@ -807,14 +851,16 @@ GIMG_NODISCARD static GIMG_Result item_copy(const gimg_limits_guard_t * guard,
       gimg_raster_destroy(copy_r);
       return r;
     }
-    gimg_item_set_raster(dst_item, copy_r);
+    item_copy_fields(dst_item, src_item);
+    gimg_item_adopt_raster(dst_item, copy_r);
   }
   else {
     GIMG_Result r = item_copy_own_meta(src_item, dst_item);
     if (r != GIMG_OK) {
       return r;
     }
-    gimg_item_set_raster(dst_item, NULL);
+    item_copy_fields(dst_item, src_item);
+    gimg_item_adopt_raster(dst_item, NULL);
   }
   return GIMG_OK;
 }

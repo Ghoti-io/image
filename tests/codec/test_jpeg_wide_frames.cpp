@@ -85,7 +85,7 @@ Saved save(const GIMG_Doc * doc, const GIMG_Save_Options * opts) {
   out.result = gimg_doc_save(doc, s, "jpeg", opts, &report);
   const void * buf = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(s, &buf, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &buf, &size));
   out.file.assign((const uint8_t *)buf, (const uint8_t *)buf + size);
   for (size_t i = 0; i < d.count; i++) {
     out.diags.push_back(d.items[i]);

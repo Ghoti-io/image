@@ -122,8 +122,9 @@ GIMG_Doc * doc_of(std::vector<GIMG_Raster *> frames) {
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, frames.size()), GIMG_OK);
   for (size_t i = 0; i < frames.size(); i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i), frames[i]);
-    gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), frames[i]));
+    EXPECT_EQ(GIMG_OK,
+        gimg_item_set_frame_delay(gimg_doc_item(doc, i), 5, 100));
   }
   return doc;
 }
@@ -185,7 +186,7 @@ Bytes encode(const GIMG_Doc * doc, const char * format,
   EXPECT_EQ(gimg_doc_save(doc, out, format, opts, &report), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes b(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
   return b;
@@ -352,7 +353,7 @@ TEST(PngRefusalUntouched, KeptPaletteThatTheImageHasLeft) {
   GIMG_Doc * doc = load_bytes(png);
   ASSERT_NE(doc, nullptr);
   GIMG_Raster * edited = make(16, 16, &GIMG_PIXEL_RGBA8, 5, true);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), edited);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), edited));
   GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
   opts.png_palette = GIMG_PNG_PALETTE_KEEP;
   expect_refused_untouched(doc, "png", &opts, GIMG_ERR_UNSUPPORTED);

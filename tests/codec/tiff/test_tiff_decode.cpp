@@ -548,7 +548,7 @@ TEST(TiffDecode, MetadataSurvivesALoadAndASave) {
   ASSERT_EQ(gimg_doc_save(img.doc(), out, "tiff", &opts, &rep), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
 
   GIMG_Stream * back = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(bytes, size, &back), GIMG_OK);
@@ -685,7 +685,7 @@ TEST(TiffDecode, InformationalTagsOnABigTiffMatchTheClassicRoundTrip) {
   ASSERT_EQ(gimg_doc_save(img.doc(), out, "tiff", &opts, &rep), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
   const auto * file = static_cast<const uint8_t *>(bytes);
   ASSERT_GE(size, 16u);
   EXPECT_EQ(file[0], (uint8_t)'I');

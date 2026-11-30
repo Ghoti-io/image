@@ -112,7 +112,7 @@ GIMG_Doc * doc_from_solid(uint32_t w, uint32_t h, uint8_t r, uint8_t g,
       p[3] = a;
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   return doc;
 }
 
@@ -224,7 +224,7 @@ TEST(Ico, CurHotspot) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(load_doc("cur_hotspot.cur", &doc), GIMG_OK);
   uint16_t x = 0, y = 0;
-  gimg_item_hotspot(gimg_doc_item(doc, 0), &x, &y);
+  ASSERT_EQ(GIMG_OK, gimg_item_hotspot(gimg_doc_item(doc, 0), &x, &y));
   EXPECT_EQ(x, 3u);
   EXPECT_EQ(y, 5u);
   gimg_doc_destroy(doc);
@@ -255,7 +255,7 @@ TEST(Ico, SaveRoundTrip) {
   ASSERT_EQ(load_doc("ico_16_dib_32.ico", &doc), GIMG_OK);
   GIMG_Raster * r = nullptr;
   ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &r), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   // raster ownership transferred? set_raster takes ownership — decode gave us
   // ownership, so this is correct.
   r = nullptr;
@@ -270,7 +270,7 @@ TEST(Ico, SaveRoundTrip) {
 
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   GIMG_Stream * back = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(data, size, &back), GIMG_OK);
   GIMG_Doc * round = nullptr;
@@ -289,8 +289,10 @@ TEST(Ico, SaveRefusesFrames) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-  gimg_item_set_role(gimg_doc_item(doc, 0), GIMG_ITEM_FRAME, 0);
-  gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_FRAME, 0);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 0), GIMG_ITEM_FRAME, 0));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_FRAME, 0));
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
@@ -315,7 +317,7 @@ TEST(Ico, SavePublishOpaqueDib) {
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> bytes(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   publish_for_verification("save_opaque_dib.ico", bytes, doc);
@@ -335,7 +337,7 @@ TEST(Ico, SavePublishPng) {
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> bytes(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   publish_for_verification("save_png.ico", bytes, doc);
@@ -348,8 +350,10 @@ TEST(Ico, SavePublishMultiDib) {
   GIMG_Doc * doc = nullptr;
   ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(doc, 2), GIMG_OK);
-  gimg_item_set_role(gimg_doc_item(doc, 0), GIMG_ITEM_IMAGE, 0);
-  gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_ALTERNATE, 0);
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 0), GIMG_ITEM_IMAGE, 0));
+  ASSERT_EQ(GIMG_OK,
+      gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_ALTERNATE, 0));
 
   GIMG_Raster * r16 = nullptr;
   ASSERT_EQ(gimg_raster_create(16, 16, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,
@@ -368,7 +372,7 @@ TEST(Ico, SavePublishMultiDib) {
       }
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r16);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r16));
 
   GIMG_Raster * r32 = nullptr;
   ASSERT_EQ(gimg_raster_create(32, 32, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED,
@@ -387,7 +391,7 @@ TEST(Ico, SavePublishMultiDib) {
       }
     }
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 1), r32);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 1), r32));
 
   GIMG_Stream * out = nullptr;
   ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
@@ -397,7 +401,7 @@ TEST(Ico, SavePublishMultiDib) {
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &report), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   std::vector<uint8_t> bytes(static_cast<const uint8_t *>(data),
       static_cast<const uint8_t *>(data) + size);
   publish_for_verification("save_multi_dib.ico", bytes, doc);
@@ -522,7 +526,7 @@ TEST(Ico, ACursorWhoseHotspotIsTheTopLeftPixelIsStillWrittenAsACursor) {
   ASSERT_EQ(gimg_doc_save(doc, out, "ico", &opts, &rep), GIMG_OK);
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &data, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &data, &size));
   ASSERT_GE(size, 6u);
   EXPECT_EQ(static_cast<const uint8_t *>(data)[2], 2) << "type 2 is a cursor";
   gimg_stream_destroy(out);
@@ -545,7 +549,7 @@ TEST(Ico, ASixteenBitRasterIsNarrowedAndWritten) {
     for (size_t k = 0; k < 4u * 4u * 4u; k++) {
       px[k] = (k % 4u == 3u) ? 65535u : 40000u;
     }
-    gimg_item_set_raster(gimg_doc_item(doc, 0), ras);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), ras));
     GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
     opts.ico_payload = payload;
     GIMG_Save_Report rep = GIMG_SAVE_REPORT_INIT;

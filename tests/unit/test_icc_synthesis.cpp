@@ -86,7 +86,7 @@ GIMG_Raster * stating(GCOL_Primaries primaries, GCOL_Transfer transfer,
     gimg_raster_destroy(raster);
     return ::testing::AssertionFailure() << "gimg_doc_create";
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * stream = nullptr;
   if (gimg_stream_create_memory_output(&stream) != GIMG_OK) {
     gimg_doc_destroy(doc);
@@ -99,7 +99,7 @@ GIMG_Raster * stating(GCOL_Primaries primaries, GCOL_Transfer transfer,
   if (r == GIMG_OK) {
     const void * bytes = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &bytes, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
     out.assign(static_cast<const uint8_t *>(bytes),
         static_cast<const uint8_t *>(bytes) + size);
   }
@@ -645,7 +645,7 @@ TEST(JpegSynthesizedIcc, ACalibratedBmpReachesAJpegStillSayingSo) {
   ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(out, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
   jpeg.assign(static_cast<const uint8_t *>(bytes),
       static_cast<const uint8_t *>(bytes) + size);
   gimg_stream_destroy(out);

@@ -151,7 +151,7 @@ GIMG_Doc * doc_of(GIMG_Raster * r) {
     gimg_raster_destroy(r);
     return doc;
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   return doc;
 }
 
@@ -215,7 +215,7 @@ GIMG_Doc * build(Source source) {
     EXPECT_EQ(gimg_doc_save(src, out, "png", nullptr, nullptr), GIMG_OK);
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
     g_paletted.assign(static_cast<const uint8_t *>(p),
         static_cast<const uint8_t *>(p) + n);
     gimg_stream_destroy(out);
@@ -232,7 +232,8 @@ GIMG_Doc * build(Source source) {
     EXPECT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
     gimg_stream_destroy(in);
     if (doc) {
-      gimg_item_set_raster(gimg_doc_item(doc, 0), make(64, 64, &GIMG_PIXEL_RGBA8));
+      EXPECT_EQ(GIMG_OK,
+          gimg_item_set_raster(gimg_doc_item(doc, 0), make(64, 64, &GIMG_PIXEL_RGBA8)));
     }
     return doc;
   }
@@ -805,7 +806,7 @@ TEST(SaveOptionValues, TheLastValueOfARangeIsNotItsNeighbour) {
     EXPECT_EQ(gimg_doc_save(rgba, out, f, &o, nullptr), GIMG_OK);
     const void * p = nullptr;
     size_t n = 0;
-    gimg_stream_output_buffer(out, &p, &n);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
     Bytes b(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
     gimg_stream_destroy(out);
     return b;

@@ -125,7 +125,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
   out.result = gimg_doc_save(doc, s, format, opts ? opts : &defaults, &report);
   const void * buf = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(s, &buf, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &buf, &size));
   out.file.assign((const uint8_t *)buf, (const uint8_t *)buf + size);
   for (size_t i = 0; i < d.count; i++) {
     out.diags.push_back(d.items[i]);
@@ -959,8 +959,8 @@ TEST(TiffInkSave, AMeaninglessSecondPageRefusesTheWholeFile) {
       src);
   ASSERT_EQ(src.decode, GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(src.doc, 2), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(src.doc, 1),
-      ink_raster(2, 2, 2, 8, GCOL_CMYK_POLARITY_UNKNOWN));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src.doc, 1),
+      ink_raster(2, 2, 2, 8, GCOL_CMYK_POLARITY_UNKNOWN)));
   const Saved t = save(src.doc, "tiff");
   EXPECT_EQ(t.result, GIMG_ERR_UNSUPPORTED);
   EXPECT_TRUE(t.file.empty());
@@ -980,10 +980,10 @@ TEST(TiffInkSave, InkNamesGoOnEveryPageTheyDescribe) {
       src);
   ASSERT_EQ(src.decode, GIMG_OK);
   ASSERT_EQ(gimg_doc_set_item_count(src.doc, 3), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(src.doc, 1),
-      ink_raster(2, 2, 3, 8, GCOL_CMYK_POLARITY_REFLECTION));
-  gimg_item_set_raster(gimg_doc_item(src.doc, 2),
-      ink_raster(2, 2, 3, 8, GCOL_CMYK_POLARITY_REFLECTION));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src.doc, 1),
+      ink_raster(2, 2, 3, 8, GCOL_CMYK_POLARITY_REFLECTION)));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src.doc, 2),
+      ink_raster(2, 2, 3, 8, GCOL_CMYK_POLARITY_REFLECTION)));
   GIMG_Meta_Raw * own = nullptr;
   ASSERT_EQ(gimg_item_ensure_own_meta(gimg_doc_item(src.doc, 2), &own, nullptr),
       GIMG_OK);
@@ -1022,8 +1022,8 @@ TEST(TiffInkSave, InkNamesThatDoNotNameThePageAreReportedNotWritten) {
       src);
   ASSERT_EQ(src.decode, GIMG_OK);
   // The caller put a page of two inks where the named three were.
-  gimg_item_set_raster(gimg_doc_item(src.doc, 0),
-      ink_raster(2, 2, 2, 8, GCOL_CMYK_POLARITY_REFLECTION));
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src.doc, 0),
+      ink_raster(2, 2, 2, 8, GCOL_CMYK_POLARITY_REFLECTION)));
   const Saved t = save(src.doc, "tiff");
   ASSERT_EQ(t.result, GIMG_OK) << listed(t);
   const std::vector<Directory> dirs = directories(t.file);
@@ -1082,7 +1082,7 @@ TEST(TiffInkSave, ASaveAsAnotherFormatStillReportsTheNames) {
       GIMG_OK);
   std::memset(gimg_raster_pixels(rgba), 0x80,
       gimg_raster_stride_bytes(rgba) * 2u);
-  gimg_item_set_raster(gimg_doc_item(src.doc, 0), rgba);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(src.doc, 0), rgba));
   const Saved t = save(src.doc, "png");
   ASSERT_EQ(t.result, GIMG_OK) << listed(t);
   EXPECT_NE(native_loss(t), "") << listed(t);

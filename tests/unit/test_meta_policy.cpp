@@ -53,7 +53,7 @@ GIMG_Result save_webp(const Bytes & exif, GIMG_Meta_Policy policy,
                 4, 4, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r),
       GIMG_OK);
   memset(gimg_raster_pixels(r), 0xFF, gimg_raster_stride_bytes(r) * 4u);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Meta_Raw * raw = nullptr;
   EXPECT_EQ(gimg_doc_ensure_meta_raw(doc, &raw), GIMG_OK);
   EXPECT_NE(raw, nullptr);
@@ -73,7 +73,7 @@ GIMG_Result save_webp(const Bytes & exif, GIMG_Meta_Policy policy,
   GIMG_Result res = gimg_doc_save(doc, out, "webp", &opts, &report);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   file.assign((const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);
@@ -125,7 +125,7 @@ GIMG_Result save_tiff(GIMG_Meta_Policy policy, Bytes & file) {
   EXPECT_EQ(gimg_raster_create(
                 4, 4, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   GIMG_Meta_Common * common = nullptr;
   EXPECT_EQ(gimg_doc_ensure_meta_common(doc, &common), GIMG_OK);
   EXPECT_NE(common, nullptr);
@@ -148,7 +148,7 @@ GIMG_Result save_tiff(GIMG_Meta_Policy policy, Bytes & file) {
   GIMG_Result res = gimg_doc_save(doc, out, "tiff", &opts, &report);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   file.assign((const uint8_t *)p, (const uint8_t *)p + n);
   gimg_stream_destroy(out);
   gimg_doc_destroy(doc);

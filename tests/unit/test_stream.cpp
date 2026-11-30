@@ -205,7 +205,7 @@ TEST(StreamMemory, AFailedOutputStreamRefusesToWrite) {
   // reports, and what gimg_stream_size() answers.
   const void * written = nullptr;
   size_t written_size = 99;
-  gimg_stream_output_buffer(s, &written, &written_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &written, &written_size));
   EXPECT_EQ(written_size, 3u) << "none of that changed the contents";
   EXPECT_EQ(gimg_stream_size(s), 3u);
 
@@ -236,7 +236,7 @@ TEST(StreamMemory, AFailedOutputStreamRefusesToWrite) {
   n = 99;
   EXPECT_EQ(gimg_stream_write(s, payload, sizeof(payload), &n), GIMG_ERR_OOM);
   EXPECT_EQ(n, 0u) << "a failed write must not claim to have written anything";
-  gimg_stream_output_buffer(s, &written, &written_size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &written, &written_size));
   EXPECT_EQ(written_size, 3u)
       << "and it must not have written anything either";
   EXPECT_EQ(gimg_stream_size(s), 3u);
@@ -299,7 +299,7 @@ GIMG_Allocator poison_allocator() {
 std::vector<uint8_t> contents(const GIMG_Stream * s) {
   const void * data = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(s, &data, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &data, &size));
   const uint8_t * p = static_cast<const uint8_t *>(data);
   return p ? std::vector<uint8_t>(p, p + size) : std::vector<uint8_t>();
 }
@@ -452,9 +452,10 @@ size_t file_size(void * ctx) {
 // Every other kind of stream against the same rules. A sink of the caller's
 // over a POSIX file - the file kind, since this library opens none itself -
 // gets its size and its gaps from the file, and agrees with the memory output
-// stream byte for byte. One with no size callback does not know its size, and
-// output_buffer answers nothing for it (until 2026-11 it answered the byte
-// count with a NULL buffer). An input memory stream's size is the length it
+// stream byte for byte. One with no size callback does not know its size.
+// output_buffer refuses either with GIMG_ERR_INVALID, writing nothing: the
+// bytes are the caller's, not in a buffer of the library's (until 2026-11 it
+// answered the byte count with a NULL buffer, then NULL and 0). An input memory stream's size is the length it
 // was given, a seek to its end reads nothing, and one past its end names
 // bytes it does not hold.
 TEST(StreamOutput, EveryStreamKindFollowsTheSameRules) {
@@ -472,9 +473,9 @@ TEST(StreamOutput, EveryStreamKindFollowsTheSameRules) {
   EXPECT_EQ(gimg_stream_tell(s), 40u);
   const void * data = (const void *)0x1;
   size_t size = 99;
-  gimg_stream_output_buffer(s, &data, &size);
-  EXPECT_EQ(data, nullptr);
-  EXPECT_EQ(size, 0u);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_stream_output_buffer(s, &data, &size));
+  EXPECT_EQ(data, (const void *)0x1);
+  EXPECT_EQ(size, 99u);
   gimg_stream_destroy(s);
   ASSERT_EQ(fflush(file), 0);
   ASSERT_EQ(fseek(file, 0, SEEK_SET), 0);
@@ -492,8 +493,8 @@ TEST(StreamOutput, EveryStreamKindFollowsTheSameRules) {
   put(s, "AB");
   EXPECT_EQ(gimg_stream_size(s), GIMG_STREAM_SIZE_UNKNOWN);
   EXPECT_EQ(gimg_stream_seek(s, 10u), GIMG_ERR_UNSUPPORTED);
-  gimg_stream_output_buffer(s, &data, &size);
-  EXPECT_EQ(size, 0u);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_stream_output_buffer(s, &data, &size));
+  EXPECT_EQ(size, 99u);
   gimg_stream_destroy(s);
   fclose(file);
 

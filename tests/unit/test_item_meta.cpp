@@ -74,8 +74,8 @@ GIMG_Doc * doc_of(size_t items, const GIMG_Allocator * a = nullptr) {
   }
   EXPECT_EQ(gimg_doc_set_item_count(doc, items), GIMG_OK);
   for (size_t i = 0; i < items; i++) {
-    gimg_item_set_raster(gimg_doc_item(doc, i),
-        gimg_test::make_raster(GIMG_PIXEL_RGBA8, 8, 8, 16u + (unsigned)i));
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i),
+        gimg_test::make_raster(GIMG_PIXEL_RGBA8, 8, 8, 16u + (unsigned)i)));
   }
   return doc;
 }
@@ -86,8 +86,9 @@ void decorate(GIMG_Doc * doc) {
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &c), GIMG_OK);
   ASSERT_EQ(gimg_meta_common_set_description(c, "the document"), GIMG_OK);
-  gimg_meta_common_set_dpi(c, 300u, 200u);
-  gimg_meta_common_set_orientation(c, GIMG_ORIENTATION_NORMAL);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, 300u, 200u));
+  ASSERT_EQ(GIMG_OK,
+      gimg_meta_common_set_orientation(c, GIMG_ORIENTATION_NORMAL));
   GIMG_Meta_Raw * r = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_raw(doc, &r), GIMG_OK);
   ASSERT_EQ(gimg_meta_raw_attach(r, "tiff", 315u, "Artist", 7u), GIMG_OK);
@@ -113,7 +114,7 @@ TEST(ItemMeta, TheFirstItemsMetadataIsTheDocuments) {
   EXPECT_EQ(r, gimg_doc_meta_raw(doc));
   EXPECT_EQ(c, gimg_doc_meta_common(doc));
   EXPECT_EQ(gimg_item_has_own_meta(first), 0);
-  gimg_item_share_doc_meta(first); // A no-op for the first item.
+  ASSERT_EQ(GIMG_OK, gimg_item_share_doc_meta(first)); // A no-op for the first item.
   EXPECT_EQ(gimg_doc_meta_raw(doc), r);
   // And it makes the document's containers when there are none.
   GIMG_Doc * bare = doc_of(1);
@@ -149,7 +150,7 @@ TEST(ItemMeta, ALaterItemSharesUntilItIsGivenItsOwn) {
   // A copy of what it shared: nothing it carries changed.
   EXPECT_EQ(description(c), "the document");
   uint32_t x = 0, y = 0;
-  gimg_meta_common_dpi(c, &x, &y);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(c, &x, &y));
   EXPECT_EQ(x, 300u);
   EXPECT_EQ(y, 200u);
   EXPECT_EQ(gimg_meta_common_orientation(c), GIMG_ORIENTATION_NORMAL);
@@ -172,7 +173,7 @@ TEST(ItemMeta, ALaterItemSharesUntilItIsGivenItsOwn) {
   EXPECT_EQ(again, r);
 
   // Back to sharing.
-  gimg_item_share_doc_meta(second);
+  ASSERT_EQ(GIMG_OK, gimg_item_share_doc_meta(second));
   EXPECT_EQ(gimg_item_has_own_meta(second), 0);
   EXPECT_EQ(description(gimg_item_meta_common(second)), "the document");
 
@@ -198,7 +199,7 @@ TEST(ItemMeta, NullAndOrphanArgumentsAreAnswered) {
   EXPECT_EQ(gimg_item_ensure_own_meta(nullptr, &r, &c), GIMG_ERR_INVALID);
   EXPECT_EQ(r, nullptr);
   EXPECT_EQ(c, nullptr);
-  gimg_item_share_doc_meta(nullptr);
+  EXPECT_EQ(GIMG_ERR_INVALID, gimg_item_share_doc_meta(nullptr));
 }
 
 TEST(ItemMeta, RemoveTakesEveryBlockOfTheId) {
@@ -233,14 +234,15 @@ TEST(ItemMeta, CommonCopyCopiesEveryField) {
   EXPECT_EQ(gimg_meta_common_copy(nullptr, nullptr), GIMG_ERR_INVALID);
   GIMG_Meta_Common * src = nullptr;
   ASSERT_EQ(gimg_meta_common_create(&src), GIMG_OK);
-  gimg_meta_common_set_orientation(src, GIMG_ORIENTATION_ROTATE_90_CW);
-  gimg_meta_common_set_dpi(src, 72u, 96u);
+  ASSERT_EQ(GIMG_OK,
+      gimg_meta_common_set_orientation(src, GIMG_ORIENTATION_ROTATE_90_CW));
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(src, 72u, 96u));
   ASSERT_EQ(gimg_meta_common_set_description(src, "words"), GIMG_OK);
   ASSERT_EQ(gimg_meta_common_copy(src, &out), GIMG_OK);
   ASSERT_NE(out, nullptr);
   EXPECT_EQ(gimg_meta_common_orientation(out), GIMG_ORIENTATION_ROTATE_90_CW);
   uint32_t x = 0, y = 0;
-  gimg_meta_common_dpi(out, &x, &y);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(out, &x, &y));
   EXPECT_EQ(x, 72u);
   EXPECT_EQ(y, 96u);
   EXPECT_EQ(description(out), "words");
@@ -372,7 +374,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
   out.result = gimg_doc_save(doc, s, format, &o, &rep);
   const void * buf = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(s, &buf, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &buf, &size));
   out.file.assign((const uint8_t *)buf, (const uint8_t *)buf + size);
   for (size_t i = 0; i < d.count; i++) {
     out.warnings.push_back(
@@ -414,8 +416,8 @@ TEST(ItemMeta, AWriterOfTheDocumentsMetadataOnlySaysWhenAnItemHasItsOwn) {
     if (std::strcmp(w, "gif") == 0) {
       // GIF writes RGBA8 of few colours and no partial alpha.
       for (size_t i = 0; i < 2; i++) {
-        gimg_item_set_raster(gimg_doc_item(doc, i),
-            gimg_test::make_raster(GIMG_PIXEL_RGBA8, 8, 8, 6u));
+        ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i),
+            gimg_test::make_raster(GIMG_PIXEL_RGBA8, 8, 8, 6u)));
       }
     }
     // No own metadata: nothing to say.
@@ -486,7 +488,8 @@ TEST(ItemMeta, ADecodedItemIsTurnedByItsOwnOrientation) {
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_item_ensure_own_meta(gimg_doc_item(doc, 1), nullptr, &c),
       GIMG_OK);
-  gimg_meta_common_set_orientation(c, GIMG_ORIENTATION_ROTATE_180);
+  ASSERT_EQ(GIMG_OK,
+      gimg_meta_common_set_orientation(c, GIMG_ORIENTATION_ROTATE_180));
   GIMG_Raster * first = nullptr;
   GIMG_Raster * second = nullptr;
   ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &first), GIMG_OK);

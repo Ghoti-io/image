@@ -861,6 +861,43 @@ When to return which result code, when to append diagnostics, and how output par
 
 Guideline: Prefer the most specific code that fits (e.g. GIMG_ERR_CORRUPT for bad CRC, GIMG_ERR_LIMIT for pixel count overflow) so callers can handle errors appropriately.
 
+### Calls that change an object, and those that do not return a result
+
+**Every call that changes an object returns a GIMG_Result**, and so does every
+query that answers through out-parameters. That takes in the document and item
+setters and clearers (`gimg_item_set_role()`, `_set_dispose_op()`,
+`_set_blend_op()`, `_set_frame_delay()`, `_set_hotspot()`, `_set_raster()`,
+`gimg_item_share_doc_meta()`, `gimg_doc_set_loop_count()` and its clear,
+`gimg_doc_set_background_color()` and its clear,
+`gimg_doc_set_pixel_aspect_ratio()` and its clear), the common-metadata setters
+`gimg_meta_common_set_orientation()` and `gimg_meta_common_set_dpi()`, and the
+queries `gimg_item_frame_delay()`, `gimg_item_hotspot()`,
+`gimg_meta_common_dpi()` and `gimg_stream_output_buffer()`. Each is declared
+`GIMG_NODISCARD` and returns `GIMG_ERR_INVALID` - having changed nothing, and
+written nothing through an out-parameter - for a NULL object or out-parameter,
+an enum value past its enum, a zero term of an aspect ratio, a role's subject
+that is not another item of the document, a raster another item holds, or a
+stream that holds no buffer of the library's. Until 2026-11 they returned
+nothing: such a call was ignored without a word, and an orientation past 8 was
+stored, to be dropped by every writer and refused by the decode that applied
+it.
+
+**An attached raster is the item's.** `gimg_item_set_raster()` makes the item
+the raster's owner: attaching it again changes nothing, attaching it to a second
+item is refused, and `gimg_raster_destroy()` of it does nothing, because the
+item frees it with its document. Until 2026-11 each of those freed a raster the
+item still held.
+
+The functions that still return something else are of four kinds, and none can
+be handed a mistake that goes unreported:
+
+| Kind | What a wrong argument does |
+|------|----------------------------|
+| Accessors that return their answer (`gimg_raster_width()`, `gimg_item_role()`, `gimg_doc_item()`, `gimg_doc_loop_count()`, ...) | The argument a caller can get wrong is the object, and an index. A NULL object, or an index out of range, answers what each documents: a value no real answer is (a width of 0, a NULL format or item, `GIMG_STREAM_SIZE_UNKNOWN`), or the answer for an object with nothing set. Nothing changes, so nothing is lost. |
+| Initialisers (`*_init`, and the `*_default` macros that call them) | A wrong `struct_size` leaves a header every call taking the struct refuses with `GIMG_ERR_INVALID`, so the first call that would have used it reports it. NULL does nothing. |
+| Releasers (`*_destroy`, `gimg_diagnostics_clear()`) | NULL is nothing to release. A list its initialiser did not make, a raster an item holds and a codec the registry holds are left alone. |
+| Per-sample conversions (`gimg_bitdepth_*`) | Every input has an answer: a 12-bit sample above 4095 is full scale. `gimg_bitdepth_12_to_16()` wrapped it to its low twelve bits until 2026-11. |
+
 ### Diagnostics
 
 - **When to append:** Append a diagnostic when the failure is recoverable or informative and the caller passed a non-NULL diagnostics pointer (e.g. chunk CRC error, limit exceeded, unsupported feature encountered). Load/save/decode may append zero or more items before returning an error.
@@ -1133,12 +1170,17 @@ which is the thing a format-independent document model exists to avoid.
 | `GIMG_ITEM_IMAGE` | A picture in its own right: a lone image, or one page of several. The default. | JPEG item 0, BMP item 0, and any single-item document - a still PNG, a one-image GIF, or an APNG whose acTL declares one frame |
 | `GIMG_ITEM_FRAME` | A moment in an animation; the delay, dispose and blend fields describe how it is played. | GIF, APNG and WebP, when the document has more than one item |
 | `GIMG_ITEM_THUMBNAIL` | A small preview of another item. | JPEG item 1, the Exif IFD1 thumbnail |
-| `GIMG_ITEM_LEVEL` | A reduced-resolution version of another item — a pyramid level. | Nothing yet; reserved for TIFF |
+| `GIMG_ITEM_LEVEL` | A reduced-resolution version of another item — a pyramid level. | TIFF: a reduced-resolution subfile in the main chain, and each SubIFD of a page |
 | `GIMG_ITEM_ALTERNATE` | Another rendering of the same picture, for the caller to choose between. | BMP `BA` array entries after the first; ICO/CUR directory entries after the first |
 
 `gimg_item_role_subject()` names the item a thumbnail, level or alternate is
 *of*. For `GIMG_ITEM_IMAGE` and `GIMG_ITEM_FRAME` it is the item's own index,
-so it can be read without testing the role first.
+so it can be read without testing the role first. `gimg_item_set_role()`
+refuses, with `GIMG_ERR_INVALID`, a role past the enum and a thumbnail, level
+or alternate whose subject is the item itself or past the document's last
+item. The subject is checked when it is set: shrinking the document, or
+copying the item into another one, can leave a subject that names nothing, and
+the TIFF writer then hangs a level off the nearest page before it.
 
 Zero is `GIMG_ITEM_IMAGE`, so a document built with `gimg_doc_create()` or
 `gimg_doc_from_raster()` already says the true thing without the caller

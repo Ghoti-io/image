@@ -86,12 +86,12 @@ GIMG_Doc * make_doc(uint32_t dpi_x, uint32_t dpi_y, size_t pages = 1) {
     ci.icc_bytes = prof.data();
     ci.icc_size = prof.size();
     EXPECT_EQ(gimg_raster_set_color_info(r, &ci), GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, i), r);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), r));
   }
   if (dpi_x != 0) {
     GIMG_Meta_Common * common = nullptr;
     EXPECT_EQ(gimg_doc_ensure_meta_common(doc, &common), GIMG_OK);
-    gimg_meta_common_set_dpi(common, dpi_x, dpi_y);
+    EXPECT_EQ(GIMG_OK, gimg_meta_common_set_dpi(common, dpi_x, dpi_y));
   }
   return doc;
 }
@@ -108,7 +108,7 @@ Bytes save(const GIMG_Doc * doc, GIMG_Meta_Policy policy, bool be = false,
   EXPECT_EQ(gimg_doc_save(doc, out, "tiff", &opts, nullptr), GIMG_OK);
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   Bytes b(static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
   return b;
@@ -128,7 +128,7 @@ void reload(const Bytes & file, bool & icc, uint32_t & x, uint32_t & y) {
   icc = ci && ci->icc_bytes && ci->icc_size > 0;
   gimg_raster_destroy(r);
   if (GIMG_Meta_Common * c = gimg_doc_meta_common(doc)) {
-    gimg_meta_common_dpi(c, &x, &y);
+    ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(c, &x, &y));
   }
   gimg_doc_destroy(doc);
   gimg_stream_destroy(in);

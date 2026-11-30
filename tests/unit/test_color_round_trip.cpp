@@ -90,7 +90,7 @@ GIMG_Raster * tagged(const std::vector<uint8_t> & profile) {
     gimg_raster_destroy(raster);
     return ::testing::AssertionFailure() << "gimg_doc_create";
   }
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   GIMG_Stream * stream = nullptr;
   if (gimg_stream_create_memory_output(&stream) != GIMG_OK) {
     gimg_doc_destroy(doc);
@@ -103,7 +103,7 @@ GIMG_Raster * tagged(const std::vector<uint8_t> & profile) {
   if (r == GIMG_OK) {
     const void * bytes = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &bytes, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
     out.assign(static_cast<const uint8_t *>(bytes),
         static_cast<const uint8_t *>(bytes) + size);
   }
@@ -147,7 +147,7 @@ GIMG_Raster * tagged(const std::vector<uint8_t> & profile) {
   if (r == GIMG_OK) {
     const void * written = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &written, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &written, &size));
     out.assign(static_cast<const uint8_t *>(written),
         static_cast<const uint8_t *>(written) + size);
   }
@@ -234,7 +234,7 @@ TEST(ColorRoundTrip, DropAllCarriesNoProfileAnywhere) {
     ASSERT_NE(raster, nullptr);
     GIMG_Doc * doc = nullptr;
     ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
     GIMG_Stream * stream = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&stream), GIMG_OK);
     GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
@@ -243,7 +243,7 @@ TEST(ColorRoundTrip, DropAllCarriesNoProfileAnywhere) {
     ASSERT_EQ(gimg_doc_save(doc, stream, format, &opts, &report), GIMG_OK);
     const void * bytes = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &bytes, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
     std::vector<uint8_t> written(static_cast<const uint8_t *>(bytes),
         static_cast<const uint8_t *>(bytes) + size);
     gimg_stream_destroy(stream);
@@ -268,13 +268,13 @@ TEST(ColorRoundTrip, EveryCodecPairKeepsTheResolution) {
     ASSERT_NE(raster, nullptr);
     GIMG_Doc * doc = nullptr;
     ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-    gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
     // A fresh document carries no common metadata until something asks for
     // it, so this is the call that makes the resolution sayable at all.
     GIMG_Meta_Common * meta = nullptr;
     ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &meta), GIMG_OK);
     ASSERT_NE(meta, nullptr);
-    gimg_meta_common_set_dpi(meta, 300u, 300u);
+    ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(meta, 300u, 300u));
 
     GIMG_Stream * stream = nullptr;
     ASSERT_EQ(gimg_stream_create_memory_output(&stream), GIMG_OK);
@@ -285,7 +285,7 @@ TEST(ColorRoundTrip, EveryCodecPairKeepsTheResolution) {
         << "writing " << from;
     const void * bytes = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &bytes, &size);
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
     std::vector<uint8_t> first(static_cast<const uint8_t *>(bytes),
         static_cast<const uint8_t *>(bytes) + size);
     gimg_stream_destroy(stream);
@@ -304,7 +304,7 @@ TEST(ColorRoundTrip, EveryCodecPairKeepsTheResolution) {
       GIMG_Meta_Common * back_meta = gimg_doc_meta_common(back);
       uint32_t x = 0, y = 0;
       if (back_meta) {
-        gimg_meta_common_dpi(back_meta, &x, &y);
+        ASSERT_EQ(GIMG_OK, gimg_meta_common_dpi(back_meta, &x, &y));
       }
       EXPECT_EQ(x, 300u) << "horizontal resolution";
       EXPECT_EQ(y, 300u) << "vertical resolution";

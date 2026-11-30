@@ -70,6 +70,7 @@
 #include "../codec_internal.h"
 #include "../../core/resolution_internal.h"
 #include "png_internal.h"
+#include "../../core/result_internal.h"
 
 /** Append diagnostic on load error (codec "png", offset, chunk type). */
 static void png_load_diag(GIMG_Diagnostics * d, size_t offset,
@@ -931,7 +932,8 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
     // acTL's num_plays, handed to the caller rather than left in the codec's
     // private state.  A still PNG has no acTL and so declares nothing, which
     // is not the same as declaring zero: zero means forever.
-    gimg_doc_set_loop_count(doc, state->num_plays);
+    doc->loop_count = state->num_plays;
+    doc->has_loop_count = 1;
     for (size_t i = 0; i < state->frame_count; i++) {
       const gimg_png_fctl_t * f = &state->frames[i].fctl;
       doc->items[i].frame_delay_num = f->delay_num;
@@ -948,7 +950,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       // moments and saying it was would cost a caller counting pictures the
       // only one this file has.
       if (state->frame_count > 1u) {
-        gimg_item_set_role(&doc->items[i], GIMG_ITEM_FRAME, i);
+        doc->items[i].role = GIMG_ITEM_FRAME;
       }
     }
   }
@@ -987,7 +989,12 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
           gimg_doc_destroy(doc);
           return r;
         }
-        gimg_meta_common_set_orientation(meta_common, orient);
+        r = gimg_own_call(
+            gimg_meta_common_set_orientation(meta_common, orient));
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
+        }
       }
       break; // First eXIf chunk only per spec.
     }
@@ -1012,7 +1019,11 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
             (const unsigned char *)state->ancillary[i].payload,
             state->ancillary[i].payload_size, state->ihdr.color_type,
             state->ihdr.bit_depth, state->plte, state->plte_size, rgba)) {
-      gimg_doc_set_background_color(doc, rgba);
+      r = gimg_own_call(gimg_doc_set_background_color(doc, rgba));
+      if (r != GIMG_OK) {
+        gimg_doc_destroy(doc);
+        return r;
+      }
     }
     else {
       png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
@@ -1065,7 +1076,16 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
           ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
       const uint32_t y_per_unit = ((uint32_t)p[4] << 24) |
           ((uint32_t)p[5] << 16) | ((uint32_t)p[6] << 8) | (uint32_t)p[7];
-      gimg_doc_set_pixel_aspect_ratio(doc, y_per_unit, x_per_unit);
+      // A zero is not a ratio, and the setter refuses one; such a chunk says
+      // nothing, as it always has here.
+      if (x_per_unit != 0u && y_per_unit != 0u) {
+        r = gimg_own_call(
+            gimg_doc_set_pixel_aspect_ratio(doc, y_per_unit, x_per_unit));
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
+        }
+      }
       break;
     }
     uint32_t x_ppm = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
@@ -1078,9 +1098,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       gimg_doc_destroy(doc);
       return r;
     }
-    gimg_meta_common_set_dpi(meta_common,
+    r = gimg_own_call(gimg_meta_common_set_dpi(meta_common,
         gimg_pixels_per_meter_to_dpi(x_ppm),
-        gimg_pixels_per_meter_to_dpi(y_ppm));
+        gimg_pixels_per_meter_to_dpi(y_ppm)));
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      return r;
+    }
     break;
   }
 

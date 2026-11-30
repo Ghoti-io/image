@@ -56,6 +56,7 @@
 #include "jpeg_huffman_tables_internal.h"
 #include "jpeg_internal.h"
 #include "jpeg_quant_tables_internal.h"
+#include "../../core/result_internal.h"
 
 /** Default quality when not specified (1..100). */
 #define GIMG_JPEG_DEFAULT_QUALITY 85u
@@ -516,8 +517,8 @@ static jpeg_density_t jpeg_density_for(
   const bool keep_ratio =
       keep_resolution && policy != GIMG_META_KEEP_COMMON_ONLY;
   const GIMG_Meta_Common * common = gimg_doc_meta_common(doc);
-  if (keep_resolution && common) {
-    gimg_meta_common_dpi(common, &d.x_dpi, &d.y_dpi);
+  if (keep_resolution && common &&
+      gimg_meta_common_dpi(common, &d.x_dpi, &d.y_dpi) == GIMG_OK) {
     d.dpi = d.x_dpi > 0u && d.y_dpi > 0u && d.x_dpi <= 0xFFFFu &&
         d.y_dpi <= 0xFFFFu;
   }
@@ -3895,8 +3896,9 @@ have_scan:;
         options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
     uint32_t x_dpi = 0, y_dpi = 0;
     GIMG_Meta_Common * meta_common = gimg_doc_meta_common(doc);
-    if (meta_common) {
-      gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi);
+    if (!meta_common ||
+        gimg_meta_common_dpi(meta_common, &x_dpi, &y_dpi) != GIMG_OK) {
+      x_dpi = y_dpi = 0u; // No common metadata, no resolution.
     }
     GIMG_Meta_Raw * meta_raw = gimg_doc_meta_raw(doc);
 
@@ -4306,16 +4308,17 @@ have_scan:;
                   if (r == GIMG_OK) {
                     const void * jpeg_buf = NULL;
                     size_t jpeg_buf_size = 0;
-                    gimg_stream_output_buffer(
-                        mem_stream, &jpeg_buf, &jpeg_buf_size);
+                    r = gimg_own_call(gimg_stream_output_buffer(
+                        mem_stream, &jpeg_buf, &jpeg_buf_size));
                     void * exif_tiff = NULL;
                     size_t exif_tiff_size = 0;
-                    if (thumb_fmt == GIMG_EXIF_THUMB_FORMAT_JPEG) {
+                    if (r == GIMG_OK &&
+                        thumb_fmt == GIMG_EXIF_THUMB_FORMAT_JPEG) {
                       r = gimg_exif_build_with_thumbnail_jpeg(alloc, base_exif,
                           base_size, jpeg_buf, jpeg_buf_size, &exif_tiff,
                           &exif_tiff_size);
                     }
-                    else {
+                    else if (r == GIMG_OK) {
                       r = gimg_exif_build_with_thumbnail_tiff_jpeg(alloc,
                           base_exif, base_size, jpeg_buf, jpeg_buf_size,
                           &exif_tiff, &exif_tiff_size);

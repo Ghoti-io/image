@@ -187,7 +187,7 @@ struct Loaded {
     uint32_t x = 0, y = 0;
     if (doc) {
       if (const GIMG_Meta_Common * c = gimg_doc_meta_common(doc)) {
-        gimg_meta_common_dpi(c, &x, &y);
+        EXPECT_EQ(GIMG_OK, gimg_meta_common_dpi(c, &x, &y));
       }
     }
     return {x, y};
@@ -195,7 +195,7 @@ struct Loaded {
   void set_dpi(uint32_t x, uint32_t y) {
     GIMG_Meta_Common * c = nullptr;
     ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &c), GIMG_OK);
-    gimg_meta_common_set_dpi(c, x, y);
+    ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, x, y));
   }
 };
 
@@ -216,14 +216,14 @@ GIMG_Doc * doc_8x8() {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, 1), GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), r);
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), r));
   return doc;
 }
 
 void set_dpi(GIMG_Doc * doc, uint32_t x, uint32_t y) {
   GIMG_Meta_Common * c = nullptr;
   ASSERT_EQ(gimg_doc_ensure_meta_common(doc, &c), GIMG_OK);
-  gimg_meta_common_set_dpi(c, x, y);
+  ASSERT_EQ(GIMG_OK, gimg_meta_common_set_dpi(c, x, y));
 }
 
 struct Saved {
@@ -247,7 +247,7 @@ Saved save(const GIMG_Doc * doc, const char * format,
       << format;
   const void * p = nullptr;
   size_t n = 0;
-  gimg_stream_output_buffer(out, &p, &n);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &p, &n));
   s.bytes.assign(
       static_cast<const uint8_t *>(p), static_cast<const uint8_t *>(p) + n);
   gimg_stream_destroy(out);
@@ -318,7 +318,7 @@ Bytes phys_of(const Bytes & png) {
 TEST(DensityFollowsDocument, JpegDropAllAndKeepRawOnlyWriteNoResolution) {
   GIMG_Doc * doc = doc_8x8();
   set_dpi(doc, 300, 300);
-  gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
   EXPECT_EQ(jfif_fields(save(doc, "jpeg").bytes),
       (Bytes{1, 1, 1, 0x01, 0x2C, 0x01, 0x2C}))
       << "the control: PRESERVE_ALL writes 300 dpi";
@@ -333,7 +333,7 @@ TEST(DensityFollowsDocument, JpegDropAllAndKeepRawOnlyWriteNoResolution) {
 
 TEST(DensityFollowsDocument, JpegKeepCommonOnlyWritesTheResolutionNotTheRatio) {
   GIMG_Doc * doc = doc_8x8();
-  gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
   EXPECT_EQ(jfif_fields(save(doc, "jpeg", GIMG_META_KEEP_COMMON_ONLY).bytes),
       (Bytes{1, 1, 0, 0, 1, 0, 1}));
   set_dpi(doc, 96, 48);
@@ -389,7 +389,7 @@ TEST(DensityFollowsDocument, AJpegResolutionPastSixteenBitsIsLeftOutAndSaidSo) {
                "density field"}));
   // With the resolution left out, a ratio takes the fields, and is not
   // reported as displaced by it.
-  gimg_doc_set_pixel_aspect_ratio(doc, 2, 1);
+  ASSERT_EQ(GIMG_OK, gimg_doc_set_pixel_aspect_ratio(doc, 2, 1));
   const Saved r = save(doc, "jpeg");
   EXPECT_EQ(jfif_fields(r.bytes), (Bytes{1, 1, 0, 0, 1, 0, 2}));
   EXPECT_EQ(r.warnings,

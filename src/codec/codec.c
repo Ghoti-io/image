@@ -42,6 +42,7 @@
 #include "../stream/stream_internal.h"
 #include "anim_cache_internal.h"
 #include "codec_internal.h"
+#include "../core/result_internal.h"
 
 #define REGISTRY_INITIAL 8
 
@@ -466,7 +467,7 @@ GIMG_NODISCARD GIMG_Result gimg_codec_save_staged(GIMG_Codec * codec, gimg_codec
   if (r == GIMG_OK) {
     const void * buffer = NULL;
     size_t size = 0;
-    gimg_stream_output_buffer(staged, &buffer, &size);
+    r = gimg_own_call(gimg_stream_output_buffer(staged, &buffer, &size));
     const unsigned char * data = (const unsigned char *)buffer;
     size_t done = 0;
     while (r == GIMG_OK && done < size) {
@@ -1003,6 +1004,6 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_ensure_decoded(
   if (r != GIMG_OK) {
     return r;
   }
-  gimg_item_set_raster(item, decoded); // Item (doc) takes ownership.
+  gimg_item_adopt_raster(item, decoded); // Item (doc) takes ownership.
   return GIMG_OK;
 }

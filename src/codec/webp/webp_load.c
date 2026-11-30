@@ -39,6 +39,7 @@
 #include "../../meta/exif_internal.h"
 #include "../codec_internal.h"
 #include "webp_internal.h"
+#include "../../core/result_internal.h"
 
 static void webp_load_diag(GIMG_Diagnostics * d, size_t offset,
     GIMG_Diag_Severity severity, const char * action) {
@@ -545,11 +546,14 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
     return r;
   }
 
+  GIMG_Result set = GIMG_OK;
   if (state->has_anim_chunk) {
-    gimg_doc_set_loop_count(doc, state->loop_count);
-    gimg_doc_set_background_color(doc, state->bgcolor_rgba);
+    set = gimg_doc_set_loop_count(doc, state->loop_count);
+    if (set == GIMG_OK) {
+      set = gimg_doc_set_background_color(doc, state->bgcolor_rgba);
+    }
   }
-  for (size_t i = 0; i < state->frame_count; ++i) {
+  for (size_t i = 0; i < state->frame_count && set == GIMG_OK; ++i) {
     const gimg_webp_frame_t * fr = &state->frames[i];
     GIMG_Item * item = gimg_doc_item(doc, i);
     if (!item) {
@@ -557,9 +561,9 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
       gimg_webp_free_doc_state(codec, state);
       return GIMG_ERR_INTERNAL;
     }
-    gimg_item_set_role(item,
+    set = gimg_item_set_role(item,
         state->frame_count > 1u ? GIMG_ITEM_FRAME : GIMG_ITEM_IMAGE, i);
-    {
+    if (set == GIMG_OK) {
       // Item delay is uint16/uint16; ANMF duration is 24-bit ms. Cap rather
       // than lose the denominator (1000) when a frame is longer than ~65s.
       const uint16_t num = (fr->duration_ms > 65535u)
@@ -570,12 +574,22 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
             GIMG_WEBP_ANMF,
             "a frame duration over 65535 ms was clamped to 65535 ms");
       }
-      gimg_item_set_frame_delay(item, num, 1000u);
+      set = gimg_item_set_frame_delay(item, num, 1000u);
     }
-    gimg_item_set_dispose_op(item,
-        fr->dispose_background ? GIMG_DISPOSE_BACKGROUND : GIMG_DISPOSE_NONE);
-    gimg_item_set_blend_op(
-        item, fr->blend_source ? GIMG_BLEND_SOURCE : GIMG_BLEND_OVER);
+    if (set == GIMG_OK) {
+      set = gimg_item_set_dispose_op(item,
+          fr->dispose_background ? GIMG_DISPOSE_BACKGROUND
+                                 : GIMG_DISPOSE_NONE);
+    }
+    if (set == GIMG_OK) {
+      set = gimg_item_set_blend_op(
+          item, fr->blend_source ? GIMG_BLEND_SOURCE : GIMG_BLEND_OVER);
+    }
+  }
+  if (set != GIMG_OK) {
+    gimg_doc_destroy(doc);
+    gimg_webp_free_doc_state(codec, state);
+    return gimg_own_call(set);
   }
 
   if (state->exif && state->exif_size > 0u) {
@@ -603,7 +617,10 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
       if (r != GIMG_OK) {
         goto meta_failed;
       }
-      gimg_meta_common_set_orientation(common, orient);
+      r = gimg_own_call(gimg_meta_common_set_orientation(common, orient));
+      if (r != GIMG_OK) {
+        goto meta_failed;
+      }
     }
   }
   if (state->xmp && state->xmp_size > 0u) {

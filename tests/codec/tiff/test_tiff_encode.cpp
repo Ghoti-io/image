@@ -49,7 +49,7 @@ GIMG_Doc * make_doc(uint32_t w, uint32_t h, const GIMG_Pixel_Format * format,
         p[(y * stride) + k] = (uint8_t)((y * 31u) + k + i);
       }
     }
-    gimg_item_set_raster(gimg_doc_item(doc, i), raster);
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), raster));
   }
   return doc;
 }
@@ -66,7 +66,7 @@ GIMG_Result save(GIMG_Doc * doc, const GIMG_Save_Options * opts,
   if (r == GIMG_OK && out) {
     const void * bytes = nullptr;
     size_t size = 0;
-    gimg_stream_output_buffer(stream, &bytes, &size);
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
     out->assign((const uint8_t *)bytes, (const uint8_t *)bytes + size);
     EXPECT_EQ(report.bytes_written, size);
   }
@@ -174,7 +174,7 @@ Saved save_reporting(const GIMG_Doc * doc, const GIMG_Save_Options & opts) {
   out.result = gimg_doc_save(doc, s, "tiff", &opts, &report);
   const void * buf = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(s, &buf, &size);
+  EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(s, &buf, &size));
   out.file.assign((const uint8_t *)buf, (const uint8_t *)buf + size);
   for (size_t i = 0; i < d.count; i++) {
     out.diags.push_back(d.items[i]);
@@ -385,7 +385,7 @@ TEST(TiffEncode, AnOffsetPastFourGigabytesIsWrittenAsBigTiff) {
   ASSERT_EQ(gimg_raster_create(width, height, &GIMG_PIXEL_GRAY8,
                 GIMG_RASTER_OWNED, nullptr, 0, &raster),
       GIMG_OK);
-  gimg_item_set_raster(gimg_doc_item(doc, 0), raster);
+  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
   uint8_t * pixels = (uint8_t *)gimg_raster_pixels(raster);
   const size_t stride = gimg_raster_stride_bytes(raster);
   ASSERT_EQ(stride, (size_t)width);
@@ -430,7 +430,7 @@ TEST(TiffEncode, AnOffsetPastFourGigabytesIsWrittenAsBigTiff) {
   ASSERT_EQ(r, GIMG_OK);
   const void * bytes = nullptr;
   size_t size = 0;
-  gimg_stream_output_buffer(stream, &bytes, &size);
+  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
   const auto * file = static_cast<const uint8_t *>(bytes);
   ASSERT_GE(size, 16u);
   EXPECT_EQ(file[2] | (file[3] << 8), 43);

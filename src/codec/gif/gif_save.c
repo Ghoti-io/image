@@ -82,6 +82,7 @@
 #include "../shared/gcomp_alloc_internal.h"
 #include "gif_internal.h"
 #include "../../meta/meta_loss.h"
+#include "../../core/result_internal.h"
 
 // ---------------------------------------------------------------------------
 // Colour lookup
@@ -1516,7 +1517,10 @@ GIMG_NODISCARD static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_D
       }
 
       uint16_t delay_num = 0, delay_den = 0;
-      gimg_item_frame_delay(item, &delay_num, &delay_den);
+      r = gimg_own_call(gimg_item_frame_delay(item, &delay_num, &delay_den));
+      if (r != GIMG_OK) {
+        goto done;
+      }
       if (delay_den != 0u) {
         // The item model carries a fraction; GIF counts hundredths (89a 23).
         const uint64_t cs = ((uint64_t)delay_num * 100u) / delay_den;
@@ -1702,8 +1706,10 @@ GIMG_NODISCARD GIMG_Result gimg_gif_save(GIMG_Codec * codec, const GIMG_Doc * do
   if (r == GIMG_OK) {
     const void * data = NULL;
     size_t size = 0;
-    gimg_stream_output_buffer(staged, &data, &size);
-    r = gif_flush(stream, (const unsigned char *)data, size);
+    r = gimg_own_call(gimg_stream_output_buffer(staged, &data, &size));
+    if (r == GIMG_OK) {
+      r = gif_flush(stream, (const unsigned char *)data, size);
+    }
     if (r == GIMG_OK) {
       report->bytes_written = size;
     }
