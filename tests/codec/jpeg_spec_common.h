@@ -131,8 +131,12 @@ inline std::vector<std::vector<Unit>> mcus(const Frame & f, const std::vector<si
   return out;
 }
 
-/** T.81's reconstruction of one component, in double precision, rounded. */
-inline std::vector<int> reconstruct(const Frame & f, const Component & c, uint32_t * pw) {
+/** T.81's reconstruction of one component, in double precision, rounded.
+ * A differential frame's (J.2.3.1) is taken without the level shift and,
+ * being a difference, without the clamp; @p clamp false leaves out A.3.1's
+ * clamp of a non-differential frame as well. */
+inline std::vector<int> reconstruct(const Frame & f, const Component & c, uint32_t * pw,
+    bool differential = false, bool clamp = true) {
   const uint32_t w = c.bw * 8u, h = c.bh * 8u;
   std::vector<int> out((size_t)w * h);
   const double pi = std::acos(-1.0);
@@ -140,7 +144,8 @@ inline std::vector<int> reconstruct(const Frame & f, const Component & c, uint32
   for (int x = 0; x < 8; x++) {
     for (int u = 0; u < 8; u++) { cosine[x][u] = std::cos((2 * x + 1) * u * pi / 16.0); }
   }
-  const int top = (1 << f.precision) - 1, shift = 1 << (f.precision - 1);
+  const int top = (1 << f.precision) - 1, shift = differential ? 0 : 1 << (f.precision - 1);
+  const bool limit = clamp && !differential;
   for (uint32_t b = 0; b < c.bw * c.bh; b++) {
     double s[64];
     for (int k = 0; k < 64; k++) { s[k] = (double)c.coef[b * 64u + (uint32_t)k] * f.quant[(size_t)c.tq][k]; }
@@ -154,7 +159,7 @@ inline std::vector<int> reconstruct(const Frame & f, const Component & c, uint32
           }
         }
         const double val = std::floor(sum / 4.0 + shift + 0.5);
-        const int iv = val < 0.0 ? 0 : val > top ? top : (int)val;
+        const int iv = !limit ? (int)val : val < 0.0 ? 0 : val > top ? top : (int)val;
         out[(size_t)((b / c.bw) * 8u + (uint32_t)y) * w + (b % c.bw) * 8u + (uint32_t)x] = iv;
       }
     }

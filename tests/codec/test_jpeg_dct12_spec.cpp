@@ -74,107 +74,11 @@
 #include <vector>
 
 #include "jpeg_spec_common.h"
+#include "jpeg_spec_huffman.h"
 
 namespace {
 
 using namespace jpeg_spec;
-
-/** Annex C: the codes of a table given BITS (codes of each length) and
- * HUFFVAL, as (length, code) per value. */
-std::map<int, std::pair<int, uint32_t>> codes_of(const int bits[16],
-    const std::vector<int> & vals) {
-  std::map<int, std::pair<int, uint32_t>> out;
-  uint32_t code = 0;
-  size_t k = 0;
-  for (int len = 1; len <= 16; len++) {
-    for (int i = 0; i < bits[len - 1]; i++) {
-      out[vals[k++]] = {len, code++};
-    }
-    code <<= 1;
-  }
-  return out;
-}
-
-/** A table for exactly the symbols @p used: every one at the same length,
- * the shortest that leaves the all-ones code unused (C.2's rule). */
-struct Table {
-  int bits[16] = {};
-  std::vector<int> vals;
-  std::map<int, std::pair<int, uint32_t>> code;
-};
-
-Table table_for(const std::set<int> & used) {
-  Table t;
-  t.vals.assign(used.begin(), used.end());
-  int len = 1;
-  while ((1u << len) <= t.vals.size()) { len++; }
-  t.bits[len - 1] = (int)t.vals.size();
-  t.code = codes_of(t.bits, t.vals);
-  return t;
-}
-
-/** Bits out, most significant first, 0xFF followed by a stuffed 0x00 (F.1.2.3). */
-struct BitOut {
-  Bytes b;
-  uint32_t acc = 0;
-  int n = 0;
-  void put(uint32_t v, int len) {
-    for (int i = len - 1; i >= 0; i--) {
-      acc = (acc << 1) | ((v >> i) & 1u);
-      if (++n == 8) {
-        b.push_back((uint8_t)acc);
-        if ((uint8_t)acc == 0xFF) { b.push_back(0x00); }
-        acc = 0;
-        n = 0;
-      }
-    }
-  }
-  void flush() {  // pad with one bits to the byte
-    while (n) { put(1, 1); }
-  }
-};
-
-/** SSSS of a value (F.1.2.1): the bits its magnitude needs. */
-int category(int v) {
-  int m = v < 0 ? -v : v, s = 0;
-  while (m) { s++; m >>= 1; }
-  return s;
-}
-
-/** The low bits that follow a category: v, or v - 1 for a negative v. */
-uint32_t extra(int v, int s) {
-  return (uint32_t)(v >= 0 ? v : v + (1 << s) - 1) & ((1u << s) - 1u);
-}
-
-/** One block's Huffman symbols, as (dc or ac, symbol, extra, extra length). */
-struct Sym {
-  bool ac;
-  int symbol;
-  uint32_t bits;
-  int len;
-};
-
-void block_symbols(const int * blk, int pred, std::vector<Sym> * out) {
-  const int diff = blk[0] - pred;
-  const int s = category(diff);
-  out->push_back({false, s, extra(diff, s), s});
-  int run = 0;
-  for (int k = 1; k < 64; k++) {
-    const int v = blk[kZigzag[k]];
-    if (v == 0) {
-      run++;
-      continue;
-    }
-    while (run > 15) {
-      out->push_back({true, 0xF0, 0, 0});
-      run -= 16;
-    }
-    const int c = category(v);
-    out->push_back({true, (run << 4) | c, extra(v, c), c});
-    run = 0;
-  }
-  if (run) { out->push_back({true, 0x00, 0, 0}); }
-}
 
 /** The Huffman table slot of component @p ci in @p scan: its position in
  * the scan, except that a baseline frame (SOF0) has two slots (B.2.4.2,
