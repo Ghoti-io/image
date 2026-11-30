@@ -33,7 +33,8 @@
  * primaries that together have an inverse, and a transfer curve libs/color
  * evaluates as stated (a GAMMA exponent finite and above zero, PARAMETRIC
  * terms finite with an exponent above zero - libs/color reads a gamma of zero
- * as no curve at all, and a parametric exponent of zero is a constant). Every
+ * as no curve at all, and a parametric exponent of zero is a constant - and
+ * an exponent from 0.01 to 100, GIMG_COLOR_GAMMA_MIN to GIMG_COLOR_GAMMA_MAX). Every
  * other field holds a value it can have, whether or not the transform reads
  * it on the path it takes: no number anywhere that is not finite, each enum
  * within its values, a profile's pointer and length set together, and
@@ -93,9 +94,27 @@ bool gimg_color_primaries_usable(const GCOL_Gamut * gamut);
  * none). */
 bool gimg_color_gamut_usable(const GCOL_Gamut * gamut);
 
-/** @p info's transfer: a value of the enum, a GAMMA exponent finite and
- * above 0, PARAMETRIC terms finite with an exponent above 0. UNKNOWN is
- * usable: it states nothing. */
+/** @name The range of a power curve's exponent
+ *
+ * The decoding exponent of a GAMMA transfer, and of a PARAMETRIC curve's g
+ * term, from 0.01 to 100 inclusive. libpng applies a gamma in this range and
+ * no other ("gamma out of supported range"), and the range is symmetric under
+ * the reciprocal, so a PNG gAMA chunk, which states the encoding exponent, is
+ * held to the same values whichever way it is read: 1000 to 10000000. A file
+ * or a caller stating an exponent outside it states no curve this library
+ * applies.
+ * @{ */
+#define GIMG_COLOR_GAMMA_MIN 0.01
+#define GIMG_COLOR_GAMMA_MAX 100.0
+/** @} */
+
+/** A power curve's exponent within GIMG_COLOR_GAMMA_MIN and
+ * GIMG_COLOR_GAMMA_MAX, inclusive (so also finite). */
+bool gimg_color_gamma_usable(double gamma);
+
+/** @p info's transfer: a value of the enum, a GAMMA exponent and a
+ * PARAMETRIC exponent each gimg_color_gamma_usable(), the PARAMETRIC terms
+ * finite. UNKNOWN is usable: it states nothing. */
 bool gimg_color_transfer_usable(const GCOL_Color_Info * info);
 
 /** Whether @p info is a description at all, every field of it: each part it
@@ -134,6 +153,8 @@ extern const char gimg_color_msg_primaries[];
 extern const char gimg_color_msg_gamut[];
 /** A white and primaries stated as one (PNG cHRM) that are not usable. */
 extern const char gimg_color_msg_chromaticities[];
+/** A gamma outside GIMG_COLOR_GAMMA_MIN to GIMG_COLOR_GAMMA_MAX. */
+extern const char gimg_color_msg_gamma[];
 /** @} */
 
 #ifdef __cplusplus

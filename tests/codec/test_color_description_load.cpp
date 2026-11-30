@@ -194,6 +194,15 @@ const Case kCases[] = {
     {"png_iccp_cut_short.png", "png_control_iccp.png", "png",
         fourcc("iCCP"), {false, false, true, false},
         {false, false, false, true}, GIMG_ERR_UNSUPPORTED, GIMG_OK},
+    // A gAMA one past either end of the gamma a transform applies (0.01 to
+    // 100, gAMA 1000 to 10000000), each beside a control at that end; the
+    // cHRM beside it is kept.
+    {"png_gama_too_low.png", "png_control_gama_low.png", "png",
+        fourcc("gAMA"), {true, true, false, false}, {true, true, true, false},
+        GIMG_ERR_UNSUPPORTED, GIMG_OK},
+    {"png_gama_too_high.png", "png_control_gama_high.png", "png",
+        fourcc("gAMA"), {true, true, false, false}, {true, true, true, false},
+        GIMG_ERR_UNSUPPORTED, GIMG_OK},
     // BMP endpoints carry no white, so neither side converts; the gamma
     // beside them is kept.
     {"bmp_endpoints_y0.bmp", "bmp_control_endpoints.bmp", "bmp", 0u,
@@ -201,6 +210,14 @@ const Case kCases[] = {
         GIMG_ERR_UNSUPPORTED, GIMG_ERR_UNSUPPORTED},
     {"bmp_endpoints_on_a_line.bmp", "bmp_control_endpoints.bmp", "bmp", 0u,
         {false, false, true, false}, {false, true, true, false},
+        GIMG_ERR_UNSUPPORTED, GIMG_ERR_UNSUPPORTED},
+    // The same range for a V4 gamma, 16.16 fixed point; the endpoints
+    // beside it are kept.
+    {"bmp_gamma_too_low.bmp", "bmp_control_gamma_low.bmp", "bmp", 0u,
+        {false, true, false, false}, {false, true, true, false},
+        GIMG_ERR_UNSUPPORTED, GIMG_ERR_UNSUPPORTED},
+    {"bmp_gamma_too_high.bmp", "bmp_control_gamma_high.bmp", "bmp", 0u,
+        {false, true, false, false}, {false, true, true, false},
         GIMG_ERR_UNSUPPORTED, GIMG_ERR_UNSUPPORTED},
     {"bmp_profile_not_a_profile.bmp", "bmp_control_profile.bmp", "bmp", 0u,
         {false, false, false, false}, {false, false, false, true},

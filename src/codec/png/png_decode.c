@@ -425,15 +425,25 @@ static bool gimg_png_fill_color_info_from_ancillary(
     if (len >= 4) {
       uint32_t gama_val = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
           (uint32_t)p[2] << 8 | (uint32_t)p[3];
-      if (gama_val > 0) {
+      const double gamma = (double)gama_val / (double)GIMG_PNG_GAMA_SCALE;
+      if (gama_val > 0 && gimg_color_gamma_usable(gamma)) {
         out_info->transfer = GCOL_TRANSFER_GAMMA;
-        out_info->gamma_value =
-            (double)gama_val / (double)GIMG_PNG_GAMA_SCALE;
+        out_info->gamma_value = gamma;
         said_something = true;
       }
+      else if (gama_val == 0) {
+        if (!png_color_recovered(options, item_index,
+                &state->ancillary[first_gama],
+                "gAMA is zero, which PNG does not allow; it was ignored",
+                fail)) {
+          return false;
+        }
+      }
+      // Past 2^31 - 1, which a PNG four-byte integer may not be (5.1), or a
+      // gamma no transform applies (libpng applies none outside 0.01 to 100,
+      // which is 1000 to 10000000 here). It used to be kept whatever it was.
       else if (!png_color_recovered(options, item_index,
-                   &state->ancillary[first_gama],
-                   "gAMA is zero, which PNG does not allow; it was ignored",
+                   &state->ancillary[first_gama], gimg_color_msg_gamma,
                    fail)) {
         return false;
       }

@@ -1428,7 +1428,9 @@ TEST(BmpToPng, ACalibratedGammaSurvivesAsGama) {
 TEST(BmpToPng, AGammaPngCannotStateIsNotWritten) {
   // bmp_4x4_v4_huge_gamma.bmp carries a V4 gamma at the top of what a 16.16
   // field holds.  PNG's gAMA cannot state it, and the conversion used to be
-  // undefined behaviour rather than a large number.
+  // undefined behaviour rather than a large number.  It is past the 100 a
+  // transfer curve is applied with, so the load now leaves it out, and the
+  // PNG writer would leave it unsaid if it had not.
   Loaded bmp;
   ASSERT_EQ(bmp.load("bmp_4x4_v4_huge_gamma.bmp"), GIMG_OK);
   ASSERT_EQ(gimg_item_ensure_decoded(gimg_doc_item(bmp.doc(), 0), nullptr),

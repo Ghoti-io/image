@@ -19,7 +19,7 @@ tests/data/bmp/bmp_4x4_embedded_png_bpp64.bmp | gamut=no white=no named=- transf
 tests/data/bmp/bmp_4x4_embedded_png_payload.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v4_adobe.bmp | gamut=yes white=no named=AdobeRGB transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v4_calibrated.bmp | gamut=yes white=no named=sRGB transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
-tests/data/bmp/bmp_4x4_v4_huge_gamma.bmp | gamut=yes white=no named=sRGB transfer=gamma gamma=65535.9000 reference=- scale=- icc=0 linked=no
+tests/data/bmp/bmp_4x4_v4_huge_gamma.bmp | gamut=yes white=no named=sRGB transfer=- reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v4_split_gamma.bmp | gamut=yes white=no named=sRGB transfer=- reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v5_icc.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v5_icc_past_eof.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
@@ -58,9 +58,13 @@ tests/data/bmp/bmp_truncated_pixels.bmp | load-refused
 tests/data/bmp/bmp_unknown_header_size.bmp | load-refused
 tests/data/bmp/bmp_zero_width.bmp | load-refused
 tests/data/color/bmp_control_endpoints.bmp | gamut=yes white=no named=AdobeRGB transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/bmp_control_gamma_high.bmp | gamut=yes white=no named=AdobeRGB transfer=gamma gamma=100.0000 reference=- scale=- icc=0 linked=no
+tests/data/color/bmp_control_gamma_low.bmp | gamut=yes white=no named=AdobeRGB transfer=gamma gamma=0.0100 reference=- scale=- icc=0 linked=no
 tests/data/color/bmp_control_profile.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
 tests/data/color/bmp_endpoints_on_a_line.bmp | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
 tests/data/color/bmp_endpoints_y0.bmp | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/bmp_gamma_too_high.bmp | gamut=yes white=no named=AdobeRGB transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/bmp_gamma_too_low.bmp | gamut=yes white=no named=AdobeRGB transfer=- reference=- scale=- icc=0 linked=no
 tests/data/color/bmp_profile_not_a_profile.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/color/jpeg_control_profile.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
 tests/data/color/jpeg_profile_not_a_profile.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
@@ -68,7 +72,11 @@ tests/data/color/jpeg_profile_zero_red.jpg | gamut=no white=no named=- transfer=
 tests/data/color/png_chrm_on_a_line.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
 tests/data/color/png_chrm_white_y0.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
 tests/data/color/png_control_chrm.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/color/png_control_gama_high.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=100.0000 reference=- scale=- icc=0 linked=no
+tests/data/color/png_control_gama_low.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=0.0100 reference=- scale=- icc=0 linked=no
 tests/data/color/png_control_iccp.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
+tests/data/color/png_gama_too_high.png | gamut=yes white=yes named=AdobeRGB transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/png_gama_too_low.png | gamut=yes white=yes named=AdobeRGB transfer=- reference=- scale=- icc=0 linked=no
 tests/data/color/png_iccp_cut_short.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
 tests/data/color/png_iccp_not_a_profile.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
 tests/data/color/png_iccp_zero_red.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no

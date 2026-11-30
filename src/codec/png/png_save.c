@@ -83,6 +83,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_desc_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../../meta/meta_loss.h"
@@ -1701,14 +1702,15 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(GIMG_Stream * s
     // reader assumes when no chunk says otherwise.  Linear is a gamma of 1.
     double gamma =
         info->transfer == GCOL_TRANSFER_LINEAR ? 1.0 : info->gamma_value;
-    // gAMA holds gamma x 100000 in four bytes, so it cannot state a gamma
-    // above about 42949.  A BMP's V4 gamma is 16.16 fixed point and reaches
-    // 65535, and converting one of those to uint32_t is undefined behaviour
-    // rather than a large number - UBSan caught exactly that here, on a value
-    // of 4.98588e+09.  A gamma the chunk cannot hold goes unsaid, which is
-    // what this writer does with every other thing it cannot state.
-    double scaled = (gamma * 100000.0) + 0.5;
-    if (scaled >= 1.0 && scaled <= 4294967295.0) {
+    // A gamma outside 0.01 to 100 is one the reader leaves out (libpng
+    // applies none there), so it goes unsaid, which is what this writer does
+    // with every other thing it cannot state. Inside it the chunk's value is
+    // 1000 to 10000000. A BMP's V4 gamma is 16.16 fixed point and reaches
+    // 65535, and converting a gamma past what four bytes hold to uint32_t is
+    // undefined behaviour rather than a large number - UBSan caught exactly
+    // that here, on a value of 4.98588e+09 - which the range rules out too.
+    if (gimg_color_gamma_usable(gamma)) {
+      double scaled = (gamma * 100000.0) + 0.5;
       uint32_t gama_val = (uint32_t)scaled;
       unsigned char gama[4];
       gama[0] = (unsigned char)(gama_val >> 24);

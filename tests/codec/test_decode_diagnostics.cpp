@@ -2878,9 +2878,12 @@ TEST(DecodeDiagBmp, TheFixturesSayNothingUnlessDamaged) {
   EXPECT_GT(c.decoded, 30);
   // Fixtures made damaged on purpose, each for one of the recoveries above.
   // bmp_4x4_v5_icc.bmp's payload is not a profile (128 bytes, no tag table),
-  // and the load leaves it out.
+  // and the load leaves it out. bmp_4x4_v4_huge_gamma.bmp's gamma is the top
+  // of the 16.16 field, past the 100 a transfer curve is applied with, and
+  // the load leaves it out too.
   const std::vector<std::string> expected = {"bmp_4x1_oversize_palette.bmp",
-      "bmp_4x4_v5_icc.bmp", "bmp_4x4_v5_icc_past_eof.bmp"};
+      "bmp_4x4_v4_huge_gamma.bmp", "bmp_4x4_v5_icc.bmp",
+      "bmp_4x4_v5_icc_past_eof.bmp"};
   std::string got;
   for (const std::string & n : c.warned) {
     got += n + " ";

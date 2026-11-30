@@ -524,7 +524,9 @@ def color_fixtures() -> None:
     # A V4 gamma at the top of what a 16.16 fixed-point field can hold.  PNG's
     # gAMA states gamma x 100000 in four bytes and cannot hold it, and the
     # conversion to uint32_t is undefined behaviour rather than a large
-    # number - UBSan caught exactly that on a BMP-to-PNG conversion.
+    # number - UBSan caught exactly that on a BMP-to-PNG conversion.  It is
+    # past the 100 a transfer curve is applied with, so the loader leaves it
+    # out with a recovery.
     write("bmp_4x4_v4_huge_gamma.bmp",
           assemble(info_header(4, 4, 24,
                                extra=v4_tail(0, SRGB_ENDPOINTS,

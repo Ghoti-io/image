@@ -1601,7 +1601,8 @@ TEST(BmpEncode, DropAllAndKeepRawOnlyStateNoColorSpace) {
 TEST(BmpEncode, AGammaTheFieldCannotHoldGoesUnsaid) {
   // bV4Gamma is 16.16 fixed point, so it states nothing above 65535.  A value
   // past that is left out rather than converted, which for the same reason as
-  // PNG's gAMA would be undefined behaviour and not a large number.
+  // PNG's gAMA would be undefined behaviour and not a large number (and it is
+  // past 100, which the next test leaves out on its own).
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   color.transfer = GCOL_TRANSFER_GAMMA;
@@ -1612,6 +1613,41 @@ TEST(BmpEncode, AGammaTheFieldCannotHoldGoesUnsaid) {
   ASSERT_EQ(save_raster(raster, bytes), GIMG_OK);
   EXPECT_EQ(dib_size_of(bytes), 40u)
       << "nothing was left to say, so no V4 header";
+}
+
+// A gamma outside 0.01 to 100 is one the reader leaves out of what it loads,
+// so it goes unsaid here too; each end is written. Until 2026-11 a gamma of
+// 150 was written into a V4 header. 0.01 is not a 16.16 value, and is
+// written as the nearest one inside the range, which reads back.
+TEST(BmpEncode, AGammaOutsideWhatATransformAppliesGoesUnsaid) {
+  const struct {
+    double gamma;
+    uint32_t dib;
+  } rows[] = {{0.0099, 40u}, {0.01, 108u}, {100.0, 108u}, {100.5, 40u},
+      {150.0, 40u}};
+  for (const auto & row : rows) {
+    SCOPED_TRACE(row.gamma);
+    GCOL_Color_Info color;
+    gcol_color_info_default(&color);
+    color.transfer = GCOL_TRANSFER_GAMMA;
+    color.gamma_value = row.gamma;
+    GIMG_Raster * raster = colored_raster(color);
+    ASSERT_NE(raster, nullptr);
+    std::vector<uint8_t> bytes;
+    ASSERT_EQ(save_raster(raster, bytes), GIMG_OK);
+    EXPECT_EQ(dib_size_of(bytes), row.dib);
+    if (row.dib == 108u) {
+      Loaded img;
+      ASSERT_EQ(img.load_bytes(bytes), GIMG_OK);
+      ASSERT_EQ(img.decode(), GIMG_OK);
+      const GCOL_Color_Info * back =
+          gimg_raster_color_info_const(img.raster());
+      ASSERT_NE(back, nullptr);
+      EXPECT_EQ(back->transfer, GCOL_TRANSFER_GAMMA)
+          << "what was written reads back";
+      EXPECT_NEAR(back->gamma_value, row.gamma, 1.0 / 65536.0);
+    }
+  }
 }
 
 TEST(BmpEncode, ProfileBearingFilesStillReadBackFromOutside) {

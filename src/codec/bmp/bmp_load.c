@@ -1279,6 +1279,15 @@ GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Str
     state->color.primaries_stated = false;
     memset(&state->color.gamut, 0, sizeof state->color.gamut);
   }
+  // bV4GammaRed and the two beside it, 16.16 fixed point, which reaches
+  // 65535: a gamma outside 0.01 to 100 is no curve a transform applies, and
+  // the endpoints beside it still say something. It used to be kept.
+  if (state->color.transfer == GCOL_TRANSFER_GAMMA &&
+      !gimg_color_gamma_usable(state->color.gamma_value)) {
+    bmp_load_warn(diagnostics, header.dib_offset + 96u, gimg_color_msg_gamma);
+    state->color.transfer = GCOL_TRANSFER_UNKNOWN;
+    state->color.gamma_value = 0.0;
+  }
   r = gimg_bmp_read_profile(stream, &header, limits, alloc, diagnostics,
       &state->icc, &state->icc_size);
   if (r != GIMG_OK) {

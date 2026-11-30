@@ -4,8 +4,8 @@
 Each file states something about its colour that no colour transform can use
 - a white point or a primary whose y is zero, three primaries on one line, a
 white on the line through two primaries, a profile that is not one, a profile
-whose red colorant is zero, a profile cut short - beside a control that states the same thing
-usably. tests/codec/test_color_description_load.cpp reads them: the decoders
+whose red colorant is zero, a profile cut short, a gamma outside 0.01 to 100
+- beside a control that states the same thing usably. tests/codec/test_color_description_load.cpp reads them: the decoders
 leave the unusable part out with a recovery, which a strict load or decode
 refuses, and keep the control's.
 
@@ -174,6 +174,12 @@ def iccp(profile):
 
 
 GAMA = struct.pack(">I", 45455)
+# gAMA is the gamma x 100000, and a gamma from 0.01 to 100 is what a transform
+# applies: 1000 to 10000000, each end kept, one past it left out. The range is
+# symmetric under the reciprocal, so these hold whichever exponent gAMA names.
+GAMA_LOW, GAMA_TOO_LOW = struct.pack(">I", 1000), struct.pack(">I", 999)
+GAMA_HIGH, GAMA_TOO_HIGH = (struct.pack(">I", 10000000),
+                            struct.pack(">I", 10000001))
 
 # --- BMP ---------------------------------------------------------------------
 
@@ -182,12 +188,13 @@ def fxpt2dot30(v):
     return int(round(v * (1 << 30)))
 
 
-def bmp(cs_type, primaries=None, profile=None):
+def bmp(cs_type, primaries=None, profile=None, gamma=int(2.2 * 65536)):
     """A 1x1 24-bit BMP with a BITMAPV5HEADER.
 
     cs_type 0 is LCS_CALIBRATED_RGB, whose endpoints are @p primaries as xyY
-    triples summing to one and whose gammas are 2.2; 'MBED' is
-    PROFILE_EMBEDDED, with @p profile after the pixels."""
+    triples summing to one and whose gammas are @p gamma, 16.16 fixed point
+    (2.2 unless given); 'MBED' is PROFILE_EMBEDDED, with @p profile after the
+    pixels."""
     pixels = bytes([50, 100, 200, 0])  # BGR, row padded to four bytes
     header_size = 124
     pixel_at = 14 + header_size
@@ -199,7 +206,7 @@ def bmp(cs_type, primaries=None, profile=None):
                                      fxpt2dot30(1.0 - x - y))
     else:
         endpoints = bytes(36)
-    gamma = struct.pack("<III", *([int(2.2 * 65536)] * 3))
+    gamma = struct.pack("<III", *([gamma] * 3))
     dib = struct.pack("<IiiHHIIiiII", header_size, 1, 1, 1, 24, 0,
                       len(pixels), 2835, 2835, 0, 0)
     dib += struct.pack("<IIII", 0, 0, 0, 0)  # masks
@@ -277,6 +284,15 @@ def main():
                                         (b"gAMA", GAMA)]),
         "png_iccp_cut_short.png": png([(b"iCCP", iccp(CUT_ICC)),
                                        (b"gAMA", GAMA)]),
+        # PNG gAMA at each end of the range a transform applies, and one past.
+        "png_control_gama_low.png": png([(b"gAMA", GAMA_LOW),
+                                         (b"cHRM", chrm(D65, ADOBE))]),
+        "png_control_gama_high.png": png([(b"gAMA", GAMA_HIGH),
+                                          (b"cHRM", chrm(D65, ADOBE))]),
+        "png_gama_too_low.png": png([(b"gAMA", GAMA_TOO_LOW),
+                                     (b"cHRM", chrm(D65, ADOBE))]),
+        "png_gama_too_high.png": png([(b"gAMA", GAMA_TOO_HIGH),
+                                      (b"cHRM", chrm(D65, ADOBE))]),
         # BMP: V5 calibrated endpoints and an embedded profile.
         "bmp_control_endpoints.bmp": bmp(LCS_CALIBRATED_RGB, ADOBE),
         "bmp_control_profile.bmp": bmp(PROFILE_EMBEDDED, profile=GOOD_ICC),
@@ -284,6 +300,16 @@ def main():
         "bmp_endpoints_on_a_line.bmp": bmp(LCS_CALIBRATED_RGB, LINE),
         "bmp_profile_not_a_profile.bmp": bmp(PROFILE_EMBEDDED,
                                              profile=JUNK_ICC),
+        # The gamma at each end of 0.01 to 100 in 16.16, and one step past:
+        # 0.01 is not a 16.16 value, so the low end is 656 (0.010010) and
+        # past it 655 (0.009995).
+        "bmp_control_gamma_low.bmp": bmp(LCS_CALIBRATED_RGB, ADOBE,
+                                         gamma=656),
+        "bmp_control_gamma_high.bmp": bmp(LCS_CALIBRATED_RGB, ADOBE,
+                                          gamma=100 * 65536),
+        "bmp_gamma_too_low.bmp": bmp(LCS_CALIBRATED_RGB, ADOBE, gamma=655),
+        "bmp_gamma_too_high.bmp": bmp(LCS_CALIBRATED_RGB, ADOBE,
+                                      gamma=100 * 65536 + 1),
         # JPEG APP2 and WebP ICCP.
         "jpeg_control_profile.jpg": jpeg_with_profile(GOOD_ICC),
         "jpeg_profile_not_a_profile.jpg": jpeg_with_profile(JUNK_ICC),

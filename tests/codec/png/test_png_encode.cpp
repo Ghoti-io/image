@@ -3464,7 +3464,8 @@ TEST(PngEncode, AGammaGamaCannotHoldGoesUnsaid) {
   // and converting one of those to uint32_t is undefined behaviour rather
   // than a large number - UBSan caught it at 4.98588e+09 while fuzzing the
   // PNG round trip.  Such a gamma is now left unsaid, which is what this
-  // writer does with everything else it cannot state.
+  // writer does with everything else it cannot state; it is past 100 as
+  // well, which the writer leaves unsaid for the reason below.
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   color.transfer = GCOL_TRANSFER_GAMMA;
@@ -3476,6 +3477,30 @@ TEST(PngEncode, AGammaGamaCannotHoldGoesUnsaid) {
   std::vector<uint8_t> png;
   ASSERT_EQ(save_png(raster, GIMG_META_PRESERVE_ALL, png), GIMG_OK);
   EXPECT_EQ(color_chunks_of(png), "");
+}
+
+// A gamma outside 0.01 to 100 is one the reader leaves out of what it loads,
+// so the writer leaves it unsaid rather than write a gAMA its own reader
+// drops; each end of the range is written. Until 2026-11 a gamma of 150 was
+// written as gAMA 15000000.
+TEST(PngEncode, AGammaOutsideWhatATransformAppliesGoesUnsaid) {
+  const struct {
+    double gamma;
+    const char * chunks;
+  } rows[] = {{0.0099, ""}, {0.01, "gAMA"}, {100.0, "gAMA"}, {100.5, ""},
+      {150.0, ""}};
+  for (const auto & row : rows) {
+    SCOPED_TRACE(row.gamma);
+    GCOL_Color_Info color;
+    gcol_color_info_default(&color);
+    color.transfer = GCOL_TRANSFER_GAMMA;
+    color.gamma_value = row.gamma;
+    GIMG_Raster * raster = raster_with_color(color);
+    ASSERT_NE(raster, nullptr);
+    std::vector<uint8_t> png;
+    ASSERT_EQ(save_png(raster, GIMG_META_PRESERVE_ALL, png), GIMG_OK);
+    EXPECT_EQ(color_chunks_of(png), row.chunks);
+  }
 }
 
 TEST(PngEncode, LinearTransferIsWrittenAsAGammaOfOne) {

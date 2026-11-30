@@ -96,6 +96,30 @@ std::vector<uint8_t> curve_past_its_tag(std::vector<uint8_t> icc) {
   return icc;
 }
 
+/** @p icc with each TRC curve's single gamma (u8Fixed8) set to @p raw:
+ * 1 is 1/256, below the 0.01 a curve is applied with. */
+std::vector<uint8_t> trc_gamma(std::vector<uint8_t> icc, uint16_t raw) {
+  if (icc.size() < 132u) {
+    return icc;
+  }
+  auto be32 = [&](size_t at) {
+    return ((uint32_t)icc[at] << 24) | ((uint32_t)icc[at + 1] << 16) |
+        ((uint32_t)icc[at + 2] << 8) | (uint32_t)icc[at + 3];
+  };
+  const uint32_t count = be32(128);
+  for (uint32_t i = 0; i < count && 144u + 12u * i <= icc.size(); i++) {
+    const size_t e = 132u + 12u * i;
+    if (std::memcmp(icc.data() + e + 1, "TRC", 3) == 0) {
+      const size_t off = be32(e + 4);
+      if (off + 14u <= icc.size() && be32(off + 8) == 1u) {
+        icc[off + 12] = (uint8_t)(raw >> 8);
+        icc[off + 13] = (uint8_t)raw;
+      }
+    }
+  }
+  return icc;
+}
+
 GIMG_Raster * make_rgba8(uint32_t w, uint32_t h) {
   GIMG_Raster * r = nullptr;
   if (gimg_raster_create(w, h, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0,
@@ -865,6 +889,32 @@ TEST(ColorTransform, ADescriptionThatCannotBeOneIsTheCallersMistake) {
             o.dest.transfer = GCOL_TRANSFER_GAMMA;
             o.dest.gamma_value = INFINITY;
           }},
+      // The range a power curve's exponent is applied in, 0.01 to 100: until
+      // 2026-11 any finite exponent above zero converted.
+      {"a destination gamma below 0.01",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.transfer = GCOL_TRANSFER_GAMMA;
+            o.dest.gamma_value = 0.0099;
+          }},
+      {"a destination gamma above 100",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.transfer = GCOL_TRANSFER_GAMMA;
+            o.dest.gamma_value = 100.5;
+          }},
+      {"a destination parametric exponent above 100",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            o.dest.transfer = GCOL_TRANSFER_PARAMETRIC;
+            o.dest.transfer_params[0] = 250.0;
+            o.dest.transfer_params[1] = 1.0;
+          }},
+      {"a destination matrix profile whose curves' gamma is 1/256",
+          [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
+            static std::vector<uint8_t> p =
+                trc_gamma(load_icc("srgb_g22.icc"), 1u);
+            gimg_color_transform_options_default(&o);
+            o.dest.icc_bytes = p.data();
+            o.dest.icc_size = p.size();
+          }},
       {"a destination transfer past the enum",
           [](GIMG_Color_Transform_Options & o, const std::vector<uint8_t> &) {
             o.dest.transfer = (GCOL_Transfer)99;
@@ -1095,6 +1145,23 @@ TEST(ColorTransform, WhatADescriptionMayHoldStillConverts) {
             c.sample_scale = (GCOL_Sample_Scale)(GCOL_SAMPLE_SCALE_COUNT - 1);
             c.intent = (GCOL_Rendering_Intent)(GCOL_INTENT_COUNT - 1);
             c.cmyk_polarity = (GCOL_CMYK_Polarity)(GCOL_CMYK_POLARITY_COUNT - 1);
+          }},
+      {"a gamma at each end of 0.01 to 100 (the low end)",
+          [](GCOL_Color_Info & c) {
+            c.transfer = GCOL_TRANSFER_GAMMA;
+            c.gamma_value = 0.01;
+          }},
+      {"a gamma at each end of 0.01 to 100 (the high end)",
+          [](GCOL_Color_Info & c) {
+            c.transfer = GCOL_TRANSFER_GAMMA;
+            c.gamma_value = 100.0;
+          }},
+      {"a profile whose curves' gamma is 3/256, inside the range",
+          [](GCOL_Color_Info & c) {
+            static std::vector<uint8_t> p =
+                trc_gamma(load_icc("srgb_g22.icc"), 3u);
+            c.icc_bytes = p.data();
+            c.icc_size = p.size();
           }},
       {"finite numbers the sRGB transfer does not read",
           [](GCOL_Color_Info & c) {

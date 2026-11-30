@@ -83,6 +83,10 @@ const char gimg_color_msg_chromaticities[] =
     "zero, three primaries on one line, or a white on a line through two); "
     "they were left out of the image's colour description";
 
+const char gimg_color_msg_gamma[] =
+    "the gamma is outside 0.01 to 100, the exponents a transfer curve is "
+    "applied with; it was left out of the image's colour description";
+
 static const char gimg_color_msg_not_profile[] =
     "the ICC profile is not one (too short, or no 'acsp' signature); it was "
     "left out of the image's colour description";
@@ -92,7 +96,8 @@ static const char gimg_color_msg_damaged_profile[] =
 static const char gimg_color_msg_empty_profile[] =
     "the ICC profile's matrix and curves describe no usable colour space (a "
     "white or primary with y of zero, colorants with no inverse, or a curve "
-    "with no exponent); it was left out of the image's colour description";
+    "whose exponent is outside 0.01 to 100); it was left out of the image's "
+    "colour description";
 
 static void * gimg_gcol_malloc(void * ctx, size_t n) {
   return gimg_malloc((const GIMG_Allocator *)ctx, n);
@@ -199,12 +204,17 @@ bool gimg_color_gamut_usable(const GCOL_Gamut * gamut) {
   return gcol_xyz_to_gamut(gamut, m) == GCOL_OK;
 }
 
+bool gimg_color_gamma_usable(double gamma) {
+  // Also false for a NaN, which no comparison holds for.
+  return gamma >= GIMG_COLOR_GAMMA_MIN && gamma <= GIMG_COLOR_GAMMA_MAX;
+}
+
 bool gimg_color_transfer_usable(const GCOL_Color_Info * info) {
   if (!info || (unsigned)info->transfer >= (unsigned)GCOL_TRANSFER_COUNT) {
     return false;
   }
   if (info->transfer == GCOL_TRANSFER_GAMMA) {
-    return gimg_cd_finite(info->gamma_value) && info->gamma_value > 0.0;
+    return gimg_color_gamma_usable(info->gamma_value);
   }
   if (info->transfer == GCOL_TRANSFER_PARAMETRIC) {
     for (int i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
@@ -212,7 +222,7 @@ bool gimg_color_transfer_usable(const GCOL_Color_Info * info) {
         return false;
       }
     }
-    return info->transfer_params[0] > 0.0;
+    return gimg_color_gamma_usable(info->transfer_params[0]);
   }
   return true;
 }

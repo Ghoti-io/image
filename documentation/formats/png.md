@@ -86,11 +86,13 @@ still there, and a save writes them back out. A `cHRM` of the
 wrong length never reaches this: the loader enforces the fixed length of every
 chunk whose shape the specification fixes, and refuses the file.
 
-`gAMA` holds gamma x 100000 in four bytes and so cannot state a gamma above
-about 42949. A BMP's V4 gamma is 16.16 fixed point and reaches 65535, and
-converting one of those to `uint32_t` is undefined behaviour rather than a
-large number - UBSan caught exactly that at 4.98588e+09 while fuzzing this
-path. A gamma the chunk cannot hold goes unsaid.
+`gAMA` holds gamma x 100000 in four bytes. A gamma outside 0.01 to 100 goes
+unsaid: the reader leaves such a `gAMA` out of what it loads (see the recovery
+table), as libpng applies no gamma outside that range. That also keeps every
+value written well inside what the chunk holds: a BMP's V4 gamma is 16.16
+fixed point and reaches 65535, and converting a gamma past what four bytes
+hold to `uint32_t` is undefined behaviour rather than a large number - UBSan
+caught exactly that at 4.98588e+09 while fuzzing this path.
 
 The sRGB chunk takes the *transfer* actually saying sRGB, not the primaries.
 Matching on the primaries alone was too loose: a BMP with a calibrated V4
@@ -329,6 +331,7 @@ whether the warning is asked for or not.
 | Decode | iCCP whose profile does not inflate, with no `max_metadata_size` set | The image is left without a colour description (with the cap set this is `GIMG_ERR_LIMIT`, as before) | The item decoded | iCCP |
 | Decode | iCCP with no memory to inflate into | The image is left without a colour description, with a warning. Not damage in the file, so not refused as one: a strict decode fails with `GIMG_ERR_OOM` (with `GIMG_ERR_LIMIT` when `max_memory` is what refused the allocation), the warning's sentence its `GIMG_DIAG_ERROR`. It was `GIMG_ERR_CORRUPT` under strict until 2026-11-29 | The item decoded | iCCP |
 | Decode | gAMA of zero | Ignored | The item decoded | gAMA |
+| Decode | gAMA outside 1000 to 10000000, a gamma outside 0.01 to 100: libpng applies none there, and past 2^31 - 1 it is not a PNG four-byte integer (5.1) (see @ref api_options_color_info) | Ignored; a cHRM beside it is kept. Until 2026-11 any gAMA above zero was kept | The item decoded | gAMA |
 | Decode | cHRM whose white point and primaries are not usable: a y of zero, three primaries on one line, or a white on the line through two (see @ref api_options_color_info) | The chunk is ignored; a gAMA still speaks. It used to be kept, and a colour transform of the raster called the caller's argument invalid | The item decoded | cHRM |
 | Decode | iCCP whose profile, inflated, is not one (too short, no `acsp`), is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable | The chunk is ignored; cHRM and gAMA speak instead, as for a malformed iCCP. It used to be attached | The item decoded | iCCP |
 | Decode | iCCP with no memory to read the profile once inflated | As for no memory to inflate it: left out with a warning, and a strict decode fails with `GIMG_ERR_OOM` | The item decoded | iCCP |
@@ -375,7 +378,7 @@ through, because the APNG specification defines it to mean 100.
 - **Color a document brought from another format** is covered in
   `testPng_encode`: an ICC profile on the raster comes back byte for byte
   through a save and load, an sRGB transfer becomes `sRGB`, a gamma or a
-  linear transfer becomes `gAMA`, a gamma `gAMA` cannot hold becomes nothing,
+  linear transfer becomes `gAMA`, a gamma outside 0.01 to 100 becomes nothing,
   and a PNG that arrived with its own color chunk keeps exactly that one.
   `testBmp_decode` carries the end-to-end pair: a BMP with a V5 embedded
   profile, saved as a PNG, keeps the profile intact.

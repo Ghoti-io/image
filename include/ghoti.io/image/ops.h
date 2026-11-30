@@ -660,8 +660,9 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * sides - is GIMG_ERR_UNSUPPORTED. A description that cannot be one is
  * GIMG_ERR_INVALID: a chromaticity with y <= 0 or one that is not finite,
  * three primaries on one line, a white on the line through two primaries, a
- * GAMMA exponent that is zero, negative or not finite, a PARAMETRIC curve
- * with an exponent that is not above zero, any number in the description that
+ * GAMMA exponent or a PARAMETRIC curve's exponent outside 0.01 to 100 (zero,
+ * negative and not finite among them; libpng applies no gamma outside it),
+ * any number in the description that
  * is not finite (read on the path taken or not: an unstated white, the
  * parametric terms beside a GAMMA transfer), a ::GCOL_Transfer,
  * ::GCOL_Reference, ::GCOL_Sample_Scale, ::GCOL_Rendering_Intent or

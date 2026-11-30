@@ -406,15 +406,22 @@ uint32_t gimg_bmp_color_to_header(
     if (info->transfer == GCOL_TRANSFER_LINEAR) {
       gamma = 1.0;
     }
-    else if (info->transfer == GCOL_TRANSFER_GAMMA && info->gamma_value > 0.0) {
+    else if (info->transfer == GCOL_TRANSFER_GAMMA &&
+        gimg_color_gamma_usable(info->gamma_value)) {
       gamma = info->gamma_value;
     }
-    // The field is 16.16 fixed point, so it holds a gamma below 65536 and
-    // nothing above; one it cannot hold goes unsaid, as gAMA's does in the
-    // PNG writer.
-    double scaled = (gamma * 65536.0) + 0.5;
-    if (scaled >= 1.0 && scaled <= 4294967295.0) {
+    // A gamma outside 0.01 to 100 is one this codec's reader leaves out, and
+    // goes unsaid here, as it does in the PNG writer; the 16.16 field holds
+    // every one inside (it reaches 65535, and converting a value past that
+    // would be undefined behaviour rather than a large number).
+    if (gamma > 0.0) {
+      double scaled = (gamma * 65536.0) + 0.5;
       uint32_t fixed = (uint32_t)scaled;
+      if ((double)fixed / 65536.0 < GIMG_COLOR_GAMMA_MIN) {
+        // 0.01 is no 16.16 value, and rounding takes it to one below the
+        // range the reader keeps; the next one up is inside it.
+        fixed++;
+      }
       gimg_bmp_write_u32(tail + GIMG_BMP_V4_GAMMA_AT, fixed);
       gimg_bmp_write_u32(tail + GIMG_BMP_V4_GAMMA_AT + 4, fixed);
       gimg_bmp_write_u32(tail + GIMG_BMP_V4_GAMMA_AT + 8, fixed);

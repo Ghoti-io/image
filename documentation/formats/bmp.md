@@ -196,6 +196,7 @@ refuses the load at the first. All carry codec `bmp`, `item_index`
 | Load | A profile from `icc_resolver` above the codec's ceiling or `max_metadata_size` | 0 | The image is untagged |
 | Load | An embedded profile, or the bytes `icc_resolver` returned, that is not a profile, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see @ref api_options_color_info) | Where the header says it is; 0 for the resolver's | The image is untagged; a linked path stays reported. Until 2026-11 these were attached |
 | Load | bV4Endpoints with a y of zero, or three on one line | The endpoints, 60 bytes into the DIB header | The primaries are left out; the gamma is kept. Until 2026-11 they were kept |
+| Load | A bV4Gamma outside 0.01 to 100, the exponents a transfer curve is applied with (see @ref api_options_color_info) | The gamma, 96 bytes into the DIB header | The gamma is left out; the endpoints are kept. Until 2026-11 any gamma above zero was kept, up to the field's 65535 |
 
 Short uncompressed pixel data is not a recovery: it is refused at load with
 `GIMG_ERR_CORRUPT`. A `BI_JPEG` or `BI_PNG` payload's own load and decode
@@ -315,8 +316,12 @@ the PNG writer applies to its `sRGB` chunk, and for the same reason:
 bmpsuite's `g/pal8v4.bmp` names sRGB's primaries with a gamma of 2.2 and is
 not an sRGB image.
 
-`bV4Gamma` is 16.16 fixed point and so states nothing above 65535; a gamma
-past that goes unsaid, for the same reason PNG's `gAMA` leaves one out.
+`bV4Gamma` is 16.16 fixed point and so states nothing above 65535. A gamma
+outside 0.01 to 100 goes unsaid, as PNG's `gAMA` leaves one out: it is one the
+reader leaves out of what it loads, and so one past what the field holds is
+never converted (which would be undefined behaviour rather than a large
+number). 0.01 is no 16.16 value, and is written as the nearest one inside the
+range, 656/65536, so that it reads back.
 
 An embedded profile is capped at **4 MiB** in both directions, which is what
 the PNG and JPEG codecs allow and far above any real profile - a press profile
