@@ -205,6 +205,17 @@ bool gimg_decode_options_in_range(const GIMG_Decode_Options * options);
  */
 const char * gimg_save_options_refusal(const GIMG_Save_Options * options);
 
+/**
+ * What a CMYK raster's samples mean to a writer: the polarity @p info
+ * states, or, when it states none (or @p info is NULL), the one
+ * GIMG_Save_Options.cmyk_unstated gives it - GCOL_CMYK_POLARITY_REFLECTION,
+ * 0 is no ink, by default and for NULL @p options. Never
+ * GCOL_CMYK_POLARITY_UNKNOWN. One answer for every writer, so that one
+ * raster is one picture in each.
+ */
+GCOL_CMYK_Polarity gimg_save_cmyk_polarity(
+    const GCOL_Color_Info * info, const GIMG_Save_Options * options);
+
 /** @} */
 
 /**

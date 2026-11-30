@@ -999,6 +999,22 @@ TEST(JpegEncode, SaveUnsupportedFormatReturnsError) {
 // The picture the four-component fixtures were made from, and that the encode
 // tests below build again.  tests/data/jpeg/mk_cmyk.c fills the same pattern,
 // so libjpeg's files and this library's files carry the same image.
+/** Say a four-component raster's samples are a JPEG's own, 0 for full ink
+ * (GCOL_CMYK_POLARITY_INK), so the writer stores them as they stand: these
+ * tests compare a JPEG's components with the raster's. A raster that says
+ * nothing is read as 0 for no ink and complemented (cmyk_unstated); before
+ * 2026-11-30 the JPEG writer took it to be its own convention. Does nothing
+ * for another model. */
+static void state_ink(GIMG_Raster * raster) {
+  if (gimg_raster_format(raster)->channel_model != GIMG_CHANNEL_CMYK) {
+    return;
+  }
+  GCOL_Color_Info ci;
+  gcol_color_info_default(&ci);
+  ci.cmyk_polarity = GCOL_CMYK_POLARITY_INK;
+  ASSERT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_OK);
+}
+
 static void fill_cmyk_pattern(GIMG_Raster * raster) {
   uint32_t w = gimg_raster_width(raster);
   uint32_t h = gimg_raster_height(raster);
@@ -1012,6 +1028,7 @@ static void fill_cmyk_pattern(GIMG_Raster * raster) {
       px[y * stride + x * 4 + 3] = (unsigned char)((x + y * 2) & 0xFF);
     }
   }
+  state_ink(raster);
 }
 
 // Save that pattern as JPEG with the given options; returns the file bytes.
@@ -1452,6 +1469,7 @@ TEST(JpegEncode, FourComponentHierarchicalSequences) {
           ASSERT_EQ(gimg_raster_create(w, h, &GIMG_PIXEL_CMYK8,
                         GIMG_RASTER_OWNED, NULL, 0, &raster),
               GIMG_OK);
+          state_ink(raster);
           unsigned char * px = (unsigned char *)gimg_raster_pixels(raster);
           size_t stride = gimg_raster_stride_bytes(raster);
           for (uint32_t y = 0; y < h; y++) {
@@ -1568,6 +1586,7 @@ TEST(JpegEncode, EveryHierarchicalWidthTheWriterAcceptsIsReadBack) {
         ASSERT_EQ(gimg_raster_create(
                       w, h, &fmt, GIMG_RASTER_OWNED, NULL, 0, &raster),
             GIMG_OK);
+        state_ink(raster);
         const size_t bpp = gimg_raster_bytes_per_pixel(&fmt);
         const size_t stride = gimg_raster_stride_bytes(raster);
         auto * px = (unsigned char *)gimg_raster_pixels(raster);
@@ -1805,6 +1824,7 @@ TEST(JpegEncode, LosslessFramesOfAnyComponentCountAreExact) {
           ASSERT_EQ(gimg_raster_create(
                         w, h, &fmt, GIMG_RASTER_OWNED, NULL, 0, &raster),
               GIMG_OK);
+          state_ink(raster);
           unsigned char * p8 = (unsigned char *)gimg_raster_pixels(raster);
           uint16_t * p16 = (uint16_t *)p8;
           size_t st = gimg_raster_stride_bytes(raster);
@@ -1944,6 +1964,7 @@ TEST(JpegEncode, TwelveBitFramesOfAnyComponentCount) {
       ASSERT_EQ(gimg_raster_create(
                     33, 17, &fmt, GIMG_RASTER_OWNED, NULL, 0, &raster),
           GIMG_OK);
+      state_ink(raster);
       uint16_t * px = (uint16_t *)gimg_raster_pixels(raster);
       size_t st = gimg_raster_stride_bytes(raster) / sizeof(uint16_t);
       for (uint32_t y = 0; y < 17u; y++) {
@@ -7638,51 +7659,67 @@ TEST(JpegEncode, ACmykRasterLabelledTheOtherWayRoundIsWrittenRightWayUp) {
   gimg_stream_destroy(s);
 }
 
-TEST(JpegEncode, ACmykRasterThatStatesNoPolarityIsWrittenAsItStands) {
-  // A caller building CMYK samples for a JPEG is building them the way a JPEG
-  // holds them, so an unstated polarity is taken as the file's own convention
-  // rather than refused.  This is the case every existing caller is in.
-  GIMG_Doc * doc = nullptr;
-  ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
-  GIMG_Raster * raster = nullptr;
-  ASSERT_EQ(gimg_raster_create(
-                4, 1, &GIMG_PIXEL_CMYK8, GIMG_RASTER_OWNED, NULL, 0, &raster),
-      GIMG_OK);
-  uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(raster));
-  for (int i = 0; i < 16; i++) {
-    px[i] = (uint8_t)(i * 16);
-  }
-  ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
+TEST(JpegEncode, ACmykRasterThatStatesNoPolarityIsReadAsZeroForNoInk) {
+  // An unstated polarity means one thing to every writer
+  // (GIMG_Save_Options.cmyk_unstated): 0 is no ink by default, as a TIFF's
+  // separated samples are and as Pillow and ImageMagick hold CMYK, so the
+  // JPEG writer complements it into Adobe's convention and it reads back as
+  // INK over the complement. GIMG_CMYK_UNSTATED_FULL_INK reads it as a
+  // JPEG's own and writes it as it stands. Until 2026-11-30 the JPEG writer
+  // always wrote it as it stood, and the TIFF writer as 0 for no ink, so one
+  // raster was opposite pictures in the two (test_tiff_ink_save.cpp asks
+  // Pillow and ImageMagick).
+  for (uint8_t mode :
+      {(uint8_t)GIMG_CMYK_UNSTATED_NO_INK, (uint8_t)GIMG_CMYK_UNSTATED_FULL_INK}) {
+    SCOPED_TRACE(mode == GIMG_CMYK_UNSTATED_NO_INK ? "no ink" : "full ink");
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_create(&doc), GIMG_OK);
+    GIMG_Raster * raster = nullptr;
+    ASSERT_EQ(gimg_raster_create(4, 1, &GIMG_PIXEL_CMYK8, GIMG_RASTER_OWNED,
+                  NULL, 0, &raster),
+        GIMG_OK);
+    uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(raster));
+    for (int i = 0; i < 16; i++) {
+      px[i] = (uint8_t)(i * 16);
+    }
+    ASSERT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
 
-  GIMG_Stream * out = nullptr;
-  ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
-  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
-  opts.jpeg_quality = 100;
-  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
-  ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
-  const void * bytes = nullptr;
-  size_t size = 0;
-  ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
-  std::vector<uint8_t> jpeg(static_cast<const uint8_t *>(bytes),
-      static_cast<const uint8_t *>(bytes) + size);
-  gimg_stream_destroy(out);
-  gimg_doc_destroy(doc);
+    GIMG_Stream * out = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.jpeg_quality = 100;
+    opts.cmyk_unstated = mode;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+    ASSERT_EQ(gimg_doc_save(doc, out, "jpeg", &opts, &report), GIMG_OK);
+    const void * bytes = nullptr;
+    size_t size = 0;
+    ASSERT_EQ(GIMG_OK, gimg_stream_output_buffer(out, &bytes, &size));
+    std::vector<uint8_t> jpeg(static_cast<const uint8_t *>(bytes),
+        static_cast<const uint8_t *>(bytes) + size);
+    gimg_stream_destroy(out);
+    gimg_doc_destroy(doc);
 
-  GIMG_Stream * s = nullptr;
-  ASSERT_EQ(gimg_stream_create_memory(jpeg.data(), jpeg.size(), &s), GIMG_OK);
-  GIMG_Doc * back_doc = nullptr;
-  ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &back_doc), GIMG_OK);
-  GIMG_Raster * back = nullptr;
-  ASSERT_EQ(
-      gimg_item_decode(gimg_doc_item(back_doc, 0), nullptr, &back), GIMG_OK);
-  const uint8_t * got =
-      static_cast<const uint8_t *>(gimg_raster_pixels_const(back));
-  for (int i = 0; i < 16; i++) {
-    EXPECT_NEAR(got[i], (uint8_t)(i * 16), 3) << "sample " << i;
+    GIMG_Stream * s = nullptr;
+    ASSERT_EQ(
+        gimg_stream_create_memory(jpeg.data(), jpeg.size(), &s), GIMG_OK);
+    GIMG_Doc * back_doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &back_doc), GIMG_OK);
+    GIMG_Raster * back = nullptr;
+    ASSERT_EQ(gimg_item_decode(gimg_doc_item(back_doc, 0), nullptr, &back),
+        GIMG_OK);
+    EXPECT_EQ(gimg_raster_color_info_const(back)->cmyk_polarity,
+        GCOL_CMYK_POLARITY_INK);
+    const uint8_t * got =
+        static_cast<const uint8_t *>(gimg_raster_pixels_const(back));
+    for (int i = 0; i < 16; i++) {
+      const int want =
+          mode == GIMG_CMYK_UNSTATED_NO_INK ? 255 - i * 16 : i * 16;
+      EXPECT_NEAR(got[i], want, 3) << "sample " << i;
+    }
+    gimg_raster_destroy(back);
+    gimg_doc_destroy(back_doc);
+    gimg_stream_destroy(s);
   }
-  gimg_raster_destroy(back);
-  gimg_doc_destroy(back_doc);
-  gimg_stream_destroy(s);
 }
 
 TEST(JpegEncode, TheCmykPolarityFlipWorksAtTwelveBitsToo) {

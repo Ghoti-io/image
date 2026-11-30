@@ -535,12 +535,17 @@ the same picture (the reload states `GCOL_CMYK_POLARITY_REFLECTION` over the
 complemented samples). It used to be written as it stood, which every TIFF
 reader, this one included, read as a photographic negative. A raster that
 states `GCOL_CMYK_POLARITY_REFLECTION` is written as it stands. A raster that
-states **no** polarity is taken to hold the file's own convention and is
-written as it stands, as the JPEG writer takes an unstated one to be JPEG's:
-a caller building CMYK samples for a TIFF builds them the way a TIFF holds
-them, and refusing would make every CMYK raster built without colour info
-unwritable while gaining nothing for a raster that came from a file, because
-both readers here state the polarity on every CMYK raster they produce.
+states **no** polarity means what it means to every writer: 0 is no ink by
+default (TIFF's own convention, and how Pillow and ImageMagick hold CMYK), so
+it is written as it stands, and the JPEG writer complements it into Adobe's;
+`GIMG_Save_Options.cmyk_unstated` = `GIMG_CMYK_UNSTATED_FULL_INK` reads it as
+0 for full ink, and this writer then complements it. Either way one raster is
+one picture as TIFF and as JPEG (see \ref api_options_color_info). Until
+2026-11-30 each writer took an unstated raster to be its own file's
+convention, and the JPEG writer wrote the negative of this one's picture.
+Refusing it would make every CMYK raster built without colour info
+unwritable, while gaining nothing for a raster that came from a file: both
+readers here state the polarity on every CMYK raster they produce.
 
 **A page of inks that are not CMYK is written as one.** A
 `GIMG_CHANNEL_UNKNOWN` raster whose colour info states a `cmyk_polarity` -

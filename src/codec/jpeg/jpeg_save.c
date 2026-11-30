@@ -3614,13 +3614,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     }
   }
 
-  // A CMYK raster that says its samples are the other way round is
+  // A CMYK raster whose samples are the other way round - stated so, or
+  // unstated and read as 0 for no ink (gimg_save_cmyk_polarity) - is
   // complemented here, because a JPEG's four components are the Adobe
   // convention and writing the samples as they stand would produce a
-  // photographic negative of the picture the caller labelled.
+  // photographic negative of the picture.
   {
     GIMG_Raster * flipped = NULL;
-    GIMG_Result fr = gimg_jpeg_cmyk_to_file_polarity(raster, &flipped);
+    GIMG_Result fr = gimg_jpeg_cmyk_to_file_polarity(raster, options, &flipped);
     if (fr != GIMG_OK) {
       if (raster_owned) {
         gimg_raster_destroy(raster);

@@ -105,8 +105,9 @@ typedef struct {
   const unsigned char * ink_names;
   size_t ink_names_size;
   unsigned char * ink_names_copy; ///< Owned; gimg_meta_raw_get copies into it.
-  /** The raster states GCOL_CMYK_POLARITY_INK - 0 is full ink, a JPEG's
-   * convention - so every sample is written as full scale minus itself:
+  /** The raster's samples mean GCOL_CMYK_POLARITY_INK - 0 is full ink, a
+   * JPEG's convention, stated or read so by cmyk_unstated - so every sample
+   * is written as full scale minus itself:
    * a separated TIFF says 0 is no ink (section 16, DotRange's default). */
   bool complement;
   /** A reduced-resolution item (not the first): NewSubfileType bit 0, and a
@@ -1191,14 +1192,14 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     // thing - GCOL_CMYK_POLARITY_INK, which is what every JPEG CMYK load
     // states - is complemented on the way out; written as it stood, it was a
     // photographic negative to every TIFF reader, this library's included.
-    // An unstated polarity is taken to be the file's own convention and
-    // written as it stands, as the JPEG writer takes it to be JPEG's: a
-    // caller building ink samples for a TIFF builds them the way a TIFF
-    // holds them, and both readers here state the polarity, so a raster that
-    // came from a file is never unstated.
+    // An unstated polarity means what it means to every writer
+    // (gimg_save_cmyk_polarity): 0 is no ink, TIFF's own convention, unless
+    // GIMG_Save_Options.cmyk_unstated says it is full ink - so one raster is
+    // one picture as TIFF and as JPEG. Until 2026-11-30 each writer took it
+    // to be its own file's convention, and the two wrote opposite pictures.
     page->complement =
-        page->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK && info &&
-        info->cmyk_polarity == GCOL_CMYK_POLARITY_INK;
+        page->photometric == GIMG_TIFF_PHOTOMETRIC_CMYK &&
+        gimg_save_cmyk_polarity(info, options) == GCOL_CMYK_POLARITY_INK;
     if (use_common && info && info->icc_bytes && info->icc_size > 0u) {
       page->icc = (const unsigned char *)info->icc_bytes;
       page->icc_size = info->icc_size;

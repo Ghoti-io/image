@@ -288,6 +288,10 @@ const GIMG_Result kUnsupported = GIMG_ERR_UNSUPPORTED;
 
 const Case k_cases[] = {
     // Every format: fields more than one writer reads
+    {"CmykUnstatedAbove1", "tiff", Source::Gray8,
+        SET(o->cmyk_unstated = 2u),
+        SET(o->cmyk_unstated = GIMG_CMYK_UNSTATED_FULL_INK), kInvalid,
+        "cmyk_unstated", "above 1"},
     {"ReservedByteSet", "png", Source::Gray8,
         SET(o->_reserved[sizeof o->_reserved - 1u] = 1u),
         SET(o->_reserved[sizeof o->_reserved - 1u] = 0u), kInvalid,

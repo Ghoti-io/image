@@ -27,10 +27,12 @@
  * - A separated page's samples are coverage, 0 for no ink (TIFF 6.0 section
  *   16, DotRange's default). A raster that says 0 is full ink - every JPEG
  *   CMYK load says so - is complemented on the way out, so a JPEG's CMYK
- *   saved as a TIFF is the same picture to this library and to libtiff. A
- *   raster that states no polarity is written as it stands: it is taken to
- *   hold the file's own convention, as the JPEG writer takes an unstated one
- *   to be JPEG's.
+ *   saved as a TIFF is the same picture to this library and to libtiff.
+ * - A raster that states no polarity means one thing to both writers: 0 is
+ *   no ink (GIMG_CMYK_UNSTATED_NO_INK, the default), or 0 is full ink when
+ *   GIMG_Save_Options.cmyk_unstated says so. Pillow and ImageMagick are asked
+ *   what one such raster is in both files. Until 2026-11-30 each writer took
+ *   it to be its own file's convention, and the two wrote opposite pictures.
  *
  * Before this the samples were written as they stood whatever the raster
  * said, and a JPEG's CMYK came out of a TIFF save as a photographic negative.
@@ -314,42 +316,144 @@ TEST(TiffInkSave, EitherStatedPolarityWritesTheSameFile) {
   }
 }
 
-TEST(TiffInkSave, AnUnstatedPolarityIsTakenToBeTheDestinationsOwn) {
-  // A control as much as a rule: neither writer refuses or flips a CMYK
-  // raster that says nothing, and each writes its samples as they stand.
-  for (unsigned bits : {8u, 16u}) {
-    SCOPED_TRACE(bits);
-    GIMG_Raster * r = nullptr;
-    ASSERT_EQ(gimg_raster_create(3, 2,
-                  bits == 16u ? &GIMG_PIXEL_CMYK16 : &GIMG_PIXEL_CMYK8,
-                  GIMG_RASTER_OWNED, nullptr, 0, &r),
-        GIMG_OK);
-    {
-      unsigned char * p = (unsigned char *)gimg_raster_pixels(r);
-      for (uint32_t y = 0; y < 2; y++) {
-        unsigned char * row = p + y * gimg_raster_stride_bytes(r);
-        for (uint32_t i = 0; i < 12; i++) {
-          const uint32_t v = (y * 12u + i) * 37u % 256u;
-          if (bits == 16u) {
-            const uint16_t w = (uint16_t)(v * 257u + y);
-            std::memcpy(row + i * 2u, &w, sizeof w);
-          }
-          else {
-            row[i] = (unsigned char)v;
-          }
-        }
+/** A CMYK raster of @p bits stating no polarity, every sample different. */
+GIMG_Raster * unstated_cmyk(unsigned bits, uint32_t w = 3, uint32_t h = 2) {
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_raster_create(w, h,
+                bits == 16u ? &GIMG_PIXEL_CMYK16 : &GIMG_PIXEL_CMYK8,
+                GIMG_RASTER_OWNED, nullptr, 0, &r),
+      GIMG_OK);
+  if (!r) {
+    return nullptr;
+  }
+  unsigned char * p = (unsigned char *)gimg_raster_pixels(r);
+  for (uint32_t y = 0; y < h; y++) {
+    unsigned char * row = p + y * gimg_raster_stride_bytes(r);
+    for (uint32_t i = 0; i < w * 4u; i++) {
+      const uint32_t v = (y * w * 4u + i) * 37u % 256u;
+      if (bits == 16u) {
+        const uint16_t s = (uint16_t)(v * 257u + y);
+        std::memcpy(row + i * 2u, &s, sizeof s);
+      }
+      else {
+        row[i] = (unsigned char)v;
       }
     }
+  }
+  return r;
+}
+
+/** A copy of @p r stating @p p over the same samples. */
+GIMG_Raster * stating(const GIMG_Raster * r, GCOL_CMYK_Polarity p) {
+  GIMG_Raster * c = nullptr;
+  EXPECT_EQ(gimg_raster_copy(r, &c), GIMG_OK);
+  if (c) {
+    set_polarity(c, p);
+  }
+  return c;
+}
+
+/** The lossless JPEG process, so that a JPEG's samples compare exactly. */
+GIMG_Save_Options lossless_jpeg(uint8_t cmyk_unstated) {
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+  o.jpeg_lossless_predictor = 1u;
+  o.cmyk_unstated = cmyk_unstated;
+  return o;
+}
+
+TEST(TiffInkSave, AnUnstatedPolarityIsZeroForNoInkInBothWriters) {
+  // One raster, one picture: by default an unstated raster is 0 for no ink,
+  // so it writes the same file as the raster stating REFLECTION, in TIFF
+  // (as it stands) and in JPEG (complemented, read back as INK). Until
+  // 2026-11-30 the JPEG writer took it to be 0 for full ink and wrote the
+  // negative of the TIFF's picture.
+  for (unsigned bits : {8u, 16u}) {
+    SCOPED_TRACE(bits);
+    GIMG_Raster * r = unstated_cmyk(bits);
+    ASSERT_NE(r, nullptr);
     ASSERT_EQ(polarity(r), GCOL_CMYK_POLARITY_UNKNOWN);
+    GIMG_Raster * refl = stating(r, GCOL_CMYK_POLARITY_REFLECTION);
+    ASSERT_NE(refl, nullptr);
     GIMG_Doc * doc = doc_of(r);
+    GIMG_Doc * doc_refl = doc_of(refl);
+    const GIMG_Save_Options jo = lossless_jpeg(GIMG_CMYK_UNSTATED_NO_INK);
     const Saved t = save(doc, "tiff");
+    const Saved j = save(doc, "jpeg", &jo);
     ASSERT_EQ(t.result, GIMG_OK);
-    Loaded back;
-    load(t.file, back);
-    ASSERT_EQ(back.decode, GIMG_OK);
-    EXPECT_EQ(samples_of(back.raster), samples_of(r));
-    EXPECT_EQ(polarity(back.raster), GCOL_CMYK_POLARITY_REFLECTION);
+    ASSERT_EQ(j.result, GIMG_OK);
+    EXPECT_TRUE(t.file == save(doc_refl, "tiff").file)
+        << "the TIFF is not the one a REFLECTION raster writes";
+    EXPECT_TRUE(j.file == save(doc_refl, "jpeg", &jo).file)
+        << "the JPEG is not the one a REFLECTION raster writes";
+
+    Loaded tb, jb;
+    load(t.file, tb);
+    load(j.file, jb);
+    ASSERT_EQ(tb.decode, GIMG_OK);
+    ASSERT_EQ(jb.decode, GIMG_OK);
+    EXPECT_EQ(polarity(tb.raster), GCOL_CMYK_POLARITY_REFLECTION);
+    EXPECT_EQ(polarity(jb.raster), GCOL_CMYK_POLARITY_INK);
+    EXPECT_EQ(samples_of(tb.raster), samples_of(r)) << "TIFF as it stands";
+    const std::vector<uint32_t> src = samples_of(r);
+    const std::vector<uint32_t> got = samples_of(jb.raster);
+    ASSERT_EQ(src.size(), got.size());
+    size_t wrong = 0;
+    for (size_t i = 0; i < src.size(); i++) {
+      wrong += got[i] != full_scale(r) - src[i];
+    }
+    EXPECT_EQ(wrong, 0u) << "the JPEG holds the complement, as Adobe's do";
+    EXPECT_EQ(as_rgba(tb.raster), as_rgba(jb.raster))
+        << "the two reloads are one picture";
+    EXPECT_EQ(as_rgba(tb.raster), as_rgba(refl)) << "and the raster's";
     gimg_doc_destroy(doc);
+    gimg_doc_destroy(doc_refl);
+    gimg_raster_destroy(refl);
+    gimg_raster_destroy(r);
+  }
+}
+
+TEST(TiffInkSave, CmykUnstatedFullInkReadsZeroAsFullInkInBothWriters) {
+  // The other reading, chosen by the option: an unstated raster is then the
+  // raster stating INK, in both files.
+  for (unsigned bits : {8u, 16u}) {
+    SCOPED_TRACE(bits);
+    GIMG_Raster * r = unstated_cmyk(bits);
+    ASSERT_NE(r, nullptr);
+    GIMG_Raster * ink = stating(r, GCOL_CMYK_POLARITY_INK);
+    ASSERT_NE(ink, nullptr);
+    GIMG_Doc * doc = doc_of(r);
+    GIMG_Doc * doc_ink = doc_of(ink);
+    GIMG_Save_Options to = GIMG_SAVE_OPTIONS_INIT;
+    to.cmyk_unstated = GIMG_CMYK_UNSTATED_FULL_INK;
+    const GIMG_Save_Options jo = lossless_jpeg(GIMG_CMYK_UNSTATED_FULL_INK);
+    const Saved t = save(doc, "tiff", &to);
+    const Saved j = save(doc, "jpeg", &jo);
+    ASSERT_EQ(t.result, GIMG_OK);
+    ASSERT_EQ(j.result, GIMG_OK);
+    EXPECT_TRUE(t.file == save(doc_ink, "tiff").file);
+    EXPECT_TRUE(j.file == save(doc_ink, "jpeg", &jo).file);
+    Loaded tb, jb;
+    load(t.file, tb);
+    load(j.file, jb);
+    ASSERT_EQ(tb.decode, GIMG_OK);
+    ASSERT_EQ(jb.decode, GIMG_OK);
+    EXPECT_EQ(samples_of(jb.raster), samples_of(r)) << "JPEG as it stands";
+    EXPECT_EQ(as_rgba(tb.raster), as_rgba(jb.raster));
+    EXPECT_EQ(as_rgba(tb.raster), as_rgba(ink));
+    // The option reads only an unstated polarity: a stated one is the same
+    // file under either setting.
+    GIMG_Raster * refl = stating(r, GCOL_CMYK_POLARITY_REFLECTION);
+    ASSERT_NE(refl, nullptr);
+    GIMG_Doc * doc_refl = doc_of(refl);
+    const GIMG_Save_Options jd = lossless_jpeg(GIMG_CMYK_UNSTATED_NO_INK);
+    EXPECT_TRUE(save(doc_refl, "tiff", &to).file == save(doc_refl, "tiff").file);
+    EXPECT_TRUE(save(doc_refl, "jpeg", &jo).file ==
+        save(doc_refl, "jpeg", &jd).file);
+    gimg_doc_destroy(doc_refl);
+    gimg_raster_destroy(refl);
+    gimg_doc_destroy(doc);
+    gimg_doc_destroy(doc_ink);
+    gimg_raster_destroy(ink);
     gimg_raster_destroy(r);
   }
 }
@@ -367,6 +471,8 @@ std::string out_dir() {
 }
 
 ORACLE_SENTINEL(TiffInkSave, libtiff)
+ORACLE_SENTINEL(TiffInkSave, pillow)
+ORACLE_SENTINEL(TiffInkSave, imagemagick)
 
 /** What libtiff's RGBA interface made of each file: name -> RGBA8, or
  * absent when it would not read the file. One container run for all. */
@@ -474,6 +580,151 @@ TEST(TiffInkSave, LibtiffReadsAJpegCmykSavedAsTiffAsTheJpegsPicture) {
     }
     EXPECT_EQ(wrong, 0u) << "of " << want.size() << " RGBA bytes";
   }
+}
+
+/** What @p reference holds @p file's CMYK as, 0 for no ink, written by
+ * @p argv (which names the file) to stdout: the bytes, or empty when it did
+ * not run or did not read the file. */
+Bytes ask_cmyk(const char * reference, const std::string & file,
+    const std::vector<std::string> & argv) {
+  const std::string answer = file + "." + reference + ".out";
+  oracle_gate::Call call;
+  call.reference = reference;
+  call.scratch = {out_dir()};
+  call.argv = argv;
+  call.inputs = {file};
+  call.stdout_path = answer;
+  if (oracle_gate::run(call) != 0) {
+    return {};
+  }
+  return read_file(answer);
+}
+
+/** Pillow's samples of @p file, from tests/data/tiff/read_cmyk_samples.py. */
+Bytes pillow_cmyk(const std::string & file, uint32_t w, uint32_t h) {
+  const Bytes out = ask_cmyk("pillow", file,
+      {"python3",
+          std::string(GIMG_TEST_DATA_ROOT) + "/tiff/read_cmyk_samples.py", file});
+  const std::string line(out.begin(), out.end());
+  const std::string head =
+      "CMYK " + std::to_string(w) + " " + std::to_string(h) + " ";
+  if (line.compare(0, head.size(), head) != 0) {
+    ADD_FAILURE() << "Pillow read " << file << " as: " << line.substr(0, 40);
+    return {};
+  }
+  Bytes v;
+  for (size_t i = head.size(); i + 1u < line.size() && line[i] != '\n';
+       i += 2u) {
+    v.push_back((uint8_t)std::stoul(line.substr(i, 2), nullptr, 16));
+  }
+  return v;
+}
+
+/** The largest difference between two sample lists of one length, or 256
+ * when the lengths differ. */
+unsigned largest_difference(const Bytes & a, const std::vector<uint32_t> & b) {
+  if (a.size() != b.size()) {
+    return 256u;
+  }
+  unsigned worst = 0;
+  for (size_t i = 0; i < a.size(); i++) {
+    const unsigned d = a[i] > b[i] ? a[i] - b[i] : b[i] - a[i];
+    worst = d > worst ? d : worst;
+  }
+  return worst;
+}
+
+// Two outside readers of both formats, asked what one CMYK raster that
+// states no polarity is once written as a JPEG and as a TIFF. Pillow and
+// ImageMagick hold CMYK as 0 for no ink, and read an Adobe JPEG's stored
+// samples as their complement (measured on tests/data/jpeg/cmyk_ljt_sub.jpg
+// against libjpeg's stored samples, 2026-11-30), so the raster - 0 for no
+// ink by default - must come back as its own samples from both files: the
+// TIFF exactly, the JPEG (baseline, quality 100) within the DCT's rounding.
+// Until 2026-11-30 the JPEG came back as the complement, the negative.
+TEST(TiffInkSave, PillowAndImageMagickReadOneUnstatedRasterAsOnePicture) {
+  if (!oracle_gate::reachable("pillow") ||
+      !oracle_gate::reachable("imagemagick")) {
+    GTEST_SKIP() << "the sentinels above have already failed the run";
+  }
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(out_dir(), ec);
+    ASSERT_TRUE(std::filesystem::create_directories(out_dir(), ec))
+        << out_dir();
+  }
+  // Sixteen by sixteen, flat over each 8x8 block so that quality 100 keeps
+  // the samples nearly exactly; every value 20 to 80 or 175 to 235, so the
+  // complement is never within 90 of the sample.
+  const uint32_t w = 16, h = 16;
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(gimg_raster_create(w, h, &GIMG_PIXEL_CMYK8, GIMG_RASTER_OWNED,
+                nullptr, 0, &r),
+      GIMG_OK);
+  {
+    unsigned char * p = (unsigned char *)gimg_raster_pixels(r);
+    const uint8_t blocks[4][4] = {{20, 40, 60, 80}, {200, 30, 175, 50},
+        {60, 235, 20, 190}, {80, 80, 210, 30}};
+    for (uint32_t y = 0; y < h; y++) {
+      for (uint32_t x = 0; x < w; x++) {
+        const uint8_t * b = blocks[(y / 8u) * 2u + x / 8u];
+        std::memcpy(p + y * gimg_raster_stride_bytes(r) + x * 4u, b, 4u);
+      }
+    }
+  }
+  ASSERT_EQ(polarity(r), GCOL_CMYK_POLARITY_UNKNOWN);
+  const std::vector<uint32_t> want = samples_of(r);
+  GIMG_Doc * doc = doc_of(r);
+  GIMG_Save_Options jo = GIMG_SAVE_OPTIONS_INIT;
+  jo.jpeg_quality = 100u;
+  const Saved j = save(doc, "jpeg", &jo);
+  const Saved t = save(doc, "tiff");
+  gimg_doc_destroy(doc);
+  // The control: the same samples stated INK, which the JPEG writer writes
+  // as they stand, must read as their complement - or the question cannot
+  // tell the two pictures apart.
+  GIMG_Raster * ink = stating(r, GCOL_CMYK_POLARITY_INK);
+  ASSERT_NE(ink, nullptr);
+  GIMG_Doc * doc_ink = doc_of(ink);
+  const Saved jc = save(doc_ink, "jpeg", &jo);
+  gimg_doc_destroy(doc_ink);
+  gimg_raster_destroy(ink);
+  gimg_raster_destroy(r);
+  ASSERT_EQ(jc.result, GIMG_OK);
+  ASSERT_EQ(j.result, GIMG_OK);
+  ASSERT_EQ(t.result, GIMG_OK);
+  const std::string jpath = out_dir() + "/unstated_cmyk.jpg";
+  const std::string tpath = out_dir() + "/unstated_cmyk.tif";
+  std::ofstream(jpath, std::ios::binary)
+      .write((const char *)j.file.data(), (std::streamsize)j.file.size());
+  std::ofstream(tpath, std::ios::binary)
+      .write((const char *)t.file.data(), (std::streamsize)t.file.size());
+  const std::string cpath = out_dir() + "/stated_ink_cmyk.jpg";
+  std::ofstream(cpath, std::ios::binary)
+      .write((const char *)jc.file.data(), (std::streamsize)jc.file.size());
+
+  const Bytes pil_j = pillow_cmyk(jpath, w, h);
+  const Bytes pil_t = pillow_cmyk(tpath, w, h);
+  const Bytes im_j = ask_cmyk("imagemagick", jpath,
+      {"magick", jpath, "-depth", "8", "cmyk:-"});
+  const Bytes im_t = ask_cmyk("imagemagick", tpath,
+      {"magick", tpath, "-depth", "8", "cmyk:-"});
+  EXPECT_EQ(largest_difference(pil_t, want), 0u) << "Pillow, the TIFF";
+  EXPECT_EQ(largest_difference(im_t, want), 0u) << "ImageMagick, the TIFF";
+  EXPECT_LE(largest_difference(pil_j, want), 2u)
+      << "Pillow, the JPEG: 255 minus each sample is the negative";
+  EXPECT_LE(largest_difference(im_j, want), 2u) << "ImageMagick, the JPEG";
+  std::vector<uint32_t> complement = want;
+  for (uint32_t & v : complement) {
+    v = 255u - v;
+  }
+  EXPECT_LE(largest_difference(pillow_cmyk(cpath, w, h), complement), 2u)
+      << "control: Pillow reads the INK raster's JPEG as the complement";
+  EXPECT_LE(largest_difference(ask_cmyk("imagemagick", cpath,
+                                   {"magick", cpath, "-depth", "8", "cmyk:-"}),
+                complement),
+      2u)
+      << "control: ImageMagick reads it as the complement";
 }
 
 // ---------------------------------------------------------------------------

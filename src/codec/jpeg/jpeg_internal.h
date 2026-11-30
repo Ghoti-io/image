@@ -1022,14 +1022,17 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_attach_color(
  * @brief Put a CMYK raster's samples the way a JPEG holds them.
  *
  * A JPEG's four-component samples are the Adobe convention - 0 is full ink -
- * which is what GCOL_CMYK_POLARITY_INK means.  A raster that says
+ * which is what GCOL_CMYK_POLARITY_INK means.  A raster whose samples mean
  * GCOL_CMYK_POLARITY_REFLECTION holds the complement, and writing it as it
  * stands would produce a photographic negative of the picture the caller
- * labelled.  Such a raster is copied and complemented; anything else is left
- * alone, an unstated polarity included - a caller building CMYK samples for a
- * JPEG is building them the way a JPEG holds them.
+ * labelled.  Such a raster is copied and complemented; an INK raster is left
+ * alone.  An unstated polarity means what gimg_save_cmyk_polarity() says,
+ * the same for every writer: by default 0 is no ink, and it is complemented.
+ * (Until 2026-11-30 it was taken to be JPEG's own convention, so one raster
+ * was opposite pictures as JPEG and as TIFF.)
  *
  * @param raster The raster about to be encoded.
+ * @param options The save's options (cmyk_unstated), or NULL.
  * @param out_raster Receives a new raster the caller owns when one was
  *   needed, and NULL when the samples are already right, which is the usual
  *   case and is not an error.
@@ -1037,7 +1040,8 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_attach_color(
  *   this cannot complement.
  */
 GIMG_NODISCARD GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
-    const GIMG_Raster * raster, GIMG_Raster ** out_raster);
+    const GIMG_Raster * raster, const GIMG_Save_Options * options,
+    GIMG_Raster ** out_raster);
 
 
 /**

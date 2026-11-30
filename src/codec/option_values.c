@@ -134,6 +134,17 @@ static const char * gimg_save_jpeg_refusal(const GIMG_Save_Options * o) {
       : NULL;
 }
 
+GCOL_CMYK_Polarity gimg_save_cmyk_polarity(
+    const GCOL_Color_Info * info, const GIMG_Save_Options * options) {
+  if (info && (info->cmyk_polarity == GCOL_CMYK_POLARITY_INK ||
+                  info->cmyk_polarity == GCOL_CMYK_POLARITY_REFLECTION)) {
+    return info->cmyk_polarity;
+  }
+  return options && options->cmyk_unstated == GIMG_CMYK_UNSTATED_FULL_INK
+      ? GCOL_CMYK_POLARITY_INK
+      : GCOL_CMYK_POLARITY_REFLECTION;
+}
+
 const char * gimg_save_options_refusal(const GIMG_Save_Options * o) {
   if (!o) {
     return NULL;
@@ -226,5 +237,9 @@ const char * gimg_save_options_refusal(const GIMG_Save_Options * o) {
       : o->webp_exact > 1u
       ? "webp_exact is above 1: 0 clears the color under fully transparent "
         "pixels and 1 keeps it"
+      : o->cmyk_unstated > GIMG_CMYK_UNSTATED_FULL_INK
+      ? "cmyk_unstated is above 1: an unstated CMYK polarity is read as "
+        "GIMG_CMYK_UNSTATED_NO_INK (0, 0 is no ink) or "
+        "GIMG_CMYK_UNSTATED_FULL_INK (1, 0 is full ink)"
       : NULL;
 }

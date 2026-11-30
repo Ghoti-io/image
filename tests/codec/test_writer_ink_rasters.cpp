@@ -568,20 +568,19 @@ TEST(WriterInkRasters, EveryWriterKeepsWhatTheSamplesMeanOrRefusesSayingWhy) {
         // CMYK: CMYK again, stating a polarity, and the same picture.
         EXPECT_EQ(bf->channel_model, GIMG_CHANNEL_CMYK);
         EXPECT_NE(polarity(back.raster), GCOL_CMYK_POLARITY_UNKNOWN);
+        // An unstated polarity is 0 for no ink to every writer
+        // (GIMG_Save_Options.cmyk_unstated's default), so the picture is the
+        // raster's stating REFLECTION. Until 2026-11-30 each writer took it
+        // to be its own convention, and JPEG and TIFF disagreed.
+        GIMG_Raster * stated = nullptr;
+        ASSERT_EQ(gimg_raster_copy(r, &stated), GIMG_OK);
         if (k.polarity == GCOL_CMYK_POLARITY_UNKNOWN) {
-          // Written in the destination's convention: the samples as given.
-          std::vector<uint32_t> a = samples_of(r), b = samples_of(back.raster);
-          for (uint32_t & x : a) {
-            x = eight(x, k.bits);
-          }
-          for (uint32_t & x : b) {
-            x = eight(x, bb);
-          }
-          const Diff d = diff(a, b);
-          EXPECT_LE(d.max, w.lossless ? 0u : 48u) << "mean " << d.mean;
-          continue;
+          GCOL_Color_Info ci = *gimg_raster_color_info_const(stated);
+          ci.cmyk_polarity = GCOL_CMYK_POLARITY_REFLECTION;
+          ASSERT_EQ(gimg_raster_set_color_info(stated, &ci), GIMG_OK);
         }
-        const Diff d = diff(picture(r), picture(back.raster));
+        const Diff d = diff(picture(stated), picture(back.raster));
+        gimg_raster_destroy(stated);
         if (w.lossless && bb == k.bits) {
           EXPECT_EQ(d.max, 0u) << "mean " << d.mean;
         }

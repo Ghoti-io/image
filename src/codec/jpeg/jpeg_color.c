@@ -90,7 +90,8 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_attach_color(
 }
 
 GIMG_NODISCARD GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
-    const GIMG_Raster * raster, GIMG_Raster ** out_raster) {
+    const GIMG_Raster * raster, const GIMG_Save_Options * options,
+    GIMG_Raster ** out_raster) {
   *out_raster = NULL;
   const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
   if (!fmt || fmt->channel_model != GIMG_CHANNEL_CMYK ||
@@ -98,11 +99,11 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
     return GIMG_OK;
   }
   const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
-  if (!ci || ci->cmyk_polarity != GCOL_CMYK_POLARITY_REFLECTION) {
-    // INK is what a JPEG means, and an unstated polarity is taken to be the
-    // file's own convention rather than refused: a caller building CMYK
-    // samples for a JPEG is building them the way a JPEG holds them.  Only
-    // the other reading needs anything done to it.
+  if (gimg_save_cmyk_polarity(ci, options) != GCOL_CMYK_POLARITY_REFLECTION) {
+    // INK is what a JPEG means: nothing to do. An unstated polarity means
+    // what it means to every writer (gimg_save_cmyk_polarity): 0 is no ink
+    // unless the options say otherwise, and is complemented below like a
+    // stated REFLECTION.
     return GIMG_OK;
   }
 
@@ -145,7 +146,13 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_cmyk_to_file_polarity(
   // The samples now mean what the file will mean, so say so.  Everything else
   // the raster said about its colour still holds - the profile above all,
   // which describes the same ink amounts either way round.
-  GCOL_Color_Info flipped = *ci;
+  GCOL_Color_Info flipped;
+  if (ci) {
+    flipped = *ci;
+  }
+  else {
+    gcol_color_info_default(&flipped);
+  }
   flipped.cmyk_polarity = GCOL_CMYK_POLARITY_INK;
   r = gimg_raster_set_color_info_own(*out_raster, &flipped);
   if (r != GIMG_OK) {

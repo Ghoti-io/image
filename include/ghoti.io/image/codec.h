@@ -983,10 +983,28 @@ typedef struct {
    * Ignored for non-WebP. */
   uint8_t webp_exact;
 
+  /** JPEG and TIFF: what a CMYK raster whose `cmyk_polarity` is
+   * GCOL_CMYK_POLARITY_UNKNOWN holds. **GIMG_CMYK_UNSTATED_NO_INK** (0,
+   * default): 0 is no ink and full scale a solid, as
+   * GCOL_CMYK_POLARITY_REFLECTION says; that is what a TIFF separated page
+   * holds (TIFF 6.0 section 16, DotRange's default) and what Pillow and
+   * ImageMagick hold a CMYK image as in memory, an Adobe JPEG's included,
+   * whose stored samples they read as the complement. The JPEG writer
+   * complements such a raster and the TIFF writer writes it as it stands.
+   * **GIMG_CMYK_UNSTATED_FULL_INK** (1): 0 is full ink, the Adobe
+   * convention a JPEG stores and GCOL_CMYK_POLARITY_INK says; the JPEG
+   * writer writes it as it stands and the TIFF writer complements it. Either
+   * way the two writers write the same picture, and each reads back as it.
+   * A raster that states its polarity is not affected. Any other value is
+   * refused with GIMG_ERR_INVALID, whatever the format. Until 2026-11-30
+   * each writer took an unstated polarity to be its own file's convention,
+   * so one raster was opposite pictures as JPEG and as TIFF. */
+  uint8_t cmyk_unstated;
+
   /** Zero; room to grow. A byte other than zero is refused with
    * GIMG_ERR_INVALID and a GIMG_DIAG_ERROR in the save report naming it
    * (until 2026-11-30 it was ignored). */
-  uint8_t _reserved[4];
+  uint8_t _reserved[3];
 
   /** Resource limits for this save, or NULL. Only GIMG_Limits.max_memory is
    * read: a writer is handed a raster that already exists, so the pixel,
@@ -1041,6 +1059,15 @@ GIMG_API void gimg_save_options_init(
 #define GIMG_TIFF_COMPRESS_PACKBITS 1u ///< PackBits (section 9).
 #define GIMG_TIFF_COMPRESS_LZW 2u      ///< LZW (section 13).
 #define GIMG_TIFF_COMPRESS_DEFLATE 3u  ///< Deflate, the smallest of the four.
+/** @} */
+
+/** @name What an unstated CMYK polarity means on save
+ * (GIMG_Save_Options.cmyk_unstated)
+ * @{ */
+/** 0 is no ink, as GCOL_CMYK_POLARITY_REFLECTION (the default). */
+#define GIMG_CMYK_UNSTATED_NO_INK 0u
+/** 0 is full ink, as GCOL_CMYK_POLARITY_INK (the Adobe JPEG convention). */
+#define GIMG_CMYK_UNSTATED_FULL_INK 1u
 /** @} */
 
 /** @name TIFF container (classic or BigTIFF)

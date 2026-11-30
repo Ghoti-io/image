@@ -231,12 +231,17 @@ was baseline and saying nothing at all when it was progressive or twelve-bit.
 The writer reads it too. A raster that says `GCOL_CMYK_POLARITY_REFLECTION`
 holds the complement, and writing those samples as they stand produced a
 photographic negative of the picture the caller had labelled; such a raster is
-complemented on the way out. An **unstated** polarity is written as it stands
-rather than refused: a caller building CMYK samples for a JPEG is building
-them the way a JPEG holds them. The TIFF writer applies the same rule the
-other way round (a TIFF's separated samples are 0 for no ink, so it
-complements an `INK` raster and takes an unstated one to be TIFF's), so a
-raster that states its polarity is the same picture in either file.
+complemented on the way out. The TIFF writer applies the same rule the other
+way round (a TIFF's separated samples are 0 for no ink, so it complements an
+`INK` raster), so a raster that states its polarity is the same picture in
+either file. An **unstated** polarity means what it means to every writer:
+0 is no ink by default, so such a raster is complemented like a
+`REFLECTION` one, and `GIMG_Save_Options.cmyk_unstated` =
+`GIMG_CMYK_UNSTATED_FULL_INK` reads it as a JPEG's own and writes it as it
+stands (see \ref api_options_color_info). Pillow and ImageMagick read the
+JPEG and the TIFF of one unstated raster as the same samples. Until
+2026-11-30 an unstated raster was written as it stood, the negative of what
+the TIFF writer made of it.
 
 **Inks that are not CMYK are refused.** A `GIMG_CHANNEL_UNKNOWN` raster
 that states a `cmyk_polarity` is a page of inks - a TIFF InkSet 2 page
