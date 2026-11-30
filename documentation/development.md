@@ -59,10 +59,16 @@ the tests are `-O1` in both. Everything built here - library, tests, tools -
 also gets `-fstack-protector-strong`, and on Linux `-fstack-clash-protection`,
 `-D_FORTIFY_SOURCE=3` (not in a `-O0` compile, where glibc ignores it with a
 warning that `-Werror` makes fatal) and `-Wl,-z,relro,-z,now`; on x86-64 it
-gets `-fcf-protection`. The sanitizer builds undefine `_FORTIFY_SOURCE`, so the
+gets `-fcf-protection`. Every link on Linux and Windows gets
+`-Wl,--as-needed`, which Debian's and Ubuntu's GCC pass by default and the
+deciding GCC 16 does not: a shared library is recorded only when something
+named before it uses it, so a link that names a library too early fails on
+every compiler, not only on those hosts. The sanitizer builds undefine `_FORTIFY_SOURCE`, so the
 sanitizer rather than a checked call reports an overflow. `make check-hardening`
 (one of the gates of `make test`) reads the built library back for RELRO,
-BIND_NOW, the stack canary and the checked calls.
+BIND_NOW, the stack canary and the checked calls, and links a probe with
+the same flags to show that a library named before the object that needs it
+is refused.
 
 The library and the examples are C and are linked by `cc`, with no
 `-lstdc++`: the C++ test programs get the C++ runtime from `g++`, which names

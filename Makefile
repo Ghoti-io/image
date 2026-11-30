@@ -294,8 +294,20 @@ CC := cc
 #                              targets do not have it (GCC refuses it there).
 #   -Wl,-z,relro,-z,now        on ELF: every relocation is resolved at load and
 #                              the GOT made read-only before main runs.
+#   -Wl,--as-needed            on Linux: a shared library is recorded as NEEDED
+#                              only when something linked before it uses it, so
+#                              a library named before the objects that need it
+#                              fails the link. Not a hardening flag; it is here
+#                              so that every link and check-hardening see it.
+#                              Debian's and Ubuntu's GCC pass it by default and
+#                              the deciding GCC 16 does not, so a link whose
+#                              order was wrong passed the deciding build and
+#                              failed on those hosts (libm named ahead of the
+#                              archive broke the examples that way). It also
+#                              keeps out a NEEDED entry nothing calls.
 #
-# Windows and macOS take only the first two: the linker options are ELF's, and
+# Windows and macOS take only the first two (and Windows --as-needed, which
+# MinGW's linker reads too): the other linker options are ELF's, and
 # glibc's fortification is glibc's. check-hardening reads the built library to
 # show that the linker flags, the canary and the checked calls are there.
 # A sanitizer build undefines _FORTIFY_SOURCE again (ASAN_CFLAGS below): a
@@ -306,8 +318,11 @@ CXX_MACHINE := $(shell $(CXX) -dumpmachine 2>/dev/null)
 HARDEN_FLAGS := -fstack-protector-strong
 ifeq ($(OS_NAME), Linux)
 HARDEN_FLAGS += -fstack-clash-protection
-HARDEN_LDFLAGS := -Wl,-z,relro,-z,now
+HARDEN_LDFLAGS := -Wl,-z,relro,-z,now -Wl,--as-needed
 FORTIFY_FLAGS := -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3
+endif
+ifeq ($(OS_NAME), Windows)
+HARDEN_LDFLAGS := -Wl,--as-needed
 endif
 ifneq ($(filter x86_64-%,$(CC_MACHINE)),)
 HARDEN_CFLAGS_ARCH := -fcf-protection
@@ -1599,7 +1614,7 @@ endif
 # absence says something about the toolchain rather than about these flags.
 # Both are in the flag stamp, which is where they are seen. Elsewhere this
 # reports that it did not look.
-check-hardening: ## Fail if the built library lacks RELRO, BIND_NOW, the stack canary or fortified calls
+check-hardening: ## Fail if the built library lacks RELRO, BIND_NOW, the stack canary or fortified calls, or links accept a library named too early
 check-hardening: $(APP_DIR)/$(TARGET)
 ifeq ($(OS_NAME), Linux)
 	@printf "\n### Checking the library's hardening ###\n"
@@ -1622,9 +1637,21 @@ ifeq ($(OS_NAME), Linux)
 	else \
 		printf '  compiled at -O0 (BUILD=debug), which leaves _FORTIFY_SOURCE out: not required\n'; \
 	fi; \
+	: "--as-needed is not in the library to be read back, so a probe is linked \
+	   with this make's flags: -lm named before the object that calls cos() \
+	   must be refused, and the same link in order must pass (the control)."; \
+	tmp=$$(mktemp -d) || exit 1; \
+	trap 'rm -rf "$$tmp"' EXIT INT TERM; \
+	printf '#include <math.h>\nint main(int c, char ** v) {\n  (void)v;\n  return (int)cos((double)c);\n}\n' > "$$tmp/p.c"; \
+	if ! $(CC) $(CFLAGS) -c "$$tmp/p.c" -o "$$tmp/p.o" > "$$tmp/log" 2>&1 || \
+		! $(CC) $(CFLAGS) -o "$$tmp/in-order" "$$tmp/p.o" $(LDFLAGS) -lm >> "$$tmp/log" 2>&1; then \
+		printf '  the link-order probe did not link in order:\n' >&2; sed 's/^/    /' "$$tmp/log" >&2; bad=1; \
+	elif $(CC) $(CFLAGS) -o "$$tmp/early" $(LDFLAGS) -lm "$$tmp/p.o" > "$$tmp/log" 2>&1; then \
+		printf '  a link naming -lm before the object that needs it succeeded (-Wl,--as-needed)\n' >&2; bad=1; \
+	else printf '  a library named before what needs it is refused (--as-needed)\n'; fi; \
 	if [ "$$bad" != 0 ]; then \
 		printf '\033[0;31m### %s is missing hardening its flags ask for ###\033[0m\n' "$$so" >&2; exit 1; fi; \
-	printf '\033[0;32mThe library carries RELRO, BIND_NOW, the stack canary and the fortified calls its flags ask for.\033[0m\n'
+	printf '\033[0;32mThe library carries RELRO, BIND_NOW, the stack canary and the fortified calls its flags ask for, and links refuse a library named too early.\033[0m\n'
 else
 	@printf "check-hardening: not looked at (it reads ELF; this is $(OS_NAME))\n"
 endif
