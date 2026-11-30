@@ -104,7 +104,12 @@ pixel aspect ratio under ResolutionUnit 1 whose lowest terms pass 32 bits
 (ignored), an XResolution or YResolution of zero, a ResolutionUnit TIFF 6.0 does not define (past 3), or one of XResolution and YResolution without the other (no resolution or ratio is taken from the directory; each was dropped without a word, or became a resolution with that axis at 0, until 2026-11-29), a RATIONAL with a
 zero denominator or a value of the wrong type or count where a resolution,
 StoNits, WhitePoint, PrimaryChromaticities or YCbCrSubSampling is read
-(ignored), YCbCrCoefficients or ReferenceBlackWhite out of range (their
+(ignored), a WhitePoint or PrimaryChromaticities no colour transform could
+use - a y of zero, three primaries on one line, or the two together with no
+inverse, where the primaries go - and an ICCProfile that is not a profile, is
+damaged, or describes nothing usable (left out; see
+@ref api_options_color_info; a Lab page's WhitePoint and a LogLuv page's
+tags are not judged, as neither is attached), YCbCrCoefficients or ReferenceBlackWhite out of range (their
 defaults used), JPEG table tags listing more tables than a frame has
 components, and a value too large for the field it sets in a tag that does not
 decide how the samples are read (ResolutionUnit, ExtraSamples, Orientation,
@@ -590,7 +595,7 @@ memory was counted nowhere, and a refusal while the LZW options were set was
 | Counts and offsets | 64-bit BigTIFF counts and offsets, compared with the file at 64 bits before narrowing; up to 65,536 entries in a BigTIFF directory | More entries than tag numbers &rarr; `GIMG_ERR_CORRUPT`; a block a 32-bit host cannot address &rarr; `GIMG_ERR_LIMIT`, named |
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
 | SampleFormat | 1 (unsigned integer), and 4 ("undefined"), which section 19 says a reader would typically treat as unsigned; not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |
-| Colour tags | ICCProfile (34675) carried opaquely; WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut | TransferFunction (301) is a sampled LUT with no home in `GCOL_Transfer` and is not read; a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
+| Colour tags | ICCProfile (34675) carried unchanged, unless it is not a usable profile (left out at load with a warning); WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut when usable, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut | TransferFunction (301) is a sampled LUT with no home in `GCOL_Transfer` and is not read; a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
 | Geometry | Strips and tiles | A block list whose length disagrees with the geometry &rarr; `GIMG_ERR_CORRUPT`; a block outside the file &rarr; `GIMG_ERR_CORRUPT` |
 | Source | A stream that knows its length | A non-seekable stream &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Limits | `max_decoded_pixels`, `max_frame_count` | `max_chunk_size` has no analogue; a TIFF has no chunk structure |

@@ -21,7 +21,7 @@ tests/data/bmp/bmp_4x4_v4_adobe.bmp | gamut=yes white=no named=AdobeRGB transfer
 tests/data/bmp/bmp_4x4_v4_calibrated.bmp | gamut=yes white=no named=sRGB transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v4_huge_gamma.bmp | gamut=yes white=no named=sRGB transfer=gamma gamma=65535.9000 reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v4_split_gamma.bmp | gamut=yes white=no named=sRGB transfer=- reference=- scale=- icc=0 linked=no
-tests/data/bmp/bmp_4x4_v5_icc.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=128 linked=no
+tests/data/bmp/bmp_4x4_v5_icc.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v5_icc_past_eof.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/bmp/bmp_4x4_v5_icc_swap_rg.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
 tests/data/bmp/bmp_4x4_v5_linked_profile.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=yes
@@ -57,6 +57,29 @@ tests/data/bmp/bmp_rle8_topdown.bmp | load-refused
 tests/data/bmp/bmp_truncated_pixels.bmp | load-refused
 tests/data/bmp/bmp_unknown_header_size.bmp | load-refused
 tests/data/bmp/bmp_zero_width.bmp | load-refused
+tests/data/color/bmp_control_endpoints.bmp | gamut=yes white=no named=AdobeRGB transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/bmp_control_profile.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
+tests/data/color/bmp_endpoints_on_a_line.bmp | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/bmp_endpoints_y0.bmp | gamut=no white=no named=- transfer=gamma gamma=2.2000 reference=- scale=- icc=0 linked=no
+tests/data/color/bmp_profile_not_a_profile.bmp | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/jpeg_control_profile.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
+tests/data/color/jpeg_profile_not_a_profile.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/jpeg_profile_zero_red.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/png_chrm_on_a_line.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/color/png_chrm_white_y0.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/color/png_control_chrm.png | gamut=yes white=yes named=AdobeRGB transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/color/png_control_iccp.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
+tests/data/color/png_iccp_cut_short.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/color/png_iccp_not_a_profile.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/color/png_iccp_zero_red.png | gamut=no white=no named=- transfer=gamma gamma=0.4546 reference=- scale=- icc=0 linked=no
+tests/data/color/tiff_control.tif | gamut=yes white=yes named=AdobeRGB transfer=- reference=- scale=- icc=532 linked=no
+tests/data/color/tiff_icc_not_a_profile.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/tiff_icc_zero_red.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/tiff_primaries_on_a_line.tif | gamut=no white=yes named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/tiff_primaries_y0.tif | gamut=no white=yes named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/tiff_primaries_y0_no_white.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/tiff_white_on_an_edge.tif | gamut=no white=yes named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/color/tiff_white_y0.tif | gamut=yes white=no named=AdobeRGB transfer=- reference=- scale=- icc=0 linked=no
 tests/data/gif/gif_10x6_disposal_cycle.gif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/gif/gif_12x8_background_index.gif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/gif/gif_12x8_offset_frame.gif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
@@ -189,7 +212,7 @@ tests/data/jpeg/jfif_aspect_2_1.jpg | gamut=no white=no named=- transfer=- refer
 tests/data/jpeg/jpeg_exif_orientation.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/jpeg/jpeg_exif_thumbnail.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/jpeg/jpeg_icc_swap_rg.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
-tests/data/jpeg/jpeg_with_icc.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=128 linked=no
+tests/data/jpeg/jpeg_with_icc.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/jpeg/libjpeg_restart_gray.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/jpeg/libjpeg_restart_rgb.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/jpeg/lossless_arith_gray.jpg | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
@@ -337,7 +360,7 @@ tests/data/png/png_grayalpha8_16x16.png | gamut=no white=no named=- transfer=- r
 tests/data/png/png_icc_adobergb.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=536 linked=no
 tests/data/png/png_icc_sampled_trc.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=6668 linked=no
 tests/data/png/png_icc_swap_rg.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
-tests/data/png/png_iccp.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=11 linked=no
+tests/data/png/png_iccp.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_mdcv_clli.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_pal1_32x8.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_pal1_32x8_interlaced.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
@@ -377,7 +400,7 @@ tests/data/tiff/tiff_4x4_gray8_be.tif | gamut=no white=no named=- transfer=- ref
 tests/data/tiff/tiff_4x4_gray8_bigtiff_be.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/tiff/tiff_4x4_gray8_bigtiff_le.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/tiff/tiff_4x4_gray8_le.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
-tests/data/tiff/tiff_4x4_metadata.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=276 linked=no
+tests/data/tiff/tiff_4x4_metadata.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
 tests/data/tiff/tiff_4x4_palette.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/tiff/tiff_4x4_palette4.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/tiff/tiff_4x4_palette_8bit_map.tif | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no

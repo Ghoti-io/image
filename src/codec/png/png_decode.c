@@ -79,6 +79,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_desc_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../../raster/raster_internal.h"
@@ -282,6 +283,7 @@ static bool gimg_png_fill_color_info_from_ancillary(
     size_t payload_len = state->ancillary[first_iccp].payload_size;
     const unsigned char * name_end =
         (const unsigned char *)memchr(payload, 0, payload_len);
+    bool unusable = false; // A profile read whole and left out, said above.
     if (name_end && name_end - payload + 2 < (ptrdiff_t)payload_len) {
       size_t name_len = (size_t)(name_end - payload);
       uint8_t comp = payload[name_len + 1];
@@ -341,20 +343,52 @@ static bool gimg_png_fill_color_info_from_ancillary(
               fail);
           return false;
         }
-        out_info->primaries_stated = false;
-        out_info->white_stated = false;
-        out_info->transfer = GCOL_TRANSFER_UNKNOWN;
-        out_info->icc_bytes = decoded;
-        out_info->icc_size = out_len;
-        *out_icc_owned = decoded;
-        *out_icc_size = out_len;
-        return true;
+        // A profile that is not one, or whose matrix and curves describe
+        // nothing a transform could use, is left out as a malformed chunk
+        // is, and the chunks below it speak instead. It used to be attached,
+        // and the transform answered GIMG_ERR_UNSUPPORTED for it.
+        const char * why = NULL;
+        const GIMG_Result pr =
+            gimg_color_profile_check(alloc, decoded, out_len, &why);
+        if (pr == GIMG_ERR_OOM) {
+          gimg_free(alloc, decoded);
+          *fail = gimg_decode_left_out(options, GIMG_ERR_OOM, "png",
+              item_index, GIMG_DIAG_NO_INDEX, state->ancillary[first_iccp].offset,
+              (uint32_t)state->ancillary[first_iccp].type,
+              "no memory to read the iCCP profile; the image is left without "
+              "a colour description");
+          if (out_no_memory) {
+            *out_no_memory = *fail == GIMG_OK;
+          }
+          return false;
+        }
+        if (pr != GIMG_OK) {
+          gimg_free(alloc, decoded);
+          *fail = pr;
+          return false;
+        }
+        if (!why) {
+          out_info->primaries_stated = false;
+          out_info->white_stated = false;
+          out_info->transfer = GCOL_TRANSFER_UNKNOWN;
+          out_info->icc_bytes = decoded;
+          out_info->icc_size = out_len;
+          *out_icc_owned = decoded;
+          *out_icc_size = out_len;
+          return true;
+        }
+        gimg_free(alloc, decoded);
+        if (!png_color_recovered(options, item_index,
+                &state->ancillary[first_iccp], why, fail)) {
+          return false;
+        }
+        unusable = true;
       }
     }
     // No keyword terminator, a compression method other than 0, or no room
     // for a zlib stream: there is no profile to read.  The chunks below it
     // in priority speak instead.
-    if (!png_color_recovered(options, item_index,
+    if (!unusable && !png_color_recovered(options, item_index,
             &state->ancillary[first_iccp],
             "the iCCP chunk is malformed; it was ignored for the image's "
             "colour description",
@@ -372,6 +406,17 @@ static bool gimg_png_fill_color_info_from_ancillary(
   if (first_chrm != (size_t)-1) {
     have_gamut = gimg_png_gamut_from_chrm(state->ancillary[first_chrm].payload,
         state->ancillary[first_chrm].payload_size, &gamut);
+    // A white or primary with y of zero, or a gamut with no inverse, is no
+    // gamut a transform could use. It used to be kept, and the transform
+    // then called the caller's argument invalid.
+    if (have_gamut && !gimg_color_gamut_usable(&gamut)) {
+      have_gamut = false;
+      if (!png_color_recovered(options, item_index,
+              &state->ancillary[first_chrm], gimg_color_msg_chromaticities,
+              fail)) {
+        return false;
+      }
+    }
   }
   bool said_something = false;
   if (first_gama != (size_t)-1) {

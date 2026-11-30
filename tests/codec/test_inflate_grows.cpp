@@ -50,6 +50,7 @@
 #include <vector>
 
 #include "../../src/codec/codec_internal.h"
+#include "../icc_profile.h"
 
 namespace {
 
@@ -158,11 +159,9 @@ Bytes iccp(const Bytes & profile) {
   return chunk("iCCP", d);
 }
 
-Bytes profile_of(size_t n) {
-  Bytes p(n);
-  for (size_t i = 0; i < n; i++) p[i] = (uint8_t)(i * 7u + (i >> 9));
-  return p;
-}
+/** A profile of @p n bytes: a real one, padded, since the decode leaves out
+ * an iCCP that is not a profile. */
+Bytes profile_of(size_t n) { return test_icc_profile(n, 7u); }
 
 struct Decoded {
   GIMG_Result load = GIMG_ERR_INTERNAL;
@@ -273,7 +272,7 @@ TEST(InflateGrows, TheCapIsExactAndTheBufferNeverPassesIt) {
   const size_t cap = 40000;
   for (size_t extra : {0u, 1u, 1000000u}) {
     SCOPED_TRACE(extra);
-    const Bytes profile(cap + extra, 0x11);
+    const Bytes profile = test_icc_profile(cap + extra, 0x11u);
     const Bytes file = png_with({iccp(profile)});
     GIMG_Limits l = GIMG_LIMITS_INIT;
     l.max_metadata_size = cap;

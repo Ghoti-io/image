@@ -53,6 +53,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_desc_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../core/resolution_internal.h"
@@ -1007,6 +1008,7 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
           ifd->white_point.x = (double)xn / (double)xd;
           ifd->white_point.y = (double)yn / (double)yd;
           ifd->has_white_point = true;
+          ifd->white_point_at = entry_at;
         }
       }
       if (!ifd->has_white_point) {
@@ -1036,6 +1038,7 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
           ifd->primaries[1] = got[1];
           ifd->primaries[2] = got[2];
           ifd->has_primaries = true;
+          ifd->primaries_at = entry_at;
         }
       }
       if (!ifd->has_primaries) {
@@ -1201,6 +1204,7 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       }
       memcpy(ifd->icc, e.values, e.value_bytes);
       ifd->icc_size = e.value_bytes;
+      ifd->icc_at = entry_at;
       break;
     }
     case GIMG_TIFF_TAG_JPEG_TABLES: {
@@ -2035,6 +2039,71 @@ GIMG_NODISCARD static GIMG_Result tiff_check_supported(const gimg_tiff_doc_state
  * a SubIFD could also be a directory. One function, so a check added to it
  * cannot be added to only one kind of directory.
  */
+/**
+ * Leave out of a page what it states about its colour and no transform could
+ * use (color_desc_internal.h), each with a warning at its entry, which a
+ * strict load refuses: a WhitePoint whose y is zero, PrimaryChromaticities
+ * with a y of zero or on one line, the two together with no inverse (the
+ * primaries go, as a white alone is still a white), and a profile that is not
+ * one. They used to be kept whenever their denominators were non-zero, so a
+ * file with y = 0 decoded to a raster whose colour transform answered
+ * GIMG_ERR_INVALID - the caller's mistake, for a caller who had only loaded a
+ * file - and a profile of junk bytes answered GIMG_ERR_UNSUPPORTED.
+ *
+ * Only what the decode would attach is judged. A Lab page's WhitePoint is the
+ * reference white of the conversion, refused at load when its y is zero, and
+ * its primaries are not attached; a LogLuv page attaches none of the three.
+ */
+GIMG_NODISCARD static GIMG_Result tiff_check_color(
+    const gimg_tiff_doc_state_t * st, gimg_tiff_ifd_t * ifd,
+    GIMG_Diagnostics * diag, size_t which) {
+  if (gimg_tiff_is_logluv(ifd)) {
+    return GIMG_OK;
+  }
+  const bool lab = ifd->photometric == GIMG_TIFF_PHOTOMETRIC_CIELAB ||
+      ifd->photometric == GIMG_TIFF_PHOTOMETRIC_ICCLAB;
+  if (!lab) {
+    if (ifd->has_white_point &&
+        !gimg_color_white_usable(ifd->white_point)) {
+      tiff_warn(diag, which, ifd->white_point_at, GIMG_TIFF_TAG_WHITE_POINT,
+          gimg_color_msg_white);
+      ifd->has_white_point = false;
+    }
+    GCOL_Gamut g;
+    memset(&g, 0, sizeof g);
+    g.white = ifd->white_point;
+    g.red = ifd->primaries[0];
+    g.green = ifd->primaries[1];
+    g.blue = ifd->primaries[2];
+    if (ifd->has_primaries && !gimg_color_primaries_usable(&g)) {
+      tiff_warn(diag, which, ifd->primaries_at,
+          GIMG_TIFF_TAG_PRIMARY_CHROMATICITIES, gimg_color_msg_primaries);
+      ifd->has_primaries = false;
+    }
+    if (ifd->has_primaries && ifd->has_white_point &&
+        !gimg_color_gamut_usable(&g)) {
+      tiff_warn(diag, which, ifd->primaries_at,
+          GIMG_TIFF_TAG_PRIMARY_CHROMATICITIES, gimg_color_msg_gamut);
+      ifd->has_primaries = false;
+    }
+  }
+  if (ifd->icc && ifd->icc_size > 0u) {
+    const char * why = NULL;
+    const GIMG_Result r = gimg_color_profile_check(
+        st->allocator, ifd->icc, ifd->icc_size, &why);
+    if (r != GIMG_OK) {
+      return r;
+    }
+    if (why) {
+      tiff_warn(diag, which, ifd->icc_at, GIMG_TIFF_TAG_ICC_PROFILE, why);
+      gimg_free(st->allocator, ifd->icc);
+      ifd->icc = NULL;
+      ifd->icc_size = 0;
+    }
+  }
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
     gimg_tiff_doc_state_t * st, uint64_t at, const GIMG_Limits * limits,
     GIMG_Diagnostics * diagnostics, size_t * out_index, uint64_t * out_next) {
@@ -2110,6 +2179,10 @@ GIMG_NODISCARD static GIMG_Result tiff_append_ifd(GIMG_Codec * codec,
   // to the retained budget.
   r = tiff_check_supported(st, &st->ifds[st->ifd_count], limits, diagnostics,
       st->ifd_count);
+  if (r == GIMG_OK) {
+    r = tiff_check_color(st, &st->ifds[st->ifd_count], diagnostics,
+        st->ifd_count);
+  }
   if (r != GIMG_OK) {
     tiff_free_ifd(st->allocator, &st->ifds[st->ifd_count]);
     st->retained -= held;

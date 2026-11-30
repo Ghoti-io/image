@@ -164,6 +164,10 @@ typedef struct {
   uint16_t loop_count;     ///< From ANIM; 0 = forever.
   const unsigned char * iccp;
   size_t iccp_size;
+  size_t iccp_offset; ///< Where the ICCP payload starts in the file.
+  /** The profile is not one a transform could use (color_desc_internal.h):
+   * kept in the document's raw blocks, left out of every decoded raster. */
+  bool iccp_unusable;
   const unsigned char * exif;
   size_t exif_size;
   const unsigned char * xmp;

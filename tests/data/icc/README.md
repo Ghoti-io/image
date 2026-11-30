@@ -5,7 +5,8 @@ Seven real ICC profiles and the fixtures that carry them.
 ## Why it exists
 
 Before this directory, **no fixture in this repository carried a profile a
-CMM could parse.** Three claimed to:
+CMM could parse.** Three claimed to (the TIFF one carries `srgb_g22.icc`
+since 2026-11):
 
 | fixture | "profile" |
 |---|---|
@@ -13,11 +14,15 @@ CMM could parse.** Three claimed to:
 | `tests/data/jpeg/jpeg_with_icc.jpg` | a 128-byte header with no tag table |
 | `tests/data/tiff/tiff_4x4_metadata.tif` | 296 bytes of plausible-looking filler |
 
-Those are correct fixtures for the question they were written to ask - *does
-an opaque blob survive a round trip* - and they stay, at their awkward sizes,
-because a real profile is never 11 bytes and would not test that path.
+They were written to ask *does an opaque blob survive a round trip*. The PNG
+and JPEG ones stay, at their awkward sizes, to ask a different question now: the decoders
+leave a payload that is not a profile out of the image's colour description,
+with a recovery a strict load or decode refuses, and these are what a file can
+carry that is not one (`tests/unit/test_icc_corpus.cpp`,
+`ThePlaceholderFixturesAreLeftOutWithARecovery`). The carrying path is tested
+with the real profiles below.
 
-What they cannot do is tell a colour transform from one that does nothing.
+What none of them could do is tell a colour transform from one that does nothing.
 A scan of every image under `tests/data` and `third_party` - 551 files, so
 counting the gitignored oracle caches as well as the committed fixtures -
 found **zero** parseable non-sRGB profiles. A colour engine built against

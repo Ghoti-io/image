@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "bmp_test_utils.h"
+#include "../../icc_profile.h"
 
 extern "C" {
 #include "../../../src/core/limits_internal.h"
@@ -1396,16 +1397,8 @@ uint32_t dib_u32(const std::vector<uint8_t> & bytes, size_t at) {
   return read_u32(bytes, 14 + at);
 }
 
-/** A 128-byte stand-in for an ICC profile. */
-std::vector<uint8_t> small_profile() {
-  std::vector<uint8_t> profile(128, 0);
-  profile[3] = 128;
-  std::memcpy(profile.data() + 36, "acsp", 4);
-  for (size_t i = 40; i < profile.size(); i++) {
-    profile[i] = (uint8_t)((i * 7u) & 0xFFu);
-  }
-  return profile;
-}
+/** A profile the loader carries back (it leaves out one that is not). */
+std::vector<uint8_t> small_profile() { return test_icc_profile(); }
 
 } // namespace
 

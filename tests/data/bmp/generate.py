@@ -538,9 +538,9 @@ def color_fixtures() -> None:
                                + v5_tail(2, 0, 0)),
                    b"", pixels))
 
-    # V5 with PROFILE_EMBEDDED.  The payload is not a usable profile - nothing
-    # here parses one - but it is shaped like the start of an ICC profile, so
-    # a test can require it to come back byte for byte.
+    # V5 with PROFILE_EMBEDDED.  The payload is shaped like the start of an
+    # ICC profile and is not one - 128 bytes, too short for a tag table - so
+    # a test can require the load to leave it out with a warning.
     profile = bytearray(128)
     profile[0:4] = struct.pack(">I", 128)      # Profile size, big-endian.
     profile[36:40] = b"acsp"                   # ICC file signature.

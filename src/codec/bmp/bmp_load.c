@@ -60,6 +60,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_desc_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../core/resolution_internal.h"
@@ -1268,6 +1269,16 @@ GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Str
                                : (uint8_t)GIMG_BMP_RGB32_ALPHA_IGNORE;
 
   gimg_bmp_color_from_header(&header, &state->color);
+  // bV4Endpoints with a y of zero, or three on one line, are no gamut a
+  // transform could use. The gamma beside them still says something, so only
+  // the primaries go. They used to be kept.
+  if (state->color.primaries_stated &&
+      !gimg_color_primaries_usable(&state->color.gamut)) {
+    bmp_load_warn(diagnostics, header.dib_offset + 60u,
+        gimg_color_msg_primaries);
+    state->color.primaries_stated = false;
+    memset(&state->color.gamut, 0, sizeof state->color.gamut);
+  }
   r = gimg_bmp_read_profile(stream, &header, limits, alloc, diagnostics,
       &state->icc, &state->icc_size);
   if (r != GIMG_OK) {
@@ -1320,13 +1331,30 @@ GIMG_NODISCARD static GIMG_Result bmp_load_dib_core(GIMG_Codec * codec, GIMG_Str
         // never transferred, and the documented contract is that the bytes
         // need only outlive the call.
         memcpy(copy, supplied, supplied_size);
-        state->icc = copy;
-        state->icc_size = supplied_size;
-        state->color.icc_bytes = state->icc;
-        state->color.icc_size = state->icc_size;
-        // The profile is here, so there is nothing unresolved left to report.
-        gimg_free(alloc, state->icc_linked_path);
-        state->icc_linked_path = NULL;
+        // The bytes stand for the file the image named, and are judged as an
+        // embedded profile is: what is not a usable profile is left out, and
+        // the path stays reported as unresolved.
+        const char * why = NULL;
+        r = gimg_color_profile_check(alloc, copy, supplied_size, &why);
+        if (r != GIMG_OK || why) {
+          gimg_free(alloc, copy);
+          if (r != GIMG_OK) {
+            gimg_bmp_free_doc_state(codec, state);
+            return r;
+          }
+          bmp_load_warn(diagnostics, 0u, why);
+          copy = NULL;
+        }
+        if (copy) {
+          state->icc = copy;
+          state->icc_size = supplied_size;
+          state->color.icc_bytes = state->icc;
+          state->color.icc_size = state->icc_size;
+          // The profile is here, so there is nothing unresolved left to
+          // report.
+          gimg_free(alloc, state->icc_linked_path);
+          state->icc_linked_path = NULL;
+        }
       }
     }
   }

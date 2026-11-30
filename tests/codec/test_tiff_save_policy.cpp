@@ -50,6 +50,8 @@
 
 #include "tiff_walk.h"
 
+#include "../icc_profile.h"
+
 namespace {
 
 using Bytes = std::vector<uint8_t>;
@@ -59,15 +61,8 @@ constexpr uint16_t TAG_Y_RES = 283;
 constexpr uint16_t TAG_RES_UNIT = 296;
 constexpr uint16_t TAG_ICC = 34675;
 
-Bytes profile_bytes() {
-  Bytes p(128, 0);
-  p[3] = 128;
-  std::memcpy(p.data() + 36, "acsp", 4);
-  for (size_t i = 40; i < p.size(); i++) {
-    p[i] = static_cast<uint8_t>((i * 5u) & 0xFFu);
-  }
-  return p;
-}
+/** A profile the decoders carry (they leave one that is not a profile out). */
+Bytes profile_bytes() { return test_icc_profile(); }
 
 /** A 6x4 RGB page with a profile, and @p dpi when it is not zero. */
 GIMG_Doc * make_doc(uint32_t dpi_x, uint32_t dpi_y, size_t pages = 1) {

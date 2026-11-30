@@ -934,6 +934,12 @@ typedef struct gimg_jpeg_doc_state {
   size_t app1_xmp_offset; ///< File offset of its payload, 0 if unknown.
   unsigned char * app2_icc;
   size_t app2_icc_len;
+  /** Where the APP2 segment that completed the profile starts. */
+  size_t app2_icc_offset;
+  /** The profile is not one a transform could use (color_desc_internal.h):
+   * kept in the document's raw blocks as the file holds it, and left out of
+   * every decoded raster's colour description. */
+  bool app2_icc_unusable;
   /** For multi-segment ICC: number of chunks (0 = single segment or none).
    * When > 0, app2_icc points to assembled profile only; chunk payloads stored
    * for round-trip in app2_icc_chunk_* and in meta_raw APP2_ICC_CHUNKS. */

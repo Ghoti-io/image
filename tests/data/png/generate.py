@@ -255,7 +255,8 @@ def main() -> None:
     )
     write_png("png_exif_orientation.png", png_exif_orientation)
 
-    # ---- 1x1 gray + iCCP chunk (tiny zlib-compressed "profile" for color info test) ----
+    # ---- 1x1 gray + iCCP chunk whose eleven-byte payload is not a profile ----
+    # The decode leaves it out of the colour description with a recovery.
     # iCCP: profile name (null-term) + compression method (0 = deflate) + zlib stream.
     profile_data = b"minimal_icc"
     iccp_name = b"0\0"

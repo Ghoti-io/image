@@ -493,9 +493,9 @@ TEST(TiffDecode, MetadataSurvivesALoadAndASave) {
   ASSERT_NE(info, nullptr);
   ASSERT_NE(info->icc_bytes, nullptr) << "the profile did not reach the raster";
   const size_t icc_size = info->icc_size;
-  // Four bytes of size, sixteen of signatures, then 256 of filler: the
-  // number is the generator's, and a change there should fail here.
-  EXPECT_EQ(icc_size, 276u);
+  // tests/data/icc/srgb_g22.icc, which the generator embeds: the number is
+  // its, and a change there should fail here.
+  EXPECT_EQ(icc_size, 532u);
   std::vector<uint8_t> want_icc(
       (const uint8_t *)info->icc_bytes, (const uint8_t *)info->icc_bytes + icc_size);
 
@@ -742,7 +742,7 @@ TEST(TiffDecode, InformationalTagsOnABigTiffMatchTheClassicRoundTrip) {
   EXPECT_EQ(std::memcmp(notice.data(), "photo\0editor", 13u), 0);
   const GCOL_Color_Info * info = gimg_raster_color_info_const(raster);
   ASSERT_NE(info, nullptr);
-  EXPECT_EQ(info->icc_size, 276u);
+  EXPECT_EQ(info->icc_size, 532u);
 
   gimg_raster_destroy(raster);
   gimg_doc_destroy(again);

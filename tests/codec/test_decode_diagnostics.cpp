@@ -762,6 +762,11 @@ TEST(DecodeDiagJpeg, TheFixturesSayNothingUnlessDamaged) {
       {"lossless_arith_subsampled.jpg",
           " decode:entropy-coded data is left after the scan's last decision; "
           "it was not decoded"},
+      // Its APP2 payload is a 128-byte header with no tag table, which is
+      // not a profile, and the load leaves it out.
+      {"jpeg_with_icc.jpg",
+          " load:the ICC profile is not one (too short, or no 'acsp' "
+          "signature); it was left out of the image's colour description"},
   };
   int decoded = 0;
   size_t seen_damaged = 0;
@@ -2872,8 +2877,10 @@ TEST(DecodeDiagBmp, TheFixturesSayNothingUnlessDamaged) {
       sweep_corpus(std::string(GIMG_TEST_DATA_ROOT) + "/bmp", ".bmp");
   EXPECT_GT(c.decoded, 30);
   // Fixtures made damaged on purpose, each for one of the recoveries above.
+  // bmp_4x4_v5_icc.bmp's payload is not a profile (128 bytes, no tag table),
+  // and the load leaves it out.
   const std::vector<std::string> expected = {"bmp_4x1_oversize_palette.bmp",
-      "bmp_4x4_v5_icc_past_eof.bmp"};
+      "bmp_4x4_v5_icc.bmp", "bmp_4x4_v5_icc_past_eof.bmp"};
   std::string got;
   for (const std::string & n : c.warned) {
     got += n + " ";

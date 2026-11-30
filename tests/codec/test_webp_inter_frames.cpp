@@ -68,6 +68,7 @@
 #include <vector>
 
 #include "../../src/codec/codec_internal.h"
+#include "../icc_profile.h"
 #if __has_include("../../src/codec/anim_cache_internal.h")
 #include "../../src/codec/anim_cache_internal.h"
 #define GIMG_TEST_CHECKPOINTS 1
@@ -235,15 +236,8 @@ uint32_t next_rand(uint32_t & s) {
   return s >> 8;
 }
 
-Bytes profile_bytes() {
-  Bytes p(128, 0);
-  p[3] = 128;
-  std::memcpy(p.data() + 36, "acsp", 4);
-  for (size_t i = 40; i < p.size(); i++) {
-    p[i] = static_cast<uint8_t>((i * 7u) & 0xFFu);
-  }
-  return p;
-}
+/** A profile the decoders carry (they leave one that is not a profile out). */
+Bytes profile_bytes() { return test_icc_profile(); }
 
 /** Smooth gradients with a few hard edges, so macroblock borders have content. */
 Bytes picture(uint32_t w, uint32_t h, uint32_t seed, bool alpha) {

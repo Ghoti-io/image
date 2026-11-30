@@ -335,7 +335,9 @@ TEST(PngDecode, DecodeExifPopulatesMetaCommonOrientation) {
 
 TEST(PngDecode, DecodeIccpSetsColorInfo) {
   std::vector<uint8_t> buf;
-  ASSERT_TRUE(png_test::load_png_file("png_iccp.png", buf)) << "Run tests/data/png/generate.py";
+  // A real profile: the decode leaves out an iCCP that is not one, which
+  // png_iccp.png's eleven bytes are (tests/codec/test_color_description_load).
+  ASSERT_TRUE(png_test::load_png_file("png_icc_swap_rg.png", buf)) << "Run tests/data/png/generate.py";
 
   GIMG_Stream * s = nullptr;
   GIMG_Result r = gimg_stream_create_memory(buf.data(), buf.size(), &s);
@@ -3248,7 +3250,7 @@ TEST(PngDecode, EachCicpCombinationThisModelCanHoldIsTranslated) {
 // ignore; refusing the image over it would lose a picture that is intact.
 TEST(PngDecode, AnUnreadableIccProfileLosesTheProfileAndNotThePicture) {
   std::vector<uint8_t> base;
-  ASSERT_TRUE(png_test::load_png_file("png_iccp.png", base))
+  ASSERT_TRUE(png_test::load_png_file("png_icc_swap_rg.png", base))
       << "Run tests/data/png/generate.py";
 
   // Control: intact, the profile arrives.

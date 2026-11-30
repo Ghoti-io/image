@@ -183,23 +183,49 @@ TEST(IccCorpus, AProfileSurvivesACrossFormatSave) {
   }
 }
 
-// The placeholders stay, and this says why: an eleven-byte "profile" is a
-// test of the carrying path at a size no real profile has, and deleting it
-// because a real corpus now exists would lose that.  The two kinds of
-// fixture answer different questions.
-TEST(IccCorpus, ThePlaceholderFixturesStillCarryTheirOddSizes) {
-  const struct {
-    const char * fixture;
-    size_t size;
-  } stubs[] = {
-      {"png/png_iccp.png", 11},
-      {"jpeg/jpeg_with_icc.jpg", 128},
-  };
-  for (const auto & s : stubs) {
-    SCOPED_TRACE(s.fixture);
-    std::vector<uint8_t> got = profile_of(slurp(data_path(s.fixture)));
-    EXPECT_EQ(got.size(), s.size)
-        << "a blob of an awkward size is still carried unchanged";
+// The placeholders stay, and say something different now. An eleven-byte
+// "profile" and a 128-byte one shaped like a profile's header are what a file
+// can carry that is not a profile, and the decoders leave such a payload out
+// of the colour description with a recovery, which a strict load or decode
+// refuses. They used to be carried unchanged, which handed a colour transform
+// bytes it could only answer GIMG_ERR_UNSUPPORTED for. The real corpus above
+// is what tests carrying.
+TEST(IccCorpus, ThePlaceholderFixturesAreLeftOutWithARecovery) {
+  for (const char * fixture : {"png/png_iccp.png", "jpeg/jpeg_with_icc.jpg"}) {
+    SCOPED_TRACE(fixture);
+    const std::vector<uint8_t> bytes = slurp(data_path(fixture));
+    ASSERT_FALSE(bytes.empty());
+    EXPECT_TRUE(profile_of(bytes).empty());
+    for (uint8_t strict : {0, 1}) {
+      SCOPED_TRACE(strict ? "strict" : "lenient");
+      GIMG_Stream * s = nullptr;
+      ASSERT_EQ(gimg_stream_create_memory(bytes.data(), bytes.size(), &s),
+          GIMG_OK);
+      GIMG_Load_Options lo;
+      gimg_load_options_default(&lo);
+      lo.strict = strict;
+      GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+      GIMG_Doc * doc = nullptr;
+      GIMG_Result r = gimg_doc_load(s, &lo, &d, &doc);
+      if (r == GIMG_OK) {
+        GIMG_Decode_Options o;
+        gimg_decode_options_default(&o);
+        o.strict = strict;
+        o.diagnostics = &d;
+        GIMG_Raster * raster = nullptr;
+        r = gimg_item_decode(gimg_doc_item(doc, 0), &o, &raster);
+        gimg_raster_destroy(raster);
+      }
+      EXPECT_EQ(r, strict ? GIMG_ERR_CORRUPT : GIMG_OK);
+      ASSERT_EQ(d.count, 1u) << "the one recovery";
+      EXPECT_EQ(d.items[0].severity,
+          strict ? GIMG_DIAG_ERROR : GIMG_DIAG_WARNING);
+      if (doc) {
+        gimg_doc_destroy(doc);
+      }
+      gimg_diagnostics_destroy(&d);
+      gimg_stream_destroy(s);
+    }
   }
 }
 

@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "../../src/codec/jpeg/jpeg_internal.h"
+#include "../icc_profile.h"
 
 namespace {
 
@@ -923,7 +924,8 @@ TEST(PngColorRecoveries, AnIccpWithNoMemoryToInflateIntoIsReported) {
   // because the decoder took the whole four-mebibyte metadata cap before it
   // knew the profile's size; it grows the buffer with the profile now, so it
   // takes a profile that really is too big.)
-  const Bytes profile((size_t)3 << 20, 0);
+  // A real profile, padded: the decode leaves out bytes that are not one.
+  const Bytes profile = test_icc_profile((size_t)3 << 20);
   Bytes z(profile.size() / 2u + 1024u);
   size_t zn = 0;
   ASSERT_EQ(gcomp_encode_buffer(gcomp_registry_default(), "zlib", nullptr,

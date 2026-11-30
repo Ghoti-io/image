@@ -60,6 +60,8 @@
 #include "../exif_test_utils.h"
 #include "tiff_walk.h"
 
+#include "../icc_profile.h"
+
 namespace {
 
 using Bytes = std::vector<uint8_t>;
@@ -137,7 +139,13 @@ constexpr const char * MARK_GIF2 = "MARKGIF2";
 constexpr const char * MARK_TEXT = "MARKTEXT";
 constexpr const char * MARK_IPTC = "MARKIPTC";
 
-Bytes profile_bytes() {
+/** A profile the decoders carry (they leave one that is not a profile out). */
+Bytes profile_bytes() { return test_icc_profile(); }
+
+/** The 128-byte stand-in every document here carried until 2026-11, which is
+ * not a profile: a writer carries what the raster holds, so it is still what
+ * the recorded bytes below were written with. */
+Bytes stub_profile_bytes() {
   Bytes p(128, 0);
   p[3] = 128;
   std::memcpy(p.data() + 36, "acsp", 4);
@@ -147,7 +155,7 @@ Bytes profile_bytes() {
   return p;
 }
 
-GIMG_Raster * make_raster() {
+GIMG_Raster * make_raster(const Bytes & prof) {
   GIMG_Raster * r = nullptr;
   EXPECT_EQ(gimg_raster_create(
                 8, 8, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &r),
@@ -163,7 +171,6 @@ GIMG_Raster * make_raster() {
       p[3] = 255u;
     }
   }
-  const Bytes prof = profile_bytes();
   GCOL_Color_Info ci;
   gcol_color_info_default(&ci);
   ci.icc_bytes = prof.data();
@@ -221,6 +228,8 @@ struct Spec {
   /** A background color, a 2:1 pixel aspect ratio, and item 0's dispose and
    *  blend operations set away from their defaults. */
   bool presentation = false;
+  /** stub_profile_bytes() on the rasters rather than profile_bytes(). */
+  bool stub_profile = false;
 };
 
 /** What a synthetic document holds, as kinds (the oracle for the source). */
@@ -247,11 +256,12 @@ GIMG_Doc * make_doc(const Spec & s) {
   GIMG_Doc * doc = nullptr;
   EXPECT_EQ(gimg_doc_create(&doc), GIMG_OK);
   EXPECT_EQ(gimg_doc_set_item_count(doc, s.animated ? 2 : 1), GIMG_OK);
+  const Bytes prof = s.stub_profile ? stub_profile_bytes() : profile_bytes();
   EXPECT_EQ(GIMG_OK,
-      gimg_item_set_raster(gimg_doc_item(doc, 0), make_raster()));
+      gimg_item_set_raster(gimg_doc_item(doc, 0), make_raster(prof)));
   if (s.animated) {
     EXPECT_EQ(GIMG_OK,
-        gimg_item_set_raster(gimg_doc_item(doc, 1), make_raster()));
+        gimg_item_set_raster(gimg_doc_item(doc, 1), make_raster(prof)));
     EXPECT_EQ(GIMG_OK,
         gimg_item_set_role(gimg_doc_item(doc, 1), GIMG_ITEM_THUMBNAIL, 0));
     EXPECT_EQ(GIMG_OK,
@@ -1043,6 +1053,7 @@ TEST(MetaLossReport, TheBytesAreTheOnesWrittenBeforeTheReportExisted) {
   Spec all;
   all.jpeg = all.png = all.webp = all.tiff = all.gif = all.junk = true;
   all.animated = true;
+  all.stub_profile = true;
   GIMG_Doc * doc = make_doc(all);
   for (const Golden & g : golden) {
     for (size_t p = 0; p < 6; p++) {

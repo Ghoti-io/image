@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "png_test_utils.h"
+#include "../../icc_profile.h"
 #include "../../exif_test_utils.h"
 
 // Reaches gimg_png_retarget_ancillary(), which is internal: the rules it
@@ -3335,12 +3336,8 @@ TEST(PngEncode, EmbeddedProfileOnTheRasterIsWrittenAsICCP) {
   // preserve, so without this its color was lost entirely: a BMP with a V5
   // embedded profile, saved as a PNG, came out untagged and the profile was
   // read only to be dropped.
-  std::vector<uint8_t> profile(128);
-  profile[0] = 0; profile[1] = 0; profile[2] = 0; profile[3] = 128;
-  std::memcpy(&profile[36], "acsp", 4);
-  for (size_t i = 40; i < profile.size(); i++) {
-    profile[i] = (uint8_t)((i * 7u) & 0xFFu);
-  }
+  // A real profile: the decode leaves out one that is not.
+  std::vector<uint8_t> profile = test_icc_profile();
 
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
@@ -3518,12 +3515,8 @@ TEST(PngEncode, SavingFromADocumentWhoseRasterTheSaveOwnsReadsNoFreedColor) {
   //
   // Run under `make test-asan` for the assertion that matters.  The profile
   // check below is the visible half: the bytes must be the ones that went in.
-  std::vector<uint8_t> profile(256, 0);
-  profile[3] = 0;
-  std::memcpy(&profile[36], "acsp", 4);
-  for (size_t i = 40; i < profile.size(); i++) {
-    profile[i] = (uint8_t)((i * 11u) & 0xFFu);
-  }
+  // A real profile, padded so that its bytes are not every other test's.
+  std::vector<uint8_t> profile = test_icc_profile(600, 11);
 
   // A BMP carries the profile in a V5 header, so loading one gives a document
   // with a profile and no raster on its item.

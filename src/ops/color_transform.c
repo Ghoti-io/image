@@ -36,6 +36,7 @@
 #include <string.h>
 
 #include "../core/alloc_internal.h"
+#include "../core/color_desc_internal.h"
 #include "../core/limits_guard_internal.h"
 #include "../raster/raster_internal.h"
 #include "ops_internal.h"
@@ -114,46 +115,6 @@ static void gimg_color_endpoint_clear(gimg_color_endpoint * e) {
   e->use_lut = false;
   e->gray = false;
   memset(&e->info, 0, sizeof(e->info));
-}
-
-/**
- * An allocator for libs/color that goes through the library's own allocation
- * path.  libs/color is handed the allocator it is to use for the profile it
- * parses and the transform it builds; handing it the raster's own would let
- * those blocks bypass the memory scope of a load, a decode or a save, which
- * counts only what passes through gimg_malloc.  Everything made with this
- * allocator is destroyed before the operation returns, so it lives on the
- * operation's stack.
- */
-typedef struct {
-  const GIMG_Allocator * inner;
-  GIMG_Allocator self;
-} gimg_counted_allocator;
-
-static void * gimg_counted_malloc(void * ctx, size_t n) {
-  return gimg_malloc((const GIMG_Allocator *)ctx, n);
-}
-
-static void * gimg_counted_calloc(void * ctx, size_t n, size_t size) {
-  return gimg_calloc((const GIMG_Allocator *)ctx, n, size);
-}
-
-static void * gimg_counted_realloc(void * ctx, void * p, size_t n) {
-  return gimg_realloc((const GIMG_Allocator *)ctx, p, n);
-}
-
-static void gimg_counted_free(void * ctx, void * p) {
-  gimg_free((const GIMG_Allocator *)ctx, p);
-}
-
-static void gimg_counted_allocator_init(
-    gimg_counted_allocator * a, const GIMG_Allocator * inner) {
-  a->inner = gimg_alloc_or_default(inner);
-  a->self.ctx = (void *)a->inner;
-  a->self.malloc_fn = gimg_counted_malloc;
-  a->self.calloc_fn = gimg_counted_calloc;
-  a->self.realloc_fn = gimg_counted_realloc;
-  a->self.free_fn = gimg_counted_free;
 }
 
 /**
@@ -385,8 +346,8 @@ GIMG_NODISCARD static GIMG_Result ops_transform_color(const GIMG_Raster * src,
     return GIMG_ERR_INTERNAL;
   }
 
-  gimg_counted_allocator counted;
-  gimg_counted_allocator_init(&counted, gimg_raster_allocator(src));
+  gimg_gcol_allocator counted;
+  gimg_gcol_allocator_init(&counted, gimg_raster_allocator(src));
 
   const GIMG_Pixel_Format * fmt = gimg_raster_format(src);
   GCOL_Pixel_Model raster_model;

@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "ico_internal.h"
+#include "../../icc_profile.h"
 
 namespace {
 
@@ -498,15 +499,18 @@ TEST(Ico, AnEntryThatIsAJpegOrPngWrapperIsUnsupported) {
 TEST(Ico, AV5IconsProfileIsReadFromItsOwnHeaderNotFromByteFourteen) {
   // bV5ProfileData counts from the start of the DIB header, which is byte 0
   // of an icon entry and not byte 14 as it is in a BM file.
-  const std::vector<uint8_t> profile = {'A', 'B', 'C', 'D'};
+  // A real profile: the load leaves out one that is not.
+  const std::vector<uint8_t> profile = test_icc_profile();
   // The pixel (4) and mask (4) follow the 124-byte header; the profile is next.
   GIMG_Raster * r = nullptr;
-  ASSERT_EQ(decode_icon(one_pixel_icon(124, 0, profile, 0x4D424544u, 132, 4), &r),
+  ASSERT_EQ(decode_icon(one_pixel_icon(124, 0, profile, 0x4D424544u, 132,
+                (uint32_t)profile.size()),
+                &r),
       GIMG_OK);
   const GCOL_Color_Info * ci = gimg_raster_color_info_const(r);
   ASSERT_NE(ci, nullptr);
-  ASSERT_EQ(ci->icc_size, 4u);
-  EXPECT_EQ(memcmp(ci->icc_bytes, "ABCD", 4), 0);
+  ASSERT_EQ(ci->icc_size, profile.size());
+  EXPECT_EQ(memcmp(ci->icc_bytes, profile.data(), profile.size()), 0);
   gimg_raster_destroy(r);
 }
 

@@ -34,6 +34,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_desc_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../meta/exif_internal.h"
@@ -475,6 +476,7 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
         if (fourcc == GIMG_WEBP_ICCP) {
           state->iccp = bytes + payload;
           state->iccp_size = size;
+          state->iccp_offset = payload;
         }
         else if (fourcc == GIMG_WEBP_EXIF) {
           state->exif = bytes + payload;
@@ -644,6 +646,22 @@ GIMG_NODISCARD GIMG_Result gimg_webp_load(GIMG_Codec * codec, GIMG_Stream * stre
     if (r != GIMG_OK) {
       goto meta_failed;
     }
+    // A profile that is not one, or one describing nothing a transform
+    // could use, stays in the raw blocks and is left out of the colour
+    // description every decode attaches, with a warning a strict load
+    // refuses. It used to be attached, and the transform answered
+    // GIMG_ERR_UNSUPPORTED for it.
+    const char * why = NULL;
+    r = gimg_color_profile_check(
+        alloc, state->iccp, state->iccp_size, &why);
+    if (r != GIMG_OK) {
+      goto meta_failed;
+    }
+    if (why) {
+      webp_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, state->iccp_offset,
+          GIMG_WEBP_ICCP, why);
+      state->iccp_unusable = true;
+    }
   }
 
   // The animation canvas cache's checkpoints, sized now that the frame count
@@ -702,7 +720,7 @@ GIMG_NODISCARD static GIMG_Result webp_decode_picture_or_frame(GIMG_Codec * code
  */
 GIMG_NODISCARD static GIMG_Result webp_attach_profile(
     const gimg_webp_doc_state_t * st, GIMG_Raster * raster) {
-  if (!raster || !st->iccp || st->iccp_size == 0u) {
+  if (!raster || !st->iccp || st->iccp_size == 0u || st->iccp_unusable) {
     return GIMG_OK;
   }
   GCOL_Color_Info info;

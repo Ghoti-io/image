@@ -406,6 +406,7 @@ chunk's four letters read as a big-endian number (`'ANMF'` is `0x414E4D46`).
 | Load | `ALPH` beside `VP8L`, in a still image or a frame | The image or frame | The ALPH chunk | Set aside |
 | Load | A second `VP8 `, `VP8L` or `ALPH` chunk in a still image | 0 | That chunk | Only the first is used |
 | Load | One to seven bytes at the end of the RIFF payload | none | Where they start | Ignored |
+| Load | An ICCP profile that is not one, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see @ref api_options_color_info) | none | The ICCP payload | Left out of every decoded raster's colour description; kept in the raw blocks, so a WebP save writes it back. Until 2026-11 it was attached |
 
 A partition that runs dry is damage and not the end of a sound stream: every
 lossy file in `tests/data/webp`, from libwebp and from this library's writer,

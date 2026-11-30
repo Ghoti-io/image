@@ -329,6 +329,11 @@ typedef struct {
   GCOL_Chromaticity primaries[3];
   bool has_white_point;
   bool has_primaries;
+  /** Where the WhitePoint, PrimaryChromaticities and ICC profile entries
+   * are, for the warning that leaves an unusable one out; 0 when absent. */
+  size_t white_point_at;
+  size_t primaries_at;
+  size_t icc_at;
   /** JPEGTables (347), owned: the table-specification stream every strip of
    * a compression-7 file is read with. See tiff_jpeg.c. */
   unsigned char * jpeg_tables;

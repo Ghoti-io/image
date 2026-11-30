@@ -57,7 +57,9 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_attach_color(
   if (!raster) {
     return GIMG_OK;
   }
-  bool have_icc = state && state->app2_icc && state->app2_icc_len > 0u;
+  // A profile the load found unusable stays in the raw blocks only.
+  bool have_icc = state && state->app2_icc && state->app2_icc_len > 0u &&
+      !state->app2_icc_unusable;
   if (num_comp != 4u && !have_icc) {
     return GIMG_OK;
   }

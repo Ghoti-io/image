@@ -562,15 +562,14 @@ def main():
 
     # ---- Metadata: a profile, an orientation, a description, an XMP packet --
     #
-    # The profile is opaque to this library - it is carried, never
-    # interpreted - so a blob with a plausible ICC header is enough to check
-    # that it survives a load and a save unchanged. That is the whole claim:
-    # a TIFF is what professional colour work is stored in, and a profile
-    # dropped in passing makes a file's colours mean something else.
-    profile = bytearray(b"\x00\x00\x01\x28")        # Size, as a profile has
-    profile += b"ADBEmntrRGB XYZ "                     # Signatures
-    profile += bytes(range(256)) * 1
-    profile = bytes(profile[:296])
+    # A profile has to survive a load and a save unchanged: a TIFF is what
+    # professional colour work is stored in, and a profile dropped in passing
+    # makes a file's colours mean something else. A real one, because the
+    # loader leaves out a payload that is not a profile (this was 276 bytes of
+    # plausible-looking filler until 2026-11).
+    with open(os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "icc", "srgb_g22.icc"), "rb") as f:
+        profile = f.read()
     xmp = (b'<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
            b'<x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>'
            b'<?xpacket end="w"?>')
@@ -624,9 +623,9 @@ def main():
 
     # ---- A real ICC profile in tag 34675 ----
     #
-    # tiff_4x4_metadata.tif above carries a plausible-looking blob, which is
-    # the right fixture for "an opaque profile survives a round trip". This
-    # one carries a profile littleCMS parses and transforms with, and it is
+    # tiff_4x4_metadata.tif above carries the sRGB one, for "a profile
+    # survives a round trip". This one carries a profile littleCMS parses and
+    # transforms with, and it is
     # the swap-red-and-green one: a reader that applies it shows the two
     # channels exchanged, and a reader that only carries it shows the pixels
     # unchanged. See tests/data/icc/generate.py.
@@ -748,8 +747,8 @@ def main():
     # Grayscale on purpose. Both corpus files that use the 1992 spelling are
     # YCbCr, and there libtiff and this codec disagree about the colour model
     # for a reason that has nothing to do with the JPEG: libtiff applies
-    # ReferenceBlackWhite for compression 6 and ignores it for compression 7,
-    # which a minimal pair in notes/image/status.md pins down. A grayscale
+    # ReferenceBlackWhite for compression 6 and ignores it for compression 7
+    # (a pair of files differing only in that tag shows it). A grayscale
     # file has no such question, so it is the one shape where the sweep can
     # demand an exact match and get one.
     #

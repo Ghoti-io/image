@@ -304,8 +304,8 @@ def main() -> None:
     # ---- With a real ICC profile ----
     #
     # jpeg_with_icc.jpg above keeps its stub: a 128-byte header with no tags
-    # is the right fixture for "an opaque profile survives APP2 segmentation
-    # and comes back byte for byte".  This one carries a profile littleCMS
+    # is not a profile, and is the fixture for "the load leaves such a
+    # payload out of the colour description".  This one carries a profile littleCMS
     # parses and transforms with - the swap-red-and-green one, so a reader
     # that applies it differs visibly from one that merely carries it.
     # See tests/data/icc/generate.py.

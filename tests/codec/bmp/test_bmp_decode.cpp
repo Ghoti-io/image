@@ -23,6 +23,7 @@
 #include <iterator>
 #include <vector>
 
+#include "../../icc_profile.h"
 #include "bmp_internal.h"
 #include "bmp_test_utils.h"
 
@@ -1051,26 +1052,50 @@ TEST(BmpDecode, V5NamesSrgbAndItsRenderingIntent) {
 
 TEST(BmpDecode, V5EmbeddedProfileSurvivesIntact) {
   // The profile lives outside the header, at an offset measured from the
-  // header's own start.  Nothing here parses it, so what matters is that
-  // every byte arrives.
+  // header's own start, and every byte of it arrives.
   Loaded img;
-  ASSERT_EQ(img.load("bmp_4x4_v5_icc.bmp"), GIMG_OK);
+  ASSERT_EQ(img.load("bmp_4x4_v5_icc_swap_rg.bmp"), GIMG_OK);
   ASSERT_EQ(img.decode(), GIMG_OK);
 
   const GCOL_Color_Info * color = gimg_raster_color_info_const(img.raster());
   ASSERT_NE(color, nullptr);
-  ASSERT_EQ(color->icc_size, 128u);
+  const std::vector<uint8_t> want = test_icc_file("swap_rg.icc");
+  ASSERT_FALSE(want.empty());
+  ASSERT_EQ(color->icc_size, want.size());
   ASSERT_NE(color->icc_bytes, nullptr);
+  EXPECT_EQ(memcmp(color->icc_bytes, want.data(), want.size()), 0);
+}
 
-  const uint8_t * icc = static_cast<const uint8_t *>(color->icc_bytes);
-  // The generator writes the profile length big-endian at 0 and the ICC file
-  // signature at 36, then a known ramp.
-  EXPECT_EQ(icc[0], 0u);
-  EXPECT_EQ(icc[3], 128u);
-  EXPECT_EQ(memcmp(icc + 36, "acsp", 4), 0);
-  for (size_t i = 40; i < 128; i++) {
-    EXPECT_EQ(icc[i], (uint8_t)((i * 7u) & 0xFFu)) << "profile byte " << i;
-  }
+TEST(BmpDecode, AnEmbeddedPayloadThatIsNotAProfileIsLeftOut) {
+  // bmp_4x4_v5_icc.bmp's payload is shaped like the start of a profile and
+  // is not one: 128 bytes, too short for a tag table. It used to be attached,
+  // and a colour transform of the raster answered GIMG_ERR_UNSUPPORTED for
+  // it. Now the load leaves it out with a warning, which strict refuses.
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  std::vector<uint8_t> file;
+  ASSERT_TRUE(bmp_test::load_file("bmp_4x4_v5_icc.bmp", file));
+  GIMG_Stream * s = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_load(s, nullptr, &d, &doc), GIMG_OK);
+  ASSERT_EQ(d.count, 1u);
+  EXPECT_EQ(d.items[0].severity, GIMG_DIAG_WARNING);
+  EXPECT_STREQ(d.items[0].codec_name, "bmp");
+  GIMG_Raster * raster = nullptr;
+  ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &raster),
+      GIMG_OK);
+  const GCOL_Color_Info * color = gimg_raster_color_info_const(raster);
+  EXPECT_TRUE(!color || color->icc_size == 0u);
+  gimg_raster_destroy(raster);
+  gimg_doc_destroy(doc);
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+
+  Loaded strict;
+  GIMG_Load_Options o;
+  gimg_load_options_default(&o);
+  o.strict = 1;
+  EXPECT_EQ(strict.load("bmp_4x4_v5_icc.bmp", &o), GIMG_ERR_CORRUPT);
 }
 
 TEST(BmpDecode, V5LinkedProfileIsNotFollowed) {
@@ -1139,7 +1164,7 @@ TEST(BmpDecode, V5LinkedProfileIsAttachedWhenAResolverSuppliesIt) {
   // back bytes, which is the only arrangement where the decision sits with the
   // code that knows where the image came from.
   ResolverState st;
-  st.profile.assign(64, 0xAB);
+  st.profile = test_icc_profile();
 
   GIMG_Load_Options options;
   gimg_load_options_default(&options);
@@ -1155,11 +1180,56 @@ TEST(BmpDecode, V5LinkedProfileIsAttachedWhenAResolverSuppliesIt) {
 
   const GCOL_Color_Info * color = gimg_raster_color_info_const(img.raster());
   ASSERT_NE(color, nullptr);
-  ASSERT_EQ(color->icc_size, 64u);
+  ASSERT_EQ(color->icc_size, st.profile.size());
   ASSERT_NE(color->icc_bytes, nullptr);
-  EXPECT_EQ(static_cast<const uint8_t *>(color->icc_bytes)[0], 0xABu);
+  EXPECT_EQ(memcmp(color->icc_bytes, st.profile.data(), st.profile.size()), 0);
   // Nothing is unresolved any more, so there is nothing left to report.
   EXPECT_EQ(color->icc_linked_path, nullptr);
+}
+
+TEST(BmpDecode, AResolvedLinkedProfileThatIsNotOneIsLeftOut) {
+  // The bytes stand for the file the image named, and are judged as an
+  // embedded profile is: what is not a profile is left out with a warning,
+  // and the path stays reported as unresolved.
+  ResolverState st;
+  st.profile.assign(64, 0xAB);
+  GIMG_Load_Options options;
+  gimg_load_options_default(&options);
+  options.icc_resolver = test_resolver;
+  options.icc_resolver_user = &st;
+
+  std::vector<uint8_t> file;
+  ASSERT_TRUE(bmp_test::load_file("bmp_4x4_v5_linked_profile.bmp", file));
+  GIMG_Stream * s = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_load(s, &options, &d, &doc), GIMG_OK);
+  EXPECT_EQ(st.calls, 1);
+  bool warned = false;
+  for (size_t i = 0; i < d.count; i++) {
+    warned = warned ||
+        (d.items[i].severity == GIMG_DIAG_WARNING &&
+            std::strstr(d.items[i].recommended_action, "ICC profile"));
+  }
+  EXPECT_TRUE(warned);
+  GIMG_Raster * raster = nullptr;
+  ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &raster),
+      GIMG_OK);
+  const GCOL_Color_Info * color = gimg_raster_color_info_const(raster);
+  ASSERT_NE(color, nullptr);
+  EXPECT_EQ(color->icc_size, 0u);
+  ASSERT_NE(color->icc_linked_path, nullptr);
+  EXPECT_STREQ(color->icc_linked_path, "C:\\does\\not\\exist.icc");
+  gimg_raster_destroy(raster);
+  gimg_doc_destroy(doc);
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+
+  options.strict = 1;
+  Loaded strict;
+  EXPECT_EQ(strict.load("bmp_4x4_v5_linked_profile.bmp", &options),
+      GIMG_ERR_CORRUPT);
 }
 
 TEST(BmpDecode, V5LinkedProfileResolverThatRefusesLeavesTheImageUntagged) {
@@ -1238,7 +1308,7 @@ TEST(BmpDecode, V5EmbeddedProfileDoesNotReachTheResolver) {
   options.icc_resolver_user = &st;
 
   Loaded img;
-  ASSERT_EQ(img.load("bmp_4x4_v5_icc.bmp", &options), GIMG_OK);
+  ASSERT_EQ(img.load("bmp_4x4_v5_icc_swap_rg.bmp", &options), GIMG_OK);
   EXPECT_EQ(st.calls, 0);
 }
 
@@ -1282,7 +1352,7 @@ TEST(BmpToPng, AnEmbeddedProfileSurvivesTheConversion) {
   // did not arrive as a PNG lost its colour entirely and the profile was read
   // only to be dropped.
   Loaded bmp;
-  ASSERT_EQ(bmp.load("bmp_4x4_v5_icc.bmp"), GIMG_OK);
+  ASSERT_EQ(bmp.load("bmp_4x4_v5_icc_swap_rg.bmp"), GIMG_OK);
   ASSERT_EQ(gimg_item_ensure_decoded(gimg_doc_item(bmp.doc(), 0), nullptr),
       GIMG_OK);
 

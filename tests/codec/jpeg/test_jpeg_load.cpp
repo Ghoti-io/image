@@ -4141,12 +4141,14 @@ static bool jpeg_split_app2_icc_into_two_chunks(
 
 TEST(JpegLoad, MultiSegmentIccDecodeAndRoundTrip) {
   std::vector<uint8_t> jpeg;
-  ASSERT_TRUE(jpeg_test::load_jpeg_file("jpeg_with_icc.jpg", jpeg))
+  // A real profile: the load leaves out one that is not, which
+  // jpeg_with_icc.jpg's 128-byte stub is.
+  ASSERT_TRUE(jpeg_test::load_jpeg_file("jpeg_icc_swap_rg.jpg", jpeg))
       << "Run tests/data/jpeg/generate.py";
   std::vector<uint8_t> multi;
   ASSERT_TRUE(
       jpeg_split_app2_icc_into_two_chunks(jpeg.data(), jpeg.size(), multi))
-      << "jpeg_with_icc must contain one APP2 ICC_PROFILE segment";
+      << "jpeg_icc_swap_rg must contain one APP2 ICC_PROFILE segment";
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(multi.data(), multi.size(), &s), GIMG_OK);
   GIMG_Doc * doc = nullptr;
@@ -5279,7 +5281,7 @@ TEST(JpegLoad, AProfileStillReachesARasterThatIsNotFourComponent) {
   // The shared attachment must not have narrowed itself to CMYK: a
   // three-component file with an APP2 profile still carries it.
   std::vector<uint8_t> jpeg;
-  ASSERT_TRUE(jpeg_test::load_jpeg_file("jpeg_with_icc.jpg", jpeg));
+  ASSERT_TRUE(jpeg_test::load_jpeg_file("jpeg_icc_swap_rg.jpg", jpeg));
 
   GIMG_Stream * s = nullptr;
   ASSERT_EQ(gimg_stream_create_memory(jpeg.data(), jpeg.size(), &s), GIMG_OK);

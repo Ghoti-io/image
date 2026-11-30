@@ -56,6 +56,7 @@
 #include <string.h>
 
 #include "../../core/alloc_internal.h"
+#include "../../core/color_desc_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "bmp_internal.h"
@@ -305,6 +306,18 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_read_profile(GIMG_Stream * stream,
     bmp_color_dropped(diagnostics, at,
         "the embedded ICC profile could not be read; the image is untagged");
     return GIMG_OK;
+  }
+  // Bytes that are not a profile, or one describing nothing a transform
+  // could use, are left out as one past the end of the file is. They used to
+  // be attached, and the transform answered GIMG_ERR_UNSUPPORTED for them.
+  const char * why = NULL;
+  r = gimg_color_profile_check(alloc, profile, size, &why);
+  if (r != GIMG_OK || why) {
+    gimg_free(alloc, profile);
+    if (why) {
+      bmp_color_dropped(diagnostics, at, why);
+    }
+    return r;
   }
 
   *out_profile = profile;

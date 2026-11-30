@@ -130,7 +130,7 @@ Each combination below has a sample `.jpg`; generate matching `.raw` oracles wit
 | **`baseline_640x480_ycbcr.jpg`** | **640×480 RGB baseline (non-trivial size)** |
 | **`progressive_640x480_ycbcr.jpg`** | **640×480 progressive RGB** |
 | `jpeg_exif_orientation.jpg` | 8×8 gray with APP1 EXIF Orientation=6 (90° CW); requires `pip install piexif` when generating |
-| `jpeg_with_icc.jpg` | 8×8 RGB with APP2 ICC profile (minimal) |
+| `jpeg_with_icc.jpg` | 8×8 RGB with an APP2 payload that is not a profile (a 128-byte header with no tag table) |
 | `cmyk_sample.jpg` | 8×8 CMYK baseline JPEG |
 | `baseline_gray12.jpg` | 16×16 grayscale 12-bit (SOF1); from encoder test `SaveGray12ThenLoadDecode` (optional; if absent, `Decode12BitFixture` skips) |
 
@@ -1080,5 +1080,6 @@ cd $D && ./mk_abbrev
 
 `jpeg_icc_swap_rg.jpg` carries `tests/data/icc/swap_rg.icc` in APP2 — a
 profile littleCMS parses and transforms with, as distinct from
-`jpeg_with_icc.jpg`, whose 128-byte header has no tag table and is the test
-that an opaque blob survives segmentation. See `tests/data/icc/README.md`.
+`jpeg_with_icc.jpg`, whose 128-byte header has no tag table and so is not a
+profile: the load leaves it out of the colour description with a warning.
+See `tests/data/icc/README.md`.

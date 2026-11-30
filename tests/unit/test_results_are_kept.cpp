@@ -303,6 +303,15 @@ TEST(ResultsAreKept, ADecodeThatSucceedsUnderAFailedAllocationLeftNothingOut) {
             got.decode_diags[i] == clean.decode_diags[i]) {
           continue;
         }
+        // The same raster with as many warnings, one of them another: a
+        // part the clean decode left out (png_iccp.png's eleven-byte
+        // "profile", not one) left out a step earlier, for want of memory
+        // to inflate it.
+        if (got.raster[i] == clean.raster[i] &&
+            got.decode_warnings[i] == clean.decode_warnings[i] &&
+            clean.decode_warnings[i] > 0u) {
+          continue;
+        }
         if (got.decode_warnings[i] > clean.decode_warnings[i]) {
           reported++;
           continue;
@@ -404,9 +413,13 @@ TEST(ResultsAreKept, AnApngFrameIsNeverReturnedWithoutItsProfile) {
         // The one way to succeed without the profile is the recovery PNG
         // defines for a profile there is no memory to inflate, which says so.
         if (got.raster[i] != clean.raster[i]) {
-          EXPECT_NE(got.decode_diags[i].find("no memory to inflate the iCCP "
-                                             "profile into"),
-              std::string::npos)
+          // Or to read the profile once inflated, which is the same
+          // recovery a step later.
+          EXPECT_TRUE(got.decode_diags[i].find("no memory to inflate the "
+                                               "iCCP profile into") !=
+                  std::string::npos ||
+              got.decode_diags[i].find("no memory to read the iCCP "
+                                       "profile") != std::string::npos)
               << "frame " << i << ", allocation " << n << " of "
               << probe.attempts << ": returned without its profile, and "
               << "said:\n" << got.decode_diags[i];

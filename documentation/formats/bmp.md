@@ -194,6 +194,8 @@ refuses the load at the first. All carry codec `bmp`, `item_index`
 | Load | A Huffman 1D run past the end of its line | The pixel data, plus the byte the run ends in | Clipped |
 | Load | An embedded profile outside the file, implausibly large or unreadable; a linked profile's path too long, outside the file, unreadable or empty | Where the header says it is | The image is untagged |
 | Load | A profile from `icc_resolver` above the codec's ceiling or `max_metadata_size` | 0 | The image is untagged |
+| Load | An embedded profile, or the bytes `icc_resolver` returned, that is not a profile, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see @ref api_options_color_info) | Where the header says it is; 0 for the resolver's | The image is untagged; a linked path stays reported. Until 2026-11 these were attached |
+| Load | bV4Endpoints with a y of zero, or three on one line | The endpoints, 60 bytes into the DIB header | The primaries are left out; the gamma is kept. Until 2026-11 they were kept |
 
 Short uncompressed pixel data is not a recovery: it is refused at load with
 `GIMG_ERR_CORRUPT`. A `BI_JPEG` or `BI_PNG` payload's own load and decode

@@ -50,6 +50,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_desc_internal.h"
 #include "../../core/budget_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
@@ -2046,6 +2047,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             }
             state->app2_icc = payload_buf;
             state->app2_icc_len = payload_size;
+            state->app2_icc_offset = seg_start;
             state->app2_icc_num_chunks = 0;
             payload_buf = NULL;
           }
@@ -2130,6 +2132,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             gimg_free(alloc, state->app2_icc);
             state->app2_icc = assembled;
             state->app2_icc_len = total_profile;
+            state->app2_icc_offset = seg_start;
             state->app2_icc_num_chunks = total_chunks;
           }
         }
@@ -2362,6 +2365,30 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
           GIMG_ERR_LIMIT, "increase max_memory");
       gimg_jpeg_free_doc_state(codec, state);
       return GIMG_ERR_LIMIT;
+    }
+  }
+
+  // A profile that is not one, or one describing nothing a transform could
+  // use, is left out of the colour description every decode attaches, with a
+  // warning a strict load refuses. It used to be attached, and the transform
+  // answered GIMG_ERR_UNSUPPORTED for it. The raw APP2 blocks keep it as the
+  // file holds it.
+  if (state->app2_icc && state->app2_icc_len > 0u) {
+    const bool bare = state->app2_icc_num_chunks > 0u;
+    const size_t skip = bare ? 0u : 14u;
+    if (state->app2_icc_len > skip) {
+      const char * why = NULL;
+      r = gimg_color_profile_check(alloc, state->app2_icc + skip,
+          state->app2_icc_len - skip, &why);
+      if (r != GIMG_OK) {
+        gimg_jpeg_free_doc_state(codec, state);
+        return r;
+      }
+      if (why) {
+        jpeg_load_warn(diagnostics, state->app2_icc_offset,
+            GIMG_JPEG_MARKER_APP2, why);
+        state->app2_icc_unusable = true;
+      }
     }
   }
 
