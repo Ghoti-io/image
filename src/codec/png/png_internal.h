@@ -254,6 +254,10 @@ typedef struct {
    * field), for diagnostics; @a data_type is that chunk's type. */
   size_t data_offset;
   gimg_png_chunk_type_t data_type;
+  /** Load only: the frame is to be left out of the animation. */
+  bool drop;
+  /** Load only: an fdAT followed this frame's fcTL, whatever it held. */
+  bool had_fdat;
 } gimg_png_frame_t;
 
 /** Single ancillary chunk (payload owned). */
@@ -312,6 +316,9 @@ struct gimg_png_doc_state {
   /** The IDAT image of an APNG is not one of its frames: it is the document's
    * item after the last frame, of role GIMG_ITEM_STATIC_IMAGE. */
   bool has_static;
+  /** GIMG_Load_Options.png_bad_data was GIMG_PNG_BAD_DATA_READ: image data
+   * that stops or breaks is read as far as it goes. */
+  bool read_damaged;
 
   /** @name Canvas cache (APNG only).
    *
@@ -530,22 +537,62 @@ GIMG_NODISCARD GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * sta
  * @return GIMG_OK or GIMG_ERR_OOM / GIMG_ERR_INTERNAL.
  */
 
+/** The filtered rows one image's zlib stream holds: one pass, or the passes
+ * of Adam7 that are not empty (PNG 8.1). */
+typedef struct {
+  struct {
+    size_t rows;   ///< Rows in the pass.
+    size_t stride; ///< Bytes of a row, its filter byte included.
+  } pass[7];
+  unsigned int passes;
+  size_t size; ///< All of it.
+} gimg_png_data_layout_t;
+
+/** @brief The layout of a @a w x @a h image of @a ihdr's colour type, depth
+ * and interlace. GIMG_ERR_FORMAT for a colour type with no rows,
+ * GIMG_ERR_LIMIT when the size does not fit a size_t. */
+GIMG_NODISCARD GIMG_Result gimg_png_data_layout(const gimg_png_ihdr_t * ihdr,
+    uint32_t w, uint32_t h, gimg_png_data_layout_t * out);
+
+/** What an image's zlib stream turned out to hold. */
+typedef struct {
+  /** GIMG_OK, or what a header PNG 10.3 does not accept is refused with:
+   * GIMG_ERR_FORMAT (not method 8, or a preset dictionary), GIMG_ERR_CORRUPT
+   * (too short to be a stream at all). */
+  GIMG_Result header;
+  /** The bytes of whole rows, from the first, whose filter byte is one of
+   * 9.2's five: the layout's size when every row is there. */
+  size_t good;
+  /** Every row is there and the stream's end is not what RFC 1950 has: the
+   * Adler-32 is wrong or missing, or the DEFLATE data does not end. */
+  bool unchecked;
+  /** Every row is there, and more: further output, or bytes after the
+   * Adler-32. */
+  bool surplus;
+} gimg_png_data_t;
+
+/** Whether @a data cannot be decoded as it stands (surplus can: every
+ * reference reads such an image). */
+static inline bool gimg_png_data_failed(
+    const gimg_png_data_t * data, const gimg_png_data_layout_t * layout) {
+  return data->header != GIMG_OK || data->good < layout->size ||
+      data->unchecked;
+}
+
 /**
- * @brief Inflate a PNG-embedded zlib stream, checking the wrapper.
+ * @brief Inflate one image's zlib stream (an IDAT run, or a frame's fdAT) and
+ * say what it holds: the one judgement of an image's compressed data, for the
+ * load's check of an animation and for the decode.
  *
- * The container itself is the compress library's "zlib" method; what this
- * adds is the part PNG 10.3 makes stricter than RFC 1950 -- no preset
- * dictionary -- and the distinction between a payload that is not a zlib
- * stream at all and one that is but has been damaged. @a zlib_size covers the
- * whole stream, header and trailer included.
- *
- * @return GIMG_ERR_FORMAT for a malformed header, GIMG_ERR_CORRUPT for a
- *   stream that does not inflate or whose Adler-32 disagrees, GIMG_ERR_LIMIT
- *   when the output would exceed @a out_capacity.
+ * @param raw Receives the filtered rows, @a layout's size bytes of room; NULL
+ *   to judge only, through a window of the function's own.
+ * @return GIMG_OK with @a out filled, whatever it says; GIMG_ERR_OOM,
+ *   GIMG_ERR_LIMIT or GIMG_ERR_INTERNAL when the data could not be judged.
  */
-GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const GIMG_Allocator * alloc,
-    const unsigned char * zlib_data, size_t zlib_size, unsigned char * out,
-    size_t out_capacity, size_t * out_len);
+GIMG_NODISCARD GIMG_Result gimg_png_scan_data(const GIMG_Allocator * alloc,
+    const unsigned char * zlib_data, size_t zlib_size,
+    const gimg_png_data_layout_t * layout, unsigned char * raw,
+    gimg_png_data_t * out);
 
 /**
  * @brief The zlib method's options for a PNG stream of at most
@@ -556,13 +603,15 @@ GIMG_NODISCARD GIMG_Result gimg_png_zlib_options_for_decode(gimg_gcomp_t * g,
     size_t max_output_bytes, gcomp_options_t ** out_opts);
 
 /**
- * @brief gimg_png_zlib_decode() for a stream whose expanded size the file does
+ * @brief Inflate a zlib stream whose expanded size the file does
  * not state (iCCP, zTXt, iTXt): the output goes into a buffer that grows with
  * it, never past @p max_out (gimg_inflate_grow()), instead of into one of
  * @p max_out bytes taken before the size is known.
  * @param out Receives the bytes, owned by the caller (free with @p alloc).
- * @return As gimg_png_zlib_decode(), and GIMG_ERR_OOM when a buffer cannot be
- *   had.
+ * @return GIMG_ERR_FORMAT for a malformed header or a preset dictionary
+ *   (PNG 10.3), GIMG_ERR_CORRUPT for a stream that does not inflate or whose
+ *   Adler-32 disagrees, GIMG_ERR_LIMIT when the output would exceed
+ *   @a max_out, and GIMG_ERR_OOM when a buffer cannot be had.
  */
 GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode_grow(
     const unsigned char * zlib_data, size_t zlib_size, size_t max_out,
@@ -598,12 +647,18 @@ bool gimg_png_raw_full_to_pixels(const gimg_png_doc_state_t * state,
 /**
  * @brief Decode one frame's IDAT/fdAT (zlib) to pixels. DEFLATE + unfilter +
  * Adam7 reassembly + raw_to_pixels. Caller frees *out_pixels.
+ *
+ * Data past the rows is ignored. Data that fails (gimg_png_data_failed()) is
+ * refused, unless @a state->read_damaged, when the rows it gives are used and
+ * the rest read as zero samples (with @a blank_ok even when it gives none).
+ * @a out_damage receives what was recovered from, or NULL.
  */
 GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, const unsigned char * idat_ptr,
     size_t idat_len, uint32_t w, uint32_t h, const GIMG_Pixel_Format * format,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
-    void ** out_pixels, size_t * out_stride, bool * out_bad_index);
+    bool blank_ok, void ** out_pixels, size_t * out_stride,
+    bool * out_bad_index, const char ** out_damage);
 /* out_bad_index (may be NULL): set when a palette index past PLTE was
  * decoded as opaque black. */
 
@@ -627,7 +682,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_one_apng_frame(
     size_t frame_index, const GIMG_Pixel_Format * format,
     const GIMG_Allocator * alloc, const GIMG_Limits * limits,
     void ** out_pixels, size_t * out_stride, uint32_t * out_fw,
-    uint32_t * out_fh, bool * out_bad_index);
+    uint32_t * out_fh, bool * out_bad_index, const char ** out_damage);
 
 /**
  * @brief PNG codec decode callback: decode item to raster (DEFLATE + filters).

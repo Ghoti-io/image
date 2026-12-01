@@ -61,7 +61,8 @@ bool gimg_load_options_in_range(const GIMG_Load_Options * options) {
       options->jpeg_app_after_scan <= GIMG_JPEG_APP_AFTER_SCAN_IGNORE &&
       options->png_duplicate_chunk <= GIMG_PNG_DUPLICATE_CHUNK_LAST &&
       options->png_misplaced_chunk <= GIMG_PNG_MISPLACED_CHUNK_APPLY &&
-      options->png_apng_extra_frames <= GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE;
+      options->png_apng_errors <= GIMG_PNG_APNG_ERRORS_PLAY &&
+      options->png_bad_data <= GIMG_PNG_BAD_DATA_READ;
 }
 
 bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {

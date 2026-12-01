@@ -933,8 +933,19 @@ GIMG_NODISCARD static GIMG_Result apng_draw(gimg_png_doc_state_t * state,
     size_t frame_stride = 0;
     uint32_t dec_fw = 0, dec_fh = 0;
     bool bad_index = false;
+    const char * damage = NULL;
     GIMG_Result dr = gimg_png_decode_one_apng_frame(state, ihdr, i, fmt, a,
-        lim, &frame_pixels, &frame_stride, &dec_fw, &dec_fh, &bad_index);
+        lim, &frame_pixels, &frame_stride, &dec_fw, &dec_fh, &bad_index,
+        &damage);
+    if (dr == GIMG_OK && damage) {
+      dr = gimg_decode_recovered(lopt, "png", (uint32_t)i, GIMG_DIAG_NO_INDEX,
+          state->frames[i].data_offset, (uint32_t)state->frames[i].data_type,
+          damage);
+      if (dr != GIMG_OK) {
+        gimg_free(a, frame_pixels);
+        return dr;
+      }
+    }
     if (dr == GIMG_OK && bad_index) {
       dr = gimg_decode_recovered(lopt, "png", (uint32_t)i, GIMG_DIAG_NO_INDEX,
           state->frames[i].data_offset, (uint32_t)state->frames[i].data_type,
@@ -1258,11 +1269,21 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
   void * pixels = NULL;
   size_t stride = 0;
   bool bad_index = false;
+  const char * damage = NULL;
   GIMG_Result r = gimg_png_decode_idat_to_pixels(state, ihdr, idat_ptr,
-      idat_len, frame_width, frame_height, format, alloc, limits, &pixels,
-      &stride, &bad_index);
+      idat_len, frame_width, frame_height, format, alloc, limits, false,
+      &pixels, &stride, &bad_index, &damage);
   if (r != GIMG_OK) {
     return r;
+  }
+  if (damage) {
+    r = gimg_decode_recovered(options, "png", (uint32_t)item->index,
+        GIMG_DIAG_NO_INDEX, state->idat_offset, (uint32_t)GIMG_PNG_IDAT,
+        damage);
+    if (r != GIMG_OK) {
+      gimg_free(alloc, pixels);
+      return r;
+    }
   }
   if (bad_index) {
     r = gimg_decode_recovered(options, "png", 0u, GIMG_DIAG_NO_INDEX,

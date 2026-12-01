@@ -102,7 +102,7 @@ with the result its own `cause` names.
 
 **The load options reach the payloads.** An entry is loaded, when it is
 decoded, with the options the icon was loaded with (`png_duplicate_chunk`,
-`png_misplaced_chunk`, `png_apng_extra_frames` and the rest) under the
+`png_misplaced_chunk`, `png_apng_errors`, `png_bad_data` and the rest) under the
 decode's limits and decode options. `GIMG_Load_Options.strict` also holds the
 payloads: a strict load of an icon loads each PNG and DIB payload and refuses
 what their loads recover from, naming the entry; a payload that does not load

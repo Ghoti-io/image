@@ -151,8 +151,9 @@ static bool gimg_png_unfilter_row(unsigned char * row, size_t row_bytes,
 GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_state_t * state,
     const gimg_png_ihdr_t * ihdr, const unsigned char * idat_ptr,
     size_t idat_len, uint32_t w, uint32_t h, const GIMG_Pixel_Format * format,
-    const GIMG_Allocator * alloc, const GIMG_Limits * limits,
-    void ** out_pixels, size_t * out_stride, bool * out_bad_index) {
+    const GIMG_Allocator * alloc, const GIMG_Limits * limits, bool blank_ok,
+    void ** out_pixels, size_t * out_stride, bool * out_bad_index,
+    const char ** out_damage) {
   if (!out_pixels || !out_stride) {
     return GIMG_ERR_INTERNAL;
   }
@@ -161,39 +162,21 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_sta
   if (out_bad_index) {
     *out_bad_index = false;
   }
+  if (out_damage) {
+    *out_damage = NULL;
+  }
 
-  if (!idat_ptr || idat_len < GIMG_PNG_ZLIB_MIN_BYTES) {
+  if (!state->read_damaged &&
+      (!idat_ptr || idat_len < GIMG_PNG_ZLIB_MIN_BYTES)) {
     return GIMG_ERR_CORRUPT; // Truncated or empty zlib payload.
   }
   size_t row_bytes = gimg_png_row_bytes_from_ihdr(ihdr, w);
-  size_t raw_size = 0;
-  if (ihdr->interlace_method == 0) {
-    if (row_bytes == 0) {
-      return GIMG_ERR_FORMAT;
-    }
-    size_t row_stride = 1 + row_bytes;
-    if (!gcu_safe_mul_size((size_t)h, row_stride, &raw_size)) {
-      return GIMG_ERR_LIMIT;
-    }
+  gimg_png_data_layout_t layout;
+  GIMG_Result gr = gimg_png_data_layout(ihdr, w, h, &layout);
+  if (gr != GIMG_OK) {
+    return gr;
   }
-  else {
-    size_t total = 0;
-    for (int pass = 0; pass < 7; pass++) {
-      uint32_t pw = 0, ph = 0;
-      gimg_png_adam7_pass_dims(w, h, (unsigned int)pass, &pw, &ph);
-      if (pw == 0 || ph == 0) {
-        continue;
-      }
-      size_t pass_row_bytes = gimg_png_row_bytes_from_ihdr(ihdr, pw);
-      size_t pass_row_stride = 1 + pass_row_bytes;
-      size_t pass_size = 0;
-      if (!gcu_safe_mul_size((size_t)ph, pass_row_stride, &pass_size) ||
-          !gcu_safe_add_size(total, pass_size, &total)) {
-        return GIMG_ERR_LIMIT;
-      }
-    }
-    raw_size = total;
-  }
+  const size_t raw_size = layout.size;
   size_t pixel_count = 0;
   if (gimg_safe_pixel_count(w, h, &pixel_count) != GIMG_OK) {
     return GIMG_ERR_LIMIT;
@@ -206,15 +189,29 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_sta
   if (!raw) {
     return GIMG_ERR_OOM;
   }
-  size_t out_len = 0;
-  GIMG_Result gr =
-      gimg_png_zlib_decode(alloc, idat_ptr, idat_len, raw, raw_size, &out_len);
-  if (gr != GIMG_OK || out_len != raw_size) {
+  gimg_png_data_t data;
+  gr = gimg_png_scan_data(alloc, idat_ptr, idat_len, &layout, raw, &data);
+  if (gr != GIMG_OK) {
     gimg_free(alloc, raw);
-    // The output buffer is exactly what the header calls for, so a stream
-    // that fills it and has more is damaged, not over a limit the caller
-    // could raise.
-    return (gr != GIMG_OK && gr != GIMG_ERR_LIMIT) ? gr : GIMG_ERR_CORRUPT;
+    return gr;
+  }
+  if (gimg_png_data_failed(&data, &layout)) {
+    if (!state->read_damaged || (data.good == 0 && !blank_ok)) {
+      gimg_free(alloc, raw);
+      return data.header != GIMG_OK ? data.header : GIMG_ERR_CORRUPT;
+    }
+    // GIMG_PNG_BAD_DATA_READ: a row of zeros is filter 0 and zero samples.
+    memset(raw + data.good, 0, raw_size - data.good);
+    if (out_damage) {
+      *out_damage = data.good < raw_size
+          ? "the image data stops or breaks before the image does; the rows "
+            "from there were read as zero samples"
+          : "the zlib stream does not end with its Adler-32 (PNG 10.3); the "
+            "rows were read without it";
+    }
+  }
+  else if (data.surplus && out_damage) {
+    *out_damage = "the image data goes on past the image; the rest was ignored";
   }
   unsigned int bpp = gimg_png_bpp(ihdr);
   size_t raw_full_size = 0;
@@ -324,7 +321,8 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_one_apng_frame(const gimg_png_doc_sta
     const gimg_png_ihdr_t * ihdr, size_t frame_index,
     const GIMG_Pixel_Format * format, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, void ** out_pixels, size_t * out_stride,
-    uint32_t * out_fw, uint32_t * out_fh, bool * out_bad_index) {
+    uint32_t * out_fw, uint32_t * out_fh, bool * out_bad_index,
+    const char ** out_damage) {
   if (!state->frames || frame_index >= state->frame_count) {
     return GIMG_ERR_FORMAT;
   }
@@ -332,8 +330,8 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_one_apng_frame(const gimg_png_doc_sta
   uint32_t fw = frame->fctl.width;
   uint32_t fh = frame->fctl.height;
   GIMG_Result r = gimg_png_decode_idat_to_pixels(state, ihdr, frame->data,
-      frame->data_size, fw, fh, format, alloc, limits, out_pixels, out_stride,
-      out_bad_index);
+      frame->data_size, fw, fh, format, alloc, limits, true, out_pixels,
+      out_stride, out_bad_index, out_damage);
   if (r == GIMG_OK && out_fw) {
     *out_fw = fw;
   }

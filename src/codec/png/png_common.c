@@ -34,8 +34,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <ghoti.io/compress/adler32.h>
 #include <ghoti.io/compress/compress.h>
 #include <ghoti.io/compress/options.h>
+#include <ghoti.io/compress/stream.h>
 #include <ghoti.io/image/macros.h>
 #include <ghoti.io/image/core.h>
 
@@ -200,7 +202,7 @@ bool gimg_png_adam7_raw_size(uint32_t width, uint32_t height, uint8_t color_type
 
 /**
  * Whether @p zlib_data begins a zlib stream PNG accepts (10.3: method 8, no
- * preset dictionary): GIMG_OK, or GIMG_ERR_FORMAT. See gimg_png_zlib_decode()
+ * preset dictionary): GIMG_OK, or GIMG_ERR_FORMAT. See gimg_png_scan_data()
  * for why this is asked before the data is handed to the decoder.
  */
 GIMG_NODISCARD static GIMG_Result png_zlib_header_ok(
@@ -215,64 +217,216 @@ GIMG_NODISCARD static GIMG_Result png_zlib_header_ok(
   return GIMG_OK;
 }
 
-GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode(const GIMG_Allocator * alloc,
-    const unsigned char * zlib_data, size_t zlib_size, unsigned char * out,
-    size_t out_capacity, size_t * out_len) {
-  if (!zlib_data || !out_len) {
+GIMG_NODISCARD GIMG_Result gimg_png_data_layout(const gimg_png_ihdr_t * ihdr,
+    uint32_t w, uint32_t h, gimg_png_data_layout_t * out) {
+  if (!ihdr || !out) {
     return GIMG_ERR_INTERNAL;
   }
-  *out_len = 0;
+  memset(out, 0, sizeof(*out));
+  const bool interlaced = ihdr->interlace_method != 0;
+  for (int pass = 0; pass < (interlaced ? 7 : 1); pass++) {
+    uint32_t pw = w, ph = h;
+    if (interlaced) {
+      gimg_png_adam7_pass_dims(w, h, (unsigned int)pass, &pw, &ph);
+      if (pw == 0 || ph == 0) {
+        continue;
+      }
+    }
+    const size_t row_bytes = gimg_png_row_bytes_from_ihdr(ihdr, pw);
+    if (row_bytes == 0) {
+      return GIMG_ERR_FORMAT;
+    }
+    size_t pass_size = 0;
+    if (!gcu_safe_mul_size((size_t)ph, row_bytes + 1u, &pass_size) ||
+        !gcu_safe_add_size(out->size, pass_size, &out->size)) {
+      return GIMG_ERR_LIMIT;
+    }
+    out->pass[out->passes].rows = ph;
+    out->pass[out->passes].stride = row_bytes + 1u;
+    out->passes++;
+  }
+  return GIMG_OK;
+}
+
+/** Where a scan of image data has got to in its rows. */
+typedef struct {
+  const gimg_png_data_layout_t * layout;
+  size_t produced; ///< Bytes of rows so far.
+  size_t good;     ///< The end of the last whole row with a known filter.
+  size_t start;    ///< Where the row being filled begins.
+  unsigned int pass;
+  size_t row;
+  bool bad_filter; ///< A filter byte above 4; nothing past it is good.
+} png_rows_t;
+
+/** Account for @p n more bytes of rows at @p p. */
+static void png_rows_take(png_rows_t * w, const unsigned char * p, size_t n) {
+  const size_t from = w->produced;
+  w->produced += n;
+  while (!w->bad_filter && w->pass < w->layout->passes) {
+    // 9.2, Table 9.1 lists filter types 0 to 4 and nothing else.
+    if (w->start >= from && w->start < w->produced && p[w->start - from] > 4) {
+      w->bad_filter = true;
+      return;
+    }
+    const size_t end = w->start + w->layout->pass[w->pass].stride;
+    if (end > w->produced) {
+      return;
+    }
+    w->good = end;
+    w->start = end;
+    if (++w->row == w->layout->pass[w->pass].rows) {
+      w->row = 0;
+      w->pass++;
+    }
+  }
+}
+
+/** The window a scan that keeps nothing inflates through. */
+#define PNG_SCAN_WINDOW 16384u
+
+static GIMG_Result png_scan_status(gcomp_status_t s) {
+  return s == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_png_scan_data(const GIMG_Allocator * alloc,
+    const unsigned char * zlib_data, size_t zlib_size,
+    const gimg_png_data_layout_t * layout, unsigned char * raw,
+    gimg_png_data_t * out) {
+  if (!layout || !out) {
+    return GIMG_ERR_INTERNAL;
+  }
+  memset(out, 0, sizeof(*out));
+  out->header = GIMG_OK;
   // Two header bytes plus a four-byte Adler-32; the DEFLATE data itself may be
   // empty, so anything shorter than six bytes is not a zlib stream at all.
-  if (zlib_size < GIMG_PNG_ZLIB_MIN_BYTES) {
-    return GIMG_ERR_FORMAT;
+  if (!zlib_data || zlib_size < GIMG_PNG_ZLIB_MIN_BYTES) {
+    out->header = GIMG_ERR_CORRUPT;
+    return GIMG_OK;
+  }
+  // PNG is stricter than RFC 1950: 10.3 permits only compression method 8 and
+  // forbids a preset dictionary.  A file that is not a PNG zlib stream is a
+  // format error; one that is, but whose bytes have been altered, is
+  // corruption, and the two are told apart here.
+  out->header = png_zlib_header_ok(zlib_data, zlib_size);
+  if (out->header != GIMG_OK) {
+    return GIMG_OK;
   }
 
-  // The header is inspected before decoding, for two reasons.
-  //
-  // One is that PNG and RFC 1950 disagree about what is allowed, and PNG is
-  // the stricter: 10.3 permits only compression method 8 and forbids a preset
-  // dictionary outright.  A stream with FDICT set is a valid zlib stream that
-  // is not a valid PNG payload, and it is this codec's job to say so.
-  //
-  // The other is that it keeps the distinction the caller sees.  A file that
-  // is not a zlib stream at all is a format error; one that is, but whose
-  // bytes have been altered, is corruption.  Handing everything to the
-  // decoder would report both the same way.
-  GIMG_Result r = png_zlib_header_ok(zlib_data, zlib_size);
-  if (r != GIMG_OK) {
-    return r;
+  const GIMG_Allocator * a = gimg_alloc_or_default(alloc);
+  unsigned char * window = NULL;
+  if (!raw) {
+    window = (unsigned char *)gimg_malloc(a, PNG_SCAN_WINDOW);
+    if (!window) {
+      return GIMG_ERR_OOM;
+    }
   }
-
-  // The decoder's own blocks come from the decode's allocator, like the
-  // rows' (gcomp_alloc_internal.h).
+  // The decoder's own blocks come from the caller's allocator, like the
+  // rows' (gcomp_alloc_internal.h).  The DEFLATE data is inflated here and the
+  // Adler-32 checked here, so that rows a stream with a wrong or missing check
+  // holds can be told from rows that are not there.
   gimg_gcomp_t g;
-  r = gimg_gcomp_open(&g, alloc, "zlib");
+  GIMG_Result r = gimg_gcomp_open(&g, alloc, "deflate");
   if (r != GIMG_OK) {
+    gimg_free(a, window);
     return r;
   }
   gcomp_options_t * opts = NULL;
-  r = gimg_png_zlib_options_for_decode(&g, out_capacity, &opts);
-  if (r != GIMG_OK) {
-    gimg_gcomp_close(&g);
-    return r;
-  }
-  size_t produced = 0;
-  gcomp_status_t gs = gcomp_decode_buffer(g.registry, "zlib", opts, zlib_data,
-      zlib_size, out, out_capacity, &produced);
-  gcomp_options_destroy(opts);
-  gimg_gcomp_close(&g);
-  if (gs != GCOMP_OK) {
-    // Everything the zlib method rejects from here on is damage to a stream
-    // that was well formed at the header: a truncated or malformed DEFLATE
-    // body, or an Adler-32 over bytes other than the ones that came out.
-    return (gs == GCOMP_ERR_MEMORY) ? GIMG_ERR_OOM
-        : (gs == GCOMP_ERR_LIMIT)   ? GIMG_ERR_LIMIT
-                                    : GIMG_ERR_CORRUPT;
+  gcomp_decoder_t * dec = NULL;
+  // The rows' size bounds what is kept, and the loop stops at the first byte
+  // past it; the method's limit is only kept out of the way.
+  const size_t most = layout->size <= (size_t)-1 - 2u * PNG_SCAN_WINDOW
+      ? layout->size + 2u * PNG_SCAN_WINDOW
+      : (size_t)-1;
+  r = gimg_png_zlib_options_for_decode(&g, most, &opts);
+  if (r == GIMG_OK) {
+    const gcomp_status_t s =
+        gcomp_decoder_create(g.registry, "deflate", opts, &dec);
+    r = s == GCOMP_OK && dec ? GIMG_OK
+        : s == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM
+                                : GIMG_ERR_INTERNAL;
   }
 
-  *out_len = produced;
-  return GIMG_OK;
+  png_rows_t rows = {layout, 0, 0, 0, 0, 0, false};
+  uint32_t adler = GCOMP_ADLER32_INIT;
+  gcomp_buffer_t input = {zlib_data + 2, zlib_size - 2u, 0};
+  bool ended = false;
+  bool finishing = false;
+  unsigned char spare[64];
+  while (r == GIMG_OK && !ended && !out->surplus) {
+    const size_t left = layout->size - rows.produced;
+    unsigned char * to = spare;
+    size_t room = sizeof spare;
+    if (left != 0) {
+      to = raw ? raw + rows.produced : window;
+      room = raw || left < PNG_SCAN_WINDOW ? left : PNG_SCAN_WINDOW;
+    }
+    gcomp_buffer_t output = {to, room, 0};
+    const size_t before = input.used;
+    const gcomp_status_t s = finishing
+        ? gcomp_decoder_finish(dec, &output)
+        : gcomp_decoder_update(dec, &input, &output);
+    if (left != 0 && output.used != 0) {
+      adler = gcomp_adler32_update(adler, to, output.used);
+      png_rows_take(&rows, to, output.used);
+    }
+    else if (left == 0 && output.used != 0) {
+      out->surplus = true;
+    }
+    r = png_scan_status(s);
+    if (!finishing) {
+      if (s != GCOMP_OK) {
+        break; // Damaged here: what came out is what there is.
+      }
+      finishing = output.used == 0 && input.used == before;
+    }
+    else if (s == GCOMP_OK) {
+      ended = true;
+    }
+    else if (s != GCOMP_ERR_LIMIT || output.used == 0) {
+      break; // The input ran out part way through the stream, or damage.
+    }
+  }
+
+  out->good = rows.good;
+  if (r == GIMG_OK && rows.good == layout->size && !out->surplus) {
+    if (!ended) {
+      out->unchecked = true;
+    }
+    else {
+      // The Adler-32 follows: first what the decoder read ahead, then the
+      // rest of the input.
+      const uint8_t * held = NULL;
+      size_t held_size = 0;
+      if (gcomp_decoder_unconsumed(dec, &held, &held_size) != GCOMP_OK) {
+        r = GIMG_ERR_INTERNAL;
+      }
+      const size_t rest = input.size - input.used;
+      uint32_t stored = 0;
+      for (size_t i = 0; i < 4u && i < held_size + rest; i++) {
+        stored = (stored << 8) |
+            (i < held_size
+                    ? held[i]
+                    : ((const uint8_t *)input.data)[input.used + i -
+                          held_size]);
+      }
+      if (held_size + rest < 4u || stored != adler) {
+        out->unchecked = true;
+      }
+      else if (held_size + rest > 4u) {
+        out->surplus = true;
+      }
+    }
+  }
+  if (dec) {
+    gcomp_decoder_destroy(dec);
+  }
+  if (opts) {
+    gcomp_options_destroy(opts);
+  }
+  gimg_gcomp_close(&g);
+  gimg_free(a, window);
+  return r;
 }
 
 GIMG_NODISCARD GIMG_Result gimg_png_zlib_decode_grow(

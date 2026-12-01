@@ -43,8 +43,10 @@
  *   file is read as its static image (PNG 13.1).
  * - Any error in the animation's chunks (a sequence number out of order, a
  *   frame count that does not match, a chunk APNG cannot define): the static
- *   image (13.1), except that GIMG_Load_Options.png_apng_extra_frames can
- *   have the frames past the declared count ignored instead.
+ *   image (13.1), except under GIMG_Load_Options.png_apng_errors.
+ * - A frame whose compressed data fails (every frame's data is inflated by
+ *   the load for this): the static image, except under
+ *   GIMG_Load_Options.png_bad_data.
  *
  * Ancillary chunks that are kept are stored in read order, each noting
  * whether it came after IDAT, so that save can round-trip them when metadata
@@ -83,6 +85,7 @@
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
 #include "../../core/diagnostics_internal.h"
+#include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../codec_internal.h"
 #include "../../core/resolution_internal.h"
@@ -369,6 +372,13 @@ typedef struct {
   size_t num_fcTL_seen;
 } png_apng_t;
 
+/** What GIMG_PNG_APNG_ERRORS_PLAY has met, beside png_apng_t. */
+typedef struct {
+  uint32_t declared; ///< acTL's num_frames.
+  bool stopped;      ///< The animation ends here; later chunks of it skipped.
+  bool sequence_said;
+} png_play_t;
+
 /**
  * An error in the animation's chunks: PNG 13.1 has a decoder discard the
  * animation and display the static image, so the frames are forgotten and the
@@ -394,6 +404,167 @@ static void png_animation_error(gimg_png_doc_state_t * state,
   apng->broken = true;
   apng->fcTL_before_first_idat = 0;
   apng->num_fcTL_seen = 0;
+}
+
+/** The frame table, made long enough for @p count frames
+ * (GIMG_PNG_APNG_ERRORS_PLAY, which plays the frames the file has). */
+GIMG_NODISCARD static GIMG_Result png_grow_frames(
+    gimg_png_doc_state_t * state, size_t count) {
+  const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
+  size_t room = state->frame_count > (size_t)-1 / 2u ? count
+                                                     : state->frame_count * 2u;
+  if (room < count) {
+    room = count;
+  }
+  if (room > (size_t)-1 / sizeof(gimg_png_frame_t)) {
+    return GIMG_ERR_LIMIT;
+  }
+  gimg_png_frame_t * frames = (gimg_png_frame_t *)gimg_realloc(
+      alloc, state->frames, room * sizeof(gimg_png_frame_t));
+  if (!frames) {
+    return GIMG_ERR_OOM;
+  }
+  memset(frames + state->frame_count, 0,
+      (room - state->frame_count) * sizeof(gimg_png_frame_t));
+  state->frames = frames;
+  state->frame_count = room;
+  return GIMG_OK;
+}
+
+/**
+ * Take the frames marked `drop` out of the animation.  With none left the
+ * animation is an error (@p why) and the static image is read.  A dropped
+ * frame 0 that was the IDAT image takes that data with it.
+ */
+static void png_remove_dropped(gimg_png_doc_state_t * state,
+    png_apng_t * apng, GIMG_Diagnostics * diagnostics, size_t offset,
+    const char * why) {
+  const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
+  size_t kept = 0;
+  for (size_t i = 0; i < state->frame_count; i++) {
+    kept += state->frames[i].drop ? 0u : 1u;
+  }
+  if (kept == 0) {
+    png_animation_error(
+        state, apng, diagnostics, offset, GIMG_PNG_acTL, why);
+    return;
+  }
+  if (state->frames[0].drop) {
+    apng->fcTL_before_first_idat = 0;
+  }
+  kept = 0;
+  for (size_t i = 0; i < state->frame_count; i++) {
+    if (state->frames[i].drop) {
+      gimg_free(alloc, state->frames[i].data);
+    }
+    else {
+      state->frames[kept++] = state->frames[i];
+    }
+  }
+  state->frame_count = kept;
+  apng->num_fcTL_seen = kept;
+}
+
+/**
+ * GIMG_PNG_APNG_ERRORS_PLAY, once the chunks are read: the animation is the
+ * frames the file has, ending before the first fcTL no fdAT followed, without
+ * the frames marked on the way or holding no data.
+ */
+static void png_play_frames(gimg_png_doc_state_t * state, png_apng_t * apng,
+    const png_play_t * play, GIMG_Diagnostics * diagnostics, size_t offset) {
+  bool ended = false;
+  bool dropped = false;
+  for (size_t i = 0; i < state->frame_count; i++) {
+    gimg_png_frame_t * f = &state->frames[i];
+    if (i >= apng->num_fcTL_seen) {
+      f->drop = true;
+      continue;
+    }
+    if (!f->drop && f->data_size == 0) {
+      ended = ended || !f->had_fdat;
+      f->drop = true;
+      dropped = true;
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, offset, GIMG_PNG_fcTL,
+          "an APNG frame carries no data (APNG 4.3); it was left out");
+    }
+    f->drop = f->drop || ended;
+  }
+  if (!dropped && apng->num_fcTL_seen != play->declared) {
+    png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, offset, GIMG_PNG_acTL,
+        "the acTL does not declare the number of frames the file has (APNG "
+        "4.1); the frames it has are played");
+  }
+  png_remove_dropped(state, apng, diagnostics, offset,
+      "the animation has no frame that can be played; the static image is "
+      "read");
+}
+
+/**
+ * Whether each frame's compressed data decodes, which a load asks of every
+ * frame so that an animation with one that does not is known for what it is
+ * before it is played (PNG 13.1).  @p mode is
+ * GIMG_Load_Options.png_bad_data.
+ */
+GIMG_NODISCARD static GIMG_Result png_check_frame_data(
+    gimg_png_doc_state_t * state, png_apng_t * apng,
+    GIMG_Diagnostics * diagnostics, const GIMG_Limits * limits,
+    uint8_t mode) {
+  bool skipped = false;
+  size_t skipped_at = 0;
+  for (size_t i = 0; i < state->frame_count; i++) {
+    gimg_png_frame_t * f = &state->frames[i];
+    size_t pixels = 0;
+    // A frame over the pixel limit is never decoded: the decode of the canvas
+    // it lies in is refused with GIMG_ERR_LIMIT.
+    if (gimg_safe_pixel_count(f->fctl.width, f->fctl.height, &pixels) !=
+            GIMG_OK ||
+        (limits && limits->max_decoded_pixels != 0 &&
+            (size_t)state->ihdr.width * state->ihdr.height >
+                limits->max_decoded_pixels)) {
+      continue;
+    }
+    gimg_png_data_layout_t layout;
+    GIMG_Result r = gimg_png_data_layout(
+        &state->ihdr, f->fctl.width, f->fctl.height, &layout);
+    if (r == GIMG_ERR_LIMIT) {
+      continue;
+    }
+    gimg_png_data_t data;
+    if (r == GIMG_OK) {
+      r = gimg_png_scan_data(state->allocator, f->data, f->data_size, &layout,
+          NULL, &data);
+    }
+    if (r != GIMG_OK) {
+      return r;
+    }
+    if (!gimg_png_data_failed(&data, &layout)) {
+      continue;
+    }
+    const size_t at = f->data_offset;
+    const gimg_png_chunk_type_t type = f->data_type;
+    if (mode == GIMG_PNG_BAD_DATA_STATIC) {
+      png_animation_error(state, apng, diagnostics, at, type,
+          "an APNG frame's compressed data does not decode (PNG 10, 13.1); "
+          "the static image is read");
+      return GIMG_OK;
+    }
+    if (mode == GIMG_PNG_BAD_DATA_SKIP) {
+      f->drop = true;
+      skipped = true;
+      skipped_at = at;
+    }
+    png_load_warn(diagnostics, (uint32_t)i, at, type,
+        mode == GIMG_PNG_BAD_DATA_SKIP
+            ? "an APNG frame's compressed data does not decode; the frame was "
+              "left out of the animation"
+            : "an APNG frame's compressed data does not decode; what it gives "
+              "is read");
+  }
+  if (skipped) {
+    png_remove_dropped(state, apng, diagnostics, skipped_at,
+        "no APNG frame's compressed data decodes; the static image is read");
+  }
+  return GIMG_OK;
 }
 
 /** An sPLT's palette name and place in the ancillary list. */
@@ -552,7 +723,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
   // Set once an fcTL past the declared count is being ignored.
   bool extra_frames = false;
   const bool ignore_extra = options &&
-      options->png_apng_extra_frames == GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE;
+      options->png_apng_errors == GIMG_PNG_APNG_ERRORS_IGNORE_EXTRA;
+  const bool playing =
+      options && options->png_apng_errors == GIMG_PNG_APNG_ERRORS_PLAY;
+  png_play_t play = {0, false, false};
+  const uint8_t bad_data =
+      options ? options->png_bad_data : GIMG_PNG_BAD_DATA_STATIC;
+  state->read_damaged = bad_data == GIMG_PNG_BAD_DATA_READ;
   // Which of two copies is used, and what becomes of a chunk out of place.
   const bool dup_last = options &&
       options->png_duplicate_chunk == GIMG_PNG_DUPLICATE_CHUNK_LAST;
@@ -716,21 +893,27 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       // with its length, type and CRC.  Without this an eight-byte chunk
       // asked for 48 bytes times 2^31.  It is the frame count mismatch the end
       // of the load would find, found before the allocation.
+      play.declared = num_frames;
+      size_t room = (size_t)num_frames;
       {
         const size_t stream_size = gimg_stream_size(stream);
         if (stream_size != GIMG_STREAM_SIZE_UNKNOWN &&
-            (size_t)num_frames > stream_size / 38u) {
-          png_animation_error(state, &apng, diagnostics, chunk_start, type,
-              "fewer fcTL chunks than the acTL declared frames (APNG 4.1); "
-              "the static image is read");
-          continue;
+            room > stream_size / 38u) {
+          if (!playing) {
+            png_animation_error(state, &apng, diagnostics, chunk_start, type,
+                "fewer fcTL chunks than the acTL declared frames (APNG 4.1); "
+                "the static image is read");
+            continue;
+          }
+          // The frames the file has are what is played: start small.
+          room = 1;
         }
       }
       state->is_apng = 1;
-      state->frame_count = (size_t)num_frames;
+      state->frame_count = room;
       state->num_plays = num_plays;
       state->frames = (gimg_png_frame_t *)gimg_calloc(
-          alloc, num_frames, sizeof(gimg_png_frame_t));
+          alloc, room, sizeof(gimg_png_frame_t));
       if (!state->frames) {
         gimg_png_free_doc_state(codec, state);
         return GIMG_ERR_OOM;
@@ -745,7 +928,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       // before IDAT, or an fdAT before IDAT (PNG 5.6).  The static image is
       // read (PNG 13.1).
       const char * why = NULL;
-      bool skip = apng.dropped || extra_frames;
+      bool skip = apng.dropped || extra_frames || play.stopped;
       if (!skip && !state->is_apng) {
         skip = true;
         if (!apng_orphan) {
@@ -784,8 +967,16 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
 
     if (type == GIMG_PNG_fcTL) {
       if (length != GIMG_PNG_fcTL_LEN) {
-        png_animation_error(state, &apng, diagnostics, chunk_start, type,
-            "fcTL is twenty-six bytes (APNG 4.2); the static image is read");
+        if (playing && apng.num_fcTL_seen != 0) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              "fcTL is twenty-six bytes (APNG 4.2); the animation ends before "
+              "it");
+          play.stopped = true;
+        }
+        else {
+          png_animation_error(state, &apng, diagnostics, chunk_start, type,
+              "fcTL is twenty-six bytes (APNG 4.2); the static image is read");
+        }
         r = png_skip_chunk(
             stream, length, type, limits, alloc, diagnostics, chunk_start);
         if (r != GIMG_OK) {
@@ -804,6 +995,23 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
         gimg_png_free_doc_state(codec, state);
         return r;
       }
+      // GIMG_PNG_APNG_ERRORS_PLAY: a dispose operation APNG does not define is
+      // none; a blend operation it does not define leaves the frame out.
+      bool drop = false;
+      if (playing) {
+        if (fctl_buf[24] > 2u) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              "fcTL dispose_op must be 0, 1 or 2 (APNG 4.2); none is used");
+          fctl_buf[24] = 0;
+        }
+        if (fctl_buf[25] > 1u) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              "fcTL blend_op must be 0 or 1 (APNG 4.2); the frame is left "
+              "out");
+          fctl_buf[25] = 0;
+          drop = true;
+        }
+      }
       gimg_png_fctl_t fctl;
       const char * fctl_why = NULL;
       r = gimg_png_parse_fctl(fctl_buf, &fctl, &fctl_why);
@@ -814,6 +1022,22 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       }
       // Asked before the sequence number: the frames past the count are not
       // read at all when they are to be ignored.
+      if (playing && apng.num_fcTL_seen >= state->frame_count) {
+        const size_t most = (limits && limits->max_frame_count != 0)
+            ? limits->max_frame_count
+            : (size_t)GIMG_PNG_DEFAULT_MAX_FRAMES;
+        if (apng.num_fcTL_seen >= most) {
+          png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_LIMIT,
+              "increase max_frame_count");
+          gimg_png_free_doc_state(codec, state);
+          return GIMG_ERR_LIMIT;
+        }
+        r = png_grow_frames(state, apng.num_fcTL_seen + 1u);
+        if (r != GIMG_OK) {
+          gimg_png_free_doc_state(codec, state);
+          return r;
+        }
+      }
       if (apng.num_fcTL_seen >= state->frame_count) {
         if (ignore_extra) {
           png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
@@ -829,10 +1053,18 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
         continue;
       }
       if (fctl.sequence_number != next_sequence) {
-        png_animation_error(state, &apng, diagnostics, chunk_start, type,
-            "fcTL sequence number out of order (APNG 4.2); the static image "
-            "is read");
-        continue;
+        if (!playing) {
+          png_animation_error(state, &apng, diagnostics, chunk_start, type,
+              "fcTL sequence number out of order (APNG 4.2); the static image "
+              "is read");
+          continue;
+        }
+        if (!play.sequence_said) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              "sequence numbers out of order (APNG 4.2); the chunks are taken "
+              "in file order");
+          play.sequence_said = true;
+        }
       }
       next_sequence++;
       // The APNG specification requires a frame to lie inside the canvas the
@@ -846,14 +1078,32 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       // The sums are done in 64 bits: both terms are 32-bit and either can be
       // near the top of the range, so checking them after the addition would
       // be checking a value that had already wrapped.
-      if (fctl.width == 0 || fctl.height == 0 ||
+      const bool no_area = fctl.width == 0 || fctl.height == 0;
+      // Playing: a frame with no area is left out, and a rectangle past the
+      // canvas ends the animation before it.  Neither for a first frame,
+      // which there is nothing to go on from.
+      if (playing && apng.num_fcTL_seen != 0 && no_area) {
+        png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+            "the frame rectangle has no area (APNG 4.2); the frame is left "
+            "out");
+        drop = true;
+      }
+      else if (no_area ||
           (uint64_t)fctl.x_offset + (uint64_t)fctl.width >
               (uint64_t)state->ihdr.width ||
           (uint64_t)fctl.y_offset + (uint64_t)fctl.height >
               (uint64_t)state->ihdr.height) {
-        png_animation_error(state, &apng, diagnostics, chunk_start, type,
-            "the frame rectangle has no area or lies outside the canvas (APNG "
-            "4.2); the static image is read");
+        if (playing && apng.num_fcTL_seen != 0) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              "the frame rectangle lies outside the canvas (APNG 4.2); the "
+              "animation ends before it");
+          play.stopped = true;
+        }
+        else {
+          png_animation_error(state, &apng, diagnostics, chunk_start, type,
+              "the frame rectangle has no area or lies outside the canvas "
+              "(APNG 4.2); the static image is read");
+        }
         continue;
       }
       if (apng.num_fcTL_seen == 0 && !seen_idat) {
@@ -867,14 +1117,38 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
               "read");
           continue;
         }
+        // An IDAT image that is frame 0 cannot be left out of the animation
+        // and kept as the static image at once: nothing reads such a file.
+        if (drop) {
+          png_animation_error(state, &apng, diagnostics, chunk_start, type,
+              "fcTL blend_op must be 0 or 1 (APNG 4.2); the static image is "
+              "read");
+          continue;
+        }
         apng.fcTL_before_first_idat = 1;
       }
       state->frames[apng.num_fcTL_seen].fctl = fctl;
+      state->frames[apng.num_fcTL_seen].drop = drop;
       apng.num_fcTL_seen++;
       continue;
     }
 
     if (type == GIMG_PNG_fdAT) {
+      if (playing && apng.num_fcTL_seen != 0 &&
+          length < GIMG_PNG_fdAT_SEQ_LEN) {
+        png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+            "fdAT is shorter than the four-byte sequence number it must carry "
+            "(APNG 4.3); the frame is left out");
+        state->frames[apng.num_fcTL_seen - 1].drop = true;
+        state->frames[apng.num_fcTL_seen - 1].had_fdat = true;
+        r = png_skip_chunk(
+            stream, length, type, limits, alloc, diagnostics, chunk_start);
+        if (r != GIMG_OK) {
+          gimg_png_free_doc_state(codec, state);
+          return r;
+        }
+        continue;
+      }
       if (apng.num_fcTL_seen == 0 || length < GIMG_PNG_fdAT_SEQ_LEN) {
         png_animation_error(state, &apng, diagnostics, chunk_start, type,
             apng.num_fcTL_seen == 0
@@ -907,13 +1181,22 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       uint32_t seq = (uint32_t)fdat_buf[0] << 24 | (uint32_t)fdat_buf[1] << 16 |
           (uint32_t)fdat_buf[2] << 8 | (uint32_t)fdat_buf[3];
       if (seq != next_sequence) {
-        gimg_free(alloc, fdat_buf);
-        png_animation_error(state, &apng, diagnostics, chunk_start, type,
-            "fdAT sequence number out of order (APNG 4.3); the static image "
-            "is read");
-        continue;
+        if (!playing) {
+          gimg_free(alloc, fdat_buf);
+          png_animation_error(state, &apng, diagnostics, chunk_start, type,
+              "fdAT sequence number out of order (APNG 4.3); the static image "
+              "is read");
+          continue;
+        }
+        if (!play.sequence_said) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              "sequence numbers out of order (APNG 4.3); the chunks are taken "
+              "in file order");
+          play.sequence_said = true;
+        }
       }
       next_sequence++;
+      state->frames[apng.num_fcTL_seen - 1].had_fdat = true;
       png_note_frame_data(state, apng.num_fcTL_seen - 1, chunk_start, type);
       r = gimg_png_append_frame_data(state, apng.num_fcTL_seen - 1,
           fdat_buf + GIMG_PNG_fdAT_SEQ_LEN, length - GIMG_PNG_fdAT_SEQ_LEN);
@@ -1334,7 +1617,11 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
   }
 
   // APNG: validate we saw the right number of fcTL and each frame has data.
-  if (state->is_apng) {
+  if (state->is_apng && playing) {
+    png_play_frames(
+        state, &apng, &play, diagnostics, gimg_stream_tell(stream));
+  }
+  else if (state->is_apng) {
     if (apng.num_fcTL_seen != state->frame_count) {
       png_animation_error(state, &apng, diagnostics, gimg_stream_tell(stream),
           GIMG_PNG_acTL,
@@ -1348,6 +1635,16 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
             "an APNG frame carries no data (APNG 4.3); the static image is "
             "read");
       }
+    }
+  }
+  if (state->is_apng) {
+    r = png_check_frame_data(state, &apng, diagnostics, limits, bad_data);
+    if (r != GIMG_OK) {
+      png_load_diag(diagnostics, gimg_stream_tell(stream), GIMG_PNG_fdAT, r,
+          r == GIMG_ERR_LIMIT ? "increase max_memory"
+                              : "an APNG frame's data could not be checked");
+      gimg_png_free_doc_state(codec, state);
+      return r;
     }
   }
   // A broken animation falls back on the static image, which must be there.

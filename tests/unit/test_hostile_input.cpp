@@ -615,18 +615,32 @@ Bytes gray_png(const Bytes & raw) {
   return f;
 }
 
-TEST(HostileInput, MoreImageDataThanTheHeaderCallsForIsCorruptNotOverALimit) {
+TEST(HostileInput, MoreImageDataThanTheHeaderCallsForIsDamageNotOverALimit) {
   GIMG_Raster * out = nullptr;
   ASSERT_EQ(load_and_decode(gray_png(Bytes{0, 0x80}), 0, nullptr, &out),
       GIMG_OK)
       << "control";
   gimg_raster_destroy(out);
   // The same picture with three more bytes than its one row and filter byte.
-  // There is no limit to raise: the file is damaged.
-  EXPECT_EQ(load_and_decode(
-                gray_png(Bytes{0, 0x80, 1, 2, 3}), 0, nullptr, &out),
-      GIMG_ERR_CORRUPT);
+  // There is no limit to raise: the file is damaged.  Every reference reads
+  // the row and so does a default decode; a strict one says CORRUPT.
+  const Bytes file = gray_png(Bytes{0, 0x80, 1, 2, 3});
+  ASSERT_EQ(load_and_decode(file, 0, nullptr, &out), GIMG_OK);
+  gimg_raster_destroy(out);
+  out = nullptr;
+  GIMG_Stream * s = nullptr;
+  ASSERT_EQ(
+      gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+  GIMG_Decode_Options o;
+  gimg_decode_options_default(&o);
+  o.strict = 1;
+  EXPECT_EQ(
+      gimg_item_decode(gimg_doc_item(doc, 0), &o, &out), GIMG_ERR_CORRUPT);
   EXPECT_EQ(out, nullptr);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
 }
 
 TEST(HostileInput, AChunkCapDoesNotLoosenWhatTheStreamCouldHold) {

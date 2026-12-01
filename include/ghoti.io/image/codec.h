@@ -297,13 +297,36 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
 /** Such a chunk is read, as Pillow reads it. */
 #define GIMG_PNG_MISPLACED_CHUNK_APPLY 1
 
-/** GIMG_Load_Options.png_apng_extra_frames: an APNG with more fcTL chunks
- * than its acTL declares frames (an error, APNG 4.1) is read as its static
- * image, as PNG 13.1 recommends for any error in an animation. The default. */
-#define GIMG_PNG_APNG_EXTRA_FRAMES_STATIC 0
-/** The animation is read to the declared count and the frames past it are
- * ignored, as Pillow and image-rs read such a file. */
-#define GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE 1
+/** GIMG_Load_Options.png_apng_errors: any error in the animation's chunks (a
+ * sequence number out of order, a frame count that does not match, a chunk
+ * APNG cannot define) has the file read as its static image, as PNG 13.1
+ * recommends. The default. */
+#define GIMG_PNG_APNG_ERRORS_STATIC 0
+/** As STATIC, except that an animation with more fcTL chunks than its acTL
+ * declares is read to the declared count and the frames past it are ignored,
+ * as Pillow and image-rs read such a file. */
+#define GIMG_PNG_APNG_ERRORS_IGNORE_EXTRA 1
+/** The animation is played as far as it can be, as ffmpeg 7.1 plays it:
+ * sequence numbers are not checked; the frames are the fcTL chunks the file
+ * has, whatever the acTL declares; a dispose operation past 2 is none; a
+ * frame with no area, with a blend operation past 1, or whose fdAT holds no
+ * data is left out; and a frame rectangle past the canvas, an fcTL of the
+ * wrong length or an fcTL no fdAT follows ends the animation before it. An
+ * error in the first frame still reads the static image. */
+#define GIMG_PNG_APNG_ERRORS_PLAY 2
+
+/** GIMG_Load_Options.png_bad_data: an APNG with a frame whose compressed data
+ * does not decode is read as its static image (PNG 13.1), and a still PNG or
+ * a static image with such data fails to decode. The default. */
+#define GIMG_PNG_BAD_DATA_STATIC 0
+/** The frames whose data does not decode are left out of the animation and
+ * the others play (ffmpeg). A still PNG is as under STATIC. */
+#define GIMG_PNG_BAD_DATA_SKIP 1
+/** Image data is read as far as it goes, in a still PNG and in every frame: a
+ * wrong or missing Adler-32 is not held against the rows (Chrome, image-rs),
+ * and the rows from where the data stops or breaks read as zero samples (as
+ * Pillow and ffmpeg read data that stops short). */
+#define GIMG_PNG_BAD_DATA_READ 2
 
 /**
  * @brief Load options (limits, strict, etc.).
@@ -458,24 +481,46 @@ typedef struct {
    * which was refused. Any other value is refused with GIMG_ERR_INVALID
    * before anything is read, whatever the format. Ignored for non-PNG. */
   uint8_t png_misplaced_chunk;
-  /** PNG: an APNG with more fcTL chunks than its acTL declares.
+  /** PNG: how far an APNG with an error in its animation's chunks is read.
    *
    * An error in an animation's chunks - a sequence number out of order or
    * repeated, a frame count that does not match, a frame control or frame data
-   * chunk that cannot be what APNG defines - is damage: the load reports it
-   * and reads the file's static image, one item and no animation, as PNG 13.1
-   * recommends, and a strict load refuses with GIMG_ERR_CORRUPT. Until
-   * 2026-12-01 each refused the whole file. One of them two references read
-   * another way: ::GIMG_PNG_APNG_EXTRA_FRAMES_STATIC (0, the default) treats
-   * an fcTL past the declared count as any other error, and
-   * ::GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE plays the declared count and ignores
-   * the rest, as Pillow and image-rs do. Damage under either. Any other value
+   * chunk that cannot be what APNG defines - is damage: the load reports it,
+   * and a strict load refuses with GIMG_ERR_CORRUPT. Under
+   * ::GIMG_PNG_APNG_ERRORS_STATIC (0, default) the file is read as its static
+   * image, one item and no animation, as PNG 13.1 recommends.
+   * ::GIMG_PNG_APNG_ERRORS_IGNORE_EXTRA is Pillow's and image-rs's reading of
+   * one of them, fcTL chunks past the declared count, and
+   * ::GIMG_PNG_APNG_ERRORS_PLAY is ffmpeg's of all of them. Any other value
    * is refused with GIMG_ERR_INVALID before anything is read, whatever the
    * format. Ignored for non-PNG. */
-  uint8_t png_apng_extra_frames;
+  uint8_t png_apng_errors;
+  /** PNG: image data that does not decode - a zlib stream that is damaged,
+   * ends early, has a wrong or missing Adler-32 or a header PNG does not
+   * accept, holds fewer rows than the image, or a row with a filter type PNG
+   * does not define.
+   *
+   * The load inflates every APNG frame's data to find it, since PNG 13.1 has
+   * a viewer of a broken animation show the static image. Under
+   * ::GIMG_PNG_BAD_DATA_STATIC (0, default) such an animation is read as its
+   * static image, with a warning, and a strict load refuses with
+   * GIMG_ERR_CORRUPT; a still image's data (and the static image's) is judged
+   * by its decode, which fails. When the static image is itself the frame
+   * that does not decode, the one item that is left fails to decode.
+   * ::GIMG_PNG_BAD_DATA_SKIP leaves such frames out, and
+   * ::GIMG_PNG_BAD_DATA_READ reads what the data gives; both are damage too,
+   * reported by the load for a frame and, under READ, by each decode that
+   * reads such data (a strict decode refuses). Any other value is refused
+   * with GIMG_ERR_INVALID before anything is read, whatever the format.
+   * Ignored for non-PNG.
+   *
+   * Image data that goes on past the image's rows, or past the zlib stream,
+   * is not this: every reference reads such an image, and so does this under
+   * every value, the decode reporting it (a strict decode refuses). */
+  uint8_t png_bad_data;
   /** Zero; room to grow. A byte other than zero is refused with
    * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
-  uint8_t _reserved[8];
+  uint8_t _reserved[7];
   /** Called when a file names an ICC profile rather than carrying one.
    *
    * BMP's PROFILE_LINKED is the case: the header holds a file path. This
@@ -531,6 +576,9 @@ GIMG_API void gimg_load_options_init(
  * The format is recognised from the bytes. A load parses headers and
  * metadata; pixels are decoded later by gimg_item_decode(), and the limits
  * passed here are remembered on the document and applied there too.
+ * The one exception is an APNG, whose frames' compressed data the load
+ * inflates and discards, to know whether the animation can be played (see
+ * GIMG_Load_Options.png_bad_data).
  *
  * @p diagnostics, when given, receives every rule the file broke and every
  * recovery the load made. A load that would succeed but could not append one
@@ -544,7 +592,7 @@ GIMG_API void gimg_load_options_init(
  *   \ref GIMG_STRUCT_HEADER_INIT) or `strict`, `bmp_rgb32_alpha`,
  *   `tiff_narrowing`, `webp_late_alph`, `jpeg_duplicate_jfif`,
  *   `jpeg_app_after_scan`, `png_duplicate_chunk`, `png_misplaced_chunk` or
- *   `png_apng_extra_frames` holds a
+ *   `png_apng_errors` or `png_bad_data` holds a
  *   value its field does not define, and for @p diagnostics not made by its
  *   initialiser, a NULL @p stream or @p out_doc, or an output @p stream
  *   (the NULL arguments were GIMG_ERR_INTERNAL until 2026-11);

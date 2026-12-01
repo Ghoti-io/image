@@ -283,7 +283,7 @@ struct How {
   uint8_t strict = 0;
   uint8_t duplicate = GIMG_PNG_DUPLICATE_CHUNK_FIRST;
   uint8_t misplaced = GIMG_PNG_MISPLACED_CHUNK_IGNORE;
-  uint8_t extra = GIMG_PNG_APNG_EXTRA_FRAMES_STATIC;
+  uint8_t extra = GIMG_PNG_APNG_ERRORS_STATIC;
 };
 
 Loaded load(const Bytes & file, How how = How()) {
@@ -294,7 +294,7 @@ Loaded load(const Bytes & file, How how = How()) {
   o.strict = how.strict;
   o.png_duplicate_chunk = how.duplicate;
   o.png_misplaced_chunk = how.misplaced;
-  o.png_apng_extra_frames = how.extra;
+  o.png_apng_errors = how.extra;
   GIMG_Diagnostics d;
   gimg_diagnostics_default(&d);
   out.result = gimg_doc_load(s, &o, &d, &out.doc);
@@ -923,7 +923,7 @@ TEST(PngChunkRules, FramesPastTheDeclaredCountCanBeIgnored) {
   const Bytes f = png({ihdr(2), actl(2), fctl(0), red, fctl(1),
       fdat(2, green), fctl(3), fdat(4, blue), kIend});
   How how;
-  how.extra = GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE;
+  how.extra = GIMG_PNG_APNG_ERRORS_IGNORE_EXTRA;
   expect_damage(f, "fcTL", how);
   const Loaded l = load(f, how);
   ASSERT_EQ(l.result, GIMG_OK);
@@ -1436,7 +1436,7 @@ TEST(PngChunkRules, ValuesNoFieldDefinesAreRefused) {
   how.misplaced = 2;
   EXPECT_EQ(load(f, how).result, GIMG_ERR_INVALID);
   how = How();
-  how.extra = 2;
+  how.extra = GIMG_PNG_APNG_ERRORS_PLAY + 1;
   EXPECT_EQ(load(f, how).result, GIMG_ERR_INVALID);
 }
 
