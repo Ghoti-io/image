@@ -1,0 +1,844 @@
+/**
+ * @file
+ *
+ * Does every writer say what a raster states of its colour, nothing it does
+ * not, and report what it cannot?
+ *
+ * A raster's GCOL_Color_Info is a set of statements: primaries, a white point,
+ * a transfer function. Each writer states them in what its format has - an
+ * sRGB flag, chromaticities, a power curve, H.273 code points, a transfer
+ * table, an ICC profile - and each used to decide for itself, so they
+ * disagreed, and two were wrong: the PNG and BMP writers wrote a Display P3 or
+ * BT.2020 raster with the sRGB curve as sRGB, and it read back as sRGB with no
+ * warning. The rule every writer is held to here:
+ *
+ *  - **Nothing false.** Whatever the file is read back as stating, the raster
+ *    stated: the same gamut (within 0.001), the same white, the same curve.
+ *  - **Nothing lost in silence.** When the file states less than the raster
+ *    did, the save report carries one colour warning; when it states it all,
+ *    none.
+ *
+ * The sweep below asks both of every description this library can hold and
+ * every writer. The tests after it pin what each format writes for the cases
+ * that were wrong, and what other readers make of those files.
+ *
+ * Copyright 2026 by Corey Pennycuff
+ */
+
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <fstream>
+#include <ghoti.io/color/cicp.h>
+#include <ghoti.io/color/color.h>
+#include <ghoti.io/color/icc.h>
+#include <ghoti.io/image/codec.h>
+#include <ghoti.io/image/core.h>
+#include <ghoti.io/image/doc.h>
+#include <ghoti.io/image/raster.h>
+#include <ghoti.io/image/stream.h>
+#include <gtest/gtest.h>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "../../src/core/color_save_internal.h"
+#include "../oracle_gate.h"
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+/** A gamut that has no name: sRGB with its red moved. */
+GCOL_Gamut custom_gamut() {
+  GCOL_Gamut g;
+  (void)gcol_gamut_named(GCOL_PRIMARIES_SRGB, &g);
+  g.red = {0.66, 0.32};
+  return g;
+}
+
+/** One description to save. */
+struct Desc {
+  std::string name;
+  GCOL_Color_Info info;
+};
+
+/** H.273 code 1's curve as libs/color holds it (cicp.c). */
+void set_bt709_curve(GCOL_Color_Info & ci) {
+  const double terms[] = {
+      1.0 / 0.45, 1.0 / 1.099, 0.099 / 1.099, 1.0 / 4.5, 0.081};
+  ci.transfer = GCOL_TRANSFER_PARAMETRIC;
+  for (size_t i = 0; i < 5; i++) {
+    ci.transfer_params[i] = terms[i];
+  }
+}
+
+/** Every gamut this library names, one it does not, primaries with no white
+ * (named and not), a white alone, and none; by every transfer it holds. */
+std::vector<Desc> every_description() {
+  struct G {
+    const char * name;
+    int kind; // 0 none, 1 named, 2 custom, 3 white only, 4 named, no white,
+              // 5 custom, no white
+    GCOL_Primaries named;
+  };
+  static const G gamuts[] = {{"none", 0, GCOL_PRIMARIES_UNKNOWN},
+      {"sRGB", 1, GCOL_PRIMARIES_SRGB}, {"Adobe", 1, GCOL_PRIMARIES_ADOBE_RGB},
+      {"P3", 1, GCOL_PRIMARIES_DISPLAY_P3}, {"BT2020", 1, GCOL_PRIMARIES_BT2020},
+      {"ProPhoto", 1, GCOL_PRIMARIES_PROPHOTO}, {"custom", 2, GCOL_PRIMARIES_UNKNOWN},
+      {"D65 white only", 3, GCOL_PRIMARIES_UNKNOWN},
+      {"Adobe primaries, no white", 4, GCOL_PRIMARIES_ADOBE_RGB},
+      {"custom primaries, no white", 5, GCOL_PRIMARIES_UNKNOWN}};
+  struct T {
+    const char * name;
+    GCOL_Transfer transfer;
+    double gamma;
+  };
+  static const T transfers[] = {{"none", GCOL_TRANSFER_UNKNOWN, 0.0},
+      {"linear", GCOL_TRANSFER_LINEAR, 0.0}, {"sRGB", GCOL_TRANSFER_SRGB, 0.0},
+      {"gamma 2.2", GCOL_TRANSFER_GAMMA, 2.2},
+      {"gamma 1.8", GCOL_TRANSFER_GAMMA, 1.8},
+      {"BT.709", GCOL_TRANSFER_PARAMETRIC, 0.0},
+      {"BT.1886", GCOL_TRANSFER_BT1886, 0.0}, {"PQ", GCOL_TRANSFER_PQ, 0.0},
+      {"HLG", GCOL_TRANSFER_HLG, 0.0}};
+  std::vector<Desc> out;
+  for (const G & g : gamuts) {
+    for (const T & t : transfers) {
+      Desc d;
+      d.name = std::string(g.name) + " / " + t.name;
+      GCOL_Color_Info & ci = d.info;
+      gcol_color_info_default(&ci);
+      switch (g.kind) {
+      case 1:
+        (void)gcol_color_info_set_gamut(&ci, g.named);
+        break;
+      case 2:
+        ci.gamut = custom_gamut();
+        ci.primaries_stated = true;
+        ci.white_stated = true;
+        break;
+      case 3:
+        ci.gamut.white = {0.3127, 0.3290};
+        ci.white_stated = true;
+        break;
+      case 4:
+      case 5:
+        if (g.kind == 4) {
+          (void)gcol_gamut_named(g.named, &ci.gamut);
+        }
+        else {
+          ci.gamut = custom_gamut();
+        }
+        ci.gamut.white = {0.0, 0.0};
+        ci.primaries_stated = true;
+        break;
+      default:
+        break;
+      }
+      if (t.transfer == GCOL_TRANSFER_PARAMETRIC) {
+        set_bt709_curve(ci);
+      }
+      else {
+        ci.transfer = t.transfer;
+        ci.gamma_value = t.gamma;
+      }
+      if (t.transfer != GCOL_TRANSFER_UNKNOWN) {
+        (void)gcol_transfer_conventions(
+            ci.transfer, &ci.reference, &ci.sample_scale, &ci.white_luminance);
+      }
+      out.push_back(d);
+    }
+  }
+  return out;
+}
+
+/** A 16x16 raster of @p format stating @p ci, or null if the setter refused. */
+GIMG_Raster * raster_stating(
+    const GCOL_Color_Info & ci, const GIMG_Pixel_Format * format) {
+  GIMG_Raster * raster = nullptr;
+  if (gimg_raster_create(
+          16, 16, format, GIMG_RASTER_OWNED, nullptr, 0, &raster) != GIMG_OK) {
+    return nullptr;
+  }
+  std::memset(gimg_raster_pixels(raster), 0x60,
+      gimg_raster_stride_bytes(raster) * 16u);
+  if (gimg_raster_set_color_info(raster, &ci) != GIMG_OK) {
+    gimg_raster_destroy(raster);
+    return nullptr;
+  }
+  return raster;
+}
+
+/** What one save made: the file and the save report's sentences. */
+struct Saved {
+  GIMG_Result result = GIMG_ERR_INTERNAL;
+  Bytes file;
+  std::vector<std::string> said;
+};
+
+Saved save(GIMG_Raster * raster, const char * format,
+    GIMG_Meta_Policy policy = GIMG_META_PRESERVE_ALL,
+    const GIMG_Save_Options * base = nullptr) {
+  Saved s;
+  GIMG_Doc * doc = nullptr;
+  if (gimg_doc_create(&doc) != GIMG_OK) {
+    gimg_raster_destroy(raster);
+    return s;
+  }
+  EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, 0), raster));
+  GIMG_Stream * stream = nullptr;
+  EXPECT_EQ(GIMG_OK, gimg_stream_create_memory_output(&stream));
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  if (base) {
+    opts = *base;
+  }
+  opts.metadata_policy = policy;
+  GIMG_Diagnostics diags = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  report.diagnostics = &diags;
+  s.result = gimg_doc_save(doc, stream, format, &opts, &report);
+  if (s.result == GIMG_OK) {
+    const void * bytes = nullptr;
+    size_t size = 0;
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
+    s.file.assign(static_cast<const uint8_t *>(bytes),
+        static_cast<const uint8_t *>(bytes) + size);
+  }
+  for (size_t i = 0; i < diags.count; i++) {
+    s.said.emplace_back(diags.items[i].recommended_action
+            ? diags.items[i].recommended_action
+            : "");
+  }
+  gimg_diagnostics_destroy(&diags);
+  gimg_stream_destroy(stream);
+  gimg_doc_destroy(doc);
+  return s;
+}
+
+/** The report's sentences about colour or a profile. */
+size_t color_warnings(const Saved & s) {
+  size_t n = 0;
+  for (const std::string & w : s.said) {
+    n += (w.find("Color") != std::string::npos ||
+             w.find("ICC") != std::string::npos)
+        ? 1u
+        : 0u;
+  }
+  return n;
+}
+
+/** What a file is read back as stating: the decoded raster's description,
+ * and a profile's own reading of itself when it carries one. */
+struct ReadBack {
+  bool ok = false;
+  GCOL_Color_Info info{};
+  bool had_profile = false;
+  std::string why;
+};
+
+ReadBack read_back(const Bytes & file) {
+  ReadBack rb;
+  gcol_color_info_default(&rb.info);
+  GIMG_Stream * in = nullptr;
+  if (gimg_stream_create_memory(file.data(), file.size(), &in) != GIMG_OK) {
+    rb.why = "stream";
+    return rb;
+  }
+  GIMG_Doc * doc = nullptr;
+  GIMG_Raster * raster = nullptr;
+  if (gimg_doc_load(in, nullptr, nullptr, &doc) != GIMG_OK ||
+      gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &raster) != GIMG_OK) {
+    rb.why = "load or decode";
+  }
+  else {
+    const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
+    rb.ok = true;
+    if (ci && ci->icc_bytes && ci->icc_size) {
+      rb.had_profile = true;
+      GCOL_ICC_Profile * p = nullptr;
+      if (gcol_icc_parse(nullptr, nullptr, ci->icc_bytes, ci->icc_size, &p) !=
+              GCOL_OK ||
+          gcol_icc_to_color_info(p, &rb.info) != GCOL_OK) {
+        rb.ok = false;
+        rb.why = "a profile libs/color does not read as a model";
+      }
+      gcol_icc_free(p);
+    }
+    else if (ci) {
+      rb.info = *ci;
+      rb.info.icc_bytes = nullptr;
+      rb.info.icc_size = 0;
+      rb.info.icc_linked_path = nullptr;
+    }
+  }
+  gimg_raster_destroy(raster);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(in);
+  return rb;
+}
+
+bool near(double a, double b, double bound) {
+  const double d = a - b;
+  return d <= bound && -d <= bound;
+}
+
+bool same_point(const GCOL_Chromaticity & a, const GCOL_Chromaticity & b) {
+  return near(a.x, b.x, GCOL_GAMUT_TOLERANCE_DEFAULT) &&
+      near(a.y, b.y, GCOL_GAMUT_TOLERANCE_DEFAULT);
+}
+
+bool same_primaries(const GCOL_Gamut & a, const GCOL_Gamut & b) {
+  return same_point(a.red, b.red) && same_point(a.green, b.green) &&
+      same_point(a.blue, b.blue);
+}
+
+/** A power curve's exponent (linear is 1), or 0. */
+double power_of(const GCOL_Color_Info & ci) {
+  return ci.transfer == GCOL_TRANSFER_LINEAR ? 1.0
+      : ci.transfer == GCOL_TRANSFER_GAMMA   ? ci.gamma_value
+                                             : 0.0;
+}
+
+/** The same transfer function, within what the formats hold an exponent to
+ * (an ICC curve's 1/256 is the coarsest). */
+bool same_curve(const GCOL_Color_Info & a, const GCOL_Color_Info & b) {
+  const double pa = power_of(a), pb = power_of(b);
+  if (pa > 0.0 || pb > 0.0) {
+    return near(pa, pb, 1.0 / 256.0) && pa > 0.0 && pb > 0.0;
+  }
+  if (a.transfer != b.transfer) {
+    return false;
+  }
+  if (a.transfer == GCOL_TRANSFER_PARAMETRIC) {
+    for (size_t i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
+      if (!near(a.transfer_params[i], b.transfer_params[i], 1e-6)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Judge one read-back against what was stated: "" when it says nothing
+ * false, else why; *complete when it says everything. */
+std::string judge(
+    const GCOL_Color_Info & want, const GCOL_Color_Info & got, bool * complete) {
+  GCOL_Gamut wg{}, gg{};
+  const bool w_gamut = gimg_color_stated_gamut(&want, &wg);
+  const bool g_gamut = gimg_color_stated_gamut(&got, &gg);
+  std::string wrong;
+  // Primaries read back must be the ones stated.
+  if (got.primaries_stated &&
+      (!want.primaries_stated || !same_primaries(want.gamut, got.gamut))) {
+    wrong += "primaries it did not state; ";
+  }
+  // A white read back must be the white stated, or the white of the space
+  // the stated primaries name.
+  if (got.white_stated) {
+    const bool ok = want.white_stated ? same_point(want.gamut.white, got.gamut.white)
+                                      : w_gamut && same_point(wg.white, got.gamut.white);
+    if (!ok) {
+      wrong += "a white point it did not state; ";
+    }
+  }
+  if (got.transfer != GCOL_TRANSFER_UNKNOWN &&
+      (want.transfer == GCOL_TRANSFER_UNKNOWN || !same_curve(want, got))) {
+    wrong += "a transfer function it did not state; ";
+  }
+  // Everything: the same gamut (a named space's white standing for an
+  // unstated one), a lone white kept, the same curve.
+  bool all = true;
+  if (w_gamut) {
+    all = all && g_gamut && same_primaries(wg, gg) && same_point(wg.white, gg.white);
+  }
+  else if (want.primaries_stated) {
+    all = all && got.primaries_stated && same_primaries(want.gamut, got.gamut);
+  }
+  if (want.white_stated && !want.primaries_stated) {
+    all = all && got.white_stated && same_point(want.gamut.white, got.gamut.white);
+  }
+  if (want.transfer != GCOL_TRANSFER_UNKNOWN) {
+    all = all && got.transfer != GCOL_TRANSFER_UNKNOWN && same_curve(want, got);
+  }
+  *complete = all;
+  return wrong;
+}
+
+/** Run the rule over every description for one writer and pixel format. */
+void sweep(const char * format, const GIMG_Pixel_Format * pixels,
+    size_t * out_complete = nullptr, size_t * out_reported = nullptr) {
+  size_t complete_n = 0, reported_n = 0, asked = 0;
+  for (const Desc & d : every_description()) {
+    SCOPED_TRACE(std::string(format) + ": " + d.name);
+    GIMG_Raster * raster = raster_stating(d.info, pixels);
+    if (!raster) {
+      continue; // The setter refuses it: not a description a raster holds.
+    }
+    asked++;
+    const Saved s = save(raster, format);
+    ASSERT_EQ(s.result, GIMG_OK);
+    const ReadBack rb = read_back(s.file);
+    ASSERT_TRUE(rb.ok) << rb.why;
+    bool complete = false;
+    const std::string wrong = judge(d.info, rb.info, &complete);
+    EXPECT_EQ(wrong, "") << "the file states what the raster did not";
+    if (complete) {
+      complete_n++;
+      EXPECT_EQ(color_warnings(s), 0u) << "all of it was carried";
+    }
+    else {
+      reported_n++;
+      EXPECT_EQ(color_warnings(s), 1u)
+          << "what was not carried is reported, once";
+    }
+  }
+  EXPECT_GT(asked, 80u) << "the sweep asked too few descriptions";
+  if (out_complete) {
+    *out_complete = complete_n;
+  }
+  if (out_reported) {
+    *out_reported = reported_n;
+  }
+}
+
+/** A description of @p named primaries (or none) and a transfer. */
+GCOL_Color_Info describe(GCOL_Primaries named, GCOL_Transfer transfer,
+    double gamma = 0.0) {
+  GCOL_Color_Info ci;
+  gcol_color_info_default(&ci);
+  if (named != GCOL_PRIMARIES_UNKNOWN) {
+    (void)gcol_color_info_set_gamut(&ci, named);
+  }
+  ci.transfer = transfer;
+  ci.gamma_value = gamma;
+  if (transfer != GCOL_TRANSFER_UNKNOWN) {
+    (void)gcol_transfer_conventions(
+        ci.transfer, &ci.reference, &ci.sample_scale, &ci.white_luminance);
+  }
+  return ci;
+}
+
+uint32_t be32(const uint8_t * p) {
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+      ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+/** A PNG's colour chunks, in order, space-separated. */
+std::string png_color_chunks(const Bytes & png) {
+  std::string out;
+  for (size_t at = 8; at + 12 <= png.size();) {
+    const uint32_t len = be32(&png[at]);
+    const std::string type(reinterpret_cast<const char *>(&png[at + 4]), 4);
+    if (type == "sRGB" || type == "iCCP" || type == "cHRM" ||
+        type == "gAMA" || type == "cICP") {
+      out += (out.empty() ? "" : " ") + type;
+    }
+    if (type == "IEND" || at + 12u + len > png.size()) {
+      break;
+    }
+    at += 12u + len;
+  }
+  return out;
+}
+
+/** The payload of @p png's first chunk of @p type. */
+Bytes png_chunk(const Bytes & png, const char * type) {
+  for (size_t at = 8; at + 12 <= png.size();) {
+    const uint32_t len = be32(&png[at]);
+    if (at + 12u + len > png.size()) {
+      break;
+    }
+    if (std::memcmp(&png[at + 4], type, 4) == 0) {
+      return Bytes(png.begin() + (long)at + 8, png.begin() + (long)at + 8 + len);
+    }
+    at += 12u + len;
+  }
+  return {};
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// The rule, every description, every writer
+// ---------------------------------------------------------------------------
+
+TEST(ColorOnSave, PngSaysNothingFalseAndReportsWhatItCannotSay) {
+  size_t complete = 0, reported = 0;
+  sweep("png", &GIMG_PIXEL_RGBA8, &complete, &reported);
+  RecordProperty("complete", (int)complete);
+  RecordProperty("reported", (int)reported);
+  // Every named gamut with every named curve is said whole; what is left is
+  // the unnamed gamut with a curve no power or code point states, BT.1886,
+  // and the halves no chunk holds alone.
+  EXPECT_GE(complete, 50u);
+  std::cout << "png: " << complete << " described whole, " << reported
+            << " reported\n";
+}
+
+TEST(ColorOnSave, AGrayPngSaysNothingFalseEither) {
+  sweep("png", &GIMG_PIXEL_GRAY8);
+}
+
+TEST(ColorOnSave, JpegSaysNothingFalseAndReportsWhatItCannotSay) {
+  sweep("jpeg", &GIMG_PIXEL_RGBA8);
+}
+
+// ---------------------------------------------------------------------------
+// PNG
+// ---------------------------------------------------------------------------
+
+/**
+ * The defect: a Display P3 or BT.2020 raster with the sRGB curve - Display
+ * P3's own transfer is the sRGB curve, so this is the common case - was
+ * written with an sRGB chunk, which asserts sRGB's primaries, and read back as
+ * sRGB without a word. It is written as cICP (12 or 9 with 13, the sRGB
+ * curve), which PNG Third Edition puts above every other colour chunk, with
+ * cHRM for the gamut and the gAMA 11.3.2.5 gives the sRGB curve beside it for
+ * a reader that does not act on cICP. sRGB itself is the control.
+ */
+TEST(ColorOnSave, PngWritesAWideGamutWithTheSrgbCurveAsCicpNotSrgb) {
+  struct Case {
+    GCOL_Primaries primaries;
+    uint8_t code;
+  };
+  for (const Case c : {Case{GCOL_PRIMARIES_DISPLAY_P3, 12u},
+           Case{GCOL_PRIMARIES_BT2020, 9u}}) {
+    SCOPED_TRACE((int)c.code);
+    const GCOL_Color_Info ci = describe(c.primaries, GCOL_TRANSFER_SRGB);
+    const Saved s = save(raster_stating(ci, &GIMG_PIXEL_RGBA8), "png");
+    ASSERT_EQ(s.result, GIMG_OK);
+    EXPECT_EQ(png_color_chunks(s.file), "cICP cHRM gAMA");
+    EXPECT_EQ(png_chunk(s.file, "cICP"), (Bytes{c.code, 13u, 0u, 1u}));
+    const Bytes gama = png_chunk(s.file, "gAMA");
+    ASSERT_EQ(gama.size(), 4u);
+    EXPECT_EQ(be32(gama.data()), 45455u);
+    EXPECT_EQ(color_warnings(s), 0u);
+    const ReadBack rb = read_back(s.file);
+    ASSERT_TRUE(rb.ok);
+    EXPECT_EQ(gcol_gamut_identify(&rb.info.gamut, 0), c.primaries);
+    EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_SRGB);
+  }
+  const Saved srgb = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                             GCOL_TRANSFER_SRGB),
+                              &GIMG_PIXEL_RGBA8),
+      "png");
+  EXPECT_EQ(png_color_chunks(srgb.file), "sRGB") << "the control";
+}
+
+/**
+ * PQ and HLG were written as cHRM alone: the curve, which is the whole point
+ * of an HDR image, was left out without a word. They are cICP's own case
+ * (11.3.2.6's examples are exactly these).
+ */
+TEST(ColorOnSave, PngWritesPqAndHlgAsCicp) {
+  for (GCOL_Transfer t : {GCOL_TRANSFER_PQ, GCOL_TRANSFER_HLG}) {
+    SCOPED_TRACE((int)t);
+    const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_BT2020, t),
+                             &GIMG_PIXEL_RGBA8),
+        "png");
+    EXPECT_EQ(png_color_chunks(s.file), "cICP cHRM");
+    EXPECT_EQ(png_chunk(s.file, "cICP"),
+        (Bytes{9u, t == GCOL_TRANSFER_PQ ? (uint8_t)16u : (uint8_t)18u, 0u, 1u}));
+    EXPECT_EQ(read_back(s.file).info.transfer, t);
+    EXPECT_EQ(color_warnings(s), 0u);
+  }
+}
+
+/**
+ * The sRGB curve with no gamut used to be written as an sRGB chunk, which
+ * states sRGB's primaries the raster never stated. cICP says the curve and
+ * leaves the primaries unspecified (H.273 code 2).
+ */
+TEST(ColorOnSave, PngWritesTheSrgbCurveAloneAsCicpWithNoPrimaries) {
+  const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_UNKNOWN,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "png");
+  EXPECT_EQ(png_color_chunks(s.file), "cICP gAMA");
+  EXPECT_EQ(png_chunk(s.file, "cICP"), (Bytes{2u, 13u, 0u, 1u}));
+  const ReadBack rb = read_back(s.file);
+  EXPECT_FALSE(rb.info.primaries_stated);
+  EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_SRGB);
+  EXPECT_EQ(color_warnings(s), 0u);
+}
+
+/**
+ * A gamut H.273 does not name with a curve no gAMA states: Adobe RGB with the
+ * sRGB curve. A profile says it (libs/color tabulates Adobe RGB's colorants),
+ * checked to read back as what was asked before it is written.
+ */
+TEST(ColorOnSave, PngWritesAModelOnlyAProfileStatesAsABuiltProfile) {
+  const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_ADOBE_RGB,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "png");
+  EXPECT_EQ(png_color_chunks(s.file), "iCCP");
+  const ReadBack rb = read_back(s.file);
+  ASSERT_TRUE(rb.ok);
+  EXPECT_TRUE(rb.had_profile);
+  EXPECT_EQ(gcol_gamut_identify(&rb.info.gamut, 0), GCOL_PRIMARIES_ADOBE_RGB);
+  EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_SRGB);
+  EXPECT_EQ(color_warnings(s), 0u);
+
+  // A gray image gets no profile: 11.3.2.3 wants a gray one, and what is
+  // built is RGB. Its gamut goes in cHRM, and the curve is reported.
+  const Saved gray = save(raster_stating(describe(GCOL_PRIMARIES_ADOBE_RGB,
+                                             GCOL_TRANSFER_SRGB),
+                              &GIMG_PIXEL_GRAY8),
+      "png");
+  EXPECT_EQ(png_color_chunks(gray.file), "cHRM");
+  EXPECT_EQ(color_warnings(gray), 1u);
+}
+
+/**
+ * What no chunk can state is reported, and what can be is still written: a
+ * gamut with no name and the sRGB curve keeps its cHRM; a white point alone
+ * keeps nothing but its gamma.
+ */
+TEST(ColorOnSave, PngReportsWhatNoChunkStates) {
+  GCOL_Color_Info custom = describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_SRGB);
+  custom.gamut = custom_gamut();
+  custom.primaries_stated = true;
+  custom.white_stated = true;
+  const Saved a = save(raster_stating(custom, &GIMG_PIXEL_RGBA8), "png");
+  EXPECT_EQ(png_color_chunks(a.file), "cHRM");
+  EXPECT_EQ(color_warnings(a), 1u);
+
+  GCOL_Color_Info white =
+      describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_GAMMA, 2.2);
+  white.gamut.white = {0.3127, 0.3290};
+  white.white_stated = true;
+  const Saved b = save(raster_stating(white, &GIMG_PIXEL_RGBA8), "png");
+  EXPECT_EQ(png_color_chunks(b.file), "gAMA");
+  EXPECT_EQ(color_warnings(b), 1u);
+
+  // The control: a gamut and a gamma the pair states, silently.
+  const Saved c = save(raster_stating(describe(GCOL_PRIMARIES_DISPLAY_P3,
+                                          GCOL_TRANSFER_GAMMA, 2.2),
+                           &GIMG_PIXEL_RGBA8),
+      "png");
+  EXPECT_EQ(png_color_chunks(c.file), "cHRM gAMA");
+  EXPECT_EQ(color_warnings(c), 0u);
+}
+
+/**
+ * A BMP's calibrated header states primaries and no white point. Its cHRM
+ * used to carry a white of (0, 0), which no reader can use (this library's
+ * own refused it on load); primaries that are a named space's are written
+ * with that space's white.
+ */
+TEST(ColorOnSave, PngGivesPrimariesWithNoWhiteTheirSpacesWhite) {
+  GCOL_Color_Info ci =
+      describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA, 2.2);
+  ci.white_stated = false;
+  ci.gamut.white = {0.0, 0.0};
+  const Saved s = save(raster_stating(ci, &GIMG_PIXEL_RGBA8), "png");
+  EXPECT_EQ(png_color_chunks(s.file), "cHRM gAMA");
+  const Bytes chrm = png_chunk(s.file, "cHRM");
+  ASSERT_EQ(chrm.size(), 32u);
+  EXPECT_EQ(be32(&chrm[0]), 31270u);
+  EXPECT_EQ(be32(&chrm[4]), 32900u);
+  EXPECT_EQ(color_warnings(s), 0u);
+}
+
+// ---------------------------------------------------------------------------
+// What other readers make of the files
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** tests/out/color-on-save, spelled without ".." so a recording keys it the
+ * same way however it is reached. */
+std::string out_dir() {
+  return (std::filesystem::path(GIMG_TEST_OUT_PNG).parent_path() /
+      "color-on-save")
+      .string();
+}
+
+/** Write @p file as out_dir()/@p name and return its path. */
+std::string put(const std::string & name, const Bytes & file) {
+  std::error_code ec;
+  std::filesystem::create_directories(out_dir(), ec);
+  const std::string path = out_dir() + "/" + name;
+  std::ofstream(path, std::ios::binary)
+      .write((const char *)file.data(), (std::streamsize)file.size());
+  return path;
+}
+
+/** @p argv's standard output from @p reference, reading @p inputs, or "" when
+ * it did not run. */
+std::string ask(const char * reference, const std::vector<std::string> & argv,
+    const std::vector<std::string> & inputs, const std::string & tag) {
+  const std::string answer = out_dir() + "/" + tag + "." + reference + ".out";
+  oracle_gate::Call call;
+  call.reference = reference;
+  call.scratch = {out_dir()};
+  call.argv = argv;
+  call.inputs = inputs;
+  call.stdout_path = answer;
+  if (oracle_gate::run(call) != 0) {
+    return "";
+  }
+  std::ifstream f(answer, std::ios::binary);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
+
+} // namespace
+
+ORACLE_SENTINEL(ColorOnSave, exiftool)
+ORACLE_SENTINEL(ColorOnSave, imagemagick)
+ORACLE_SENTINEL(ColorOnSave, pillow)
+
+namespace {
+
+/** @p text split into the sections that begin with a line starting with
+ * @p mark, keyed by the file name (the last path component) on that line. */
+std::map<std::string, std::string> sections(
+    const std::string & text, const std::string & mark) {
+  std::map<std::string, std::string> out;
+  std::istringstream in(text);
+  std::string line, key;
+  while (std::getline(in, line)) {
+    if (line.rfind(mark, 0) == 0) {
+      const size_t slash = line.find_last_of('/');
+      key = line.substr(slash == std::string::npos ? mark.size() : slash + 1);
+      while (!key.empty() && (key.back() == ' ' || key.back() == '\r')) {
+        key.pop_back();
+      }
+      continue;
+    }
+    if (!key.empty()) {
+      out[key] += line + "\n";
+    }
+  }
+  return out;
+}
+
+/** The value exiftool -s -G1 gave @p tag in @p group, or "<absent>". */
+std::string exif_tag(const std::string & section, const std::string & group,
+    const std::string & tag) {
+  std::istringstream in(section);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.rfind("[" + group + "]", 0) != 0) {
+      continue;
+    }
+    const size_t colon = line.find(" : ");
+    std::string name = line.substr(group.size() + 2, colon - group.size() - 2);
+    name.erase(0, name.find_first_not_of(' '));
+    name.erase(name.find_last_not_of(' ') + 1);
+    if (colon != std::string::npos && name == tag) {
+      return line.substr(colon + 3);
+    }
+  }
+  return "<absent>";
+}
+
+bool has(const std::string & text, const std::string & needle) {
+  return text.find(needle) != std::string::npos;
+}
+
+} // namespace
+
+/**
+ * What exiftool, ImageMagick (libpng) and Pillow read the PNG files as.
+ *
+ * Before, the Display P3 file carried an sRGB chunk, and all three said sRGB:
+ * exiftool an SRGBRendering, ImageMagick "png:sRGB", Pillow {'srgb': 0}. Now
+ * exiftool, which reads cICP, names the gamut and curve from the code points;
+ * ImageMagick 7.1.1-43 and Pillow 11.1.0 do not act on cICP and read the
+ * fallback chunks beside it, which say the same gamut and the sRGB curve's
+ * gamma - so no reader takes it for sRGB. libpng reads every file without a
+ * warning. The sRGB raster is the control: every reader still says sRGB.
+ */
+TEST(ColorOnSave, PngReadersReadEachFileAsTheRasterDescribedIt) {
+  for (const char * ref : {"exiftool", "imagemagick", "pillow"}) {
+    if (!oracle_gate::reachable(ref)) {
+      GTEST_SKIP() << "the sentinel for " << ref << " has failed the run";
+    }
+  }
+  struct F {
+    const char * name;
+    GCOL_Color_Info ci;
+  };
+  const F files[] = {
+      {"p3_srgb.png", describe(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_SRGB)},
+      {"bt2020_pq.png", describe(GCOL_PRIMARIES_BT2020, GCOL_TRANSFER_PQ)},
+      {"srgb_curve.png", describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_SRGB)},
+      {"adobe_srgb.png", describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_SRGB)},
+      {"srgb.png", describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB)},
+  };
+  std::vector<std::string> paths;
+  for (const F & f : files) {
+    const Saved s = save(raster_stating(f.ci, &GIMG_PIXEL_RGBA8), "png");
+    ASSERT_EQ(s.result, GIMG_OK) << f.name;
+    paths.push_back(put(f.name, s.file));
+  }
+
+  std::vector<std::string> ex = {"exiftool", "-a", "-G1", "-s"};
+  ex.insert(ex.end(), paths.begin(), paths.end());
+  const auto et = sections(ask("exiftool", ex, paths, "png"), "======== ");
+  ASSERT_EQ(et.size(), 5u) << "exiftool read every file";
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.png"), "PNG-cICP", "ColorPrimaries"),
+      "SMPTE EG 432-1");
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.png"), "PNG-cICP", "TransferCharacteristics"),
+      "sRGB or sYCC");
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.png"), "PNG", "RedX"), "0.68");
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.png"), "PNG", "SRGBRendering"), "<absent>");
+  EXPECT_EQ(exif_tag(et.at("bt2020_pq.png"), "PNG-cICP", "ColorPrimaries"),
+      "BT.2020, BT.2100");
+  EXPECT_EQ(exif_tag(et.at("bt2020_pq.png"), "PNG-cICP", "TransferCharacteristics"),
+      "SMPTE ST 2084, ITU BT.2100 PQ");
+  EXPECT_EQ(exif_tag(et.at("srgb_curve.png"), "PNG-cICP", "ColorPrimaries"),
+      "Unspecified");
+  EXPECT_EQ(exif_tag(et.at("srgb_curve.png"), "PNG", "SRGBRendering"), "<absent>");
+  EXPECT_EQ(exif_tag(et.at("adobe_srgb.png"), "ICC_Profile", "ProfileDescription"),
+      "Adobe RGB (1998)");
+  EXPECT_EQ(exif_tag(et.at("srgb.png"), "PNG", "SRGBRendering"), "Perceptual")
+      << "the control";
+
+  std::vector<std::string> im = {"magick", "identify", "-verbose"};
+  im.insert(im.end(), paths.begin(), paths.end());
+  const auto ims = sections(ask("imagemagick", im, paths, "png"), "  Filename: ");
+  ASSERT_EQ(ims.size(), 5u) << "ImageMagick read every file";
+  for (const auto & [name, text] : ims) {
+    SCOPED_TRACE(name);
+    EXPECT_FALSE(has(text, "arning")) << "libpng said nothing about the file";
+    EXPECT_EQ(has(text, "png:sRGB"), name == "srgb.png");
+  }
+  EXPECT_TRUE(has(ims.at("p3_srgb.png"), "red primary: (0.68,0.32"));
+  EXPECT_TRUE(has(ims.at("p3_srgb.png"), "Gamma: 0.45455"));
+  EXPECT_TRUE(has(ims.at("bt2020_pq.png"), "red primary: (0.708,0.292"));
+  EXPECT_TRUE(has(ims.at("adobe_srgb.png"), "icc:description: Adobe RGB (1998)"));
+
+  const std::string py =
+      "import sys\nfrom PIL import Image\nfor p in sys.argv[1:]:\n"
+      "  im = Image.open(p); im.load()\n"
+      "  i = im.info\n"
+      "  print(p.split('/')[-1], 'srgb' in i, i.get('chromaticity'),"
+      " i.get('gamma'), len(i.get('icc_profile', b'')))\n";
+  const std::string script = put("pillow_color.py", Bytes(py.begin(), py.end()));
+  std::vector<std::string> pa = {"python3", script};
+  pa.insert(pa.end(), paths.begin(), paths.end());
+  std::vector<std::string> pin = paths;
+  pin.push_back(script);
+  const std::string pil = ask("pillow", pa, pin, "png");
+  EXPECT_TRUE(has(pil, "p3_srgb.png False (0.3127, 0.329, 0.68, 0.32, 0.265, "
+                       "0.69, 0.15, 0.06) 0.45455 0"))
+      << pil;
+  EXPECT_TRUE(has(pil, "bt2020_pq.png False (0.3127, 0.329, 0.708, 0.292, "
+                       "0.17, 0.797, 0.131, 0.046) None 0"))
+      << pil;
+  EXPECT_TRUE(has(pil, "srgb_curve.png False None 0.45455 0")) << pil;
+  EXPECT_TRUE(has(pil, "adobe_srgb.png False None None 988")) << pil;
+  EXPECT_TRUE(has(pil, "srgb.png True None None 0")) << pil << "the control";
+}
+
+int main(int argc, char ** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

@@ -43,14 +43,17 @@ On PNG save, `GIMG_Save_Options.metadata_policy` controls which ancillary chunks
 - **GIMG_META_STRIP_GPS:** Only actual GPS data is stripped. eXIf is parsed; the GPS IFD (and GPS-related tags) are removed; the remaining Exif is re-serialized and written as the eXIf chunk. Non-GPS Exif (orientation, datetime, etc.) is preserved. tEXt, zTXt, and iTXt chunks whose keyword is "GPS", "GPS " (with trailing space), or "EXIF:GPS" (case-insensitive) are omitted. Other ancillary is preserved.
 - **GIMG_META_NORMALIZE_EXIF:** eXIf is normalized (e.g. orientation set to 1 / applied, duplicate tags removed) and written as a single eXIf chunk. Other ancillary is preserved. Implemented in Phase 1.5: Exif module sets orientation tag to 1 (normal) when present.
 - **GIMG_META_KEEP_RAW_ONLY:** Emit only ancillary chunks that are *not* known semantic metadata. Omitted: iCCP, sRGB, gAMA, cHRM, eXIf, tEXt, zTXt, iTXt. Emitted: any other ancillary chunk type (e.g. unknown or private chunks) in read order. eXIf from doc meta_raw is not written. PLTE/tRNS are emitted when required for the image.
-- **GIMG_META_KEEP_COMMON_ONLY:** Emit only metadata that maps to common metadata. Exactly one color chunk is written from the decoded raster's `GCOL_Color_Info` (see **Color on save** below). No eXIf, no text chunks, no other ancillary. PLTE/tRNS are emitted when required for the image.
+- **GIMG_META_KEEP_COMMON_ONLY:** Emit only metadata that maps to common metadata. The color chunks are written from the decoded raster's `GCOL_Color_Info` (see **Color on save** below). No eXIf, no text chunks, no other ancillary. PLTE/tRNS are emitted when required for the image.
 
 **What the save report names.** The text, XMP and private chunks a PNG carries are written for a document this codec loaded from its chunk list; eXIf is written from the raw block under the format id `"png"`. A document whose chunk list holds no XMP packet (an iTXt, tEXt or zTXt of keyword `XML:com.adobe.xmp`) gets the one `gimg_meta_raw_xmp()` gives - a JPEG's main and extended XMP joined, or a TIFF's or a WebP's packet - as an uncompressed iTXt chunk of that keyword with no language tag, as Adobe XMP Specification Part 3 has a PNG carry one, under the policies that write text chunks (not under `GIMG_META_STRIP_GPS`). The loader keeps a file's iTXt XMP packet, inflated when the chunk was compressed, as a raw block under the format id `"png"` and the iTXt chunk type, which is what the other writers read; a packet in a tEXt or zTXt chunk stays the PNG writer's alone. Exif, further comments and text fields that arrived in another format are not converted into chunks, and a save with `GIMG_Save_Report.diagnostics` set says so, one warning per kind (@ref api_options_save_loss). The resolution (pHYs) and the description (tEXt `Description`) are written from the common metadata whatever the source; `GIMG_META_KEEP_COMMON_ONLY` writes the resolution and not the description, and reports the description as dropped. A thumbnail, level or alternate item becomes a frame of the APNG, which is reported as its role being dropped; the loop count and the frame delays are written only for more than one item. Under the policies that keep everything, a background color the image's bKGD cannot name (a palette without that color, a grayscale image with a color) is reported, and so is a pixel aspect ratio beside a resolution, since the two share pHYs. An APNG writes each item's disposal and blends nothing (every frame is the whole composited canvas), so an item's blend operation is reported dropped.
 
 ## Color on save
 
-At most one color chunk is written, because PNG 11.3.3.3 does not want sRGB
-and iCCP in the same file and gAMA is redundant beside either.
+Every color chunk written says what the raster says, and nothing it does not;
+what no chunk can say is reported. PNG Third Edition ranks the color chunks
+cICP, then iCCP, then sRGB, then cHRM and gAMA (Table 1), and an sRGB or
+iCCP chunk is one "embedded profile", of which a file without cICP has at most
+one (11.3.2.3).
 
 **The chunk the file came with wins.** A document loaded from a PNG that
 carried sRGB, iCCP, gAMA, cHRM or cICP has that chunk preserved verbatim, and
@@ -61,27 +64,56 @@ description (an iCCP that is not a profile, a cHRM or gAMA it cannot use; see
 the recovery table): the chunk is the file's, and stays in the document as the
 file held it, while the raster never reports it as the image's colour.
 
-**A document that brought no color chunk gets one from its raster.** That is
-the case for anything that did not arrive as a PNG. It is chosen in this
-order:
+**A document that brought no color chunk gets them from its raster.** That is
+the case for anything that did not arrive as a PNG. The first row that
+applies is written:
 
 | Raster's `GCOL_Color_Info` | Written |
 |---|---|
-| `transfer` is sRGB | `sRGB`, with the rendering intent |
-| a stated gamut that is not sRGB's, and no profile | `cHRM`, beside whichever of the next two applies |
-| `transfer` is a gamma, or linear | `gAMA`; linear is a gamma of 1 |
+| The whole of sRGB: primaries and white that `gcol_gamut_identify()` names sRGB (within 0.001), and the sRGB transfer | `sRGB`, with the rendering intent |
 | An ICC profile is attached | `iCCP`, deflated, keyword "ICC Profile" |
-| None of the above | nothing |
+| A gamut (primaries and a white) and a power curve, either alone, or both | `cHRM` for the gamut, `gAMA` for the curve; linear is a gamma of 1 |
+| A gamut and a curve that H.273 names: primaries 1 (sRGB), 9 (BT.2020) or 12 (Display P3), or none; the sRGB curve (13), BT.709's (1), linear (8), gamma 2.2 or 2.8 (4, 5), PQ (16), HLG (18), or none | `cICP` (matrix 0, full range), with `cHRM` for the gamut and, for the sRGB curve, the `gAMA` 45455 of 11.3.2.5 Table 17 beside it for a reader that does not act on `cICP` |
+| An RGB image (colour type 2, 3 or 6) whose model libs/color builds a profile for (`gimg_color_icc_synthesize()`: read back and used only when it states the raster's model) | `iCCP` holding that profile: Adobe RGB with the sRGB curve, say |
+| Anything else that states something | what `cHRM` and `gAMA` can say of it, and one warning in the save report |
+| Nothing stated | nothing |
 
-`cHRM` (11.3.2.1) is the exception to "at most one": it states the **gamut**
-and nothing about the curve, so it goes beside `gAMA` rather than instead of
-it - the two are a pair. It is written only for a gamut a reader would not
-otherwise assume. sRGB's primaries are what a PNG carrying no such chunk
-means, so stating them costs 44 bytes and says nothing new; leaving Adobe
-RGB's unstated loses them, and did - a BMP with a calibrated V4 header naming
-Adobe RGB came out of a save as PNG carrying its gamma and not its gamut. It
-is not written beside `iCCP`, where the profile is the more specific
-statement.
+**A Display P3 or BT.2020 raster with the sRGB curve is not sRGB.** Display
+P3's own transfer is the sRGB curve, so this is the common case, and until
+2026-11-30 the writer chose the `sRGB` chunk whenever the transfer was sRGB's:
+such a raster was saved stating sRGB's primaries and read back as sRGB, by
+this library, libpng, Pillow and ExifTool alike, without a word. It is now
+written as `cICP` 12 (or 9) and 13, which ExifTool reads as "SMPTE EG 432-1"
+and "sRGB or sYCC"; ImageMagick 7.1.1-43 and Pillow 11.1.0, which do not act
+on `cICP`, read the `cHRM` and `gAMA` beside it as the P3 gamut and the sRGB
+curve's gamma, so no reader takes it for sRGB. The sRGB curve with no gamut is
+`cICP` 2 (unspecified) and 13, where the `sRGB` chunk used to state primaries
+the raster never had. PQ and HLG, which used to be written as `cHRM` alone and
+lose the curve in silence, are `cICP`'s own case.
+
+**`cHRM` is written for every gamut it can state, sRGB's primaries
+included.** It used to be left out for sRGB's primaries beside a gamma, on the
+reasoning that they are what a PNG without the chunk means; PNG says no such
+thing (13.14 only suggests a decoder assume BT.709's primaries), 12.2 strongly
+encourages an encoder that knows the primaries to write `cHRM`, and this
+library's own reader read such a file back with no gamut at all. `cHRM` needs
+a white point: primaries with none (a BMP V4 header has nowhere to put one)
+are written with the white of the space they name, and primaries that name
+nothing, or a white point alone, have no `cHRM` and are reported. Until
+2026-11-30 a BMP's calibrated primaries went out with a white of (0, 0), which
+no reader can use.
+
+**What cannot be stated is reported.** A gamut H.273 does not name with a
+curve that is not a power curve and that libs/color builds no profile for - an
+unnamed gamut with the sRGB curve, any gamut with BT.1886 - keeps what `cHRM`
+or `gAMA` can say and gets one warning under the ICC profile row of the save
+report (@ref api_options_save_loss): *"Color description dropped: a PNG states
+a gamut as cHRM ... and none of these could state all the raster says"*. So do
+a white point alone, and a gray image whose model only a profile states (a
+built profile is RGB, which 11.3.2.3 does not allow a gray image). The sweep in
+`tests/codec/test_color_on_save.cpp` holds the writer to this for every
+description the library can hold: what a saved file reads back as is what the
+raster stated, and when it is less, there is exactly one warning.
 
 On the way in, `cHRM` is read into `GCOL_Color_Info.gamut` exactly: the white
 point and the three primaries as the file stated them, with no table in
@@ -106,13 +138,11 @@ fixed point and reaches 65535, and converting a gamma past what four bytes
 hold to `uint32_t` is undefined behaviour rather than a large number - UBSan
 caught exactly that at 4.98588e+09 while fuzzing this path.
 
-The sRGB chunk takes the *transfer* actually saying sRGB, not the primaries.
-Matching on the primaries alone was too loose: a BMP with a calibrated V4
-header naming sRGB's primaries and a gamma of 2.2 is not an sRGB image, and
-writing sRGB for it threw the gamma away and claimed a curve the file never
-stated. gAMA says nothing about the primaries, which for an image whose
-primaries are sRGB's costs nothing - those are what a PNG reader assumes when
-no chunk says otherwise.
+The sRGB chunk takes the whole of sRGB, the transfer included. Matching on
+the primaries alone was too loose: a BMP with a calibrated V4 header naming
+sRGB's primaries and a gamma of 2.2 is not an sRGB image, and writing sRGB for
+it threw the gamma away and claimed a curve the file never stated. Matching on
+the transfer alone was too loose the other way (above).
 
 The profile the `iCCP` branch deflates is **owned by the writer**, not
 borrowed from the raster. The raster is destroyed as soon as the image data is

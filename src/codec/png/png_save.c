@@ -84,6 +84,7 @@
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
 #include "../../core/color_desc_internal.h"
+#include "../../core/color_save_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../../meta/meta_loss.h"
@@ -1649,183 +1650,256 @@ GIMG_NODISCARD static GIMG_Result gimg_png_raster_to_raw_rows_adam7(const GIMG_R
 }
 
 
+/** A PNG chunk of @p size payload bytes, counted into the report. */
+GIMG_NODISCARD static GIMG_Result gimg_png_color_chunk(GIMG_Stream * stream,
+    gimg_png_chunk_type_t type, const unsigned char * payload, size_t size,
+    GIMG_Save_Report * report) {
+  const GIMG_Result r = gimg_png_write_chunk(stream, type, payload, size);
+  if (r == GIMG_OK) {
+    report->bytes_written += 8 + size + 4;
+  }
+  return r;
+}
+
+/** cHRM for @p gamut: white, then red, green and blue, each x and y times
+ * 100000 (11.3.2.1). */
+GIMG_NODISCARD static GIMG_Result gimg_png_write_chrm(GIMG_Stream * stream,
+    const GCOL_Gamut * gamut, GIMG_Save_Report * report) {
+  const double coord[8] = {gamut->white.x, gamut->white.y, gamut->red.x,
+      gamut->red.y, gamut->green.x, gamut->green.y, gamut->blue.x,
+      gamut->blue.y};
+  unsigned char chrm[32];
+  for (unsigned int i = 0; i < 8; i++) {
+    double scaled = (coord[i] * GIMG_PNG_cHRM_SCALE) + 0.5;
+    // cHRM is unsigned, so a coordinate outside 0..1 has nowhere to go; it
+    // is clamped rather than wrapped. The setter refuses a y not above zero,
+    // and gimg_png_chrm_states() keeps a negative x from reaching here.
+    uint32_t v =
+        (scaled > 0.0 && scaled <= 4294967295.0) ? (uint32_t)scaled : 0u;
+    chrm[i * 4] = (unsigned char)(v >> 24);
+    chrm[(i * 4) + 1] = (unsigned char)(v >> 16);
+    chrm[(i * 4) + 2] = (unsigned char)(v >> 8);
+    chrm[(i * 4) + 3] = (unsigned char)(v & 0xFFu);
+  }
+  return gimg_png_color_chunk(stream, GIMG_PNG_cHRM, chrm, sizeof(chrm), report);
+}
+
+/** Whether cHRM can state @p gamut: every coordinate inside what four
+ * unsigned bytes of x 100000 hold. */
+static bool gimg_png_chrm_states(const GCOL_Gamut * gamut) {
+  const double coord[8] = {gamut->white.x, gamut->white.y, gamut->red.x,
+      gamut->red.y, gamut->green.x, gamut->green.y, gamut->blue.x,
+      gamut->blue.y};
+  for (unsigned int i = 0; i < 8; i++) {
+    if (!(coord[i] >= 0.0 && coord[i] <= 42949.0)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** gAMA for a decoding exponent @p gamma, which the chunk holds as its
+ * reciprocal times 100000 (11.3.2.2; see the reader). */
+GIMG_NODISCARD static GIMG_Result gimg_png_write_gama(GIMG_Stream * stream,
+    double gamma, GIMG_Save_Report * report) {
+  const double scaled = ((double)GIMG_PNG_GAMA_SCALE / gamma) + 0.5;
+  const uint32_t gama_val = (uint32_t)scaled;
+  unsigned char gama[4];
+  gama[0] = (unsigned char)(gama_val >> 24);
+  gama[1] = (unsigned char)(gama_val >> 16);
+  gama[2] = (unsigned char)(gama_val >> 8);
+  gama[3] = (unsigned char)(gama_val & 0xFFu);
+  return gimg_png_color_chunk(stream, GIMG_PNG_gAMA, gama, 4, report);
+}
+
+/** iCCP for @p icc_size bytes of profile at @p icc_bytes. */
+GIMG_NODISCARD static GIMG_Result gimg_png_write_iccp(GIMG_Stream * stream,
+    const void * icc_bytes, size_t icc_size, const GIMG_Allocator * alloc,
+    GIMG_Save_Report * report) {
+  GIMG_Result r = GIMG_OK;
+  // iCCP is "ICC Profile\0", a compression-method byte, then the profile
+  // as a zlib stream (PNG 11.3.3.3).  Encoded straight into place after
+  // that 13-byte prefix, so the container never has to be assembled by
+  // hand.
+  size_t icc_prefix = 13;  // "ICC Profile" + NUL + compression method
+  size_t icc_cap = icc_size +
+      (icc_size / 2) + 64 + GIMG_PNG_ZLIB_MIN_BYTES;
+  //
+  // Every step either writes the chunk or fails the save: a profile left out
+  // because a buffer or the compressor's state could not be had would be a
+  // file that silently lost its colour space.
+  unsigned char * iccp_buf = (unsigned char *)gimg_malloc(
+      alloc, icc_prefix + icc_cap);
+  if (!iccp_buf) {
+    return GIMG_ERR_OOM;
+  }
+  memcpy(iccp_buf, "ICC Profile", 11);
+  iccp_buf[11] = 0;
+  iccp_buf[12] = 0;  // compression method: zlib, the only one PNG has
+  // The compressor's own blocks come from the save's allocator
+  // (gcomp_alloc_internal.h).
+  gimg_gcomp_t g;
+  gcomp_status_t gs = GCOMP_OK;
+  size_t icc_len = 0;
+  GIMG_Result gr = gimg_gcomp_open(&g, alloc, "zlib");
+  if (gr == GIMG_OK) {
+    gcomp_options_t * gopts_icc = NULL;
+    gr = gimg_gcomp_options(&g, &gopts_icc);
+    if (gr == GIMG_OK) {
+      gs = gcomp_encode_buffer(g.registry, "zlib", gopts_icc,
+          (const unsigned char *)icc_bytes, icc_size,
+          iccp_buf + icc_prefix, icc_cap, &icc_len);
+      gcomp_options_destroy(gopts_icc);
+      // A profile compressed less well for want of memory is not the
+      // chunk this save writes when nothing fails (gimg_gcomp_refused()).
+      gr = gimg_gcomp_refused(&g, gr);
+    }
+    gimg_gcomp_close(&g);
+  }
+  if (gr != GIMG_OK) {
+    gs = gr == GIMG_ERR_OOM ? GCOMP_ERR_MEMORY : GCOMP_ERR_INTERNAL;
+  }
+  if (gs != GCOMP_OK || icc_len == 0) {
+    gimg_free(alloc, iccp_buf);
+    // The buffer is the size deflate needs for any input, so a refusal is
+    // the compressor's memory, or a defect.
+    return gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM
+        : gs == GCOMP_ERR_LIMIT  ? GIMG_ERR_LIMIT
+                                 : GIMG_ERR_INTERNAL;
+  }
+  r = gimg_png_write_chunk(
+      stream, GIMG_PNG_iCCP, iccp_buf, icc_prefix + icc_len);
+  gimg_free(alloc, iccp_buf);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  report->bytes_written += 8 + (icc_prefix + icc_len) + 4;
+  return r;
+}
+
+/** The sentence for a description a PNG states in part or not at all. */
+#define GIMG_PNG_COLOR_DROPPED                                                \
+  "Color description dropped: a PNG states a gamut as cHRM (primaries and a " \
+  "white point) or as cICP (a gamut H.273 names), a transfer function as "   \
+  "gAMA (a power curve) or cICP (a curve H.273 names), or the whole as an "  \
+  "ICC profile, and none of these could state all the raster says"
+
 /**
- * Write the color chunk that the raster's GCOL_Color_Info calls for.
+ * Write the color chunks that the raster's GCOL_Color_Info calls for, and
+ * report what none of them can state.
  *
- * At most one is written: PNG 11.3.3.3 does not want sRGB and iCCP in the same
- * file, and gAMA is redundant beside either.  sRGB comes first because it is
- * the smaller and more widely acted-upon statement; an embedded profile is
- * written only when there is nothing more specific to say than the profile
- * itself.  A document carrying both therefore keeps the sRGB flag.
+ * Every chunk written says what the raster says, and nothing it does not:
  *
- * This exists because it is wanted twice: once for GIMG_META_KEEP_COMMON_ONLY,
- * which writes nothing else, and once as a fallback for the ordinary policies,
- * where a document that arrived as something other than a PNG has no ancillary
- * chunks to preserve and would otherwise lose its color entirely.
+ * - **sRGB** only for the whole of sRGB (gimg_color_is_srgb()): the chunk
+ *   asserts IEC 61966-2-1's primaries, white and curve (11.3.2.5). It used to
+ *   be written for any raster whose transfer was sRGB's, so a Display P3 or
+ *   BT.2020 raster - Display P3's own transfer is the sRGB curve - was saved
+ *   as sRGB and read back as sRGB, without a word.
+ * - **iCCP** for a profile the raster carries: the profile is the statement.
+ * - **cHRM and gAMA** when together they state everything (12.2: an encoder
+ *   that knows the primaries is "strongly encouraged" to write cHRM, so it is
+ *   written for sRGB's primaries too, which used to be left to a reader's
+ *   assumption and read back as no gamut at all; a gamma is a power curve).
+ * - **cICP** (PNG Third Edition 11.3.2.6, the highest-precedence colour chunk)
+ *   when H.273 code points name the gamut and the curve
+ *   (gimg_color_cicp_codes()): Display P3 or BT.2020 with the sRGB curve, PQ,
+ *   HLG. Beside it go the chunks a reader without cICP falls back to, which
+ *   11.3.2.6 ranks below it: cHRM for the gamut, and for the sRGB curve the
+ *   gAMA 45455 that 11.3.2.5 Table 17 gives that curve.
+ * - **iCCP** synthesized (gimg_color_icc_synthesize()) for an RGB image whose
+ *   model no chunk names but libs/color can build a profile for.
+ * - Otherwise what can be said (cHRM, gAMA) and one warning, under the ICC
+ *   profile row of the save report, for the rest.
+ *
+ * At most one of sRGB and iCCP is written (11.3.2.3: "at most one embedded
+ * profile", unless cICP is present). Wanted twice: for
+ * GIMG_META_KEEP_COMMON_ONLY, which writes nothing else, and as the fallback
+ * for the other policies when the document has no colour chunks of its own.
  *
  * @param stream Destination.
  * @param info The raster's color info.
- * @param alloc Allocator for the iCCP compression buffer.
+ * @param color_type The IHDR colour type: a profile is built only for an RGB
+ *   image (types 2, 3 and 6), which is the colour space 11.3.2.3 requires an
+ *   iCCP profile of one to have.
+ * @param alloc Allocator for the iCCP compression buffer and a built profile.
  * @param report Byte count is added to.
- * @return GIMG_OK, or a write error.  A profile that cannot be compressed is
- *   skipped rather than fatal: the picture is not wrong because its color
- *   annotation could not be written.
+ * @return GIMG_OK, or a write error.
  */
-GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(GIMG_Stream * stream,
-    const GCOL_Color_Info * info, const GIMG_Allocator * alloc,
-    GIMG_Save_Report * report) {
+GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(
+    GIMG_Stream * stream, const GCOL_Color_Info * info, uint8_t color_type,
+    const GIMG_Allocator * alloc, GIMG_Save_Report * report) {
+  if (gimg_color_is_srgb(info)) {
+    unsigned char srgb_byte = (unsigned char)(info->intent & 3u);
+    return gimg_png_color_chunk(stream, GIMG_PNG_sRGB, &srgb_byte, 1, report);
+  }
+  if (info->icc_bytes && info->icc_size > 0) {
+    return gimg_png_write_iccp(
+        stream, info->icc_bytes, info->icc_size, alloc, report);
+  }
+  if (!gimg_color_states_model(info)) {
+    return GIMG_OK;
+  }
+
+  GCOL_Gamut gamut;
+  const bool chrm =
+      gimg_color_stated_gamut(info, &gamut) && gimg_png_chrm_states(&gamut);
+  // A gamma outside 0.01 to 100 is one the reader leaves out (libpng applies
+  // none there); the setter refuses one, so this is defence. Linear is a
+  // gamma of 1.
+  const double gamma = info->transfer == GCOL_TRANSFER_LINEAR ? 1.0
+      : info->transfer == GCOL_TRANSFER_GAMMA                 ? info->gamma_value
+                                                              : 0.0;
+  const bool gama = gamma > 0.0 && gimg_color_gamma_usable(gamma);
+  const bool gamut_said = chrm || (!info->primaries_stated && !info->white_stated);
+  const bool curve_said = gama || info->transfer == GCOL_TRANSFER_UNKNOWN;
+
   GIMG_Result r = GIMG_OK;
-  // The sRGB chunk asserts the whole of sRGB, its transfer curve included, so
-  // it takes the transfer actually saying so.  Matching on the primaries alone
-  // was too loose: a BMP with a calibrated V4 header naming sRGB's primaries
-  // and a gamma of 2.2 is not an sRGB image, and writing sRGB for it threw the
-  // gamma away and claimed a curve the file never stated.
-  if (info->transfer == GCOL_TRANSFER_SRGB) {
-    unsigned char srgb_byte =
-        (unsigned char)(info->intent & 3u);
-    r = gimg_png_write_chunk(stream, GIMG_PNG_sRGB, &srgb_byte, 1);
-    if (r != GIMG_OK) {
-      return r;
+  uint8_t cicp_primaries = 0, cicp_transfer = 0;
+  if (gamut_said && curve_said) {
+    // The classic pair states it all.
+  }
+  else if (gimg_color_cicp_codes(info, &cicp_primaries, &cicp_transfer)) {
+    // Matrix 0 (RGB) and full range, the only values 11.3.2.6 allows an
+    // image of this library's to carry.
+    const unsigned char cicp[GIMG_PNG_cICP_LEN] = {
+        cicp_primaries, cicp_transfer, 0u, 1u};
+    r = gimg_png_color_chunk(stream, GIMG_PNG_cICP, cicp, sizeof(cicp), report);
+    if (r == GIMG_OK && chrm) {
+      r = gimg_png_write_chrm(stream, &gamut, report);
     }
-    report->bytes_written += 8 + 1 + 4;
+    if (r == GIMG_OK && info->transfer == GCOL_TRANSFER_SRGB) {
+      // 11.3.2.5 Table 17: the gAMA an sRGB-encoded image carries for a
+      // reader that does not act on the chunk above it.
+      r = gimg_png_write_gama(stream, 1.0 / 0.45455, report);
+    }
+    else if (r == GIMG_OK && gama) {
+      r = gimg_png_write_gama(stream, gamma, report);
+    }
     return r;
   }
-
-  // cHRM states the gamut and nothing else, so it goes beside gAMA rather
-  // than instead of it (PNG 11.3.2.1; the two are a pair).  It is written
-  // only for a gamut a reader would not otherwise assume: sRGB's primaries
-  // are what a PNG with no such chunk means, so stating them costs 44 bytes
-  // and says nothing new, while leaving any other gamut unstated loses it -
-  // which it did, so a BMP with a calibrated V4 header naming Adobe RGB came
-  // out of a save as PNG carrying its gamma and not its gamut.
-  //
-  // The coordinates come from the colour info rather than a table, so a
-  // space this library has no name for is written out as faithfully as one
-  // it does.  This used to be a hard-coded Adobe RGB payload, which was the
-  // only other gamut the model could hold.
-  //
-  // Not written beside iCCP: the profile is the more specific statement and
-  // supersedes it, and 11.3.3.3 does not want the two disagreeing.
-  if (info->primaries_stated &&
-      gcol_gamut_identify(&info->gamut, GCOL_GAMUT_TOLERANCE_DEFAULT) !=
-          GCOL_PRIMARIES_SRGB &&
-      !(info->icc_bytes && info->icc_size > 0)) {
-    // White point, then red, green and blue, each x and y times 100000.
-    const double coord[8] = {info->gamut.white.x, info->gamut.white.y,
-        info->gamut.red.x, info->gamut.red.y, info->gamut.green.x,
-        info->gamut.green.y, info->gamut.blue.x, info->gamut.blue.y};
-    unsigned char chrm[32];
-    for (unsigned int i = 0; i < 8; i++) {
-      double scaled = (coord[i] * GIMG_PNG_cHRM_SCALE) + 0.5;
-      // cHRM is unsigned, so a coordinate outside 0..1 has nowhere to go; it
-      // is clamped rather than wrapped, and a gamut carrying one is not
-      // something any writer in reach produces.
-      uint32_t v =
-          (scaled > 0.0 && scaled <= 4294967295.0) ? (uint32_t)scaled : 0u;
-      chrm[i * 4] = (unsigned char)(v >> 24);
-      chrm[(i * 4) + 1] = (unsigned char)(v >> 16);
-      chrm[(i * 4) + 2] = (unsigned char)(v >> 8);
-      chrm[(i * 4) + 3] = (unsigned char)(v & 0xFFu);
-    }
-    r = gimg_png_write_chunk(stream, GIMG_PNG_cHRM, chrm, sizeof(chrm));
+  else if (color_type == 2u || color_type == 3u || color_type == 6u) {
+    void * built = NULL;
+    size_t built_size = 0;
+    r = gimg_color_icc_synthesize(alloc, info, &built, &built_size);
     if (r != GIMG_OK) {
       return r;
     }
-    report->bytes_written += 8 + sizeof(chrm) + 4;
-  }
-
-  if ((info->transfer == GCOL_TRANSFER_GAMMA &&
-          info->gamma_value > 0.0) ||
-      info->transfer == GCOL_TRANSFER_LINEAR) {
-    // gAMA states the transfer and nothing about the primaries, which for an
-    // image whose primaries are sRGB's costs nothing: those are what a PNG
-    // reader assumes when no chunk says otherwise.  Linear is a gamma of 1.
-    double gamma =
-        info->transfer == GCOL_TRANSFER_LINEAR ? 1.0 : info->gamma_value;
-    // A gamma outside 0.01 to 100 is one the reader leaves out (libpng
-    // applies none there), so it goes unsaid, which is what this writer does
-    // with every other thing it cannot state. Inside it the chunk's value is
-    // 1000 to 10000000. A BMP's V4 gamma is 16.16 fixed point and reaches
-    // 65535, and converting a gamma past what four bytes hold to uint32_t is
-    // undefined behaviour rather than a large number - UBSan caught exactly
-    // that here, on a value of 4.98588e+09 - which the range rules out too.
-    if (gimg_color_gamma_usable(gamma)) {
-      // The chunk states the encoding exponent, the reciprocal of the
-      // decoding one held here (see the reader); 1000 to 10000000 for the
-      // range above.
-      double scaled = ((double)GIMG_PNG_GAMA_SCALE / gamma) + 0.5;
-      uint32_t gama_val = (uint32_t)scaled;
-      unsigned char gama[4];
-      gama[0] = (unsigned char)(gama_val >> 24);
-      gama[1] = (unsigned char)(gama_val >> 16);
-      gama[2] = (unsigned char)(gama_val >> 8);
-      gama[3] = (unsigned char)(gama_val & 0xFFu);
-      r = gimg_png_write_chunk(stream, GIMG_PNG_gAMA, gama, 4);
-      if (r != GIMG_OK) {
-        return r;
-      }
-      report->bytes_written += 8 + 4 + 4;
-    }
-  }
-  else if (info->icc_bytes &&
-      info->icc_size > 0) {
-    // iCCP is "ICC Profile\0", a compression-method byte, then the profile
-    // as a zlib stream (PNG 11.3.3.3).  Encoded straight into place after
-    // that 13-byte prefix, so the container never has to be assembled by
-    // hand.
-    size_t icc_prefix = 13;  // "ICC Profile" + NUL + compression method
-    size_t icc_cap = info->icc_size +
-        (info->icc_size / 2) + 64 + GIMG_PNG_ZLIB_MIN_BYTES;
-    //
-    // Every step either writes the chunk or fails the save: a profile left out
-    // because a buffer or the compressor's state could not be had would be a
-    // file that silently lost its colour space.
-    unsigned char * iccp_buf = (unsigned char *)gimg_malloc(
-        alloc, icc_prefix + icc_cap);
-    if (!iccp_buf) {
-      return GIMG_ERR_OOM;
-    }
-    memcpy(iccp_buf, "ICC Profile", 11);
-    iccp_buf[11] = 0;
-    iccp_buf[12] = 0;  // compression method: zlib, the only one PNG has
-    // The compressor's own blocks come from the save's allocator
-    // (gcomp_alloc_internal.h).
-    gimg_gcomp_t g;
-    gcomp_status_t gs = GCOMP_OK;
-    size_t icc_len = 0;
-    GIMG_Result gr = gimg_gcomp_open(&g, alloc, "zlib");
-    if (gr == GIMG_OK) {
-      gcomp_options_t * gopts_icc = NULL;
-      gr = gimg_gcomp_options(&g, &gopts_icc);
-      if (gr == GIMG_OK) {
-        gs = gcomp_encode_buffer(g.registry, "zlib", gopts_icc,
-            (const unsigned char *)info->icc_bytes, info->icc_size,
-            iccp_buf + icc_prefix, icc_cap, &icc_len);
-        gcomp_options_destroy(gopts_icc);
-        // A profile compressed less well for want of memory is not the
-        // chunk this save writes when nothing fails (gimg_gcomp_refused()).
-        gr = gimg_gcomp_refused(&g, gr);
-      }
-      gimg_gcomp_close(&g);
-    }
-    if (gr != GIMG_OK) {
-      gs = gr == GIMG_ERR_OOM ? GCOMP_ERR_MEMORY : GCOMP_ERR_INTERNAL;
-    }
-    if (gs != GCOMP_OK || icc_len == 0) {
-      gimg_free(alloc, iccp_buf);
-      // The buffer is the size deflate needs for any input, so a refusal is
-      // the compressor's memory, or a defect.
-      return gs == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM
-          : gs == GCOMP_ERR_LIMIT  ? GIMG_ERR_LIMIT
-                                   : GIMG_ERR_INTERNAL;
-    }
-    r = gimg_png_write_chunk(
-        stream, GIMG_PNG_iCCP, iccp_buf, icc_prefix + icc_len);
-    gimg_free(alloc, iccp_buf);
-    if (r != GIMG_OK) {
+    if (built) {
+      r = gimg_png_write_iccp(stream, built, built_size, alloc, report);
+      gimg_free(alloc, built);
       return r;
     }
-    report->bytes_written += 8 + (icc_prefix + icc_len) + 4;
+  }
+
+  if (chrm) {
+    r = gimg_png_write_chrm(stream, &gamut, report);
+  }
+  if (r == GIMG_OK && gama) {
+    r = gimg_png_write_gama(stream, gamma, report);
+  }
+  if (r == GIMG_OK && !(gamut_said && curve_said)) {
+    // Something the raster states went into no chunk.
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_PNG_COLOR_DROPPED);
   }
   return r;
 }
@@ -2508,7 +2582,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       }
     }
     // Emit only color-related metadata from raster's color info.
-    r = gimg_png_write_color_from_info(stream, &color_info_for_save,
+    r = gimg_png_write_color_from_info(stream, &color_info_for_save, color_type,
         gimg_alloc_or_default(codec->allocator), report);
     if (r != GIMG_OK) {
       gimg_free(gimg_alloc_or_default(codec->allocator), zlib_buf);
@@ -2698,7 +2772,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
     // here and reachable from GIMG_META_KEEP_COMMON_ONLY alone.
     if (!have_color_from_ancillary) {
       r = gimg_png_write_color_from_info(
-          stream, &color_info_for_save, alloc, report);
+          stream, &color_info_for_save, color_type, alloc, report);
       if (r != GIMG_OK) {
         gimg_free(alloc, zlib_buf);
         return r;

@@ -3407,7 +3407,8 @@ TEST(PngEncode, SrgbPrimariesWithAGammaAreWrittenAsGamaNotSrgb) {
   // Matching on the primaries alone was too loose: a BMP with a calibrated V4
   // header naming sRGB's primaries and a gamma of 2.2 is not an sRGB image,
   // and writing sRGB for it threw the gamma away and claimed a curve the file
-  // never stated.  bmpsuite's g/pal8v4.bmp is exactly that file.
+  // never stated.  bmpsuite's g/pal8v4.bmp is exactly that file.  The
+  // primaries go in cHRM beside the gamma (TheGamutAReaderAlreadyAssumes...).
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   (void)gcol_color_info_set_gamut(&color, GCOL_PRIMARIES_SRGB);
@@ -3419,7 +3420,7 @@ TEST(PngEncode, SrgbPrimariesWithAGammaAreWrittenAsGamaNotSrgb) {
 
   std::vector<uint8_t> png;
   ASSERT_EQ(save_png(raster, GIMG_META_PRESERVE_ALL, png), GIMG_OK);
-  EXPECT_EQ(color_chunks_of(png), "gAMA");
+  EXPECT_EQ(color_chunks_of(png), "cHRM gAMA");
 }
 
 TEST(PngEncode, ColorInfoWithNothingToSayWritesNoColorChunk) {
@@ -3728,9 +3729,14 @@ TEST(PngEncode, AGamutAReaderWouldNotAssumeIsWrittenAsChrm) {
   gimg_stream_destroy(s);
 }
 
-TEST(PngEncode, TheGamutAReaderAlreadyAssumesIsNotWritten) {
-  // sRGB's primaries are what a PNG with no cHRM means, so stating them costs
-  // 44 bytes and says nothing new.
+TEST(PngEncode, SrgbsPrimariesBesideAGammaAreWrittenAsChrm) {
+  // They used to be left out, on the reasoning that sRGB's primaries are what
+  // a PNG with no cHRM means. PNG does not make that a statement: BT.709's
+  // primaries are only what 13.14 suggests a decoder assume when no cHRM says
+  // otherwise, and 12.2 strongly encourages an encoder that knows the
+  // primaries to write cHRM. This library's own reader read the file back with
+  // no gamut at all, so the primaries were lost in silence. 44 bytes now state
+  // them.
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
   (void)gcol_color_info_set_gamut(&color, GCOL_PRIMARIES_SRGB);
@@ -3740,7 +3746,7 @@ TEST(PngEncode, TheGamutAReaderAlreadyAssumesIsNotWritten) {
   std::vector<uint8_t> png;
   ASSERT_EQ(save_png(raster_with_color(color), GIMG_META_PRESERVE_ALL, png),
       GIMG_OK);
-  EXPECT_EQ(color_chunks_of(png), "gAMA");
+  EXPECT_EQ(color_chunks_of(png), "cHRM gAMA");
 }
 
 TEST(PngEncode, AWhitePointWithNoPrimariesWritesNoChrm) {
