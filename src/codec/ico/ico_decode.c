@@ -30,6 +30,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/limits_internal.h"
 #include "../bmp/bmp_internal.h"
 #include "../codec_internal.h"
 #include "ico_internal.h"
@@ -90,8 +91,8 @@ GIMG_NODISCARD static GIMG_Result ico_forward_nested_load(const GIMG_Decode_Opti
  * icon, and as of item @p index.
  */
 GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, size_t size,
-    size_t at, uint32_t index, const GIMG_Decode_Options * options,
-    GIMG_Raster ** out_raster) {
+    size_t at, uint32_t index, const GIMG_Load_Options * loaded_with,
+    const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   GIMG_Codec * png = gimg_codec_by_name("png");
   if (!png || !png->load_cb || !png->decode_cb) {
     return GIMG_ERR_UNSUPPORTED;
@@ -107,11 +108,11 @@ GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, si
   }
   // Nested load must see the same pixel ceiling as the outer decode: a PNG
   // payload can name any canvas in a few header bytes.
-  GIMG_Load_Options load_opts;
-  gimg_load_options_default(&load_opts);
-  if (options) {
-    load_opts.limits = options->limits;
-  }
+  // The icon's load options, its strictness aside: a decode's strict is the
+  // decode's, applied to what is replayed.
+  GIMG_Load_Options load_opts = *loaded_with;
+  load_opts.strict = 0;
+  load_opts.limits = options ? options->limits : NULL;
   GIMG_Diagnostics * diag = ico_diag(options);
   GIMG_Diagnostics nested;
   gimg_diagnostics_default(&nested);
@@ -143,16 +144,22 @@ GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, si
   return r;
 }
 
+/** An icc_resolver that answers with what the caller's gave at load. */
+static GIMG_Result ico_replay_profile(void * user, const char * path,
+    const void ** out_profile, size_t * out_size) {
+  (void)path;
+  const gimg_ico_entry_t * entry = (const gimg_ico_entry_t *)user;
+  *out_profile = entry->linked_icc;
+  *out_size = entry->linked_icc_size;
+  return GIMG_OK;
+}
+
 /**
- * A DIB payload.  As for a PNG one, the nested BMP load and decode report to
- * the caller's diagnostics, restated at the entry's offset and as of item
- * @p index; then this reports its own recoveries with the mask.
+ * Whether a DIB payload is one this codec loads, and the height of its XOR
+ * bitmap.
  */
-GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
-    uint32_t index, const unsigned char * bytes, size_t size,
-    GIMG_Codec * bmp_codec, const GIMG_Decode_Options * options,
-    GIMG_Raster ** out_raster) {
-  GIMG_Diagnostics * diag = ico_diag(options);
+GIMG_NODISCARD static GIMG_Result ico_dib_height(const gimg_ico_entry_t * entry,
+    const unsigned char * bytes, size_t size, uint32_t * out_height) {
   if (size < 40u) {
     return GIMG_ERR_CORRUPT;
   }
@@ -205,6 +212,25 @@ GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
       header_size != 108u && header_size != 124u) {
     return GIMG_ERR_UNSUPPORTED;
   }
+  *out_height = real_height;
+  return GIMG_OK;
+}
+
+/**
+ * A DIB payload.  As for a PNG one, the nested BMP load and decode report to
+ * the caller's diagnostics, restated at the entry's offset and as of item
+ * @p index; then this reports its own recoveries with the mask.
+ */
+GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
+    uint32_t index, const unsigned char * bytes, size_t size,
+    GIMG_Codec * bmp_codec, const GIMG_Load_Options * loaded_with,
+    const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
+  GIMG_Diagnostics * diag = ico_diag(options);
+  uint32_t real_height = 0;
+  const GIMG_Result lr = ico_dib_height(entry, bytes, size, &real_height);
+  if (lr != GIMG_OK) {
+    return lr;
+  }
 
   // On the BMP codec's allocator, as the nested load is (see ico_decode_png).
   GIMG_Stream * stream = NULL;
@@ -215,10 +241,12 @@ GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
   }
   // Forward decode limits into the nested DIB load so max_decoded_pixels
   // refuses a header that names a multi-gigabyte raster before any expand.
-  GIMG_Load_Options load_opts;
-  gimg_load_options_default(&load_opts);
-  if (options) {
-    load_opts.limits = options->limits;
+  GIMG_Load_Options load_opts = *loaded_with;
+  load_opts.strict = 0;
+  load_opts.limits = options ? options->limits : NULL;
+  if (entry->linked_icc) {
+    load_opts.icc_resolver = ico_replay_profile;
+    load_opts.icc_resolver_user = (void *)entry;
   }
   GIMG_Doc * dib_doc = NULL;
   GIMG_Diagnostics nested;
@@ -348,6 +376,94 @@ GIMG_NODISCARD static GIMG_Result ico_decode_dib(const gimg_ico_entry_t * entry,
   return GIMG_OK;
 }
 
+/** The caller's resolver, and a copy of its answer for later decodes. */
+typedef struct {
+  const GIMG_Load_Options * caller;
+  const GIMG_Allocator * allocator;
+  gimg_ico_entry_t * entry;
+  bool out_of_memory;
+} ico_resolution_t;
+
+static GIMG_Result ico_keep_profile(void * user, const char * path,
+    const void ** out_profile, size_t * out_size) {
+  ico_resolution_t * res = (ico_resolution_t *)user;
+  const GIMG_Result r = res->caller->icc_resolver(
+      res->caller->icc_resolver_user, path, out_profile, out_size);
+  // A profile past the metadata cap is refused by the load that asked, and
+  // is not worth keeping.
+  if (r == GIMG_OK && *out_profile && *out_size &&
+      !res->entry->linked_icc &&
+      gimg_metadata_verdict(res->caller->limits, *out_size) ==
+          GIMG_METADATA_KEEP) {
+    res->entry->linked_icc =
+        (unsigned char *)gimg_malloc(res->allocator, *out_size);
+    if (!res->entry->linked_icc) {
+      res->out_of_memory = true;
+      return GIMG_ERR_OOM;
+    }
+    memcpy(res->entry->linked_icc, *out_profile, *out_size);
+    res->entry->linked_icc_size = *out_size;
+  }
+  return r;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_ico_probe_payload(gimg_ico_doc_state_t * state,
+    size_t index, const GIMG_Load_Options * options,
+    GIMG_Diagnostics * diagnostics) {
+  gimg_ico_entry_t * entry = &state->entries[index];
+  const unsigned char * bytes = state->file_bytes + entry->offset;
+  const bool png = entry->kind == GIMG_ICO_PAYLOAD_KIND_PNG;
+  GIMG_Codec * codec = gimg_codec_by_name(png ? "png" : "bmp");
+  uint32_t height = 0;
+  if (!codec || !codec->load_cb ||
+      (png ? !options->strict
+           : ico_dib_height(entry, bytes, entry->size, &height) != GIMG_OK)) {
+    return GIMG_OK; // Nothing to ask, or nothing that could answer.
+  }
+  GIMG_Stream * stream = NULL;
+  GIMG_Result r = gimg_stream_create_memory_with_allocator(
+      codec->allocator, bytes, entry->size, &stream);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  ico_resolution_t res = {options, state->allocator, entry, false};
+  GIMG_Load_Options o = *options;
+  o.strict = 0;
+  o.jpeg_tables = NULL;
+  if (options->icc_resolver) {
+    o.icc_resolver = ico_keep_profile;
+    o.icc_resolver_user = &res;
+  }
+  GIMG_Diagnostics nested;
+  gimg_diagnostics_default(&nested);
+  nested.allocator = codec->allocator;
+  GIMG_Doc * doc = NULL;
+  r = png ? codec->load_cb(codec, stream, &o, &nested, &doc)
+          : gimg_bmp_load_dib(codec, stream, height, &o, &nested, &doc);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(stream);
+  if (res.out_of_memory || r == GIMG_ERR_OOM) {
+    r = GIMG_ERR_OOM;
+  }
+  else {
+    r = GIMG_OK;
+    if (options->strict && diagnostics) {
+      gimg_diag_rebase(&nested, 0u, (size_t)entry->offset, (uint32_t)index);
+      for (size_t i = 0; i < nested.count && r == GIMG_OK; i++) {
+        if (nested.items[i].severity == GIMG_DIAG_WARNING) {
+          GIMG_Diagnostics one = nested;
+          one.items = &nested.items[i];
+          one.count = 1u;
+          one.capacity = 1u;
+          r = gimg_diag_forward(diagnostics, &one);
+        }
+      }
+    }
+  }
+  gimg_diagnostics_destroy(&nested);
+  return r;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster) {
   if (!codec || !item || !out_raster || !item->doc) {
@@ -372,7 +488,7 @@ GIMG_NODISCARD GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item *
 
   if (entry->kind == GIMG_ICO_PAYLOAD_KIND_PNG) {
     return ico_decode_png(payload, entry->size, (size_t)entry->offset,
-        (uint32_t)index, options, out_raster);
+        (uint32_t)index, &state->load, options, out_raster);
   }
 
   GIMG_Codec * bmp = gimg_codec_by_name("bmp");
@@ -382,5 +498,5 @@ GIMG_NODISCARD GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item *
   // A directory that disagrees with the payload is reported at load; the
   // payload is the picture, so a decode has nothing to recover from there.
   return ico_decode_dib(entry, (uint32_t)index, payload, entry->size, bmp,
-      options, out_raster);
+      &state->load, options, out_raster);
 }

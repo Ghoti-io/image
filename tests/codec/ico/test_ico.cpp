@@ -588,6 +588,202 @@ TEST(Ico, TheWriterRefusesASizeADirectoryEntryCannotState) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The icon's load options reach the payload inside it.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+Bytes png_chunk(const char * type, const Bytes & data) {
+  Bytes out;
+  auto be = [&out](uint32_t v) {
+    for (int k = 3; k >= 0; k--) {
+      out.push_back((uint8_t)(v >> (8 * k)));
+    }
+  };
+  be((uint32_t)data.size());
+  out.insert(out.end(), type, type + 4);
+  out.insert(out.end(), data.begin(), data.end());
+  uint32_t c = 0xFFFFFFFFu;
+  for (size_t i = 4; i < out.size(); i++) {
+    c ^= out[i];
+    for (int k = 0; k < 8; k++) {
+      c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+  }
+  be(c ^ 0xFFFFFFFFu);
+  return out;
+}
+
+/** A gAMA stating the encoding exponent @p value / 100000. */
+Bytes gama(uint32_t value) {
+  return png_chunk("gAMA",
+      {(uint8_t)(value >> 24), (uint8_t)(value >> 16), (uint8_t)(value >> 8),
+          (uint8_t)value});
+}
+
+/** A 2x2 PNG with @p before ahead of its IDAT and @p after behind it. */
+Bytes png_with(const Bytes & before, const Bytes & after = Bytes()) {
+  GIMG_Doc * doc = doc_from_solid(2, 2, 1, 2, 3, 255);
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+  o.metadata_policy = GIMG_META_DROP_ALL;
+  EXPECT_EQ(gimg_doc_save(doc, s, "png", &o, nullptr), GIMG_OK);
+  const void * p = nullptr;
+  size_t n = 0;
+  EXPECT_EQ(gimg_stream_output_buffer(s, &p, &n), GIMG_OK);
+  Bytes png((const uint8_t *)p, (const uint8_t *)p + n);
+  gimg_stream_destroy(s);
+  gimg_doc_destroy(doc);
+  png.insert(png.end() - 12, after.begin(), after.end()); // Before IEND.
+  png.insert(png.begin() + 33, before.begin(), before.end()); // After IHDR.
+  return png;
+}
+
+/** An icon of one entry of @p side pixels. */
+Bytes icon_of(const Bytes & payload, uint8_t side, uint16_t bpp) {
+  Bytes b = {0, 0, 1, 0, 1, 0, side, side, 0, 0, 1, 0, (uint8_t)bpp, 0};
+  for (uint32_t v : {(uint32_t)payload.size(), 22u}) {
+    for (int k = 0; k < 4; k++) {
+      b.push_back((uint8_t)(v >> (8 * k)));
+    }
+  }
+  b.insert(b.end(), payload.begin(), payload.end());
+  return b;
+}
+
+struct Decoded {
+  GIMG_Result load = GIMG_ERR_INTERNAL;
+  GIMG_Result decode = GIMG_ERR_INTERNAL;
+  double gamma = 0.0;
+  size_t icc = 0;
+};
+
+Decoded decode_with(const Bytes & file, const GIMG_Load_Options * load) {
+  Decoded out;
+  GIMG_Stream * s = nullptr;
+  GIMG_Doc * doc = nullptr;
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  out.load = gimg_doc_load(s, load, nullptr, &doc);
+  if (out.load == GIMG_OK) {
+    out.decode = gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &r);
+    if (r) {
+      out.gamma = gimg_raster_color_info_const(r)->gamma_value;
+      out.icc = gimg_raster_color_info_const(r)->icc_size;
+    }
+  }
+  gimg_raster_destroy(r);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+struct LinkedProfile {
+  std::vector<uint8_t> profile = test_icc_profile();
+  int calls = 0;
+};
+
+GIMG_Result linked_resolver(void * user, const char *, const void ** out,
+    size_t * out_size) {
+  LinkedProfile * st = static_cast<LinkedProfile *>(user);
+  st->calls++;
+  *out = st->profile.data();
+  *out_size = st->profile.size();
+  return GIMG_OK;
+}
+
+} // namespace
+
+TEST(IcoNested, ThePngLoadOptionsReachAPngEntry) {
+  Bytes twice = gama(100000);
+  const Bytes second = gama(50000);
+  twice.insert(twice.end(), second.begin(), second.end());
+  const Bytes doubled = icon_of(png_with(twice), 2, 32);
+  const Bytes late = icon_of(png_with(Bytes(), gama(50000)), 2, 32);
+  const Bytes clean = icon_of(png_with(gama(100000)), 2, 32);
+
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  EXPECT_DOUBLE_EQ(decode_with(doubled, &o).gamma, 1.0);
+  o.png_duplicate_chunk = GIMG_PNG_DUPLICATE_CHUNK_LAST;
+  EXPECT_DOUBLE_EQ(decode_with(doubled, &o).gamma, 2.0);
+
+  o = GIMG_LOAD_OPTIONS_INIT;
+  EXPECT_DOUBLE_EQ(decode_with(late, &o).gamma, 0.0);
+  o.png_misplaced_chunk = GIMG_PNG_MISPLACED_CHUNK_APPLY;
+  EXPECT_DOUBLE_EQ(decode_with(late, &o).gamma, 2.0);
+
+  // A strict load refuses what the payload's load recovers from, as it
+  // refuses the icon's own.
+  o = GIMG_LOAD_OPTIONS_INIT;
+  o.strict = 1;
+  EXPECT_EQ(decode_with(doubled, &o).load, GIMG_ERR_CORRUPT);
+  EXPECT_EQ(decode_with(late, &o).load, GIMG_ERR_CORRUPT);
+  const Decoded fine = decode_with(clean, &o);
+  EXPECT_EQ(fine.load, GIMG_OK);
+  EXPECT_EQ(fine.decode, GIMG_OK);
+  o.strict = 0;
+  EXPECT_EQ(decode_with(doubled, &o).load, GIMG_OK);
+}
+
+TEST(IcoNested, ABmpWrappersPayloadAlreadyHadTheLoadOptions) {
+  Bytes twice = gama(100000);
+  const Bytes second = gama(50000);
+  twice.insert(twice.end(), second.begin(), second.end());
+  const Bytes png = png_with(twice);
+  Bytes bmp = {'B', 'M'};
+  auto le = [&bmp](uint32_t v, int n) {
+    for (int k = 0; k < n; k++) {
+      bmp.push_back((uint8_t)(v >> (8 * k)));
+    }
+  };
+  for (uint32_t v : {54u + (uint32_t)png.size(), 0u, 54u, 40u, 2u, 2u}) {
+    le(v, 4);
+  }
+  le(1, 2);
+  le(0, 2);
+  le(5, 4); // BI_PNG
+  le((uint32_t)png.size(), 4);
+  for (int k = 0; k < 4; k++) {
+    le(0, 4);
+  }
+  bmp.insert(bmp.end(), png.begin(), png.end());
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  EXPECT_DOUBLE_EQ(decode_with(bmp, &o).gamma, 1.0);
+  o.png_duplicate_chunk = GIMG_PNG_DUPLICATE_CHUNK_LAST;
+  EXPECT_DOUBLE_EQ(decode_with(bmp, &o).gamma, 2.0);
+  o.strict = 1;
+  EXPECT_EQ(decode_with(bmp, &o).load, GIMG_ERR_CORRUPT);
+}
+
+TEST(IcoNested, TheResolverIsAskedAtTheLoadForADibsLinkedProfile) {
+  // A V5 DIB naming a profile: the BMP fixture without its file header.
+  std::ifstream in(std::string(GIMG_TEST_DATA_ICO) +
+          "/../bmp/bmp_4x4_v5_linked_profile.bmp",
+      std::ios::binary);
+  ASSERT_TRUE(in);
+  Bytes bmp((std::istreambuf_iterator<char>(in)),
+      std::istreambuf_iterator<char>());
+  const Bytes icon =
+      icon_of(Bytes(bmp.begin() + 14, bmp.end()), 4, bmp[14 + 14]);
+  LinkedProfile st;
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  const Decoded bare = decode_with(icon, &o);
+  ASSERT_EQ(bare.load, GIMG_OK);
+  ASSERT_EQ(bare.decode, GIMG_OK);
+  EXPECT_EQ(bare.icc, 0u);
+  o.icc_resolver = linked_resolver;
+  o.icc_resolver_user = &st;
+  const Decoded with = decode_with(icon, &o);
+  ASSERT_EQ(with.decode, GIMG_OK);
+  EXPECT_EQ(with.icc, st.profile.size());
+  // Once, at the load: the pointers are not kept for the decode.
+  EXPECT_EQ(st.calls, 1);
+}
+
 int main(int argc, char ** argv) {
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

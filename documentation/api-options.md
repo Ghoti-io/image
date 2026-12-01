@@ -211,6 +211,15 @@ checked, @ref api_options_struct_header).
 | `icc_resolver_user` | Passed to `icc_resolver` untouched. |
 | `_reserved` | Reserved; zero. Any other byte is `GIMG_ERR_INVALID` (@ref api_options_values). |
 
+A file held inside another is loaded with the caller's options: a BMP's
+`BI_PNG` or `BI_JPEG` stream and an OS/2 array's entries at the load, an
+icon's payloads at their decode (and at the load when it is strict or has an
+`icc_resolver`; see \ref format_ico "ICO and CUR"). A TIFF's JPEG strips and
+tiles are coded data of the page, not files: they are decoded under the decode
+options (`strict`, `jpeg_chroma_upsampling`,
+`jpeg_zero_fill_truncated_scans`, `jpeg_hierarchical_unclamped`) and the
+load's limits.
+
 Used by `gimg_doc_load()`.
 
 ## Save options

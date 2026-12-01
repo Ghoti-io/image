@@ -68,6 +68,9 @@ void gimg_ico_free_doc_state(GIMG_Codec * codec, void * codec_private) {
     return;
   }
   const GIMG_Allocator * alloc = state->allocator;
+  for (size_t i = 0; state->entries && i < state->entry_count; i++) {
+    gimg_free(alloc, state->entries[i].linked_icc);
+  }
   gimg_free(alloc, state->entries);
   gimg_free(alloc, state->file_bytes);
   gimg_free(alloc, state);
@@ -80,7 +83,6 @@ GIMG_NODISCARD GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * strea
     return GIMG_ERR_INTERNAL;
   }
   *out_doc = NULL;
-  (void)options;
 
   const GIMG_Allocator * alloc = gimg_alloc_or_default(codec->allocator);
   size_t file_size = gimg_stream_size(stream);
@@ -206,6 +208,16 @@ GIMG_NODISCARD GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * strea
   state->entries = entries;
   state->file_bytes = bytes;
   state->file_size = file_size;
+  if (options) {
+    state->load = *options;
+  }
+  else {
+    gimg_load_options_default(&state->load);
+  }
+  state->load.limits = NULL;
+  state->load.jpeg_tables = NULL;
+  state->load.icc_resolver = NULL;
+  state->load.icc_resolver_user = NULL;
 
   GIMG_Doc * doc = NULL;
   r = gimg_doc_create_with_allocator(alloc, &doc);
@@ -232,6 +244,19 @@ GIMG_NODISCARD GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * strea
     gimg_doc_destroy(doc);
     gimg_ico_free_doc_state(codec, state);
     return r;
+  }
+
+  // What the payloads' own loads say and ask, when the caller's options
+  // need it said or asked now.
+  if (options && (options->strict || options->icc_resolver)) {
+    for (size_t i = 0; i < state->entry_count && r == GIMG_OK; i++) {
+      r = gimg_ico_probe_payload(state, i, options, diagnostics);
+    }
+    if (r != GIMG_OK) {
+      gimg_doc_destroy(doc);
+      gimg_ico_free_doc_state(codec, state);
+      return r;
+    }
   }
 
   doc->loaded_by_codec = codec;

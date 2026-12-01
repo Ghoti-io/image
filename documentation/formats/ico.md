@@ -100,6 +100,18 @@ with the result its own `cause` names.
 | `GIMG_ICO_PAYLOAD_DIB` | every entry as a 32-bpp DIB with AND mask; a raster that is not 8-bit interleaved gray, RGB or RGBA (planar, float, CMYK) is `GIMG_ERR_UNSUPPORTED`; a raster's colour is reported dropped, since the DIB's `BITMAPINFOHEADER` has no colour fields |
 | `GIMG_ICO_PAYLOAD_PNG` | every entry as a PNG |
 
+**The load options reach the payloads.** An entry is loaded, when it is
+decoded, with the options the icon was loaded with (`png_duplicate_chunk`,
+`png_misplaced_chunk`, `png_apng_extra_frames` and the rest) under the
+decode's limits and decode options. `GIMG_Load_Options.strict` also holds the
+payloads: a strict load of an icon loads each PNG and DIB payload and refuses
+what their loads recover from, naming the entry; a payload that does not load
+at all is, as without strict, the decode's to refuse. An `icc_resolver` is
+asked at the icon's load for a DIB entry that names a profile, and its answer
+is what every decode of that entry attaches: the resolver and its pointer are
+not kept past the load. Until 2026-12-01 every payload was loaded with the
+default options.
+
 **Colour.** An icon's colour is its payload's: a DIB entry is a
 `BITMAPINFOHEADER`, which says nothing of colour, and a PNG entry states it as
 \ref format_png "PNG"'s *Color on save* does (`sRGB`, `cHRM` and `gAMA`,

@@ -82,6 +82,10 @@ typedef struct {
   uint16_t hotspot_x;
   uint16_t hotspot_y;
   gimg_ico_payload_kind_t kind;
+  /** The profile the caller's icc_resolver gave, at load, for a DIB payload
+   * that names one; owned, or NULL. */
+  unsigned char * linked_icc;
+  size_t linked_icc_size;
 } gimg_ico_entry_t;
 
 /** Document state owned by the codec from load until free_doc_private. */
@@ -94,6 +98,10 @@ typedef struct {
    * original file — held so decode does not need the load stream. */
   unsigned char * file_bytes;
   size_t file_size;
+  /** The options the icon was loaded with, which its payloads are loaded
+   * with: what to make of their chunks and bytes. The limits, the tables and
+   * the resolver are not kept: their pointers are only the load's. */
+  GIMG_Load_Options load;
 } gimg_ico_doc_state_t;
 
 /** Post-magic probe: count in range and first entry inside the file. */
@@ -103,6 +111,20 @@ int gimg_ico_probe(
 GIMG_NODISCARD GIMG_Result gimg_ico_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc);
+
+/**
+ * Load the payload of entry @p index of @p state, at the icon's load, as a
+ * decode of it later will: for a caller whose load is strict, so that what
+ * the payload's load recovers from is reported to @p diagnostics and refused
+ * with the icon's own, and for a caller with an icc_resolver, which is asked
+ * here, while its pointers are good, and its answer kept on the entry. A
+ * payload that does not load says nothing here; its decode does.
+ *
+ * @return GIMG_OK, or GIMG_ERR_OOM.
+ */
+GIMG_NODISCARD GIMG_Result gimg_ico_probe_payload(gimg_ico_doc_state_t * state,
+    size_t index, const GIMG_Load_Options * options,
+    GIMG_Diagnostics * diagnostics);
 
 GIMG_NODISCARD GIMG_Result gimg_ico_decode(GIMG_Codec * codec, const GIMG_Item * item,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);

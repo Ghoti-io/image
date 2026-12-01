@@ -218,6 +218,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st
       dopts.strict = options->strict;
       dopts.jpeg_zero_fill_truncated_scans =
           options->jpeg_zero_fill_truncated_scans;
+      dopts.jpeg_hierarchical_unclamped = options->jpeg_hierarchical_unclamped;
       diag = options->diagnostics;
       dopts.diagnostics = diag;
     }

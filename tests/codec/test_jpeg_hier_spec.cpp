@@ -1002,6 +1002,84 @@ TEST(JpegHierSpec, ANonDifferentialDctFrameIsClampedBeforeItIsAReference) {
   }
 }
 
+namespace {
+
+/** A little-endian, one-strip TIFF of 8-bit gray whose strip is @p jpeg. */
+Bytes tiff_of_jpeg(const Bytes & jpeg, uint32_t w, uint32_t h) {
+  const size_t entries = 9;
+  const uint32_t strip_at = 8u + 2u + 12u * entries + 4u;
+  Bytes t = {'I', 'I', 42, 0, 8, 0, 0, 0};
+  auto le = [&t](uint32_t v, int n) {
+    for (int k = 0; k < n; k++) { t.push_back((uint8_t)(v >> (8 * k))); }
+  };
+  auto tag = [&](uint16_t id, uint16_t type, uint32_t value) {
+    le(id, 2); le(type, 2); le(1, 4); le(value, 4);
+  };
+  le(entries, 2);
+  tag(256, 4, w);
+  tag(257, 4, h);
+  tag(258, 3, 8);
+  tag(259, 3, 7);
+  tag(262, 3, 1);
+  tag(273, 4, strip_at);
+  tag(277, 3, 1);
+  tag(278, 4, h);
+  tag(279, 4, (uint32_t)jpeg.size());
+  le(0, 4);
+  t.insert(t.end(), jpeg.begin(), jpeg.end());
+  return t;
+}
+
+/** The first channel of item 0 of @p file under @p unclamped. */
+std::vector<uint8_t> first_channel(const Bytes & file, uint8_t unclamped) {
+  std::vector<uint8_t> out;
+  GIMG_Stream * s = nullptr;
+  GIMG_Doc * doc = nullptr;
+  GIMG_Raster * r = nullptr;
+  GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+  o.jpeg_hierarchical_unclamped = unclamped;
+  if (gimg_stream_create_memory(file.data(), file.size(), &s) == GIMG_OK &&
+      gimg_doc_load(s, nullptr, nullptr, &doc) == GIMG_OK &&
+      gimg_item_decode(gimg_doc_item(doc, 0), &o, &r) == GIMG_OK) {
+    const size_t n = gimg_raster_format(r)->channel_count;
+    const uint8_t * px = (const uint8_t *)gimg_raster_pixels_const(r);
+    for (uint32_t y = 0; y < gimg_raster_height(r); y++) {
+      for (uint32_t x = 0; x < gimg_raster_width(r); x++) {
+        out.push_back(px[y * gimg_raster_stride_bytes(r) + x * n]);
+      }
+    }
+  }
+  gimg_raster_destroy(r);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+} // namespace
+
+TEST(JpegHierSpec, ATiffStripsDecodeTakesTheUnclampedOption) {
+  // The option reaches the JPEG inside a TIFF as it reaches one on its own.
+  // Until 2026-12-01 a strip was always decoded with the default.
+  Seq q;
+  q.precision = 8;
+  q.sampling = {{1, 1}};
+  q.w = 31;
+  q.h = 19;
+  HFrame base = dct_frame(q, Kind::Sequential, false, false, false, {0}, 16, 10, 300);
+  dc_only(base, 8, 301);
+  q.frames.push_back(base);
+  const auto full = picture(1, 31, 19, 8, 302);
+  q.frames.push_back(lossless_frame(q, true, true, true, {0}, 31, 19, full, 0, 0, 0));
+  const Bytes jpeg = write(q);
+  const std::vector<uint8_t> clamped = first_channel(jpeg, 0);
+  const std::vector<uint8_t> unclamped = first_channel(jpeg, 1);
+  ASSERT_EQ(clamped.size(), 31u * 19u);
+  ASSERT_NE(clamped, unclamped) << "the base never left the range: no control";
+  const Bytes tiff = tiff_of_jpeg(jpeg, 31, 19);
+  EXPECT_EQ(first_channel(tiff, 0), clamped);
+  EXPECT_EQ(first_channel(tiff, 1), unclamped);
+}
+
 TEST(JpegHierSpec, TheContextRuleOfH1232ConditionsMagnitudesOnALargeDifferenceAbove) {
   // H.1.2.3.2: X1_Context(Db) is 100 when the difference above is zero or
   // small, and 129 when it is large, positive or negative. With L
