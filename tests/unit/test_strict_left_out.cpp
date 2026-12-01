@@ -135,16 +135,23 @@ struct Swept {
  * Fail each allocation of a clean strict call on @p file in turn. A strict
  * call must never say GIMG_ERR_CORRUPT; where the lenient call at the same
  * allocation dropped the part with @p sentence, the strict one must say
- * GIMG_ERR_OOM.
+ * GIMG_ERR_OOM. A @p damaged file is refused by a strict call as
+ * GIMG_ERR_CORRUPT with nothing refused, which it may still say then; never
+ * where the lenient call dropped the part for memory.
  */
 Swept sweep(const std::string & name, const char * codec, const Bytes & file,
-    bool decode, const char * sentence) {
+    bool decode, const char * sentence, bool damaged = false) {
   Swept out;
   Failing probe;
   init(probe);
   const Outcome clean = run(codec, file, probe, true, decode);
-  EXPECT_EQ(clean.result, GIMG_OK) << name << ": passes strict";
-  EXPECT_TRUE(clean.said.empty()) << name;
+  if (damaged) {
+    EXPECT_EQ(clean.result, GIMG_ERR_CORRUPT) << name << ": damaged";
+  }
+  else {
+    EXPECT_EQ(clean.result, GIMG_OK) << name << ": passes strict";
+    EXPECT_TRUE(clean.said.empty()) << name;
+  }
   for (long n = 1; n <= probe.attempts; n++) {
     Failing fs;
     init(fs);
@@ -155,10 +162,13 @@ Swept sweep(const std::string & name, const char * codec, const Bytes & file,
     fl.fail_at = n;
     const Outcome lenient = run(codec, file, fl, false, decode);
     out.injected++;
-    EXPECT_NE(strict.result, GIMG_ERR_CORRUPT)
-        << name << ": allocation " << n << " of " << probe.attempts
-        << " refused made the strict call say the file is corrupt";
-    EXPECT_TRUE(strict.result == GIMG_OK || strict.result == GIMG_ERR_OOM)
+    if (!damaged) {
+      EXPECT_NE(strict.result, GIMG_ERR_CORRUPT)
+          << name << ": allocation " << n << " of " << probe.attempts
+          << " refused made the strict call say the file is corrupt";
+    }
+    EXPECT_TRUE(strict.result == GIMG_OK || strict.result == GIMG_ERR_OOM ||
+        (damaged && strict.result == GIMG_ERR_CORRUPT))
         << name << ": allocation " << n << ": " << (int)strict.result;
     if (lenient.result == GIMG_OK && says(lenient, sentence)) {
       out.dropped_for_memory++;
@@ -182,7 +192,8 @@ Bytes read_file(const std::string & path) {
 TEST(StrictLeftOut, AJpegThumbnailDroppedForMemoryIsOomUnderStrict) {
   long total = 0;
   for (const gimg_test::Thumbnail_file & f : gimg_test::thumbnail_files(true)) {
-    const Swept s = sweep(f.name, "jpeg", f.bytes, false, thumbnail_memory);
+    const Swept s =
+        sweep(f.name, "jpeg", f.bytes, false, thumbnail_memory, f.damaged);
     std::printf("  %s: %ld allocations refused, %ld dropped the thumbnail\n",
         f.name.c_str(), s.injected, s.dropped_for_memory);
     // Every form has an allocation of its own whose refusal drops it, so a

@@ -3137,6 +3137,21 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
 
     // 3) Compression=7: TIFF TechNote 2 JPEG (reassembled or single strip)
     if (!thumb_added) {
+      // Exif 2.3 4.6.5 defines Compression 1 and 6 for IFD1, and 7 is none
+      // of them: the file is damaged whether or not the thumbnail can then
+      // be read, so this is said first. It is read as TechNote 2 has it
+      // where it can be (one strip, with its JPEGTables), which is the
+      // reading every reader that takes it gives; strict refuses it. Until
+      // 2026-11-30 it was read without a word.
+      gimg_exif_tiff_jpeg_parts_t tn2_parts;
+      if (gimg_exif_tiff_jpeg_parts(exif_tiff, exif_tiff_len, &tn2_parts) !=
+              GIMG_ERR_INTERNAL &&
+          tn2_parts.compression_7) {
+        jpeg_load_warn(diagnostics, state->app1_exif_offset, 0u,
+            "the Exif thumbnail is in TIFF TechNote 2's form (IFD1 "
+            "Compression 7), which Exif 2.3 does not define for a "
+            "thumbnail; it is read as TechNote 2 has it where it can be");
+      }
       void * tiff_jpeg_buf = NULL;
       size_t tiff_jpeg_len = 0;
       const GIMG_Result tr = gimg_exif_embedded_thumbnail_tiff_jpeg(alloc,

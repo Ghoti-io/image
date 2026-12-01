@@ -490,7 +490,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
 /** @brief EXIF IFD1 thumbnail format: 0 = default (6), 1 = uncompressed,
  * 6 = JPEG, the two compressions Exif 2.3 defines for IFD1 (4.6.5). Used when
  * saving with a second doc item. TIFF TechNote 2's JPEG (Compression 7) is
- * read from a file's IFD1 but not written: Exif does not define it there.
+ * read from a file's IFD1, as damage, but not written: Exif does not
+ * define it there.
  */
 #define GIMG_EXIF_THUMB_FORMAT_DEFAULT 0
 #define GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED 1

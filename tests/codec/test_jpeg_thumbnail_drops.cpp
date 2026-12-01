@@ -229,6 +229,9 @@ struct Case {
   Bytes file;
   const char * said; ///< The one warning expected, or NULL for none.
   bool nested = false; ///< A nested JPEG load reports first.
+  /** IFD1 says Compression 7, which is said first as damage of its own
+   * (Exif 2.3 does not define it; since 2026-11-30). */
+  bool technote2 = false;
 };
 
 std::vector<Case> cases() {
@@ -302,7 +305,8 @@ std::vector<Case> cases() {
         {STRIP_BYTES, LONG, 1, 9000}};
     e.ifd1[1].value = e.data_at();
     e.tail.assign(16, 0);
-    exif("technote 2, past the block", e, unread);
+    out.push_back({"technote 2, past the block",
+        with_segment(base, 0xE1, e.payload()), unread, false, true});
   }
   // A compression none of the three readers takes.
   {
@@ -386,7 +390,14 @@ TEST(JpegThumbnailDrops, EveryDroppedThumbnailIsSaid) {
       EXPECT_EQ(lenient.severity[i], GIMG_DIAG_WARNING);
     }
     EXPECT_EQ(times, 1u);
-    EXPECT_EQ(lenient.said.size() > 1u, c.nested) << "only a nested load says more";
+    EXPECT_EQ(lenient.said.size() > 1u, c.nested || c.technote2)
+        << "only a nested load, or the TechNote 2 form, says more";
+    if (c.technote2) {
+      EXPECT_NE(lenient.said.front().find("TIFF TechNote 2's form"),
+          std::string::npos)
+          << lenient.said.front();
+      EXPECT_EQ(lenient.cause.front(), GIMG_DIAG_CAUSE_DAMAGE);
+    }
     EXPECT_GT(lenient.offset.back(), 0u) << "at the segment that holds it";
     // Every one of these breaks what Exif (or JFIF) says of its thumbnail:
     // damage, which strict refuses as CORRUPT.

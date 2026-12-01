@@ -783,9 +783,10 @@ uint16_t ifd1_compression(const Bytes & app1) {
 
 /**
  * A file's own TIFF TechNote 2 thumbnail (IFD1 Compression 7, one strip
- * holding a whole JPEG) is read. Exif 2.3 defines only 1 and 6 for IFD1 and
- * ExifTool's -validate calls a 7 there invalid, so the writer never makes
- * one: untouched, the Exif goes back as it came (the caller's metadata, not
+ * holding a whole JPEG) is read, as damage: Exif 2.3 defines only 1 and 6
+ * for IFD1, so a lenient load says so and a strict one refuses it as
+ * GIMG_ERR_CORRUPT (until 2026-11-30 it was read without a word). ExifTool's
+ * -validate calls a 7 there invalid, so the writer never makes one: untouched, the Exif goes back as it came (the caller's metadata, not
  * the writer's choice); changed, the thumbnail is written as Exif's JPEG,
  * Compression 6; and asking for 7 is refused before anything is written.
  * Until 2026-11-30 `exif_thumbnail_format` = 7 wrote it.
@@ -811,14 +812,36 @@ TEST(JpegThumbnailSave, ATechNote2ThumbnailIsReadAndRewrittenAsExifJpeg) {
   file.insert(file.end(), main.begin() + 2, main.end());
   ASSERT_EQ(ifd1_compression(p), 7u) << "the fixture";
 
-  GIMG_Doc * doc = load(file);
+  std::vector<std::string> said;
+  GIMG_Doc * doc = load(file, false, &said);
   ASSERT_NE(doc, nullptr);
   ASSERT_EQ(gimg_doc_item_count(doc), 2u) << "the TechNote 2 thumbnail is read";
+  ASSERT_FALSE(said.empty());
+  EXPECT_NE(said[0].find("TIFF TechNote 2's form (IFD1 Compression 7)"),
+      std::string::npos)
+      << "and said to be damage: " << said[0];
+  {
+    // Damage: a strict load refuses it, saying why.
+    GIMG_Stream * s = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+    GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+    o.strict = 1;
+    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+    GIMG_Doc * none = nullptr;
+    EXPECT_EQ(gimg_doc_load(s, &o, &d, &none), GIMG_ERR_CORRUPT);
+    EXPECT_EQ(none, nullptr);
+    ASSERT_EQ(d.count, 1u);
+    EXPECT_EQ(d.items[0].cause, GIMG_DIAG_CAUSE_DAMAGE);
+    EXPECT_NE(std::string(d.items[0].recommended_action).find("TechNote 2"),
+        std::string::npos);
+    gimg_diagnostics_destroy(&d);
+    gimg_stream_destroy(s);
+  }
   const std::vector<uint32_t> thumb = item_rgb(doc, 1);
   EXPECT_EQ(thumb.size(), 64u) << "8 x 8";
   {
     const Bytes out = saved(doc, nullptr);
-    GIMG_Doc * again = load(out);
+    GIMG_Doc * again = load(out, false);
     ASSERT_NE(again, nullptr);
     EXPECT_EQ(blocks(again, GIMG_JPEG_RAW_APP1_EXIF),
         blocks(doc, GIMG_JPEG_RAW_APP1_EXIF))

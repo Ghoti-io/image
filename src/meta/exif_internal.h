@@ -284,6 +284,36 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
     uint32_t * out_width, uint32_t * out_height, uint8_t * out_bits_per_sample,
     uint16_t * out_photometric, void ** out_data, size_t * out_size);
 
+/** What an IFD1 in TIFF TechNote 2's JPEG form (Compression 7) holds: see
+ * gimg_exif_tiff_jpeg_parts(). Pointers are into the blob it was read from. */
+typedef struct {
+  /** IFD1 says Compression 7 (a SHORT of one value), which Exif 2.3 does not
+   * define for a thumbnail (it defines 1 and 6, 4.6.5). */
+  bool compression_7;
+  /** StripOffsets' count (0 when absent or not SHORT or LONG): more than one
+   * is a thumbnail split across strips, each its own JPEG stream. */
+  uint32_t strip_count;
+  /** The one strip (NULL unless compression_7 and one strip of non-zero
+   * length): an interchange stream, or an abbreviated one JPEGTables
+   * completes. */
+  const unsigned char * strip;
+  size_t strip_len;
+  /** JPEGTables (tag 347) as the file holds it, or NULL. */
+  const unsigned char * tables;
+  size_t tables_len;
+} gimg_exif_tiff_jpeg_parts_t;
+
+/**
+ * Read IFD1 of @p tiff for a TechNote 2 thumbnail's parts (Compression 7,
+ * its strips, JPEGTables), without copying. *@p out is zeroed first; a blob
+ * with no IFD1, or an IFD1 of another compression, leaves it so but for
+ * strip_count.
+ * @return GIMG_OK; GIMG_ERR_CORRUPT when the directories, a JPEGTables past
+ *   the blob, or a Compression 7 strip past it cannot be read.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_parts(const void * tiff,
+    size_t size, gimg_exif_tiff_jpeg_parts_t * out);
+
 /**
  * Get embedded TIFF TechNote 2 JPEG thumbnail (IFD1 Compression=7) if present.
  * When JPEGTables (tag 347) is present, reassembles one stream (SOI + tables +

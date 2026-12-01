@@ -30,6 +30,8 @@
  * which the writer does not make (Exif 2.3 does not define Compression 7 for
  * IFD1) and which is put into a written file's Exif by hand; each is checked
  * to load with its thumbnail, so a test over them has a thumbnail to lose.
+ * The TechNote 2 one is damage for that reason (Thumbnail_file.damaged): a
+ * lenient load reads it and says so, and a strict one refuses it.
  *
  * Shared by the allocation-failure sweeps, which need the forms the fixture
  * tree has no file of.
@@ -57,6 +59,11 @@ namespace gimg_test {
 struct Thumbnail_file {
   std::string name;
   std::vector<uint8_t> bytes;
+  /** The file is damaged by its specification's reading - the TechNote 2
+   * form, which Exif 2.3 does not define for IFD1 - so a strict load
+   * refuses it as GIMG_ERR_CORRUPT and a lenient one says so (since
+   * 2026-11-30). */
+  bool damaged = false;
 };
 
 /** @p doc saved as a JPEG with @p options, as the bytes of a file. */
@@ -133,7 +140,7 @@ inline std::vector<Thumbnail_file> thumbnail_files(bool with_compressed) {
     gimg_doc_destroy(doc);
     EXPECT_TRUE(exif_test::replace_jpeg_exif(
         file, exif_test::make_exif_with_tiff_jpeg_thumbnail({}, strip)));
-    out.push_back({"exif thumbnail, technote 2", file});
+    out.push_back({"exif thumbnail, technote 2", file, true});
   }
   // APP0 segments as they arrive in a file: kept whole by the writer.
   std::vector<uint8_t> jfif = {'J', 'F', 'I', 'F', 0, 1, 2, 0, 0, 1, 0, 1, 2, 2};
