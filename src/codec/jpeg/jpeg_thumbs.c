@@ -492,8 +492,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
   if (kind < 0 || scans == 0u) {
     return GIMG_ERR_CORRUPT;
   }
-  // Huffman coded: SOF0-3. A lossless frame (SOF3) reads DC tables only and
-  // takes no default for them.
+  // Huffman coded: SOF0-3. A lossless frame (SOF3) reads DC tables only.
   const bool huffman = kind >= 0 && kind <= 3;
   // Room for the stream and, before each scan, a DHT of up to eight tables.
   size_t room = 0;
@@ -563,11 +562,12 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
             gimg_free(alloc, o);
             return GIMG_ERR_CORRUPT;
           }
-          // The decoder's one rule: installed before the scan, else the
-          // stream's later definition, else Annex K's by class and number.
+          // The decoder's one rule: installed before the scan, else Annex
+          // K's by class and number, else (numbers 2 and 3) the stream's
+          // later definition.
           jpeg_huff_def_t used = {NULL, 0};
           switch (gimg_jpeg_huff_source(cur[c][id].def != NULL,
-              last[c][id].def != NULL, !lossless, c, id)) {
+              last[c][id].def != NULL, c, id)) {
           case GIMG_JPEG_HUFF_IN_FORCE:
             continue;
           case GIMG_JPEG_HUFF_LATER:

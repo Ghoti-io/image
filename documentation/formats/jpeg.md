@@ -530,8 +530,8 @@ marker's second byte.
 | With `jpeg_zero_fill_truncated_scans`, a scan's data runs out, or holds a bit pattern no code matches, and is decoded as zero bits (one warning per scan) | decode | `0xDA` | the marker that ends the scan's data, or where the pattern is |
 | A restart marker is missing where a restart interval ends; decoding goes on, and a later one is taken where it turns up | decode | `0xD0` | where the marker should have been |
 | A restart marker is out of turn (B.2.1 numbers them 0 to 7 in order); it is taken as the next interval's | decode | `0xD0` | the marker |
-| A scan reads a Huffman table no DHT defined, and T.81 Annex K's is used by class and number: DC table 0 Table K.3, DC 1 Table K.4, AC 0 Table K.5, AC 1 Table K.6 ("a scan reads AC Huffman table 1 and no DHT defined one; T.81 Annex K's Table K.6 (chrominance AC), which motion-JPEG streams leave to the reader, was used in its place"). T.81 gives Huffman tables no default (4.8) and B.2.3 has a scan's tables installed before it, so the stream is incomplete: damage, reported once per table per scan. This is the motion-JPEG convention, whose frames carry no DHT at all, and libjpeg-turbo's djpeg reads a sequential frame so, to the same samples. Every DCT frame: one scan or several, 8 or 12 bits, hierarchical, and progressive, where djpeg refuses the stream (a refusal is not a reading). Not a lossless frame (Annex K's tables stop at category 11, a lossless difference reaches 16; djpeg refuses it too), and not tables 2 and 3, which no convention gives: such a scan is refused. A table a scan does not read - the AC table a progressive DC scan names, the DC table an AC scan or a DC refinement names - is neither wanted nor reported. Until 2026-11-30 only an AC table was recovered, always with Table K.5, and a frame of one scan (the motion-JPEG case) was refused | decode | `0xC4` | the scan's data |
-| A scan reads a Huffman table no DHT defined before it, and one after it does; that definition is used (the last in the file; "a scan reads an AC Huffman table that no DHT defined before it (T.81 B.2.3 has it installed by then); the definition after it was used"). Damage. Every Huffman frame, lossless included. djpeg reads a sequential one otherwise - with Annex K's tables, as if none were defined, since none was by the scan - and refuses a progressive one. A table installed before the scan and defined again after it is read as installed (B.2.4.2), with nothing said; until 2026-11-30 a frame of one scan took the later one, and a later definition was used without a word | decode | `0xC4` | the scan's data |
+| A scan reads Huffman table 0 or 1 that no DHT defined before it, and T.81 Annex K's is used by class and number: DC table 0 Table K.3, DC 1 Table K.4, AC 0 Table K.5, AC 1 Table K.6 ("a scan reads AC Huffman table 1 and no DHT defined one before it (T.81 B.2.3); T.81 Annex K's Table K.6 (chrominance AC), the motion-JPEG convention, was used"). T.81 gives Huffman tables no default (4.8), calls the result unpredictable (B.2.4.2) and has a scan's tables installed before it (B.2.3), so the stream is incomplete: damage, reported once per table per scan. This is the motion-JPEG convention, whose frames carry no DHT at all. A DHT that defines the table only after the scan is not used for that scan (a definition serves the scans after it, B.2.4.2). Every Huffman frame: one scan or several, 8 or 12 bits, hierarchical, progressive and lossless. A table a scan does not read - the AC table a progressive DC scan names, the DC table an AC scan or a DC refinement names - is neither wanted nor reported. What other decoders do, each asked as a black box on files built byte by byte: libjpeg-turbo's djpeg (2.1.5 and 3.0.4) reads a sequential DCT frame so, to the same samples, with or without the late DHT, and refuses a progressive or lossless one; libavcodec 7.1.5 reads every frame so, lossless included; Go 1.27 `image/jpeg` and image-rs `jpeg-decoder` 0.3.2 refuse both forms; stb_image reads the file as if it had no table. None of them uses the later definition. A refusal is not a reading | decode | `0xC4` | the scan's data |
+| A scan reads Huffman table 2 or 3 that no DHT defined before it, and one after it does; that definition is used (the last; "a scan reads an AC Huffman table that no DHT defined before it (T.81 B.2.3 has it installed by then); the definition after it was used"). Damage. No convention gives these numbers a table, none of the decoders above reads such a file with either, and where no definition follows the scan is refused. A table installed before the scan and defined again after it is read as installed (B.2.4.2), with nothing said | decode | `0xC4` | the scan's data |
 | A component of the frame is coded by no scan; it decodes as zero (a sample of 0 in a single-scan frame, a coefficient of 0, so mid-gray, in a multi-scan one) | decode | 0 | 0 |
 | Bytes that are neither a marker nor fill come between two segments; they are skipped | load | the marker after them | where they start |
 | A restart marker or a second SOI outside any scan; it is ignored | load | `0xD0`-`0xD7`, `0xD8` | the marker |
@@ -631,10 +631,10 @@ writes it there again:
     them (SOI, the tables, the frame and the scan);
   - the Huffman tables the decoder read each scan with, where the stream left
     them to a reader, are written into it before that scan, by the decoder's
-    own rule (one function decides for both): the table of that number the
-    stream defines only later, or, for one it never defines, T.81 Annex K's
-    by class and number - Table K.3 for DC 0, K.4 for DC 1, K.5 for AC 0,
-    K.6 for AC 1 (see the recoveries above). A baseline thumbnail with no DHT
+    own rule (one function decides for both): for table 0 or 1, T.81 Annex
+    K's by class and number - Table K.3 for DC 0, K.4 for DC 1, K.5 for AC 0,
+    K.6 for AC 1 - and for table 2 or 3 the one the stream defines after the
+    scan (see the recoveries above). A baseline thumbnail with no DHT
     at all, the motion-JPEG form, is read and so written (until 2026-11-30 it
     was not read, and was dropped). The stream then states exactly what was
     read and needs no reader's default; libjpeg-turbo's djpeg, which refuses
@@ -652,7 +652,7 @@ writes it there again:
   No coefficient changes, and the save report says "Thumbnail form changed:
   ... from the same JPEG data, not re-encoded, so no pixel of it changed",
   adding "the Huffman tables it was read with, which its stream left to a
-  reader (T.81 Annex K's where it defined none), were supplied in it" when
+  reader (T.81 Annex K's for tables 0 and 1), were supplied in it" when
   tables were written in, and "its strips were joined into one JPEG stream, a
   restart marker at each seam" for strips. For strips whose color is
   subsampled it says "so no coefficient of it changed" instead, and that a

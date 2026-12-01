@@ -373,24 +373,24 @@ const char * gimg_jpeg_huff_recovery_text(
     return NULL;
   }
   static const char * const text[2][2] = {
-      {"a scan reads DC Huffman table 0 and no DHT defined one; T.81 Annex "
-       "K's Table K.3 (luminance DC), which motion-JPEG streams leave to the "
-       "reader, was used in its place",
-          "a scan reads DC Huffman table 1 and no DHT defined one; T.81 Annex "
-          "K's Table K.4 (chrominance DC), which motion-JPEG streams leave to "
-          "the reader, was used in its place"},
-      {"a scan reads AC Huffman table 0 and no DHT defined one; T.81 Annex "
-       "K's Table K.5 (luminance AC), which motion-JPEG streams leave to the "
-       "reader, was used in its place",
-          "a scan reads AC Huffman table 1 and no DHT defined one; T.81 Annex "
-          "K's Table K.6 (chrominance AC), which motion-JPEG streams leave to "
-          "the reader, was used in its place"},
+      {"a scan reads DC Huffman table 0 and no DHT defined one before it "
+       "(T.81 B.2.3); T.81 Annex K's Table K.3 (luminance DC), the "
+       "motion-JPEG convention, was used",
+          "a scan reads DC Huffman table 1 and no DHT defined one before it "
+          "(T.81 B.2.3); T.81 Annex K's Table K.4 (chrominance DC), the "
+          "motion-JPEG convention, was used"},
+      {"a scan reads AC Huffman table 0 and no DHT defined one before it "
+       "(T.81 B.2.3); T.81 Annex K's Table K.5 (luminance AC), the "
+       "motion-JPEG convention, was used",
+          "a scan reads AC Huffman table 1 and no DHT defined one before it "
+          "(T.81 B.2.3); T.81 Annex K's Table K.6 (chrominance AC), the "
+          "motion-JPEG convention, was used"},
   };
   return text[tc][th];
 }
 
 void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
-    const gimg_jpeg_scan_t * scan, unsigned tc, unsigned th, bool annex_k,
+    const gimg_jpeg_scan_t * scan, unsigned tc, unsigned th,
     const unsigned char ** table, size_t * len,
     gimg_jpeg_huff_source_t * source) {
   *table = NULL;
@@ -403,18 +403,18 @@ void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
   // most recently defined before it), and the last definition in the stream.
   const unsigned char * at = tc ? scan->huff_ac[th] : scan->huff_dc[th];
   const size_t at_len = tc ? scan->huff_ac_len[th] : scan->huff_dc_len[th];
-  const unsigned char * last = tc ? state->huff_ac[th] : state->huff_dc[th];
-  const size_t last_len = tc ? state->huff_ac_len[th] : state->huff_dc_len[th];
-  *source = gimg_jpeg_huff_source(at && at_len > 0u, last && last_len > 0u,
-      annex_k, tc, th);
+  const unsigned char * later = tc ? state->huff_ac[th] : state->huff_dc[th];
+  const size_t later_len = tc ? state->huff_ac_len[th] : state->huff_dc_len[th];
+  *source = gimg_jpeg_huff_source(
+      at && at_len > 0u, later && later_len > 0u, tc, th);
   switch (*source) {
   case GIMG_JPEG_HUFF_IN_FORCE:
     *table = at;
     *len = at_len;
     break;
   case GIMG_JPEG_HUFF_LATER:
-    *table = last;
-    *len = last_len;
+    *table = later;
+    *len = later_len;
     break;
   case GIMG_JPEG_HUFF_ANNEX_K:
     *table = gimg_jpeg_annex_k_table(tc, th, len);
@@ -427,7 +427,7 @@ void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
 
 GIMG_NODISCARD GIMG_Result gimg_jpeg_scan_huff_tables(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
-    const gimg_jpeg_scan_t * scan, bool progressive, bool annex_k,
+    const gimg_jpeg_scan_t * scan, bool progressive,
     gimg_jpeg_huff_table_t dc[4], gimg_jpeg_huff_table_t ac[4]) {
   bool reads[2] = {false, false};
   gimg_jpeg_scan_reads_huffman(
@@ -438,16 +438,14 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_scan_huff_tables(
   for (uint8_t c = 0; c < scan->comp_count; c++) {
     const unsigned ids[2] = {scan->dc_tbl[c], scan->ac_tbl[c]};
     for (unsigned k = 0; k < 2u; k++) {
-      if (!out[k]) {
+      // A table the scan does not read is not wanted, defined or not.
+      if (!out[k] || !reads[k]) {
         continue;
       }
       const unsigned id = ids[k];
       if (id > 3u) {
         // B.2.3: Td and Ta select one of four destinations.
-        if (reads[k]) {
-          return GIMG_ERR_CORRUPT;
-        }
-        continue;
+        return GIMG_ERR_CORRUPT;
       }
       if (done[k][id]) {
         continue;
@@ -456,23 +454,11 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_scan_huff_tables(
       const unsigned char * t = NULL;
       size_t n = 0;
       gimg_jpeg_huff_source_t from = GIMG_JPEG_HUFF_NONE;
-      // A table the scan does not read takes no default and is no recovery.
-      gimg_jpeg_scan_huff(state, scan, k, id, annex_k && reads[k], &t, &n, &from);
-      if (!t) {
-        if (reads[k]) {
-          return GIMG_ERR_CORRUPT;
-        }
-        continue;
+      gimg_jpeg_scan_huff(state, scan, k, id, &t, &n, &from);
+      if (!t || jpeg_build_huff_table(t, n, &out[k][id]) != 0) {
+        return GIMG_ERR_CORRUPT;
       }
-      if (jpeg_build_huff_table(t, n, &out[k][id]) != 0) {
-        if (reads[k]) {
-          return GIMG_ERR_CORRUPT;
-        }
-        memset(&out[k][id], 0, sizeof(out[k][id]));
-        continue;
-      }
-      const char * what = reads[k] ? gimg_jpeg_huff_recovery_text(from, k, id)
-                                   : NULL;
+      const char * what = gimg_jpeg_huff_recovery_text(from, k, id);
       if (what) {
         const GIMG_Result r = gimg_decode_recovered(options, "jpeg", 0u,
             scan->file_index, scan->file_offset, 0xC4u, what);

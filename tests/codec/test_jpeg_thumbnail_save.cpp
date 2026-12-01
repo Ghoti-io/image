@@ -1031,7 +1031,7 @@ const char * const kTn2Read = "TIFF TechNote 2's form (IFD1 Compression 7)";
 const char * const kRelabelled = "from the same JPEG data, not re-encoded, so "
                                  "no pixel of it changed";
 const char * const kReencoded = "it was re-encoded as Exif's JPEG";
-const char * const kSupplied = "(T.81 Annex K's where it defined none), were "
+const char * const kSupplied = "(T.81 Annex K's for tables 0 and 1), were "
                                "supplied in it";
 const char * const kJoined = "its strips were joined into one JPEG stream, a "
                              "restart marker at each seam";
@@ -1460,8 +1460,9 @@ TEST(JpegThumbnailSave, ABaselineTechNote2ThumbnailWithNoTablesIsRelabelledNotDr
  *    for each AC table a scan reads, numbered as the scan numbers it, and
  *    nothing for a DC-only scan; the result reads as the original did, and
  *    with no recovery;
- *  - a single-scan frame whose DHT stands after its scan (the decoder takes
- *    that later definition, and reports it) gets that table before the scan;
+ *  - a single-scan frame whose DHT stands after its scan (the decoder reads
+ *    Annex K's tables, which are the ones this stream was coded with, and
+ *    reports it) gets them before the scan;
  *  - a single-scan frame with no AC table at all (the decoder reads Annex
  *    K's by class and number since 2026-11-30; it used to refuse it) gets
  *    Table K.5 numbered 0, and reads as it did, with no recovery.
@@ -1563,7 +1564,7 @@ TEST(JpegThumbnailSave, TheTablesAScanWasReadWithAreSupplied) {
     bool rec = false;
     const std::vector<uint32_t> want = pixels(base, &rec);
     EXPECT_FALSE(rec);
-    EXPECT_EQ(pixels(late, &rec), want) << "the decoder takes the later definition";
+    EXPECT_EQ(pixels(late, &rec), want) << "the decoder reads Annex K's, which these are";
     EXPECT_TRUE(rec) << "and says so: B.2.3 wants it before the scan";
     const auto r = supply(late, &out);
     ASSERT_EQ(r.first, GIMG_OK);

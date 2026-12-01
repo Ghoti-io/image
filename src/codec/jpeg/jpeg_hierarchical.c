@@ -320,7 +320,7 @@ GIMG_NODISCARD static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_stat
   if (!f->is_arithmetic) {
     // The one rule of every DCT walk (gimg_jpeg_huff_source()).
     const GIMG_Result hr = gimg_jpeg_scan_huff_tables(
-        state, options, scan, false, true, dc_tables, ac_tables);
+        state, options, scan, false, dc_tables, ac_tables);
     if (hr != GIMG_OK) {
       return hr;
     }
@@ -605,10 +605,9 @@ GIMG_NODISCARD static GIMG_Result hier_decode_lossless_frame(
     gimg_jpeg_huff_table_t dc_tables[4];
     memset(dc_tables, 0, sizeof(dc_tables));
     if (!f->is_arithmetic) {
-      // The one rule, without Annex K's tables: they are for DCT
-      // coefficients, and a lossless difference reaches category 16.
+      // The one rule of every walk (gimg_jpeg_huff_source()).
       r = gimg_jpeg_scan_huff_tables(
-          state, options, scan, false, false, dc_tables, NULL);
+          state, options, scan, false, dc_tables, NULL);
       if (r != GIMG_OK) {
         goto fail;
       }

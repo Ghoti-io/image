@@ -298,13 +298,12 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t
       // B.2.4: the table in force is the one most recently defined before
       // this scan's entropy data, which is what the SOS snapshot holds.  A
       // frame written as several scans normally redefines it between them.
-      // Taken by the one rule of every walk (gimg_jpeg_huff_source()), but
-      // never Annex K's: they are tables for DCT coefficients, which stop at
-      // category 11 where a lossless difference reaches 16, and djpeg makes
-      // no such recovery here either.  A table defined only after the scan
-      // is read, and reported as damage.
+      // Taken by the one rule of every walk (gimg_jpeg_huff_source()).
+      // Annex K's DC tables stop at category 11, so a stream left to them
+      // codes no larger difference; libavcodec reads one so, and djpeg
+      // refuses it, which is no reading.
       r = gimg_jpeg_scan_huff_tables(
-          state, options, scan, false, false, dc_tables, NULL);
+          state, options, scan, false, dc_tables, NULL);
       if (r != GIMG_OK) {
         goto fail;
       }

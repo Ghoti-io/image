@@ -222,11 +222,11 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_baseline_extended(
   // Huffman tables.  Asking for Huffman tables here would reject every such
   // frame.  A Huffman one takes each table by the one rule every walk and the
   // table supplier share (gimg_jpeg_huff_source()): installed before the scan,
-  // else defined after it, else Annex K's by class and number, each but the
-  // first reported as damage.
+  // else Annex K's by class and number, else (numbers 2 and 3) defined after
+  // it, each but the first reported as damage.
   if (!state->is_arithmetic) {
     const GIMG_Result hr = gimg_jpeg_scan_huff_tables(
-        state, options, scan0, false, true, dc_tables, ac_tables);
+        state, options, scan0, false, dc_tables, ac_tables);
     if (hr != GIMG_OK) {
       return hr;
     }
@@ -893,11 +893,11 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t
   // Huffman tables.  Asking for Huffman tables here would reject every such
   // frame.  A Huffman one takes each table by the one rule every walk and the
   // table supplier share (gimg_jpeg_huff_source()): installed before the scan,
-  // else defined after it, else Annex K's by class and number, each but the
-  // first reported as damage.
+  // else Annex K's by class and number, else (numbers 2 and 3) defined after
+  // it, each but the first reported as damage.
   if (!state->is_arithmetic) {
     const GIMG_Result hr = gimg_jpeg_scan_huff_tables(
-        state, options, scan0, false, true, dc_tables, ac_tables);
+        state, options, scan0, false, dc_tables, ac_tables);
     if (hr != GIMG_OK) {
       return hr;
     }
@@ -1328,15 +1328,16 @@ GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_sta
     memset(ac_refine_tables, 0, sizeof(ac_refine_tables));
     // SOF10 carries no DHT segments; see the sequential path.  A Huffman
     // scan takes each table it reads by the one rule (gimg_jpeg_huff_source()):
-    // installed before it, else defined after it, else Annex K's by class and
-    // number - motion-JPEG frames are written that way, and djpeg reads a
-    // sequential one so; a progressive one it refuses, which is no reading -
-    // each but the first reported as damage.  A DC-only scan never reads its
-    // AC table, nor an AC scan or a DC refinement its DC table, so naming an
-    // undefined one there is neither refused nor a recovery.
+    // installed before it, else Annex K's by class and number - motion-JPEG
+    // frames are written that way, and djpeg reads a sequential one so; a
+    // progressive one it refuses, which is no reading - else (numbers 2 and
+    // 3) defined after it, each but the first reported as damage.  A DC-only
+    // scan never reads its AC table, nor an AC scan or a DC refinement its DC
+    // table, so naming an undefined one there is neither refused nor a
+    // recovery.
     if (!is_arithmetic) {
       const GIMG_Result hr = gimg_jpeg_scan_huff_tables(state, options, scan,
-          !sequential, true, dc_tables, ac_tables);
+          !sequential, dc_tables, ac_tables);
       if (hr != GIMG_OK) {
         return hr;
       }

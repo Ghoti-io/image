@@ -32,10 +32,14 @@
  * every DCT walk (one interleaved scan, a sequential frame of several scans,
  * twelve bits, a hierarchical frame, and a progressive frame, where djpeg
  * refuses: a refusal is not a reading), reports each such table as damage
- * and refuses it under strict. A table defined only after the scan is read
- * with that definition, and reported the same way. A lossless frame takes no
- * Annex K table (its differences reach category 16, where Annex K's stop at
- * 11, and djpeg refuses it too). Numbers 2 and 3 have no convention: refused.
+ * and refuses it under strict. A lossless frame takes them too, as
+ * libavcodec reads one (djpeg refuses it).
+ *
+ * A table 0 or 1 defined only after the scan that reads it is not used: the
+ * scan takes Annex K's, as djpeg reads a sequential one and libavcodec any
+ * (none of the decoders compared with uses the later definition). Numbers 2
+ * and 3 have no convention, and none of them reads one: refused where never
+ * defined, read with the later definition where there is one.
  *
  * Every fixture is built here byte by byte - frame, scans and entropy-coded
  * data, coded with the tables T.81 Annex K lists (transcribed below from the
@@ -117,6 +121,17 @@ const Bytes kK6 = {0x11, // Table K.6, chrominance AC
     0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA,
     0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF2, 0xF3, 0xF4,
     0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA};
+
+/** Table K.5 with symbols 0x21 and 0x51 (a run of 2 or of 5, then one extra
+ * bit either way) exchanged: the same codes, other coefficients. */
+Bytes k5_exchanged() {
+  Bytes t = kK5;
+  const auto a = std::find(t.begin() + 17, t.end(), 0x21);
+  const auto b = std::find(t.begin() + 17, t.end(), 0x51);
+  std::iter_swap(a, b);
+  return t;
+}
+const Bytes kK5x = k5_exchanged();
 
 /** Annex K's table for class @p c, number @p n by the convention (K.3, K.4,
  * K.5, K.6 for DC 0, DC 1, AC 0, AC 1). */
@@ -261,7 +276,9 @@ void segment(Bytes & b, uint8_t marker, const Bytes & payload) {
   b.insert(b.end(), payload.begin(), payload.end());
 }
 
-enum Where { kNone = 0, kFront, kLate, kFrontAndLate };
+/** Where a table's DHT stands: before the scans, behind the last one, both
+ * (the late one a decoy), or behind the first scan only. */
+enum Where { kNone = 0, kFront, kLate, kFrontAndLate, kBetween };
 enum Process { kOneScan = 0, kScanPerComponent, kProgressive };
 
 /** How to build a frame by hand. */
@@ -270,6 +287,8 @@ struct Spec {
   unsigned comps = 3;          ///< 1 or 3
   Process process = kOneScan;
   bool hierarchical = false;   ///< A one-frame hierarchical sequence (DHP).
+  /** What a DHT behind a scan holds in place of @c coded, when set. */
+  const Bytes * late_table[2][4] = {};
   /** The table numbers component c reads: td[c] for DC, ta[c] for AC. */
   unsigned td[3] = {0, 1, 1};
   unsigned ta[3] = {0, 1, 1};
@@ -343,6 +362,18 @@ Built build(const Spec & s) {
       block_of(c, k, zz[c][k]);
     }
   }
+  auto late_of = [&](unsigned c, unsigned n) -> const Bytes & {
+    return s.late_table[c][n] ? *s.late_table[c][n] : *s.coded[c][n];
+  };
+  auto emit = [&](Where at) {
+    for (unsigned c = 0; c < 2; c++) {
+      for (unsigned n = 0; n < 4; n++) {
+        if (s.where[c][n] == at) {
+          segment(b, 0xC4, dht_of(c, n, late_of(c, n)));
+        }
+      }
+    }
+  };
   auto scan = [&](const std::vector<unsigned> & comps, unsigned ss,
                   unsigned se, unsigned ah, unsigned al,
                   const std::vector<std::pair<unsigned, unsigned>> & tables,
@@ -356,6 +387,9 @@ Built build(const Spec & s) {
     segment(b, 0xDA, h);
     out.data_at.push_back(b.size());
     b.insert(b.end(), data.begin(), data.end());
+    if (out.data_at.size() == 1) {
+      emit(kBetween);
+    }
   };
   std::vector<unsigned> all;
   std::vector<std::pair<unsigned, unsigned>> all_t;
@@ -430,12 +464,10 @@ Built build(const Spec & s) {
       scan(all, 0, 0, 1, 0, t, w.done());
     }
   }
+  emit(kLate);
   for (unsigned c = 0; c < 2; c++) {
     for (unsigned n = 0; n < 4; n++) {
-      if (s.where[c][n] == kLate) {
-        segment(b, 0xC4, dht_of(c, n, *s.coded[c][n]));
-      }
-      else if (s.where[c][n] == kFrontAndLate) {
+      if (s.where[c][n] == kFrontAndLate) {
         segment(b, 0xC4, dht_of(c, n, decoy_of(*s.coded[c][n])));
       }
     }
@@ -741,52 +773,120 @@ TEST(JpegDefaultTables, AProgressiveFrameRecoversByClassAndNumberToo) {
 }
 
 /**
- * A table defined only after the scan that reads it (B.2.3 wants it before)
- * is read with that definition and reported as damage, in a progressive
- * frame - the case this library's writer cannot produce, built here: AC
- * table 0 coded with Table K.6's codes and defined behind the scans - and in
- * a single-scan one. Annex K's K.5 would read other pixels (the control: the
- * same file with that DHT taken out). A table installed before the scan and
- * defined again after it is read as installed (B.2.4.2), with no report;
- * the single-scan walk used to take the later one.
+ * A table 0 or 1 defined only after the scan that reads it (B.2.3 wants it
+ * before) is not used: the scan reads Annex K's, as djpeg and libavcodec do,
+ * and says so as damage - in every walk. The late definition is another table
+ * with the same codes (K.5 with two symbols exchanged), so the two readings
+ * give different pixels from the same bits; the control installs it before
+ * the scan and gets the other ones. Data coded with it and defined late reads
+ * as if no DHT stood anywhere. Until 2026-11-30 the later definition was
+ * used. A table installed before the scan and defined again after it is read
+ * as installed (B.2.4.2), with no report.
  */
-TEST(JpegDefaultTables, ATableDefinedOnlyAfterItsScanIsReadWithItAndReported) {
-  for (Process p : {kProgressive, kOneScan}) {
-    SCOPED_TRACE(p == kProgressive ? "progressive" : "one scan");
+TEST(JpegDefaultTables, ATableZeroOrOneDefinedOnlyAfterItsScanReadsAsAnnexKs) {
+  const struct {
+    const char * name;
+    Process process;
+    unsigned precision;
+    bool hierarchical;
+  } walks[] = {{"one scan", kOneScan, 8, false},
+      {"a scan per component", kScanPerComponent, 8, false},
+      {"progressive", kProgressive, 8, false},
+      {"twelve bits", kOneScan, 12, false},
+      {"hierarchical", kOneScan, 8, true}};
+  for (const auto & walk : walks) {
+    SCOPED_TRACE(walk.name);
     Spec s;
-    s.process = p;
-    s.coded[1][0] = &kK6;
-    const Read front = read(build(s).file);
-    ASSERT_EQ(front.decode, GIMG_OK);
-    ASSERT_TRUE(front.diags.empty());
-    EXPECT_EQ(front.px, read(build(Spec()).file).px) << "coded right";
-    Spec late = s;
+    s.process = walk.process;
+    s.precision = walk.precision;
+    s.hierarchical = walk.hierarchical;
+    const Read whole = read(build(s).file);
+    ASSERT_EQ(whole.decode, GIMG_OK);
+    ASSERT_TRUE(whole.diags.empty());
+
+    Spec late = s; // coded with K.5; the exchanged table behind the scans
     late.where[1][0] = kLate;
+    late.late_table[1][0] = &kK5x;
     const Built b = build(late);
-    expect_read_as(b.file, front.px, 1u, "AC table 0 after the scans");
+    expect_read_as(b.file, whole.px, 1u, "AC table 0 after the scans");
     const Read r = read(b.file);
     ASSERT_EQ(r.diags.size(), 1u);
-    EXPECT_EQ(r.diags[0].cause, (uint8_t)GIMG_DIAG_CAUSE_DAMAGE);
-    EXPECT_EQ(r.diags[0].offset, b.data_at[p == kProgressive ? 1 : 0])
-        << "the scan that reads it (Y's AC scan)";
-    EXPECT_NE(r.said[0].find("no DHT defined before it"), std::string::npos)
-        << r.said[0];
-    const Read k5 = read(build(without(s, 1, 0)).file);
-    EXPECT_NE(k5.px, front.px) << "control: Table K.5 reads it otherwise";
-    Spec twice = Spec();
-    twice.process = p;
+    expect_annex_k(r.diags[0], r.said[0], 1, 0,
+        b.data_at[walk.process == kProgressive ? 1 : 0]);
+
+    Spec installed = s;
+    installed.coded[1][0] = &kK5x;
+    const Read mine = read(build(installed).file);
+    ASSERT_EQ(mine.decode, GIMG_OK);
+    ASSERT_TRUE(mine.diags.empty());
+    EXPECT_EQ(mine.px, whole.px) << "coded and read with the exchanged table";
+    // K.5-coded data with the exchanged table installed in front of it.
+    Bytes swapped_in = build(s).file;
+    const auto at = std::search(
+        swapped_in.begin(), swapped_in.end(), kK5.begin(), kK5.end());
+    ASSERT_NE(at, swapped_in.end());
+    std::copy(kK5x.begin(), kK5x.end(), at);
+    const Read control = read(swapped_in);
+    ASSERT_EQ(control.decode, GIMG_OK);
+    EXPECT_NE(control.px, whole.px) << "control: the two readings differ";
+
+    Spec coded = installed; // coded with the exchanged table, defined late
+    coded.where[1][0] = kLate;
+    const Read as_k = read(build(coded).file);
+    ASSERT_EQ(as_k.decode, GIMG_OK);
+    EXPECT_EQ(as_k.px, read(build(without(installed, 1, 0)).file).px)
+        << "as if no DHT stood anywhere";
+    EXPECT_NE(as_k.px, whole.px);
+
+    Spec twice = s;
     twice.where[1][0] = kFrontAndLate; // K.5 before, K.6 after
     const Read t = read(build(twice).file);
     ASSERT_EQ(t.decode, GIMG_OK);
     EXPECT_TRUE(t.diags.empty()) << "installed before the scan: no recovery";
-    EXPECT_EQ(t.px, read(build(Spec()).file).px) << "the one installed";
+    EXPECT_EQ(t.px, whole.px) << "the one installed";
+  }
+}
+
+/**
+ * Numbers 2 and 3, which no convention gives a table: one defined only after
+ * its scan is read with that definition and reported - behind the only scan,
+ * or between a frame's scans.
+ */
+TEST(JpegDefaultTables, ATableTwoOrThreeDefinedAfterItsScanIsRead) {
+  for (unsigned n : {2u, 3u}) {
+    for (bool hierarchical : {false, true}) {
+      SCOPED_TRACE(std::string("table ") + std::to_string(n) +
+          (hierarchical ? ", hierarchical" : ""));
+      Spec s;
+      s.hierarchical = hierarchical;
+      s.td[0] = n; // coded with K.3, what coded[0][n] holds
+      s.where[0][n] = kFront;
+      const Read whole = read(build(s).file);
+      ASSERT_EQ(whole.decode, GIMG_OK);
+      ASSERT_TRUE(whole.diags.empty());
+      Spec late = s;
+      late.where[0][n] = kLate;
+      const Built b = build(late);
+      expect_read_as(b.file, whole.px, 1u, "behind the scan");
+      const Read r = read(b.file);
+      ASSERT_EQ(r.diags.size(), 1u);
+      EXPECT_EQ(r.diags[0].offset, b.data_at[0]);
+      EXPECT_NE(r.said[0].find("the definition after it was used"),
+          std::string::npos)
+          << r.said[0];
+      Spec between = s; // Y's scan reads it; its DHT stands before Cb's
+      between.process = kScanPerComponent;
+      between.where[0][n] = kBetween;
+      expect_read_as(build(between).file, whole.px, 1u, "between the scans");
+    }
   }
 }
 
 /**
  * gimg_jpeg_supply_tables() writes before each scan what the decoder read it
  * with, by the same rule: Annex K's tables numbered as the scan numbers
- * them, a later definition moved ahead of the scan. The result is an
+ * them (a later definition of one of those is not what was read), a later
+ * definition of table 2 moved ahead of the scan. The result is an
  * interchange stream that reads to the same pixels with no recovery, and
  * its DHTs are T.81's bytes.
  */
@@ -805,8 +905,11 @@ TEST(JpegDefaultTables, TheTableSupplierStatesWhatTheDecoderRead) {
   };
   Spec late_prog;
   late_prog.process = kProgressive;
-  late_prog.coded[1][0] = &kK6;
   late_prog.where[1][0] = kLate;
+  late_prog.late_table[1][0] = &kK5x;
+  Spec late_two;
+  late_two.td[0] = 2;
+  late_two.where[0][2] = kLate;
   Spec swapped;
   swapped.td[0] = swapped.ta[0] = 1;
   swapped.td[1] = swapped.ta[1] = swapped.td[2] = swapped.ta[2] = 0;
@@ -826,7 +929,8 @@ TEST(JpegDefaultTables, TheTableSupplierStatesWhatTheDecoderRead) {
          s.process = kProgressive;
          return no_dht(s);
        }()},
-      {"progressive, AC 0 after its scan", late_prog},
+      {"progressive, another AC 0 after its scan", late_prog},
+      {"DC table 2 after its scan", late_two},
   };
   for (const auto & c : cases) {
     SCOPED_TRACE(c.name);
@@ -923,21 +1027,117 @@ Bytes lossless_jpeg() {
 
 } // namespace
 
+namespace {
+
+/** A lossless frame built by hand (T.81 Annex H, predictor 1), 16 x 8 at 8
+ * bits, gray or three components: component 0 reads DC table @p td0, the
+ * others 1, coded with K.3 and K.4 (numbers 2 and 3 as K.3). */
+struct Lossless {
+  unsigned comps = 3;
+  unsigned td0 = 0;
+  Where where = kFront;   ///< Where every DHT stands (kFront, kLate, kNone).
+  const Bytes * late0 = nullptr; ///< What a late DHT for td0 holds instead.
+};
+
+Bytes lossless_by_hand(const Lossless & s) {
+  Bytes b = {0xFF, 0xD8};
+  Bytes sof = {8, 0x00, 0x08, 0x00, 0x10, (uint8_t)s.comps};
+  Bytes sos = {(uint8_t)s.comps};
+  for (unsigned c = 0; c < s.comps; c++) {
+    sof.insert(sof.end(), {(uint8_t)(c + 1), 0x11, 0x00});
+    sos.insert(sos.end(),
+        {(uint8_t)(c + 1), (uint8_t)((c ? 1u : s.td0) << 4)});
+  }
+  sos.insert(sos.end(), {1, 0, 0}); // predictor 1, no point transform
+  segment(b, 0xC3, sof);
+  auto emit = [&](Where at) {
+    if (s.where != at) {
+      return;
+    }
+    segment(b, 0xC4,
+        dht_of(0, s.td0, at == kLate && s.late0 ? *s.late0 : kK3));
+    if (s.comps == 3) {
+      segment(b, 0xC4, dht_of(0, 1, kK4));
+    }
+  };
+  emit(kFront);
+  segment(b, 0xDA, sos);
+  const Huff h[2] = {huff_of(kK3), huff_of(kK4)};
+  auto sample = [](unsigned c, unsigned x, unsigned y) {
+    return (int)((x * (3 + c) + y * 7 + (x * y) % 5 + 40 * c) & 255);
+  };
+  BitWriter w;
+  for (unsigned y = 0; y < 8; y++) {
+    for (unsigned x = 0; x < 16; x++) {
+      for (unsigned c = 0; c < s.comps; c++) {
+        const int predicted = x ? sample(c, x - 1, y)
+            : y                 ? sample(c, x, y - 1)
+                                : 128;
+        put_dc(w, h[c ? 1 : 0], sample(c, x, y) - predicted);
+      }
+    }
+  }
+  const Bytes data = w.done();
+  b.insert(b.end(), data.begin(), data.end());
+  emit(kLate);
+  b.push_back(0xFF);
+  b.push_back(0xD9);
+  return b;
+}
+
+} // namespace
+
 /**
- * A lossless frame takes no Annex K table (they stop at category 11; its
- * differences reach 16; djpeg refuses too): with no DHT it is refused, and
- * the refusal is no recovery. A table defined only after its scan is read
- * with it and reported, as in a DCT frame.
+ * A lossless frame takes the same rule: with no DHT, or with its tables only
+ * after the scan, DC 0 is Table K.3 and DC 1 Table K.4 - as libavcodec reads
+ * one; djpeg refuses it. Until 2026-11-30 the first was refused and the
+ * second read the later definition. Tables 2 and 3 keep their later
+ * definition, and are refused where never defined.
  */
-TEST(JpegDefaultTables, ALosslessFrameTakesNoAnnexKTable) {
-  const Bytes coded = lossless_jpeg();
-  const Read whole = read(coded);
+TEST(JpegDefaultTables, ALosslessFrameTakesTheSameRule) {
+  for (unsigned comps : {1u, 3u}) {
+    SCOPED_TRACE(std::to_string(comps) + " components");
+    Lossless s;
+    s.comps = comps;
+    const Read whole = read(lossless_by_hand(s));
+    ASSERT_EQ(whole.decode, GIMG_OK);
+    ASSERT_TRUE(whole.diags.empty()) << whole.said[0];
+    if (comps == 1) {
+      ASSERT_EQ(whole.px.size(), 16u * 8u);
+      EXPECT_EQ(whole.px[16 + 5], 5 * 3 + 7 + 0) << "the sample coded";
+    }
+    const size_t reports = comps == 1 ? 1u : 2u;
+    for (Where where : {kNone, kLate}) {
+      Lossless d = s;
+      d.where = where;
+      expect_read_as(lossless_by_hand(d), whole.px, reports,
+          where == kNone ? "no DHT" : "the DHTs after the scan");
+      const Read r = read(lossless_by_hand(d));
+      ASSERT_EQ(r.diags.size(), reports);
+      EXPECT_NE(r.said[0].find("Table K.3"), std::string::npos) << r.said[0];
+    }
+  }
+  Lossless two;
+  two.comps = 1;
+  two.td0 = 2;
+  const Read whole = read(lossless_by_hand(two));
   ASSERT_EQ(whole.decode, GIMG_OK);
-  ASSERT_TRUE(whole.diags.empty());
-  const Read none = read(dht_moved(coded, true));
+  two.where = kLate;
+  expect_read_as(lossless_by_hand(two), whole.px, 1u, "table 2 after the scan");
+  two.where = kNone;
+  const Read none = read(lossless_by_hand(two));
   EXPECT_EQ(none.decode, GIMG_ERR_CORRUPT);
   EXPECT_TRUE(none.diags.empty());
-  expect_read_as(dht_moved(coded, false), whole.px, 1u, "the DHT after the scan");
+
+  // The writer's own lossless files carry a table made from their
+  // differences: left to a reader they do not read as coded.
+  const Bytes ours = lossless_jpeg();
+  const Read full = read(ours);
+  ASSERT_EQ(full.decode, GIMG_OK);
+  const Read moved = read(dht_moved(ours, false));
+  const Read dropped = read(dht_moved(ours, true));
+  EXPECT_EQ(moved.decode, dropped.decode);
+  EXPECT_EQ(moved.px, dropped.px) << "the later definition is not used";
 }
 
 // ---------------------------------------------------------------------------
@@ -1015,12 +1215,12 @@ Djpeg djpeg(const Bytes & jpeg, const std::string & name) {
  * djpeg reads every sequential fixture with a table left out to the samples
  * it reads the complete one to, with no warning: each of the four tables by
  * its class and number, all four, the frame numbered the other way, a scan
- * per component, twelve bits - the convention this library now follows. It
- * refuses table 2, a progressive frame with no tables (which this library
- * reads; a refusal is not a reading) and a lossless one (as this library
- * does). A table defined only after a sequential scan it reads as Annex K's
- * - the table in force at the scan, which is none - where this library reads
- * the later definition: the one place the two differ, pinned here.
+ * per component, twelve bits - the convention this library follows. It reads
+ * a table 0 or 1 defined only after a sequential scan the same way, and so
+ * does this library. It refuses table 2 (never defined, or defined after the
+ * scan, where this library reads the later definition), and a progressive or
+ * lossless frame left without a table (which this library reads; a refusal
+ * is not a reading).
  */
 TEST(JpegDefaultTables, DjpegReadsAMissingTableAsAnnexKsByClassAndNumber) {
   if (!oracle_gate::reachable("libjpeg12")) {
@@ -1048,9 +1248,11 @@ TEST(JpegDefaultTables, DjpegReadsAMissingTableAsAnnexKsByClassAndNumber) {
     Spec whole;
   } frames[] = {{"color", Spec()}, {"gray", gray}, {"swapped", swapped},
       {"per_component", per}, {"twelve", twelve}};
+  std::vector<Bytes> complete; // djpeg's samples of each complete frame
   for (const auto & f : frames) {
     const Djpeg whole = djpeg(build(f.whole).file, std::string(f.name) + "_whole");
     clean(whole, std::string(f.name) + " whole");
+    complete.push_back(whole.px);
     std::vector<std::pair<std::string, Spec>> damaged = {
         {"none", no_dht(f.whole)}};
     for (unsigned c = 0; c < 2; c++) {
@@ -1087,24 +1289,56 @@ TEST(JpegDefaultTables, DjpegReadsAMissingTableAsAnnexKsByClassAndNumber) {
     EXPECT_EQ(read(build(no_dht(p)).file).decode, GIMG_OK) << "this library does";
   }
   {
-    const Djpeg r = djpeg(dht_moved(lossless_jpeg(), true), "lossless_none");
-    EXPECT_NE(r.status, 0);
-    EXPECT_NE(r.err.find("was not defined"), std::string::npos) << r.err;
+    Lossless s;
+    s.comps = 1;
+    const Djpeg whole = djpeg(lossless_by_hand(s), "lossless_whole");
+    clean(whole, "lossless, complete");
+    EXPECT_EQ(whole.px, read(lossless_by_hand(s)).px) << "coded right";
+    for (Where where : {kNone, kLate}) {
+      s.where = where;
+      const Djpeg r = djpeg(lossless_by_hand(s),
+          where == kNone ? "lossless_none" : "lossless_late");
+      EXPECT_NE(r.status, 0);
+      EXPECT_NE(r.err.find("was not defined"), std::string::npos) << r.err;
+    }
+  }
+  // Another AC table 0 (the same codes) defined only after the scan: djpeg
+  // reads Annex K's, and so does this library.
+  for (size_t i = 0; i < complete.size(); i++) {
+    const auto & f = frames[i];
+    if (std::string(f.name) == "swapped") {
+      continue; // its AC table 0 is the chrominance's, which codes neither symbol
+    }
+    Spec late = f.whole;
+    late.where[1][0] = kLate;
+    late.late_table[1][0] = &kK5x;
+    const std::string tag = std::string(f.name) + "_late";
+    const Djpeg r = djpeg(build(late).file, tag);
+    EXPECT_EQ(r.status, 0) << tag << ": " << r.err;
+    EXPECT_FALSE(r.px.empty()) << tag;
+    EXPECT_EQ(r.px, complete[i]) << tag << ": djpeg does not use the later one";
+    const Read ours = read(build(late).file);
+    EXPECT_EQ(ours.decode, GIMG_OK) << tag;
+    EXPECT_EQ(ours.px, read(build(f.whole).file).px) << tag << ": nor do we";
+    Spec installed = f.whole;
+    installed.coded[1][0] = &kK5x;
+    installed.where[1][0] = kLate;
+    Spec none = without(installed, 1, 0);
+    const Djpeg coded = djpeg(build(installed).file, tag + "_coded");
+    const Djpeg bare = djpeg(build(none).file, tag + "_coded_removed");
+    EXPECT_NE(coded.px, complete[i]) << tag << ": data coded with the late table";
+    EXPECT_EQ(coded.px, bare.px) << tag << ": reads as with no DHT";
+    EXPECT_EQ(read(build(installed).file).px, read(build(none).file).px) << tag;
   }
   {
-    // AC table 0 coded with K.6's codes, defined after the scan.
-    Spec s;
-    s.coded[1][0] = &kK6;
-    const Djpeg front = djpeg(build(s).file, "late_front");
-    clean(front, "late, control");
-    Spec late = s;
-    late.where[1][0] = kLate;
-    const Djpeg r = djpeg(build(late).file, "late_after");
-    const Djpeg k5 = djpeg(build(without(s, 1, 0)).file, "late_removed");
-    EXPECT_NE(r.px, front.px) << "djpeg does not read the later definition";
-    EXPECT_EQ(r.px, k5.px) << "it reads Annex K's, as if none were defined";
-    EXPECT_EQ(read(build(late).file).px, read(build(s).file).px)
-        << "where this library reads the later definition";
+    Spec two;
+    two.td[0] = 2;
+    two.where[0][2] = kLate;
+    const Djpeg r = djpeg(build(two).file, "table_two_late");
+    EXPECT_NE(r.status, 0);
+    EXPECT_NE(r.err.find("Huffman table 0x02 was not defined"), std::string::npos)
+        << r.err;
+    EXPECT_EQ(read(build(two).file).decode, GIMG_OK);
   }
   {
     // What the supplier wrote reads in djpeg as the stream it was cut from.

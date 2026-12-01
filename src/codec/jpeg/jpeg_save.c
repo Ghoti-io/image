@@ -3747,7 +3747,7 @@ typedef enum {
  *    it: the one strip by itself, byte for byte, or else behind the
  *    JPEGTables it was abbreviated against, as a reader joins them; with the
  *    Huffman tables the decoder read it with written into it where the
- *    stream left them to a reader (Annex K's where it defined none); and a
+ *    stream left them to a reader (Annex K's for tables 0 and 1); and a
  *    thumbnail split across strips joined into one frame, a restart marker at
  *    each seam. No coefficient changes.
  *  - Re-encoded as Exif's JPEG from @p thumb_item's raster - the thumbnail
@@ -3854,7 +3854,7 @@ static void jpeg_note_tn2(jpeg_tn2_t how, const gimg_jpeg_tn2_how_t * made,
           "was written as Exif's JPEG (Compression 6) from the same JPEG "
           "data, not re-encoded, so no pixel of it changed; the Huffman "
           "tables it was read with, which its stream left to a reader "
-          "(T.81 Annex K's where it defined none), were supplied in it",
+          "(T.81 Annex K's for tables 0 and 1), were supplied in it",
              NULL},
             {"Thumbnail form changed: the Exif thumbnail was in TIFF TechNote "
              "2's form (IFD1 Compression 7), which Exif 2.3 does not define; "
@@ -3862,7 +3862,7 @@ static void jpeg_note_tn2(jpeg_tn2_t how, const gimg_jpeg_tn2_how_t * made,
              "at each seam, and written as Exif's JPEG (Compression 6) from "
              "the same JPEG data, not re-encoded, so no pixel of it changed; "
              "the Huffman tables it was read with, which its stream left to "
-             "a reader (T.81 Annex K's where it defined none), were supplied "
+             "a reader (T.81 Annex K's for tables 0 and 1), were supplied "
              "in it",
                 "Thumbnail form changed: the Exif thumbnail was in TIFF "
                 "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does "
@@ -3873,7 +3873,7 @@ static void jpeg_note_tn2(jpeg_tn2_t how, const gimg_jpeg_tn2_how_t * made,
                 "decoder that interpolates subsampled color may read the rows "
                 "beside a seam a little differently from the strips read "
                 "alone; the Huffman tables it was read with, which its stream "
-                "left to a reader (T.81 Annex K's where it defined none), "
+                "left to a reader (T.81 Annex K's for tables 0 and 1), "
                 "were supplied in it"}}};
     gimg_save_loss_note_reason(GIMG_LOSS_THUMBNAIL_FORM,
         text[made->supplied ? 1 : 0][seams ? 1 : 0]

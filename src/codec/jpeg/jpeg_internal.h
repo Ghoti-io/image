@@ -1944,13 +1944,15 @@ static inline void gimg_jpeg_scan_reads_huffman(bool progressive, unsigned ss,
 typedef enum {
   /** Installed before the scan, as T.81 B.2.3 requires: no recovery. */
   GIMG_JPEG_HUFF_IN_FORCE = 0,
-  /** Defined only after the scan: the last definition of that number in the
-   * stream (damage: B.2.3 has it installed "by the time the decoder is ready
-   * to decode the current scan"). */
-  GIMG_JPEG_HUFF_LATER,
-  /** Never defined: T.81 Annex K's table by class and number
-   * (gimg_jpeg_annex_k_table(); damage: the stream is incomplete). */
+  /** Not installed before the scan, and numbered 0 or 1: T.81 Annex K's table
+   * by class and number (gimg_jpeg_annex_k_table()), whether or not a DHT
+   * after the scan defines one (damage: B.2.3 has a table installed "by the
+   * time the decoder is ready to decode the current scan"). */
   GIMG_JPEG_HUFF_ANNEX_K,
+  /** Not installed before the scan, numbered 2 or 3, which Annex K and no
+   * convention give, and defined after it in the scan's frame: the last such
+   * definition (damage likewise). */
+  GIMG_JPEG_HUFF_LATER,
   /** None: a scan that reads it is refused. */
   GIMG_JPEG_HUFF_NONE
 } gimg_jpeg_huff_source_t;
@@ -1958,23 +1960,28 @@ typedef enum {
 /**
  * The one rule by which the decoder takes, and gimg_jpeg_supply_tables()
  * states, the Huffman table of class @p tc and number @p th a scan reads:
- * the one installed before the scan (@p in_force), else the last definition
- * of that number in the stream (@p later: one defined only after the scan),
- * else - where @p annex_k allows it (a DCT frame; never a lossless one, whose
- * differences reach category 16 where Annex K's tables stop at 11, and which
- * djpeg refuses too) - T.81 Annex K's by class and number, which exists for
- * numbers 0 and 1 only; else none.
+ * the one installed before the scan (@p in_force); else, for numbers 0 and 1,
+ * T.81 Annex K's by class and number; else the definition after the scan
+ * (@p later); else none.  Every Huffman frame, lossless included.
+ *
+ * T.81 gives the second and third cases no reading (B.2.4.2: "If a table has
+ * never been defined for a particular destination ... the results are
+ * unpredictable", and a definition serves the scans after it), so the
+ * decoders compared with decide: libjpeg (djpeg) reads a sequential DCT
+ * scan's table 0 or 1 that is defined only after it as Annex K's, and
+ * libavcodec reads one so in every frame, lossless included; none of those
+ * compared reads such a table with the later definition.  For numbers 2 and 3
+ * none of them reads either form.
  */
-static inline gimg_jpeg_huff_source_t gimg_jpeg_huff_source(bool in_force,
-    bool later, bool annex_k, unsigned tc, unsigned th) {
+static inline gimg_jpeg_huff_source_t gimg_jpeg_huff_source(
+    bool in_force, bool later, unsigned tc, unsigned th) {
   if (in_force) {
     return GIMG_JPEG_HUFF_IN_FORCE;
   }
-  if (later) {
-    return GIMG_JPEG_HUFF_LATER;
+  if (tc <= 1u && th <= 1u) {
+    return GIMG_JPEG_HUFF_ANNEX_K;
   }
-  return annex_k && tc <= 1u && th <= 1u ? GIMG_JPEG_HUFF_ANNEX_K
-                                         : GIMG_JPEG_HUFF_NONE;
+  return later ? GIMG_JPEG_HUFF_LATER : GIMG_JPEG_HUFF_NONE;
 }
 
 /**
@@ -1986,24 +1993,24 @@ const char * gimg_jpeg_huff_recovery_text(
     gimg_jpeg_huff_source_t source, unsigned tc, unsigned th);
 
 /**
- * The Huffman table of class @p tc and number @p th that @p scan (of a frame
- * whose last definitions @p state holds) reads, by gimg_jpeg_huff_source()
- * with @p annex_k: *@p table and *@p len (the Tc/Th byte, counts, values;
- * NULL and 0 for none) and *@p source. A number above 3 is none.
+ * The Huffman table of class @p tc and number @p th that @p scan of the
+ * document @p state holds reads, by gimg_jpeg_huff_source(): *@p table and
+ * *@p len (the Tc/Th byte, counts, values; NULL and 0 for none) and
+ * *@p source.  A number above 3 is none.
  */
 void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
-    const gimg_jpeg_scan_t * scan, unsigned tc, unsigned th, bool annex_k,
+    const gimg_jpeg_scan_t * scan, unsigned tc, unsigned th,
     const unsigned char ** table, size_t * len,
     gimg_jpeg_huff_source_t * source);
 
 /**
  * Build into @p dc and @p ac (by table number) the Huffman tables the
  * components of @p scan read (gimg_jpeg_scan_reads_huffman() with
- * @p progressive), each by gimg_jpeg_scan_huff() with @p annex_k, and report
- * each one not installed before the scan, once per table, as damage through
- * @p options (gimg_decode_recovered(), at the scan's file index and offset,
- * tag 0xC4). A table the scan does not read is built only where one is
- * installed or defined later, and is never reported. @p dc or @p ac may be
+ * @p progressive), each by gimg_jpeg_scan_huff(), and report each one not
+ * installed before the scan, once per table, as damage through @p options
+ * (gimg_decode_recovered(), at the scan's file index and offset, tag 0xC4).
+ * A table the scan does not read is neither built nor reported. @p dc or
+ * @p ac may be
  * NULL where the caller decodes no table of that class (a lossless frame has
  * no AC table).
  * @return GIMG_OK; GIMG_ERR_CORRUPT when a table read is none, a selector is
@@ -2011,15 +2018,15 @@ void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
  */
 GIMG_NODISCARD GIMG_Result gimg_jpeg_scan_huff_tables(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
-    const gimg_jpeg_scan_t * scan, bool progressive, bool annex_k,
+    const gimg_jpeg_scan_t * scan, bool progressive,
     gimg_jpeg_huff_table_t dc[4], gimg_jpeg_huff_table_t ac[4]);
 
 /**
  * @p size bytes at @p data (one frame, as gimg_jpeg_is_interchange_stream()
  * reads them) with a DHT segment before each scan for every Huffman table the
  * scan reads that is not installed before it, as the decoder read it
- * (gimg_jpeg_huff_source(), the one rule): the stream's later definition of
- * it, or T.81 Annex K's by class and number where it defines none. So the
+ * (gimg_jpeg_huff_source(), the one rule): T.81 Annex K's by class and number
+ * for numbers 0 and 1, else the stream's later definition of it. So the
  * stream states exactly what was read and needs no reader default. A Huffman stream that needs nothing, an arithmetic
  * one, and a lossless one come back unchanged; *@p supplied says whether a
  * table was added. *@p out (allocated; caller frees) ends at EOI.
