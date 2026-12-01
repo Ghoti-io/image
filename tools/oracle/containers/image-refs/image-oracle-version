@@ -29,6 +29,7 @@ case "${1:-}" in
             printf 'libjpeg-turbo %s\n' "$(cat /opt/libjpeg-turbo.ref)" ;;
   ijg10)    printf 'jpeg-10 sha256:%s\n' "$(cat /opt/jpeg-10.ref)" ;;
   exiftool) printf 'ExifTool %s\n' "$(exiftool -ver)" ;;
+  pngcheck) printf 'pngcheck %s\n' "$(pngcheck -h 2>&1 | sed -n 's/^PNGcheck, version \([0-9.]*\) .*/\1/p' | head -1)" ;;
   *)        printf 'image-oracle-version: no such reference: %s\n' "${1:-}" >&2
             exit 2 ;;
 esac

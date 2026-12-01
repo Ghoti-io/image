@@ -64,6 +64,10 @@ case "${1:-}" in
             command -v exiftool >/dev/null 2>&1 || {
               printf 'ExifTool is not installed on this machine\n' >&2; exit 2; }
             printf 'ExifTool %s\n' "$(exiftool -ver)" ;;
+  pngcheck)
+            command -v pngcheck >/dev/null 2>&1 || {
+              printf 'pngcheck is not installed on this machine\n' >&2; exit 2; }
+            printf 'pngcheck %s\n' "$(pngcheck -h 2>&1 | sed -n 's/^PNGcheck, version \([0-9.]*\) .*/\1/p' | head -1)" ;;
   libtiffpic)
             # Deliberately not answerable here, for the reason the two below
             # are not: the corpus is fetched and digest-checked inside the

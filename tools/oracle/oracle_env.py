@@ -86,6 +86,7 @@ PROBE = {
     "libwebp": "libwebp ",
     "piexif": "piexif ",
     "exiftool": "ExifTool ",
+    "pngcheck": "pngcheck ",
     "libjpeg12": "libjpeg-turbo ",
     "ijg10": "jpeg-10 ",
     "goimage": "go-image ",

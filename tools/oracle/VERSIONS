@@ -92,3 +92,15 @@ image-rs-rd        075e65d618a323e5cb48c1d8710a2eca25d690c6
 # the check apt makes as well. The Containerfile names the version and fails
 # the build when the fetched package has another digest.
 exiftool       sha256:324fb82576c7f40b00bd007d008468efebb949eb7c746020be2d64b197060428
+
+# pngcheck, Debian's pngcheck at the same snapshot, pinned by the package's
+# bytes as exiftool is. Unlike exiftool it is a compiled program, so there is
+# one package per architecture, and the Debian revision differs between them
+# (arm64 is a binary rebuild, +b1, of the same 3.0.3-3 source). The amd64
+# digest is our own measurement of the file the snapshot serves and equals the
+# SHA256 field of the snapshot's signed Packages index for trixie main
+# binary-amd64; the arm64 digest is that index's field for binary-arm64, read
+# but not yet measured against a download. The Containerfile picks the line for
+# the architecture it is built on and fails on any other.
+pngcheck-amd64 sha256:f2a807a4d036fad733feee28157c33c8e4e4e77ff565bad0caf8e2ca7ae20b1a 3.0.3-3
+pngcheck-arm64 sha256:7eddf69b80ea97d7b06c88b1c9a562ab859b7a6dd6c20d290d70ede871a1044e 3.0.3-3+b1

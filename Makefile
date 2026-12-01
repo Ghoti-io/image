@@ -1844,6 +1844,10 @@ python3 $(CURDIR)/tools/oracle/oracle_env.py pillow && \
 printf "\033[0;30;43m\n### Verifying PNG output ###\033[0m\n\n" && \
 python3 $(CURDIR)/tests/data/png/verify_png_output.py $(TEST_OUT_PNG) && \
 printf "\033[0;32mPNG output verification passed.\033[0m\n" && \
+printf "\033[0;30;43m\n### Checking every written PNG and APNG with pngcheck ###\033[0m\n\n" && \
+python3 $(CURDIR)/tools/oracle/oracle_env.py pngcheck && \
+python3 $(CURDIR)/tests/data/png/verify_png_pngcheck.py $(TEST_OUT_ROOT) && \
+printf "\033[0;32mpngcheck verification passed.\033[0m\n" && \
 printf "\033[0;30;43m\n### Verifying JPEG output ###\033[0m\n\n" && \
 python3 $(CURDIR)/tests/data/jpeg/verify_jpeg_output.py $(TEST_OUT_JPEG) && \
 printf "\033[0;32mJPEG output verification passed.\033[0m\n" && \
@@ -2028,6 +2032,7 @@ test-quiet: test-inputs $(APP_DIR)/$(TARGET) $(TEST_EXECUTABLES) $(TEST_GATES) $
 		printf "\033[0;32m%-30s %8d %6dms PASS\033[0m\n\n" "TOTAL" "$$total_tests" "$$total_time"; \
 		$(MAKE) --no-print-directory -s test-run-examples-quiet && \
 		python3 $(CURDIR)/tests/data/png/verify_png_output.py $(TEST_OUT_PNG) && \
+		python3 $(CURDIR)/tests/data/png/verify_png_pngcheck.py $(TEST_OUT_ROOT) && \
 		python3 $(CURDIR)/tests/data/jpeg/verify_jpeg_output.py $(TEST_OUT_JPEG) && \
 		python3 $(CURDIR)/tests/data/bmp/verify_bmp_output.py $(TEST_OUT_BMP) && \
 		python3 $(CURDIR)/tests/data/gif/verify_gif_output.py $(TEST_OUT_GIF) && \
@@ -2135,10 +2140,12 @@ test-verify-structure: ## Run only the structural check of written output
 	@python3 $(CURDIR)/tests/data/verify_structure.py $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) && \
 		printf "\033[0;32mOutput structure verification passed.\033[0m\n"
 
-test-verify-png: ## Run only PNG output verification (run 'make test' for full test + verify)
+test-verify-png: ## Run only PNG output verification, pngcheck's included (run 'make test' for full test + verify)
 	@mkdir -p $(TEST_OUT_PNG)
 	@python3 $(CURDIR)/tests/data/png/verify_png_output.py $(TEST_OUT_PNG) && \
-		printf "\033[0;32mPNG output verification passed.\033[0m\n"
+		printf "\033[0;32mPNG output verification passed.\033[0m\n" && \
+		python3 $(CURDIR)/tests/data/png/verify_png_pngcheck.py $(TEST_OUT_ROOT) && \
+		printf "\033[0;32mpngcheck verification passed.\033[0m\n"
 
 test-verify-jpeg: ## Run only JPEG output verification (run 'make test' for full test + verify)
 	@mkdir -p $(TEST_OUT_JPEG)

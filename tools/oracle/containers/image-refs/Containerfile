@@ -27,7 +27,7 @@
 # below comes from a stock image whose digest could stand in for it.
 #
 # Build it with `make oracle-build`, which is:
-#   podman build -t ghoti-image-oracle-refs:deb13-9 \
+#   podman build -t ghoti-image-oracle-refs:deb13-10 \
 #       -f tools/oracle/containers/image-refs/Containerfile tools/oracle
 # The build context is tools/oracle/ rather than this directory, so that
 # VERSIONS - the file that already pinned bmplib and bmpsuite, and is read by
@@ -362,6 +362,43 @@ RUN set -eu; \
         echo "exiftool does not answer 13.25" >&2; exit 1; }; \
     cd /; rm -rf /tmp/exiftool /build/VERSIONS /var/lib/apt/lists/*
 
+# pngcheck, a PNG checker that shares no code with this library's writer or
+# with any reader above: it walks the chunks, checks every CRC, the chunk
+# order and the rules between chunks, and inflates the image data and checks
+# each row's filter byte. Pillow's verify() checks much less (it does not
+# inflate), so before this the only structural check of what the PNG writer
+# wrote was this library's own reading of it. It does not know APNG's
+# chunks, so it checks an APNG's CRCs, order and default image but not its
+# fdAT data; it predates the PNG Third Edition, so it calls cICP, mDCv and
+# cLLi unknown public chunks. tests/data/png/verify_png_pngcheck.py says how
+# the gate handles both.
+#
+# Pinned as exiftool is: Debian's package at the snapshot, its digest in
+# tools/oracle/VERSIONS (one line per architecture, since this one is compiled;
+# the third field is the package version for that architecture), fetched,
+# checked and installed from that file with dpkg. Its dependencies, libc6 and
+# zlib1g, are already in the image at the snapshot's versions.
+COPY VERSIONS /build/VERSIONS
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    line="$(awk -v k="pngcheck-$arch" '$1 == k { print $2, $3; exit }' /build/VERSIONS)"; \
+    test -n "$line" || { echo "VERSIONS has no pngcheck-$arch line" >&2; exit 1; }; \
+    want="${line%% *}"; want="${want#sha256:}"; ver="${line#* }"; \
+    mkdir -p /tmp/pngcheck && chown _apt /tmp/pngcheck && cd /tmp/pngcheck; \
+    apt-get update -qq; \
+    apt-get download "pngcheck=$ver"; \
+    deb="/tmp/pngcheck/pngcheck_$(printf '%s' "$ver" | sed 's/:/%3a/')_$arch.deb"; \
+    got="$(sha256sum "$deb" | cut -d" " -f1)"; \
+    if [ "$got" != "$want" ]; then \
+        printf 'pngcheck: VERSIONS says %s and the package is %s\n' \
+            "$want" "$got" >&2; \
+        exit 1; \
+    fi; \
+    dpkg -i "$deb"; \
+    test "$(pngcheck -h 2>&1 | sed -n 's/^PNGcheck, version \([0-9.]*\) .*/\1/p')" = "3.0.3" || { \
+        echo "pngcheck does not answer 3.0.3" >&2; exit 1; }; \
+    cd /; rm -rf /tmp/pngcheck /build/VERSIONS /var/lib/apt/lists/*
+
 # The version probe, copied in rather than written with printf inside a RUN. A
 # printf'd script puts a quoting layer between the check and the fact it
 # checks, and the first draft of `font`'s image had its \x27 escapes reach the
@@ -376,6 +413,6 @@ RUN set -eu; \
     gcc -O2 -Wall -Wextra -Werror -o /usr/local/bin/probe_tiff /build/probe_tiff.c -ltiff; \
     rm -rf /build; \
     for ref in pillow libjpeg giflib libtiff libtiffpic bmplib bmpsuite pixbuf netpbm \
-                   imagemagick icoutils libwebp piexif libjpeg12 ijg10 exiftool; do \
+                   imagemagick icoutils libwebp piexif libjpeg12 ijg10 exiftool pngcheck; do \
         /usr/local/bin/image-oracle-version "$ref"; \
     done

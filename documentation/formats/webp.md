@@ -29,7 +29,7 @@ pictures of the same sequence; a still interframe has no reference and
 is corrupt. Lossy saves are accepted by `dwebp`; rate/distortion vs
 `cwebp` is gated by `make webp-rd` at matched size. The reference is the pinned
 `libwebp` 1.5.0 image in
-`tools/oracle/containers/IMAGES` (`deb13-9`). This library does not
+`tools/oracle/containers/IMAGES` (`deb13-10`). This library does not
 contain libwebp's source.
 
 ## Normative references
