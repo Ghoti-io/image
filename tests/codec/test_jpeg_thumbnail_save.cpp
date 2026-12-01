@@ -1815,6 +1815,94 @@ TEST(JpegThumbnailSave, ATechNote2ThumbnailIsReadAndRewrittenAsExifJpeg) {
   }
 }
 
+/**
+ * A caller's Exif block with no "Exif\0\0" identifier - a bare TIFF
+ * structure - is not parsed, and PRESERVE_ALL and KEEP_RAW_ONLY write it as
+ * it is; but the writer never emits a Compression 7 IFD1, and such a block
+ * can hold one. Its IFD1 is rewritten as a document's is (here from the
+ * strip's own bytes) and reported the same way; the rest of the block, and
+ * its want of an identifier, stay. It has no item to re-encode from, so a
+ * thumbnail that cannot be relabelled (strips that are not streams) is left
+ * out of it and said. Until 2026-11-30 it went out as it came. The control:
+ * a block that is no TIFF structure goes out byte for byte, without a word.
+ */
+TEST(JpegThumbnailSave, ACallersBareExifBlockNeverCarriesCompression7Out) {
+  const Source src;
+  auto bare_tiff = [](const Bytes & tables, const std::vector<Bytes> & strips) {
+    Bytes p;
+    (void)tn2_file(tables, strips, &p);
+    return Bytes(p.begin() + 6, p.end());
+  };
+  auto save_with = [](const Bytes & block, GIMG_Meta_Policy policy,
+                       std::vector<std::string> * said) {
+    GIMG_Raster * m = raster_of(32, 16, &GIMG_PIXEL_RGBA8, 3);
+    GIMG_Doc * doc = nullptr;
+    EXPECT_EQ(gimg_doc_from_raster(m, &doc), GIMG_OK);
+    gimg_raster_destroy(m);
+    GIMG_Meta_Raw * raw = nullptr;
+    EXPECT_EQ(gimg_doc_ensure_meta_raw(doc, &raw), GIMG_OK);
+    EXPECT_EQ(gimg_meta_raw_attach(raw, "jpeg", GIMG_JPEG_RAW_APP1_EXIF,
+                  block.data(), block.size()),
+        GIMG_OK);
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.metadata_policy = policy;
+    const Bytes out = saved(doc, &o, said);
+    gimg_doc_destroy(doc);
+    std::vector<Bytes> app1;
+    for (const auto & sg : walk(out)) {
+      if (sg.first == 0xE1) {
+        app1.emplace_back(sg.second.begin() + 4, sg.second.end());
+      }
+    }
+    return app1;
+  };
+  auto as_exif = [](const Bytes & bare) {
+    Bytes p = {'E', 'x', 'i', 'f', 0, 0};
+    p.insert(p.end(), bare.begin(), bare.end());
+    return p;
+  };
+  const Bytes whole = bare_tiff({}, {src.exif_jpeg});
+  ASSERT_EQ(ifd1_compression(as_exif(whole)), 7u) << "the fixture";
+  for (GIMG_Meta_Policy policy :
+       {GIMG_META_PRESERVE_ALL, GIMG_META_KEEP_RAW_ONLY}) {
+    std::vector<std::string> said;
+    const std::vector<Bytes> app1 = save_with(whole, policy, &said);
+    ASSERT_EQ(app1.size(), 1u) << policy;
+    EXPECT_EQ(Bytes(app1[0].begin(), app1[0].begin() + 4),
+        Bytes({'M', 'M', 0, 42}))
+        << policy << ": still without the identifier";
+    const Bytes e = as_exif(app1[0]);
+    EXPECT_EQ(ifd1_compression(e), 6u) << policy;
+    EXPECT_EQ(ifd1_jpeg(e), src.exif_jpeg) << policy << ": the strip's own bytes";
+    EXPECT_TRUE(has(app1[0], std::string("Ghoti Test Camera"))) << policy;
+    EXPECT_TRUE(any_says(said, kRelabelled)) << policy;
+  }
+  {
+    // Strips that are no stream: IFD1 left out of the block, and said.
+    Bytes tables, strip;
+    split_tables(src.exif_jpeg, &tables, &strip);
+    const size_t half = strip.size() / 2;
+    const Bytes cut = bare_tiff(tables,
+        {Bytes(strip.begin(), strip.begin() + (long)half),
+            Bytes(strip.begin() + (long)half, strip.end())});
+    std::vector<std::string> said;
+    const std::vector<Bytes> app1 = save_with(cut, GIMG_META_PRESERVE_ALL, &said);
+    ASSERT_EQ(app1.size(), 1u);
+    EXPECT_FALSE(ifd1_of(as_exif(app1[0])).found) << "IFD1 left out";
+    EXPECT_TRUE(has(app1[0], std::string("Ghoti Test Camera")));
+    EXPECT_TRUE(any_says(said, "Items dropped: the Exif thumbnail was in TIFF "
+                               "TechNote 2's form"));
+  }
+  {
+    const Bytes other = {'n', 'o', 't', ' ', 'a', ' ', 'T', 'I', 'F', 'F'};
+    std::vector<std::string> said;
+    const std::vector<Bytes> app1 = save_with(other, GIMG_META_PRESERVE_ALL, &said);
+    ASSERT_EQ(app1.size(), 1u);
+    EXPECT_EQ(app1[0], other) << "the control: as it is";
+    EXPECT_FALSE(any_says(said, "Thumbnail form changed"));
+  }
+}
+
 // ---------------------------------------------------------------------------
 // What ExifTool, a reader that is not this library, makes of it
 // ---------------------------------------------------------------------------

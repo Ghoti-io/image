@@ -4834,6 +4834,73 @@ have_scan:;
             }
             write_prefixless = true;
             thumb_dropped = thumb_dropped || built != NULL;
+            // Not parsed, so not edited - except that the writer never emits
+            // a Compression 7 IFD1, and a caller's block that is a bare TIFF
+            // structure can hold one: its IFD1 is rewritten as a document's
+            // is (jpeg_exif_tn2()), the block otherwise as it is and still
+            // without the identifier. It has no item to re-encode from, so
+            // what cannot be relabelled is left out. Until 2026-11-30 it
+            // went out as it came.
+            gimg_exif_tiff_jpeg_parts_t pl;
+            if (r == GIMG_OK &&
+                gimg_exif_tiff_jpeg_parts(exif_buf, raw_exif_size, &pl) !=
+                    GIMG_ERR_INTERNAL &&
+                pl.compression_7) {
+              void * tn2_built = NULL;
+              size_t tn2_built_size = 0;
+              r = jpeg_exif_tn2(alloc, exif_buf, raw_exif_size, NULL,
+                  thumb_quality, fdct_method, quant_method, &arith_cond,
+                  &tn2_built, &tn2_built_size, &tn2, &tn2_made);
+              void * bare = NULL;
+              size_t bare_size = 0;
+              if (r == GIMG_OK) {
+                r = gimg_exif_without_ifd1(alloc, exif_buf, raw_exif_size,
+                    &bare, &bare_size);
+              }
+              void * grafted = NULL;
+              size_t grafted_size = 0;
+              if (r == GIMG_OK && tn2_built) {
+                r = gimg_exif_with_thumbnail_of(alloc, bare, bare_size,
+                    tn2_built, tn2_built_size, &grafted, &grafted_size);
+                if (r == GIMG_OK &&
+                    grafted_size > GIMG_JPEG_MAX_APP_PAYLOAD) {
+                  gimg_free(alloc, grafted);
+                  grafted = NULL;
+                }
+                if (r == GIMG_ERR_CORRUPT || r == GIMG_ERR_LIMIT) {
+                  r = GIMG_OK;
+                }
+                if (r == GIMG_OK && !grafted) {
+                  tn2 = JPEG_TN2_DROPPED; // with it the APP1 would not fit
+                }
+              }
+              gimg_free(alloc, tn2_built);
+              if (r == GIMG_ERR_CORRUPT) {
+                // A directory the parts were read from and the rest cannot
+                // be: the block is not written rather than written with 7.
+                r = GIMG_OK;
+                write_prefixless = false;
+                gimg_save_loss_note_reason(GIMG_LOSS_EXIF,
+                    "Exif dropped: the document's Exif block, which has no "
+                    "\"Exif\\0\\0\" identifier, holds a thumbnail in TIFF "
+                    "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 "
+                    "does not define and this writer does not write, and its "
+                    "directories could not be rewritten without it");
+              }
+              else if (r == GIMG_OK) {
+                jpeg_note_tn2(tn2, &tn2_made, grafted != NULL);
+                gimg_free(alloc, exif_buf);
+                exif_buf = (unsigned char *)(grafted ? grafted : bare);
+                raw_exif_size = grafted ? grafted_size : bare_size;
+                if (grafted) {
+                  gimg_free(alloc, bare);
+                }
+                bare = NULL;
+                grafted = NULL;
+              }
+              gimg_free(alloc, grafted);
+              gimg_free(alloc, bare);
+            }
           }
           else if (r == GIMG_OK) {
             const unsigned char * tiff = exif_buf + sizeof(exif_prefix);

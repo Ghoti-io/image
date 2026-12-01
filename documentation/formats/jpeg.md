@@ -673,6 +673,12 @@ writes it there again:
   it came, Compression 7, then (briefly) a stream on a reader's default
   tables was re-encoded and a split one left out.
 
+  A caller's Exif block with no "Exif\0\0" identifier, a bare TIFF
+  structure, is written as it is under `GIMG_META_PRESERVE_ALL` and
+  `GIMG_META_KEEP_RAW_ONLY` (it is not parsed), except that an IFD1 in it
+  that says Compression 7 is rewritten the same way and reported the same
+  way; it has no item to re-encode from, so one no stream can be made of is
+  left out of it. Until 2026-11-30 such a block went out as it came.
 - **Changed, from the raster.** An item given another raster
   (`gimg_item_set_raster()`), or whose raster was written to - a call to
   `gimg_raster_pixels()`, which hands out a writable pointer, or

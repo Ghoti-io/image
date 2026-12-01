@@ -384,7 +384,8 @@ One warning is not a loss: **Thumbnail form changed**, after the table's
 rows, when the JPEG writer had to write a thumbnail in another form than it
 came in. That is an Exif IFD1 thumbnail in TIFF TechNote 2's form
 (Compression 7), which Exif 2.3 does not define and the writer does not
-write, even untouched: written as Exif's JPEG (Compression 6) from the same JPEG data, the
+write, even untouched (in a caller's Exif block without the identifier
+too): written as Exif's JPEG (Compression 6) from the same JPEG data, the
 sentence says "not re-encoded, so no pixel of it changed", and that "the
 Huffman tables it was read with, which its stream left to a reader (T.81
 Annex K's where it defined none), were supplied in it" when they were, and
