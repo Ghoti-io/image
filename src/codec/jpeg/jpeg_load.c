@@ -754,87 +754,182 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_raster(
 }
 
 /**
- * Load and decode an embedded JPEG thumbnail of @p len bytes at @p data and
- * attach it to @p doc as a new last item, setting *@p added.
- *
- * A thumbnail is a convenience the main image does not depend on, so one that
- * cannot be read is dropped and the load goes on.  What its load refused is
- * kept in @p diagnostics as warnings, followed by one saying it was dropped;
- * what its decode recovered from is reported as warnings too, and kept in
- * state->thumb_logs so that decoding its item reports it again (and refuses
- * it under strict).  Every such diagnostic is restated as of that item and of
- * @p at, the file offset where @p data begins: an offset inside a thumbnail
- * becomes one in the file.  A thumbnail assembled from several pieces has no
- * single place in the file; its caller passes the offset of the segment that
- * holds it with @p exact clear, and every offset becomes that.  @p at of 0
- * means unknown.
- *
- * Every path that does not add it says so, through
- * jpeg_thumbnail_dropped(), and sets *@p reported.
- *
- * @return GIMG_OK whether or not a thumbnail was added; under strict, the
- *   GIMG_ERR_OOM or GIMG_ERR_LIMIT a thumbnail was dropped for; and another
- *   code when the document could not be left in a consistent state (a
- *   thumbnail whose recovery log could not be kept, and which could not be
- *   taken off the document again), which fails the load.
+ * One JPEG stream of @p len bytes at @p data, loaded as a nested file and
+ * decoded into *@p out (allocated from @p alloc): what its load says goes to
+ * @p diagnostics, what its decode recovered from to @p recovered.
+ * @return GIMG_OK with *@p out set, or why not.
  */
-GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
-    GIMG_Doc * doc, const GIMG_Load_Options * options,
-    GIMG_Diagnostics * diagnostics, const unsigned char * data, size_t len,
-    size_t at, int exact, int * added, int * reported) {
-  const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
-  *added = 0;
-  const size_t mark = diagnostics ? diagnostics->count : 0u;
-  // The item it becomes: the next one.
-  const size_t index = gimg_doc_item_count(doc);
+GIMG_NODISCARD static GIMG_Result jpeg_bytes_raster(
+    const GIMG_Allocator * alloc, const GIMG_Load_Options * options,
+    GIMG_Diagnostics * diagnostics, GIMG_Diagnostics * recovered,
+    const unsigned char * data, size_t len, GIMG_Raster ** out) {
+  *out = NULL;
   GIMG_Stream * stream = NULL;
   GIMG_Result r =
       gimg_stream_create_memory_with_allocator(alloc, data, len, &stream);
   if (r != GIMG_OK || !stream) {
     // A memory stream over bytes already held fails only for its own
     // allocation.
-    return jpeg_thumbnail_dropped(options, diagnostics, at,
-        r == GIMG_OK ? GIMG_ERR_OOM : r, reported);
+    return r == GIMG_OK ? GIMG_ERR_OOM : r;
   }
   GIMG_Doc * thumb_doc = NULL;
   r = gimg_jpeg_load_nested(stream, options, diagnostics, &thumb_doc);
   gimg_stream_destroy(stream);
-  GIMG_Diagnostics recovered;
-  gimg_diagnostics_default(&recovered);
-  recovered.allocator = alloc;
   if (r == GIMG_OK && (!thumb_doc || gimg_doc_item_count(thumb_doc) < 1)) {
     r = GIMG_ERR_CORRUPT; // Loaded, and nothing in it to show.
   }
   if (r == GIMG_OK) {
     GIMG_Decode_Options dopts;
     gimg_decode_options_default(&dopts);
-    dopts.diagnostics = &recovered;
+    dopts.diagnostics = recovered;
     GIMG_Raster * thumb_raster = NULL;
     r = gimg_item_decode(gimg_doc_item(thumb_doc, 0), &dopts, &thumb_raster);
     if (r == GIMG_OK && !thumb_raster) {
       r = GIMG_ERR_CORRUPT;
     }
     if (r == GIMG_OK) {
-      GIMG_Raster * copy_raster = NULL;
-      r = gimg_raster_copy_with_allocator(alloc, thumb_raster, &copy_raster);
-      gimg_raster_destroy(thumb_raster);
-      if (r == GIMG_OK && !copy_raster) {
+      r = gimg_raster_copy_with_allocator(alloc, thumb_raster, out);
+      if (r == GIMG_OK && !*out) {
         r = GIMG_ERR_OOM;
       }
-      if (r == GIMG_OK) {
-        r = gimg_doc_set_item_count(doc, index + 1u);
-        if (r == GIMG_OK) {
-          gimg_item_adopt_raster(gimg_doc_item(doc, index), copy_raster);
-          *added = 1;
-        }
-        else {
-          gimg_raster_destroy(copy_raster);
-        }
-      }
     }
+    gimg_raster_destroy(thumb_raster);
   }
   if (thumb_doc) {
     gimg_doc_destroy(thumb_doc);
+  }
+  return r;
+}
+
+/**
+ * A TIFF TechNote 2 thumbnail split across @p parts' strips, read as
+ * TechNote 2 has it: each strip its own JPEG stream (joined to JPEGTables as
+ * the one-strip reading joins it), decoded, and the strips stacked top to
+ * bottom; each strip's frame as wide as the first and as tall as
+ * RowsPerStrip, the last no taller (gimg_jpeg_tn2_strips_geometry()). Until
+ * 2026-11-30 such a thumbnail was not read at all.
+ * @return GIMG_OK with *@p out; GIMG_ERR_CORRUPT when a strip does not read
+ *   or the strips do not make one picture; GIMG_ERR_OOM.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_tn2_strips_raster(
+    const GIMG_Allocator * alloc, const GIMG_Load_Options * options,
+    GIMG_Diagnostics * diagnostics, GIMG_Diagnostics * recovered,
+    const unsigned char * tiff, size_t tiff_len,
+    const gimg_exif_tiff_jpeg_parts_t * parts, GIMG_Raster ** out) {
+  *out = NULL;
+  const uint32_t n = parts->strip_count;
+  if (n < 2u || n > GIMG_JPEG_MAX_TN2_STRIPS) {
+    return GIMG_ERR_CORRUPT;
+  }
+  GIMG_Raster * strips[GIMG_JPEG_MAX_TN2_STRIPS];
+  uint32_t w[GIMG_JPEG_MAX_TN2_STRIPS];
+  uint32_t h[GIMG_JPEG_MAX_TN2_STRIPS];
+  memset(strips, 0, sizeof(strips));
+  GIMG_Result r = GIMG_OK;
+  uint32_t total = 0;
+  for (uint32_t k = 0; k < n && r == GIMG_OK; k++) {
+    const unsigned char * strip = NULL;
+    size_t strip_len = 0;
+    r = gimg_exif_tiff_jpeg_strip(parts, tiff, tiff_len, k, &strip,
+        &strip_len);
+    void * joined = NULL;
+    size_t joined_len = 0;
+    if (r == GIMG_OK) {
+      r = gimg_exif_tiff_jpeg_join(alloc, strip, strip_len, parts->tables,
+          parts->tables_len, &joined, &joined_len);
+    }
+    if (r == GIMG_OK) {
+      r = jpeg_bytes_raster(alloc, options, diagnostics, recovered,
+          (const unsigned char *)joined, joined_len, &strips[k]);
+    }
+    gimg_free(alloc, joined);
+    if (r == GIMG_OK) {
+      w[k] = gimg_raster_width(strips[k]);
+      h[k] = gimg_raster_height(strips[k]);
+      total += h[k];
+      const GIMG_Pixel_Format * f = gimg_raster_format(strips[k]);
+      const GIMG_Pixel_Format * f0 = gimg_raster_format(strips[0]);
+      // Each raster holds its own copy of its format: compared by value.
+      if (f->channel_model != f0->channel_model ||
+          f->channel_type != f0->channel_type || f->layout != f0->layout ||
+          f->channel_count != f0->channel_count ||
+          f->alpha_form != f0->alpha_form ||
+          memcmp(f->bits_per_channel, f0->bits_per_channel,
+              sizeof(f->bits_per_channel)) != 0) {
+        r = GIMG_ERR_CORRUPT; // one strip gray, another color
+      }
+    }
+  }
+  if (r == GIMG_OK && !gimg_jpeg_tn2_strips_geometry(parts, n, w, h)) {
+    r = GIMG_ERR_CORRUPT;
+  }
+  if (r == GIMG_OK) {
+    r = gimg_raster_create_with_allocator(alloc, w[0], total,
+        gimg_raster_format(strips[0]), GIMG_RASTER_OWNED, NULL, 0, out);
+    if (r == GIMG_OK && !*out) {
+      r = GIMG_ERR_OOM;
+    }
+  }
+  if (r == GIMG_OK) {
+    r = gimg_raster_set_color_info(*out, gimg_raster_color_info_const(strips[0]));
+  }
+  if (r == GIMG_OK) {
+    unsigned char * dst = (unsigned char *)gimg_raster_pixels(*out);
+    const size_t dst_stride = gimg_raster_stride_bytes(*out);
+    for (uint32_t k = 0; k < n; k++) {
+      const unsigned char * src =
+          (const unsigned char *)gimg_raster_pixels_const(strips[k]);
+      const size_t src_stride = gimg_raster_stride_bytes(strips[k]);
+      const size_t row = src_stride < dst_stride ? src_stride : dst_stride;
+      for (uint32_t y = 0; y < h[k]; y++) {
+        memcpy(dst, src + (size_t)y * src_stride, row);
+        dst += dst_stride;
+      }
+    }
+  }
+  else {
+    gimg_raster_destroy(*out);
+    *out = NULL;
+  }
+  for (uint32_t k = 0; k < n; k++) {
+    gimg_raster_destroy(strips[k]);
+  }
+  return r;
+}
+
+/**
+ * jpeg_thumbnail_from_bytes() for a thumbnail that is one stream (@p data
+ * and @p len) or, with @p parts, a TechNote 2 thumbnail split across strips
+ * of the Exif TIFF blob @p data of @p len bytes (jpeg_tn2_strips_raster()).
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from(gimg_jpeg_doc_state_t * state,
+    GIMG_Doc * doc, const GIMG_Load_Options * options,
+    GIMG_Diagnostics * diagnostics, const unsigned char * data, size_t len,
+    const gimg_exif_tiff_jpeg_parts_t * parts, size_t at, int exact,
+    int * added, int * reported) {
+  const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
+  *added = 0;
+  const size_t mark = diagnostics ? diagnostics->count : 0u;
+  // The item it becomes: the next one.
+  const size_t index = gimg_doc_item_count(doc);
+  GIMG_Diagnostics recovered;
+  gimg_diagnostics_default(&recovered);
+  recovered.allocator = alloc;
+  GIMG_Raster * copy_raster = NULL;
+  GIMG_Result r = parts
+      ? jpeg_tn2_strips_raster(alloc, options, diagnostics, &recovered, data,
+            len, parts, &copy_raster)
+      : jpeg_bytes_raster(alloc, options, diagnostics, &recovered, data, len,
+            &copy_raster);
+  if (r == GIMG_OK) {
+    r = gimg_doc_set_item_count(doc, index + 1u);
+    if (r == GIMG_OK) {
+      gimg_item_adopt_raster(gimg_doc_item(doc, index), copy_raster);
+      *added = 1;
+    }
+    else {
+      gimg_raster_destroy(copy_raster);
+    }
   }
   if (!exact) {
     for (size_t i = 0; i < recovered.count; i++) {
@@ -881,6 +976,39 @@ GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_
         r == GIMG_OK ? GIMG_ERR_CORRUPT : r, reported);
   }
   return GIMG_OK;
+}
+
+/**
+ * Load and decode an embedded JPEG thumbnail of @p len bytes at @p data and
+ * attach it to @p doc as a new last item, setting *@p added.
+ *
+ * A thumbnail is a convenience the main image does not depend on, so one that
+ * cannot be read is dropped and the load goes on.  What its load refused is
+ * kept in @p diagnostics as warnings, followed by one saying it was dropped;
+ * what its decode recovered from is reported as warnings too, and kept in
+ * state->thumb_logs so that decoding its item reports it again (and refuses
+ * it under strict).  Every such diagnostic is restated as of that item and of
+ * @p at, the file offset where @p data begins: an offset inside a thumbnail
+ * becomes one in the file.  A thumbnail assembled from several pieces has no
+ * single place in the file; its caller passes the offset of the segment that
+ * holds it with @p exact clear, and every offset becomes that.  @p at of 0
+ * means unknown.
+ *
+ * Every path that does not add it says so, through
+ * jpeg_thumbnail_dropped(), and sets *@p reported.
+ *
+ * @return GIMG_OK whether or not a thumbnail was added; under strict, the
+ *   GIMG_ERR_OOM or GIMG_ERR_LIMIT a thumbnail was dropped for; and another
+ *   code when the document could not be left in a consistent state (a
+ *   thumbnail whose recovery log could not be kept, and which could not be
+ *   taken off the document again), which fails the load.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_thumbnail_from_bytes(gimg_jpeg_doc_state_t * state,
+    GIMG_Doc * doc, const GIMG_Load_Options * options,
+    GIMG_Diagnostics * diagnostics, const unsigned char * data, size_t len,
+    size_t at, int exact, int * added, int * reported) {
+  return jpeg_thumbnail_from(state, doc, options, diagnostics, data, len,
+      NULL, at, exact, added, reported);
 }
 
 /**
@@ -3135,23 +3263,36 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       }
     }
 
-    // 3) Compression=7: TIFF TechNote 2 JPEG (reassembled or single strip)
+    // 3) Compression=7: TIFF TechNote 2 JPEG (one strip, reassembled with
+    // its JPEGTables, or several, each its own stream, stacked)
     if (!thumb_added) {
       // Exif 2.3 4.6.5 defines Compression 1 and 6 for IFD1, and 7 is none
       // of them: the file is damaged whether or not the thumbnail can then
       // be read, so this is said first. It is read as TechNote 2 has it
-      // where it can be (one strip, with its JPEGTables), which is the
+      // where it can be (each strip with its JPEGTables), which is the
       // reading every reader that takes it gives; strict refuses it. Until
       // 2026-11-30 it was read without a word. A JPEG save writes it as
       // Compression 6 (jpeg_save.c).
       gimg_exif_tiff_jpeg_parts_t tn2_parts;
-      if (gimg_exif_tiff_jpeg_parts(exif_tiff, exif_tiff_len, &tn2_parts) !=
-              GIMG_ERR_INTERNAL &&
-          tn2_parts.compression_7) {
+      const GIMG_Result pr =
+          gimg_exif_tiff_jpeg_parts(exif_tiff, exif_tiff_len, &tn2_parts);
+      if (pr != GIMG_ERR_INTERNAL && tn2_parts.compression_7) {
         jpeg_load_warn(diagnostics, state->app1_exif_offset, 0u,
             "the Exif thumbnail is in TIFF TechNote 2's form (IFD1 "
             "Compression 7), which Exif 2.3 does not define for a "
             "thumbnail; it is read as TechNote 2 has it where it can be");
+      }
+      // Split across strips: each its own stream, stacked (TechNote 2).
+      // Until 2026-11-30 only a one-strip thumbnail was read.
+      if (pr == GIMG_OK && tn2_parts.compression_7 &&
+          tn2_parts.strip_count > 1u) {
+        r = jpeg_thumbnail_from(state, doc, options, diagnostics,
+            (const unsigned char *)exif_tiff, exif_tiff_len, &tn2_parts,
+            state->app1_exif_offset, 0, &thumb_added, &thumb_reported);
+        if (r != GIMG_OK) {
+          gimg_doc_destroy(doc);
+          return r;
+        }
       }
       void * tiff_jpeg_buf = NULL;
       size_t tiff_jpeg_len = 0;

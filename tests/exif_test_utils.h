@@ -160,6 +160,67 @@ inline std::vector<uint8_t> make_exif_with_tiff_jpeg_thumbnail(
   return e;
 }
 
+/**
+ * make_exif_with_tiff_jpeg_thumbnail() for a thumbnail split across
+ * @p strips (each its own JPEG stream, as TechNote 2 has them), with the
+ * ImageWidth, ImageLength and RowsPerStrip that TechNote 2 has each strip's
+ * frame header agree with.
+ */
+inline std::vector<uint8_t> make_exif_with_tiff_jpeg_strips(
+    const std::vector<uint8_t> & tables,
+    const std::vector<std::vector<uint8_t>> & strips, uint16_t width,
+    uint16_t length, uint16_t rows_per_strip) {
+  std::vector<uint8_t> e;
+  auto u16 = [&e](uint16_t v) {
+    e.push_back((uint8_t)(v & 0xFF)); e.push_back((uint8_t)(v >> 8));
+  };
+  auto u32 = [&e](uint32_t v) {
+    for (int i = 0; i < 4; i++) { e.push_back((uint8_t)((v >> (8 * i)) & 0xFF)); }
+  };
+  auto entry = [&](uint16_t tag, uint16_t type, uint32_t count, uint32_t val) {
+    u16(tag); u16(type); u32(count); u32(val);
+  };
+  auto shrt = [&](uint16_t tag, uint16_t v) {
+    u16(tag); u16(3u); u32(1u); u16(v); u16(0);
+  };
+  const uint32_t ns = (uint32_t)strips.size();
+  const uint16_t n = tables.empty() ? 6u : 7u;
+  const uint32_t ifd0_off = 8u;
+  const uint32_t ifd1_off = ifd0_off + 2u + 4u;
+  const uint32_t offsets_off = ifd1_off + 2u + (uint32_t)n * 12u + 4u;
+  const uint32_t counts_off = offsets_off + 4u * ns;
+  const uint32_t tables_off = counts_off + 4u * ns;
+  uint32_t strip_off = tables_off + (uint32_t)tables.size();
+  e.push_back('I'); e.push_back('I');
+  u16(42);
+  u32(ifd0_off);
+  u16(0);
+  u32(ifd1_off);
+  u16(n);
+  shrt(0x0100u, width);
+  shrt(0x0101u, length);
+  shrt(0x0103u, 7u);
+  entry(0x0111u, 4u, ns, ns == 1u ? strip_off : offsets_off);
+  shrt(0x0116u, rows_per_strip);
+  entry(0x0117u, 4u, ns, ns == 1u ? (uint32_t)strips[0].size() : counts_off);
+  if (!tables.empty()) {
+    entry(0x015Bu, 7u, (uint32_t)tables.size(), tables_off);
+  }
+  u32(0);
+  for (const auto & s : strips) {
+    u32(strip_off);
+    strip_off += (uint32_t)s.size();
+  }
+  for (const auto & s : strips) {
+    u32((uint32_t)s.size());
+  }
+  e.insert(e.end(), tables.begin(), tables.end());
+  for (const auto & s : strips) {
+    e.insert(e.end(), s.begin(), s.end());
+  }
+  return e;
+}
+
 inline uint32_t png_crc(const uint8_t * p, size_t n) {
   static uint32_t table[256];
   static bool built = false;

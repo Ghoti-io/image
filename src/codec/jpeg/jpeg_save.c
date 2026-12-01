@@ -3747,13 +3747,14 @@ typedef enum {
  *    it: the one strip by itself, byte for byte, or else behind the
  *    JPEGTables it was abbreviated against, as a reader joins them; with the
  *    Huffman tables the decoder read it with written into it where the
- *    stream left them to a reader (Annex K's where it defined none). No
- *    coefficient changes. Until 2026-11-30 a stream on a reader's default
- *    tables was re-encoded.
+ *    stream left them to a reader (Annex K's where it defined none); and a
+ *    thumbnail split across strips joined into one frame, a restart marker at
+ *    each seam. No coefficient changes.
  *  - Re-encoded as Exif's JPEG from @p thumb_item's raster - the thumbnail
- *    as this library read it - when no such stream can be made.
+ *    as this library read it - when no such stream can be made (strips of a
+ *    progressive frame, strips whose tables differ).
  *  - Left out, when there is no raster either (a thumbnail the reader could
- *    not take).
+ *    not take, or a caller's Exif block, which has no item).
  *
  * IFD1's resolution goes with it (gimg_exif_build_with_thumbnail_jpeg_like()).
  * @return GIMG_OK whatever became of it; GIMG_ERR_OOM.
@@ -3826,19 +3827,57 @@ GIMG_NODISCARD static GIMG_Result jpeg_exif_tn2(const GIMG_Allocator * alloc,
 static void jpeg_note_tn2(jpeg_tn2_t how, const gimg_jpeg_tn2_how_t * made,
     bool written) {
   if (how == JPEG_TN2_RELABELLED && written) {
+    const bool seams = made->strips > 1u;
+    const char * const text[2][2][2] = {
+        // [supplied][joined strips][subsampled]
+        {{"Thumbnail form changed: the Exif thumbnail was in TIFF TechNote "
+          "2's form (IFD1 Compression 7), which Exif 2.3 does not define; it "
+          "was written as Exif's JPEG (Compression 6) from the same JPEG "
+          "data, not re-encoded, so no pixel of it changed",
+             NULL},
+            {"Thumbnail form changed: the Exif thumbnail was in TIFF TechNote "
+             "2's form (IFD1 Compression 7), which Exif 2.3 does not define; "
+             "its strips were joined into one JPEG stream, a restart marker "
+             "at each seam, and written as Exif's JPEG (Compression 6) from "
+             "the same JPEG data, not re-encoded, so no pixel of it changed",
+                "Thumbnail form changed: the Exif thumbnail was in TIFF "
+                "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does "
+                "not define; its strips were joined into one JPEG stream, a "
+                "restart marker at each seam, and written as Exif's JPEG "
+                "(Compression 6) from the same JPEG data, not re-encoded, so "
+                "no coefficient of it changed; its color is subsampled, and a "
+                "decoder that interpolates subsampled color may read the rows "
+                "beside a seam a little differently from the strips read "
+                "alone"}},
+        {{"Thumbnail form changed: the Exif thumbnail was in TIFF TechNote "
+          "2's form (IFD1 Compression 7), which Exif 2.3 does not define; it "
+          "was written as Exif's JPEG (Compression 6) from the same JPEG "
+          "data, not re-encoded, so no pixel of it changed; the Huffman "
+          "tables it was read with, which its stream left to a reader "
+          "(T.81 Annex K's where it defined none), were supplied in it",
+             NULL},
+            {"Thumbnail form changed: the Exif thumbnail was in TIFF TechNote "
+             "2's form (IFD1 Compression 7), which Exif 2.3 does not define; "
+             "its strips were joined into one JPEG stream, a restart marker "
+             "at each seam, and written as Exif's JPEG (Compression 6) from "
+             "the same JPEG data, not re-encoded, so no pixel of it changed; "
+             "the Huffman tables it was read with, which its stream left to "
+             "a reader (T.81 Annex K's where it defined none), were supplied "
+             "in it",
+                "Thumbnail form changed: the Exif thumbnail was in TIFF "
+                "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does "
+                "not define; its strips were joined into one JPEG stream, a "
+                "restart marker at each seam, and written as Exif's JPEG "
+                "(Compression 6) from the same JPEG data, not re-encoded, so "
+                "no coefficient of it changed; its color is subsampled, and a "
+                "decoder that interpolates subsampled color may read the rows "
+                "beside a seam a little differently from the strips read "
+                "alone; the Huffman tables it was read with, which its stream "
+                "left to a reader (T.81 Annex K's where it defined none), "
+                "were supplied in it"}}};
     gimg_save_loss_note_reason(GIMG_LOSS_THUMBNAIL_FORM,
-        made->supplied
-            ? "Thumbnail form changed: the Exif thumbnail was in TIFF "
-              "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does "
-              "not define; it was written as Exif's JPEG (Compression 6) from "
-              "the same JPEG data, not re-encoded, so no pixel of it changed; "
-              "the Huffman tables it was read with, which its stream left to "
-              "a reader (T.81 Annex K's where it defined none), were supplied "
-              "in it"
-            : "Thumbnail form changed: the Exif thumbnail was in TIFF "
-              "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does "
-              "not define; it was written as Exif's JPEG (Compression 6) from "
-              "the same JPEG data, not re-encoded, so no pixel of it changed");
+        text[made->supplied ? 1 : 0][seams ? 1 : 0]
+            [seams && made->subsampled ? 1 : 0]);
   }
   else if (how == JPEG_TN2_REENCODED && written) {
     gimg_save_loss_note_reason(GIMG_LOSS_THUMBNAIL_FORM,

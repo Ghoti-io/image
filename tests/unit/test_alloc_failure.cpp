@@ -941,8 +941,8 @@ TEST(AllocFailure, EveryFailedResaveFreesEverythingItTook) {
  * The same for a JPEG whose Exif thumbnail is in TIFF TechNote 2's form,
  * which a save writes as Exif's JPEG since 2026-11-30, even untouched: from
  * its one strip when that is a whole JPEG, from the strip joined to its
- * JPEGTables when it is abbreviated, and with the tables its decoder
- * supplied written in. Each allocation of the re-save, refused
+ * JPEGTables when it is abbreviated, with the tables its decoder supplied
+ * written in, and from strips joined into one stream. Each allocation of the re-save, refused
  * in turn, leaves nothing behind and returns GIMG_ERR_OOM or succeeds.
  */
 TEST(AllocFailure, EveryFailedTechNote2ResaveFreesEverythingItTook) {
@@ -958,7 +958,7 @@ TEST(AllocFailure, EveryFailedTechNote2ResaveFreesEverythingItTook) {
   tables.push_back(0xD9);
   const std::vector<uint8_t> strip(jpg.begin() + (long)sos, jpg.end());
   // A progressive 8 x 8 gray JPEG with its AC tables taken out (the decoder
-  // reads it with Table K.5, which the save supplies).
+  // reads it with Table K.5, which the save supplies), and two 8-row strips.
   auto encode = [](uint32_t h, bool progressive) {
     GIMG_Raster * r = make_raster(GIMG_PIXEL_GRAY8, 8, h, 0u);
     GIMG_Doc * doc = nullptr;
@@ -1019,6 +1019,9 @@ TEST(AllocFailure, EveryFailedTechNote2ResaveFreesEverythingItTook) {
           exif_test::make_exif_with_tiff_jpeg_thumbnail(tables, strip)},
       {"technote 2, tables supplied",
           exif_test::make_exif_with_tiff_jpeg_thumbnail({}, no_ac)},
+      {"technote 2, strips joined",
+          exif_test::make_exif_with_tiff_jpeg_strips(
+              {}, {encode(8, false), encode(8, false)}, 8, 16, 8)},
   };
   for (const auto & form : forms) {
     std::vector<uint8_t> bytes = {0xFF, 0xD8, 0xFF, 0xE1};

@@ -366,6 +366,10 @@ void gimg_jpeg_work_add_samples(uint64_t samples);
  * Rationale: 256×256 is a common thumbnail cap; avoids overflow in size checks.
  */
 #define GIMG_JPEG_MAX_THUMB_PIXELS (256u * 256u)
+/** Strips of a TIFF TechNote 2 Exif thumbnail read or joined; more is not
+ * one a 64 KiB APP1 holds in any useful form (each strip is a JPEG stream
+ * of a few hundred bytes at least). */
+#define GIMG_JPEG_MAX_TN2_STRIPS 256u
 
 /** Zigzag order (stream index -> row-major position). DQT is stored in this
  * order. Defined in jpeg_zigzag_internal.h. */
@@ -1936,19 +1940,42 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
     const GIMG_Allocator * alloc, const unsigned char * data, size_t size,
     unsigned char ** out, size_t * out_size, bool * supplied);
 
+/**
+ * TIFF TechNote 2's geometry for a thumbnail of @p n strips whose frames are
+ * @p w[k] x @p h[k]: each as wide as the first and as IFD1's ImageWidth where
+ * it states one; each but the last as tall as RowsPerStrip (as the first
+ * where none is stated), the last no taller; the sum ImageLength where
+ * stated. A frame header that disagrees is damage (TechNote 2: "the image
+ * dimensions given in the SOFn marker shall agree with the logical
+ * dimensions of that particular strip").
+ */
+struct gimg_exif_tiff_jpeg_parts_s;
+bool gimg_jpeg_tn2_strips_geometry(const struct gimg_exif_tiff_jpeg_parts_s * parts,
+    uint32_t n, const uint32_t * w, const uint32_t * h);
+
 /** How gimg_jpeg_tn2_stream() made its stream. */
 typedef struct {
   /** Tables were written into it (gimg_jpeg_supply_tables()). */
   bool supplied;
+  /** Strips it was joined from: 1, or more, joined with restart markers. */
+  uint32_t strips;
+  /** Its frame subsamples a component, so a decoder that interpolates
+   * subsampled samples may read the rows at a seam between two strips
+   * otherwise than it read each strip alone. */
+  bool subsampled;
 } gimg_jpeg_tn2_how_t;
 
 /**
  * The one complete interchange stream an Exif IFD1 in TechNote 2's form
  * (Compression 7) holds, made from its own JPEG data without re-encoding:
- * its one strip by itself where it is complete, else joined to JPEGTables as
- * a reader joins it; then the tables the decoder read it with supplied
- * (gimg_jpeg_supply_tables()). *@p out is NULL (and GIMG_OK) when no such
- * stream can be made (a thumbnail split across strips among them).
+ * each strip by itself where it is complete, else joined to JPEGTables as a
+ * reader joins it; then the tables the decoder read it with supplied
+ * (gimg_jpeg_supply_tables()); and several strips joined into one frame, a
+ * restart marker at each seam (TechNote 2 lets a writer join strips that
+ * way), where each is a sequential frame of one scan over every component,
+ * the same in all but height, with the same tables and no restart interval
+ * of its own, and every strip but the last a whole number of MCU rows.
+ * *@p out is NULL (and GIMG_OK) when no such stream can be made.
  * @return GIMG_OK, GIMG_ERR_OOM.
  */
 GIMG_NODISCARD GIMG_Result gimg_jpeg_tn2_stream(const GIMG_Allocator * alloc,

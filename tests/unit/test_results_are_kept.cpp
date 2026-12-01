@@ -210,7 +210,7 @@ Outcome run(const Input & in, Failing & f, bool decode) {
 TEST(ResultsAreKept, ALoadThatSucceedsUnderAFailedAllocationLeftNothingOut) {
   std::vector<Input> inputs = fixtures();
   const std::vector<Input> built = thumbnail_inputs();
-  ASSERT_EQ(built.size(), 5u);
+  ASSERT_EQ(built.size(), 6u);
   inputs.insert(inputs.end(), built.begin(), built.end());
   long swept = 0, injected = 0, succeeded = 0, reported = 0;
   long built_swept = 0, built_reported = 0;
@@ -261,11 +261,11 @@ TEST(ResultsAreKept, ALoadThatSucceedsUnderAFailedAllocationLeftNothingOut) {
               "files)\n",
       swept, injected, succeeded, reported, built_reported, built_swept);
   EXPECT_GT(swept, 100);
-  EXPECT_EQ(built_swept, 5) << "every built thumbnail file swept";
+  EXPECT_EQ(built_swept, 6) << "every built thumbnail file swept";
   // Each built file's thumbnail has an allocation of its own whose refusal
   // drops it: a sweep that saw none of them reported could not have seen the
   // silence it is here for.
-  EXPECT_GE(built_reported, 5);
+  EXPECT_GE(built_reported, 6);
   for (const char * c : {"jpeg", "png", "bmp", "gif", "tiff", "ico", "webp"}) {
     EXPECT_GE(per_codec[c], 3) << c << " fixtures swept";
   }

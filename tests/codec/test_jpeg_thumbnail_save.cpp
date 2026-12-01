@@ -905,7 +905,7 @@ Bytes scan_of(const Bytes & jpeg) {
  * IFD hold what Exif requires. *@p payload (when given) is the APP1
  * payload. */
 Bytes tn2_file(const Bytes & tables, const std::vector<Bytes> & strips,
-    Bytes * payload = nullptr) {
+    Bytes * payload = nullptr, const std::vector<Ent> & extra = {}) {
   Bytes tail;
   std::vector<uint32_t> at;
   for (const Bytes & s : strips) {
@@ -913,7 +913,13 @@ Bytes tn2_file(const Bytes & tables, const std::vector<Bytes> & strips,
     tail.insert(tail.end(), s.begin(), s.end());
   }
   auto dirs_at = [&](uint32_t tail_at) {
-    std::vector<Ent> ifd1 = {shrt(0x0103, 7)};
+    std::vector<Ent> ifd1;
+    for (const Ent & e : extra) {
+      if (e.tag < 0x0103) {
+        ifd1.push_back(e); // ImageWidth, ImageLength: before Compression
+      }
+    }
+    ifd1.push_back(shrt(0x0103, 7));
     if (strips.size() == 1) {
       ifd1.push_back(lng(0x0111, 0xB10B));
       ifd1.push_back(lng(0x0117, (uint32_t)strips[0].size()));
@@ -928,6 +934,13 @@ Bytes tn2_file(const Bytes & tables, const std::vector<Bytes> & strips,
       ifd1.push_back(off);
       ifd1.push_back(len);
     }
+    for (const Ent & e : extra) {
+      if (e.tag > 0x0111 && e.tag < 0x0117) {
+        ifd1.push_back(e); // RowsPerStrip, between the strip tags
+      }
+    }
+    std::sort(ifd1.begin(), ifd1.end(),
+        [](const Ent & a, const Ent & b) { return a.tag < b.tag; });
     ifd1.push_back(rational(0x011A, 300, 1));
     ifd1.push_back(rational(0x011B, 300, 1));
     ifd1.push_back(shrt(0x0128, 2));
@@ -1020,6 +1033,8 @@ const char * const kRelabelled = "from the same JPEG data, not re-encoded, so "
 const char * const kReencoded = "it was re-encoded as Exif's JPEG";
 const char * const kSupplied = "(T.81 Annex K's where it defined none), were "
                                "supplied in it";
+const char * const kJoined = "its strips were joined into one JPEG stream, a "
+                             "restart marker at each seam";
 
 /** Every segment of @p j after SOI, in order, each with its marker and
  * length; an SOS with its entropy-coded data; EOI last. */
@@ -1059,6 +1074,96 @@ Bytes without_dht(const Bytes & j) {
     }
   }
   return out;
+}
+
+/** How many segments of @p j have marker @p m. */
+size_t count_marker(const Bytes & j, uint8_t m) {
+  size_t n = 0;
+  for (const auto & s : walk(j)) {
+    n += s.first == m ? 1u : 0u;
+  }
+  return n;
+}
+
+/** @p j with its APPn segments taken out (a strip a TIFF writer makes has
+ * none). */
+Bytes bare(const Bytes & j) {
+  Bytes out(j.begin(), j.begin() + 2);
+  for (const auto & s : walk(j)) {
+    if (s.first < 0xE0 || s.first > 0xEF) {
+      out.insert(out.end(), s.second.begin(), s.second.end());
+    }
+  }
+  return out;
+}
+
+/** Rows [@p y0, @p y0 + @p n) of @p r as a raster of their own. */
+GIMG_Raster * rows_of(const GIMG_Raster * r, uint32_t y0, uint32_t n) {
+  GIMG_Raster * out = nullptr;
+  EXPECT_EQ(gimg_raster_create(gimg_raster_width(r), n, gimg_raster_format(r),
+                GIMG_RASTER_OWNED, nullptr, 0, &out),
+      GIMG_OK);
+  const size_t stride = gimg_raster_stride_bytes(r);
+  for (uint32_t y = 0; y < n; y++) {
+    std::memcpy(static_cast<uint8_t *>(gimg_raster_pixels(out)) +
+            (size_t)y * gimg_raster_stride_bytes(out),
+        static_cast<const uint8_t *>(gimg_raster_pixels_const(r)) +
+            (size_t)(y0 + y) * stride,
+        std::min(stride, gimg_raster_stride_bytes(out)));
+  }
+  return out;
+}
+
+/** @p r cut into strips of @p rows rows, each coded as a JPEG of its own
+ * with @p o, as a TIFF writer codes a TechNote 2 strip. */
+std::vector<Bytes> strip_jpegs(const GIMG_Raster * r, uint32_t rows,
+    const GIMG_Save_Options & o) {
+  std::vector<Bytes> out;
+  for (uint32_t y = 0; y < gimg_raster_height(r); y += rows) {
+    GIMG_Raster * part =
+        rows_of(r, y, std::min(rows, gimg_raster_height(r) - y));
+    out.push_back(bare(jpeg_with(part, o)));
+    gimg_raster_destroy(part);
+  }
+  return out;
+}
+
+/** Each JPEG of @p jpegs decoded by this library and stacked top to bottom:
+ * TechNote 2's picture of a thumbnail in those strips. */
+std::vector<uint32_t> stacked_rgb(const std::vector<Bytes> & jpegs) {
+  std::vector<uint32_t> out;
+  for (const Bytes & j : jpegs) {
+    GIMG_Doc * d = load(j);
+    EXPECT_NE(d, nullptr);
+    if (!d) {
+      return {};
+    }
+    const std::vector<uint32_t> p = item_rgb(d, 0);
+    out.insert(out.end(), p.begin(), p.end());
+    gimg_doc_destroy(d);
+  }
+  return out;
+}
+
+/** IFD1's ImageWidth, ImageLength and RowsPerStrip. */
+std::vector<Ent> geometry(uint16_t w, uint16_t h, uint16_t rows) {
+  return {shrt(0x0100, w), shrt(0x0101, h), shrt(0x0116, rows)};
+}
+
+/** The strips of @p jpegs with their tables hoisted into one JPEGTables (the
+ * first strip's; every strip here is coded with the same ones). */
+void hoist(const std::vector<Bytes> & jpegs, Bytes * tables,
+    std::vector<Bytes> * strips) {
+  strips->clear();
+  for (const Bytes & j : jpegs) {
+    Bytes t, s;
+    split_tables(j, &t, &s);
+    if (strips->empty()) {
+      *tables = t;
+    }
+    EXPECT_EQ(t, *tables) << "strips coded with the same tables";
+    strips->push_back(s);
+  }
 }
 
 } // namespace
@@ -1422,11 +1527,195 @@ TEST(JpegThumbnailSave, TheTablesAScanWasReadWithAreSupplied) {
 }
 
 /**
- * A TechNote 2 thumbnail split across two strips is not read (each strip is
- * a stream of its own, and the reader takes one), so there is no picture to
- * re-encode and no single stream to relabel: the save leaves IFD1 out of the
- * Exif, keeps the rest, and says so. Until 2026-11-30 it went back as it
- * came, Compression 7.
+ * A TechNote 2 thumbnail split across strips is read as TechNote 2 has it:
+ * each strip its own JPEG stream (behind JPEGTables where its tables are
+ * hoisted there), decoded, the strips stacked. Until 2026-11-30 it was not
+ * read. Saved, the strips - one frame in all but height, the same tables, no
+ * restarts of their own, each a whole number of MCU rows - are joined into
+ * one stream, a restart marker at each seam, and written as Exif's JPEG with
+ * no coefficient changed (Huffman or arithmetic coded); for a gray picture
+ * and an unsubsampled color one
+ * that is no pixel changed, and for a subsampled one the report says the
+ * rows beside a seam may read a little differently through an interpolating
+ * upsampler (this library's is one; at most a few levels there, the same
+ * elsewhere).
+ */
+TEST(JpegThumbnailSave, ATechNote2ThumbnailInStripsIsReadAndJoined) {
+  GIMG_Raster * gray = raster_of(24, 40, &GIMG_PIXEL_GRAY8, 7);
+  GIMG_Raster * color = smooth_of(24, 40, 8);
+  const struct {
+    const char * name;
+    GIMG_Raster * r;
+    uint8_t chroma;
+    uint32_t rows;
+    bool tables; ///< hoisted into JPEGTables
+    bool arithmetic = false;
+  } cases[] = {
+      {"gray", gray, GIMG_JPEG_CHROMA_444, 8, true},
+      {"gray, whole strips", gray, GIMG_JPEG_CHROMA_444, 16, false},
+      {"4:4:4", color, GIMG_JPEG_CHROMA_444, 8, true},
+      {"4:2:0", color, GIMG_JPEG_CHROMA_420, 16, true},
+      {"arithmetic", color, GIMG_JPEG_CHROMA_444, 8, true, true},
+  };
+  for (const auto & c : cases) {
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.jpeg_chroma_subsampling = c.chroma;
+    o.jpeg_arithmetic = c.arithmetic ? 1u : 0u;
+    const std::vector<Bytes> jpegs = strip_jpegs(c.r, c.rows, o);
+    ASSERT_GE(jpegs.size(), 3u);
+    Bytes tables;
+    std::vector<Bytes> strips = jpegs;
+    if (c.tables) {
+      hoist(jpegs, &tables, &strips);
+    }
+    const Bytes file = tn2_file(tables, strips, nullptr,
+        geometry(24, 40, (uint16_t)c.rows));
+    Loaded in;
+    try_load(file, false, &in);
+    ASSERT_EQ(in.result, GIMG_OK) << c.name;
+    EXPECT_TRUE(in.says(kTn2Read)) << c.name << ": still damage";
+    ASSERT_EQ(gimg_doc_item_count(in.doc), 2u) << c.name << ": read" << ::testing::PrintToString(in.said);
+    const std::vector<uint32_t> thumb = item_rgb(in.doc, 1);
+    EXPECT_EQ(thumb, stacked_rgb(jpegs)) << c.name << ": the strips, stacked";
+    EXPECT_EQ(thumb.size(), 24u * 40u) << c.name;
+
+    std::vector<std::string> said;
+    const Bytes out = saved(in.doc, nullptr, &said);
+    EXPECT_TRUE(any_says(said, kJoined)) << c.name;
+    EXPECT_FALSE(any_says(said, kReencoded)) << c.name;
+    const bool sub = c.chroma == GIMG_JPEG_CHROMA_420;
+    EXPECT_EQ(any_says(said, kRelabelled), !sub) << c.name;
+    EXPECT_EQ(any_says(said, "may read the rows beside a seam"), sub) << c.name;
+    Loaded back;
+    try_load(out, true, &back);
+    ASSERT_EQ(back.result, GIMG_OK)
+        << c.name << ": " << (back.said.empty() ? "" : back.said[0]);
+    const std::vector<Bytes> ex = blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF);
+    ASSERT_EQ(ex.size(), 1u);
+    EXPECT_EQ(ifd1_compression(ex[0]), 6u) << c.name;
+    const Bytes written = ifd1_jpeg(ex[0]);
+    EXPECT_TRUE(gimg_jpeg_is_interchange_stream(written.data(), written.size(), nullptr));
+    EXPECT_EQ(count_marker(written, 0xDD), 1u) << c.name << ": one DRI";
+    EXPECT_EQ(count_marker(written, 0xDA), 1u) << c.name << ": one scan";
+    // Each strip's entropy-coded data, in order, behind RST0, RST1, ...
+    Bytes ecs;
+    for (size_t k = 0; k < jpegs.size(); k++) {
+      if (k > 0) {
+        ecs.push_back(0xFF);
+        ecs.push_back((uint8_t)(0xD0 + ((k - 1) & 7)));
+      }
+      const Bytes sos = walk(jpegs[k]).back().first == 0xD9
+          ? walk(jpegs[k])[walk(jpegs[k]).size() - 2].second
+          : Bytes();
+      const size_t hdr = 2 + ((size_t)sos[2] << 8 | sos[3]);
+      ecs.insert(ecs.end(), sos.begin() + (long)hdr, sos.end());
+    }
+    EXPECT_TRUE(has(written, ecs)) << c.name << ": the strips' own data";
+    const std::vector<uint32_t> again = item_rgb(back.doc, 1);
+    ASSERT_EQ(again.size(), thumb.size()) << c.name;
+    if (!sub) {
+      EXPECT_EQ(again, thumb) << c.name << ": no pixel changed";
+    }
+    else {
+      int far = 0;
+      for (uint32_t y = 0; y < 40; y++) {
+        if (y % c.rows < 2 || y % c.rows >= c.rows - 2) {
+          continue; // beside a seam
+        }
+        for (uint32_t x = 0; x < 24; x++) {
+          far = std::max(far,
+              max_diff({again[y * 24 + x]}, {thumb[y * 24 + x]}));
+        }
+      }
+      EXPECT_EQ(far, 0) << c.name << ": away from the seams, the same";
+      EXPECT_LE(max_diff(again, thumb), 8) << c.name << ": beside them, close";
+    }
+  }
+  gimg_raster_destroy(gray);
+  gimg_raster_destroy(color);
+}
+
+/**
+ * Strips that are read but cannot be joined - progressive frames, whose
+ * scans a restart marker cannot splice; strips coded with different tables;
+ * subsampled strips whose seams fall inside an MCU row - are re-encoded as
+ * Exif's JPEG from the picture read, as any thumbnail no stream can be made
+ * of is; and strips
+ * whose frame headers disagree with IFD1 (a strip taller than RowsPerStrip)
+ * do not make a picture, so the thumbnail is damage, not read, and left out
+ * on save.
+ */
+TEST(JpegThumbnailSave, ATechNote2ThumbnailInStripsThatCannotBeJoinedIsReencodedOrDropped) {
+  GIMG_Raster * gray = raster_of(16, 24, &GIMG_PIXEL_GRAY8, 9);
+  GIMG_Raster * color = smooth_of(16, 48, 3);
+  // Strips coded at two qualities: their quantization tables differ.
+  std::vector<Bytes> mixed;
+  for (uint32_t k = 0; k < 3; k++) {
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.jpeg_quality = k == 1 ? 50u : 90u;
+    GIMG_Raster * part = rows_of(gray, 8 * k, 8);
+    mixed.push_back(bare(jpeg_with(part, o)));
+    gimg_raster_destroy(part);
+  }
+  GIMG_Save_Options prog = GIMG_SAVE_OPTIONS_INIT;
+  prog.jpeg_progressive = 1;
+  GIMG_Save_Options c420 = GIMG_SAVE_OPTIONS_INIT;
+  c420.jpeg_chroma_subsampling = GIMG_JPEG_CHROMA_420;
+  const struct {
+    const char * name;
+    std::vector<Bytes> jpegs;
+    uint16_t height, rows;
+  } cases[] = {
+      {"progressive", strip_jpegs(gray, 8, prog), 24, 8},
+      {"tables differ", mixed, 24, 8},
+      // 4:2:0 in strips of 24 rows: TechNote 2 asks for a multiple of 16, and
+      // a seam inside an MCU row cannot be spliced.
+      {"seam inside an MCU row", strip_jpegs(color, 24, c420), 48, 24},
+  };
+  for (const auto & c : cases) {
+    Loaded in;
+    try_load(tn2_file({}, c.jpegs, nullptr, geometry(16, c.height, c.rows)),
+        false, &in);
+    ASSERT_EQ(in.result, GIMG_OK) << c.name;
+    ASSERT_EQ(gimg_doc_item_count(in.doc), 2u) << c.name << ": read";
+    EXPECT_EQ(item_rgb(in.doc, 1), stacked_rgb(c.jpegs)) << c.name;
+    std::vector<std::string> said;
+    const Bytes out = saved(in.doc, nullptr, &said);
+    EXPECT_TRUE(any_says(said, kReencoded)) << c.name;
+    EXPECT_FALSE(any_says(said, kJoined)) << c.name;
+    Loaded back;
+    try_load(out, true, &back);
+    ASSERT_EQ(back.result, GIMG_OK) << c.name;
+    EXPECT_EQ(ifd1_compression(blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF)[0]), 6u)
+        << c.name;
+  }
+  gimg_raster_destroy(color);
+  {
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    const std::vector<Bytes> jpegs = strip_jpegs(gray, 8, o);
+    // RowsPerStrip says 4; the frames say 8.
+    Loaded in;
+    try_load(tn2_file({}, jpegs, nullptr, geometry(16, 24, 4)), false, &in);
+    ASSERT_EQ(in.result, GIMG_OK);
+    EXPECT_EQ(gimg_doc_item_count(in.doc), 1u) << "not one picture";
+    EXPECT_TRUE(in.says("could not be read and was dropped"));
+    std::vector<std::string> said;
+    const Bytes out = saved(in.doc, nullptr, &said);
+    EXPECT_TRUE(any_says(said, "Items dropped: the Exif thumbnail was in TIFF "
+                               "TechNote 2's form"));
+    // The control: the geometry the frames have reads.
+    Loaded good;
+    try_load(tn2_file({}, jpegs, nullptr, geometry(16, 24, 8)), false, &good);
+    EXPECT_EQ(gimg_doc_item_count(good.doc), 2u);
+  }
+  gimg_raster_destroy(gray);
+}
+
+/**
+ * A TechNote 2 thumbnail whose strips are not JPEG streams (here one stream
+ * cut in two) is not read, so there is no picture to re-encode and no
+ * stream to relabel: the save leaves IFD1 out of the Exif, keeps the rest,
+ * and says so. Until 2026-11-30 it went back as it came, Compression 7.
  */
 TEST(JpegThumbnailSave, ATechNote2ThumbnailThatCannotBeWrittenIsLeftOutAndSaid) {
   const Source src;
@@ -1438,7 +1727,7 @@ TEST(JpegThumbnailSave, ATechNote2ThumbnailThatCannotBeWrittenIsLeftOutAndSaid) 
   Loaded in;
   try_load(tn2_file(tables, {a, b}), false, &in);
   ASSERT_EQ(in.result, GIMG_OK);
-  ASSERT_EQ(gimg_doc_item_count(in.doc), 1u) << "not read";
+  ASSERT_EQ(gimg_doc_item_count(in.doc), 1u) << "not read: no strip is a stream";
   std::vector<std::string> said;
   const Bytes out = saved(in.doc, nullptr, &said);
   EXPECT_TRUE(any_says(said, "Items dropped: the Exif thumbnail was in TIFF "
@@ -1602,8 +1891,9 @@ std::map<std::string, std::string> validate(
  * is not Exif's) and to nothing this writer made of them; the thumbnail it
  * extracts from each written file is the JPEG IFD1 names, byte for byte - for
  * the relabelled ones, the file's own strip, or the strip joined to its
- * tables, or with the tables a reader's default stood for. A file that keeps
- * no thumbnail (the split one) validates too.
+ * tables, with the tables a reader's default stood for, or the strips joined
+ * into one stream. A file that keeps no thumbnail (one whose strips are no
+ * streams) validates too.
  */
 TEST(JpegThumbnailSave, ExifToolValidatesWhatATechNote2SaveWrote) {
   if (!oracle_gate::reachable("exiftool")) {
@@ -1619,6 +1909,12 @@ TEST(JpegThumbnailSave, ExifToolValidatesWhatATechNote2SaveWrote) {
   const Bytes no_ac = without_ac_tables(gray);
   gimg_raster_destroy(g);
   (void)put("gray_source.jpeg", gray);
+  GIMG_Raster * sg = raster_of(24, 40, &GIMG_PIXEL_GRAY8, 7);
+  Bytes strip_tables;
+  std::vector<Bytes> strips;
+  const GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
+  hoist(strip_jpegs(sg, 8, so), &strip_tables, &strips);
+  gimg_raster_destroy(sg);
   const size_t half = strip.size() / 2;
   const struct {
     const char * name;
@@ -1628,6 +1924,8 @@ TEST(JpegThumbnailSave, ExifToolValidatesWhatATechNote2SaveWrote) {
       {"tn2_whole", tn2_file({}, {src.exif_jpeg}), true},
       {"tn2_tables", tn2_file(tables, {strip}), true},
       {"tn2_default_tables", tn2_file({}, {no_ac}), true},
+      {"tn2_strips",
+          tn2_file(strip_tables, strips, nullptr, geometry(24, 40, 8)), true},
       {"tn2_split",
           tn2_file(tables,
               {Bytes(strip.begin(), strip.begin() + (long)half),
@@ -1724,16 +2022,97 @@ Bytes djpeg(const Bytes & jpeg, const std::string & name,
 } // namespace
 
 /**
- * djpeg, as a black box, reads a stream that leaned on a reader's default
- * tables, with Table K.5 written into it, to the samples of the stream it was
- * cut from (coded with Annex K's tables) - while djpeg itself refuses the
- * stream that leaned on them, a recovery it does not make in a progressive
- * frame.
+ * djpeg, as a black box, reads the stream a split TechNote 2 thumbnail was
+ * joined into as the strips themselves: the joined stream decodes to the
+ * strips' own decodes stacked, sample for sample, for a gray picture and an
+ * unsubsampled color one, Huffman or arithmetic coded; for 4:2:0 it does with its box upsampler
+ * (-nosmooth), and with its default, interpolating one only the rows beside
+ * a seam differ (by a few levels), which is the report's caveat. And a
+ * stream that leaned on a reader's default tables reads
+ * with Table K.5 written into it as the stream it was cut from (coded with
+ * Annex K's tables) - while djpeg itself refuses the stream that leaned on
+ * them, a recovery it does not make in a progressive frame.
  */
-TEST(JpegThumbnailSave, DjpegReadsATechNote2ThumbnailWithItsTablesSupplied) {
+TEST(JpegThumbnailSave, DjpegReadsAJoinedTechNote2ThumbnailAsItsStrips) {
   if (!oracle_gate::reachable("libjpeg12")) {
     GTEST_SKIP() << "the sentinel for libjpeg12 has failed the run";
   }
+  GIMG_Raster * gray = raster_of(24, 40, &GIMG_PIXEL_GRAY8, 7);
+  GIMG_Raster * color = smooth_of(24, 40, 8);
+  const struct {
+    const char * name;
+    GIMG_Raster * r;
+    uint8_t chroma;
+    uint32_t rows;
+    bool arithmetic = false;
+  } cases[] = {
+      {"gray", gray, GIMG_JPEG_CHROMA_444, 8},
+      {"c444", color, GIMG_JPEG_CHROMA_444, 8},
+      {"c420", color, GIMG_JPEG_CHROMA_420, 16},
+      {"arith", color, GIMG_JPEG_CHROMA_444, 8, true},
+  };
+  for (const auto & c : cases) {
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.jpeg_chroma_subsampling = c.chroma;
+    o.jpeg_arithmetic = c.arithmetic ? 1u : 0u;
+    const std::vector<Bytes> jpegs = strip_jpegs(c.r, c.rows, o);
+    Bytes tables;
+    std::vector<Bytes> strips;
+    hoist(jpegs, &tables, &strips);
+    Loaded in;
+    try_load(tn2_file(tables, strips, nullptr, geometry(24, 40, (uint16_t)c.rows)),
+        false, &in);
+    ASSERT_EQ(in.result, GIMG_OK) << c.name;
+    const Bytes out = saved(in.doc, nullptr);
+    (void)put(std::string("strips_") + c.name + "_saved.jpg", out);
+    Loaded back;
+    try_load(out, true, &back);
+    ASSERT_EQ(back.result, GIMG_OK) << c.name;
+    const Bytes joined = ifd1_jpeg(blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF)[0]);
+    ASSERT_FALSE(joined.empty()) << c.name;
+    const bool sub = c.chroma == GIMG_JPEG_CHROMA_420;
+    for (int smooth = 0; smooth < (sub ? 2 : 1); smooth++) {
+      const std::vector<std::string> flags =
+          smooth == 0 && sub ? std::vector<std::string>{"-nosmooth"}
+                             : std::vector<std::string>{};
+      const std::string tag = std::string(c.name) + (flags.empty() ? "" : "_box");
+      int st = -1;
+      Bytes stacked;
+      for (size_t k = 0; k < jpegs.size(); k++) {
+        const Bytes px = djpeg(jpegs[k], tag + "_strip" + std::to_string(k), flags, &st);
+        ASSERT_EQ(st, 0) << tag << " strip " << k;
+        stacked.insert(stacked.end(), px.begin(), px.end());
+      }
+      const Bytes whole = djpeg(joined, tag + "_joined", flags, &st);
+      ASSERT_EQ(st, 0) << tag << ": djpeg reads the joined stream";
+      const std::string err = slurp(out_dir() + "/" + tag + "_joined.djpeg.err");
+      for (const char * w : {"Corrupt", "Premature", "Bogus", "Invalid",
+               "not defined", "arning"}) {
+        EXPECT_EQ(err.find(w), std::string::npos)
+            << tag << ": djpeg objects: " << err;
+      }
+      ASSERT_EQ(whole.size(), stacked.size()) << tag;
+      if (!sub || !flags.empty()) {
+        EXPECT_EQ(whole, stacked) << tag << ": the strips, sample for sample";
+        continue;
+      }
+      // Interpolated: only the rows beside a seam may differ.
+      const size_t row = 24u * 3u;
+      int seam = 0, far = 0;
+      for (size_t y = 0; y < 40; y++) {
+        const bool beside = y % c.rows < 2 || y % c.rows >= c.rows - 2;
+        for (size_t i = 0; i < row; i++) {
+          const int d = std::abs((int)whole[y * row + i] - (int)stacked[y * row + i]);
+          (beside ? seam : far) = std::max(beside ? seam : far, d);
+        }
+      }
+      EXPECT_EQ(far, 0) << tag << ": away from the seams, the same";
+      EXPECT_LE(seam, 8) << tag << ": beside them, close";
+    }
+  }
+  gimg_raster_destroy(gray);
+  gimg_raster_destroy(color);
+
   // Default tables. djpeg makes no such recovery in a progressive frame (it
   // refuses the stream that leaned on them), and reads the stream with Table
   // K.5 supplied to the samples of the stream it was cut from, which this

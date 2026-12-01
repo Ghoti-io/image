@@ -632,6 +632,282 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
   return GIMG_OK;
 }
 
+bool gimg_jpeg_tn2_strips_geometry(const gimg_exif_tiff_jpeg_parts_t * parts,
+    uint32_t n, const uint32_t * w, const uint32_t * h) {
+  if (!parts || n == 0u || !w || !h) {
+    return false;
+  }
+  const uint32_t rows = parts->rows_per_strip != 0u ? parts->rows_per_strip
+                                                     : h[0];
+  uint64_t total = 0;
+  for (uint32_t k = 0; k < n; k++) {
+    if (w[k] == 0u || h[k] == 0u || w[k] != w[0] ||
+        (parts->width != 0u && w[k] != parts->width)) {
+      return false;
+    }
+    if (n > 1u && (k + 1u < n ? h[k] != rows : h[k] > rows)) {
+      return false;
+    }
+    total += h[k];
+  }
+  return parts->length == 0u || total == parts->length;
+}
+
+/** What gimg_jpeg_tn2_stream() needs of one strip's stream to join it. */
+typedef struct {
+  const unsigned char * sof; ///< The frame header's payload.
+  size_t sof_len;
+  unsigned char sof_marker;
+  size_t sof_y_at;           ///< Offset of its Y field in the stream.
+  const unsigned char * sos; ///< The scan header's payload.
+  size_t sos_len;
+  size_t sos_start;          ///< Offset of the SOS marker.
+  size_t ecs_start, ecs_end;
+  const unsigned char * q[4]; ///< The quantization table in force per Tq.
+  size_t q_len[4];
+  jpeg_huff_def_t huff[2][4];
+  unsigned char dac[2][4];   ///< Arithmetic conditioning in force.
+  unsigned restart;          ///< The restart interval in force at the scan.
+} jpeg_strip_frame_t;
+
+/** Read @p data as one frame of one scan for joining. */
+static bool jpeg_strip_frame(const unsigned char * data, size_t size,
+    jpeg_strip_frame_t * f) {
+  memset(f, 0, sizeof(*f));
+  for (unsigned t = 0; t < 4u; t++) {
+    f->dac[0][t] = 0x10u; // F.1.4.4.1.4: L = 0, U = 1
+    f->dac[1][t] = 5u;    // and Kx = 5
+  }
+  if (size < 4u || data[0] != 0xFFu || data[1] != 0xD8u) {
+    return false;
+  }
+  for (size_t p = 2u;;) {
+    jpeg_seg_t sg;
+    if (!jpeg_seg_next(data, size, p, &sg) || sg.marker == 0xD8u) {
+      return false;
+    }
+    const unsigned char * pay = data + sg.pay;
+    const size_t n = sg.pay_len;
+    if (sg.marker == 0xD9u) {
+      return f->sos != NULL;
+    }
+    if (f->sos) {
+      return false; // a second scan, or anything between the scan and EOI
+    }
+    if (sg.marker == 0xDBu) {
+      for (size_t k = 0; k < n;) {
+        const unsigned pq = pay[k] >> 4;
+        const unsigned tq = pay[k] & 0x0Fu;
+        const size_t body = pq == 0u ? 64u : 128u;
+        if (pq > 1u || tq > 3u || n - k - 1u < body) {
+          return false;
+        }
+        f->q[tq] = pay + k;
+        f->q_len[tq] = 1u + body;
+        k += 1u + body;
+      }
+    }
+    else if (sg.marker == 0xC4u) {
+      if (!jpeg_dht_read(pay, n, f->huff)) {
+        return false;
+      }
+    }
+    else if (sg.marker == 0xCCu) { // DAC
+      if (n % 2u != 0u) {
+        return false;
+      }
+      for (size_t k = 0; k < n; k += 2u) {
+        const unsigned tc = pay[k] >> 4;
+        const unsigned tb = pay[k] & 0x0Fu;
+        if (tc > 1u || tb > 3u) {
+          return false;
+        }
+        f->dac[tc][tb] = pay[k + 1u];
+      }
+    }
+    else if (sg.marker == 0xDDu) { // DRI
+      if (n != 2u) {
+        return false;
+      }
+      f->restart = ((unsigned)pay[0] << 8) | pay[1];
+    }
+    else if (sg.marker == 0xC0u || sg.marker == 0xC1u || sg.marker == 0xC9u) {
+      if (f->sof || n < 6u || n != 6u + 3u * (size_t)pay[5]) {
+        return false;
+      }
+      f->sof = pay;
+      f->sof_len = n;
+      f->sof_marker = sg.marker;
+      f->sof_y_at = sg.pay + 1u;
+    }
+    else if (sg.marker == 0xDAu) {
+      if (!f->sof || n < 1u || n != 4u + 2u * (size_t)pay[0]) {
+        return false;
+      }
+      f->sos = pay;
+      f->sos_len = n;
+      f->sos_start = sg.start;
+      f->ecs_start = sg.ecs_start;
+      f->ecs_end = sg.ecs_end;
+    }
+    else if ((sg.marker >= 0xC0u && sg.marker <= 0xCFu) ||
+        sg.marker == 0xDCu || sg.marker == 0xDEu || sg.marker == 0xDFu) {
+      return false; // another process, DNL, DHP, EXP
+    }
+    p = sg.next;
+  }
+}
+
+/**
+ * @p n strips' streams (@p s, @p len), each supplied with its tables, as one
+ * frame: the first's header with the whole height, a restart interval of one
+ * strip's MCUs, and each strip's entropy-coded data behind a restart marker.
+ * *@p out NULL (and GIMG_OK) when they cannot be joined so.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_join_strips(
+    const GIMG_Allocator * alloc, const gimg_exif_tiff_jpeg_parts_t * parts,
+    uint32_t n, unsigned char * const * s, const size_t * len,
+    unsigned char ** out, size_t * out_size, bool * subsampled) {
+  *out = NULL;
+  *out_size = 0;
+  jpeg_strip_frame_t f0;
+  if (!jpeg_strip_frame(s[0], len[0], &f0)) {
+    return GIMG_OK;
+  }
+  const unsigned nf = f0.sof[5];
+  const unsigned ns = f0.sos[0];
+  if (nf == 0u || nf > 4u || f0.sof_len != 6u + 3u * nf || ns != nf ||
+      f0.restart != 0u) {
+    return GIMG_OK; // one scan over every component, no restarts
+  }
+  unsigned hmax = 1u;
+  unsigned vmax = 1u;
+  for (unsigned i = 0; i < nf; i++) {
+    const unsigned hv = f0.sof[7u + 3u * i];
+    hmax = (hv >> 4) > hmax ? (hv >> 4) : hmax;
+    vmax = (hv & 0x0Fu) > vmax ? (hv & 0x0Fu) : vmax;
+    if ((hv >> 4) == 0u || (hv & 0x0Fu) == 0u) {
+      return GIMG_OK;
+    }
+  }
+  for (unsigned i = 0; i < nf; i++) {
+    const unsigned hv = f0.sof[7u + 3u * i];
+    *subsampled = *subsampled || (hv >> 4) != hmax || (hv & 0x0Fu) != vmax;
+  }
+  // T.81 A.2: a scan of one component has MCUs of one block.
+  const unsigned mcu_w = nf == 1u ? 8u : 8u * hmax;
+  const unsigned mcu_h = nf == 1u ? 8u : 8u * vmax;
+  const unsigned x = ((unsigned)f0.sof[3] << 8) | f0.sof[4];
+  uint32_t w[GIMG_JPEG_MAX_TN2_STRIPS];
+  uint32_t h[GIMG_JPEG_MAX_TN2_STRIPS];
+  if (n > GIMG_JPEG_MAX_TN2_STRIPS) {
+    return GIMG_OK;
+  }
+  uint32_t total = 0;
+  for (uint32_t k = 0; k < n; k++) {
+    jpeg_strip_frame_t f;
+    if (!jpeg_strip_frame(s[k], len[k], &f) || f.restart != 0u ||
+        f.sof_marker != f0.sof_marker || f.sof_len != f0.sof_len ||
+        f.sof[0] != f0.sof[0] || memcmp(f.sof + 3, f0.sof + 3, f0.sof_len - 3u) != 0 ||
+        f.sos_len != f0.sos_len || memcmp(f.sos, f0.sos, f0.sos_len) != 0) {
+      return GIMG_OK;
+    }
+    w[k] = x;
+    h[k] = ((uint32_t)f.sof[1] << 8) | f.sof[2];
+    if (h[k] == 0u || (k + 1u < n && h[k] % mcu_h != 0u)) {
+      return GIMG_OK; // DNL, or a seam inside an MCU row
+    }
+    total += h[k];
+    // The same tables in force for every component the scan codes.
+    for (unsigned i = 0; i < ns; i++) {
+      const unsigned char id = f0.sos[1u + 2u * i];
+      const unsigned td = f0.sos[2u + 2u * i] >> 4;
+      const unsigned ta = f0.sos[2u + 2u * i] & 0x0Fu;
+      unsigned tq = 4u;
+      for (unsigned c = 0; c < nf; c++) {
+        if (f0.sof[6u + 3u * c] == id) {
+          tq = f0.sof[8u + 3u * c];
+        }
+      }
+      if (tq > 3u || td > 3u || ta > 3u || !f.q[tq] || !f0.q[tq] ||
+          f.q_len[tq] != f0.q_len[tq] ||
+          memcmp(f.q[tq], f0.q[tq], f0.q_len[tq]) != 0) {
+        return GIMG_OK;
+      }
+      if (f0.sof_marker == 0xC9u) {
+        if (f.dac[0][td] != f0.dac[0][td] || f.dac[1][ta] != f0.dac[1][ta]) {
+          return GIMG_OK;
+        }
+      }
+      else if (!jpeg_huff_def_eq(f.huff[0][td], f0.huff[0][td]) ||
+          !jpeg_huff_def_eq(f.huff[1][ta], f0.huff[1][ta])) {
+        return GIMG_OK;
+      }
+    }
+  }
+  if (!gimg_jpeg_tn2_strips_geometry(parts, n, w, h) || total > 0xFFFFu) {
+    return GIMG_OK;
+  }
+  const uint32_t interval = ((x + mcu_w - 1u) / mcu_w) * (h[0] / mcu_h);
+  if (interval == 0u || interval > 0xFFFFu) {
+    return GIMG_OK;
+  }
+  // The first strip's header up to its scan (any DRI left out), a DRI, the
+  // scan header, each strip's data behind RSTn, EOI.
+  size_t room = f0.sos_start + 6u + 4u + f0.sos_len + 2u;
+  for (uint32_t k = 0; k < n; k++) {
+    jpeg_strip_frame_t f;
+    (void)jpeg_strip_frame(s[k], len[k], &f);
+    room += (f.ecs_end - f.ecs_start) + 2u;
+  }
+  unsigned char * o = (unsigned char *)gimg_malloc(alloc, room);
+  if (!o) {
+    return GIMG_ERR_OOM;
+  }
+  size_t on = 0;
+  o[on++] = 0xFFu;
+  o[on++] = 0xD8u;
+  for (size_t p = 2u; p < f0.sos_start;) {
+    jpeg_seg_t sg;
+    if (!jpeg_seg_next(s[0], len[0], p, &sg)) {
+      gimg_free(alloc, o);
+      return GIMG_ERR_INTERNAL;
+    }
+    if (sg.marker != 0xDDu) {
+      const size_t seg_at = on;
+      memcpy(o + on, s[0] + sg.start, sg.pay + sg.pay_len - sg.start);
+      on += sg.pay + sg.pay_len - sg.start;
+      if (sg.pay + 1u == f0.sof_y_at) { // the frame header: its height
+        const size_t y_at = seg_at + (f0.sof_y_at - sg.start);
+        o[y_at] = (unsigned char)(total >> 8);
+        o[y_at + 1u] = (unsigned char)total;
+      }
+    }
+    p = sg.next;
+  }
+  const unsigned char dri[6] = {0xFFu, 0xDDu, 0x00u, 0x04u,
+      (unsigned char)(interval >> 8), (unsigned char)interval};
+  memcpy(o + on, dri, sizeof(dri));
+  on += sizeof(dri);
+  memcpy(o + on, s[0] + f0.sos_start, f0.ecs_start - f0.sos_start);
+  on += f0.ecs_start - f0.sos_start;
+  for (uint32_t k = 0; k < n; k++) {
+    jpeg_strip_frame_t f;
+    (void)jpeg_strip_frame(s[k], len[k], &f);
+    if (k > 0u) {
+      o[on++] = 0xFFu;
+      o[on++] = (unsigned char)(0xD0u + ((k - 1u) & 7u));
+    }
+    memcpy(o + on, s[k] + f.ecs_start, f.ecs_end - f.ecs_start);
+    on += f.ecs_end - f.ecs_start;
+  }
+  o[on++] = 0xFFu;
+  o[on++] = 0xD9u;
+  *out = o;
+  *out_size = on;
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_jpeg_tn2_stream(const GIMG_Allocator * alloc,
     const void * tiff, size_t tiff_size, unsigned char ** out,
     size_t * out_size, gimg_jpeg_tn2_how_t * how) {
@@ -644,50 +920,87 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_tn2_stream(const GIMG_Allocator * alloc,
   alloc = gimg_alloc_or_default(alloc);
   gimg_exif_tiff_jpeg_parts_t parts;
   GIMG_Result r = gimg_exif_tiff_jpeg_parts(tiff, tiff_size, &parts);
-  if (r != GIMG_OK || !parts.compression_7 || parts.strip_count != 1u) {
+  if (r != GIMG_OK || !parts.compression_7 || parts.strip_count == 0u ||
+      parts.strip_count > GIMG_JPEG_MAX_TN2_STRIPS) {
     return r == GIMG_ERR_OOM ? r : GIMG_OK;
   }
-  const unsigned char * strip = NULL;
-  size_t strip_len = 0;
-  if (gimg_exif_tiff_jpeg_strip(&parts, tiff, tiff_size, 0u, &strip,
-          &strip_len) != GIMG_OK) {
-    return GIMG_OK;
+  const uint32_t n = parts.strip_count;
+  unsigned char * streams[GIMG_JPEG_MAX_TN2_STRIPS];
+  size_t lens[GIMG_JPEG_MAX_TN2_STRIPS];
+  memset(streams, 0, sizeof(streams));
+  memset(lens, 0, sizeof(lens));
+  bool whole = true;
+  for (uint32_t k = 0; k < n && whole; k++) {
+    const unsigned char * strip = NULL;
+    size_t strip_len = 0;
+    if (gimg_exif_tiff_jpeg_strip(&parts, tiff, tiff_size, k, &strip,
+            &strip_len) != GIMG_OK) {
+      whole = false;
+      break;
+    }
+    // The strip by itself where it is complete; else as a reader joins it
+    // to JPEGTables.
+    size_t end = 0;
+    void * base = NULL;
+    size_t base_len = 0;
+    if (gimg_jpeg_is_interchange_stream(strip, strip_len, &end)) {
+      base_len = end;
+      base = gimg_malloc(alloc, end);
+      r = base ? GIMG_OK : GIMG_ERR_OOM;
+      if (base) {
+        memcpy(base, strip, end);
+      }
+    }
+    else {
+      r = gimg_exif_tiff_jpeg_join(alloc, strip, strip_len, parts.tables,
+          parts.tables_len, &base, &base_len);
+    }
+    bool supplied = false;
+    if (r == GIMG_OK) {
+      r = gimg_jpeg_supply_tables(alloc, (const unsigned char *)base,
+          base_len, &streams[k], &lens[k], &supplied);
+    }
+    gimg_free(alloc, base);
+    if (r == GIMG_ERR_OOM) {
+      break;
+    }
+    if (r != GIMG_OK || !gimg_jpeg_is_interchange_stream(streams[k], lens[k],
+                            &end) || end != lens[k]) {
+      r = GIMG_OK;
+      whole = false;
+      break;
+    }
+    how->supplied = how->supplied || supplied;
   }
-  // The strip by itself where it is complete; else as a reader joins it to
-  // JPEGTables.
-  size_t end = 0;
-  void * base = NULL;
-  size_t base_len = 0;
-  if (gimg_jpeg_is_interchange_stream(strip, strip_len, &end)) {
-    base_len = end;
-    base = gimg_malloc(alloc, end);
-    r = base ? GIMG_OK : GIMG_ERR_OOM;
-    if (base) {
-      memcpy(base, strip, end);
+  if (r == GIMG_OK && whole) {
+    if (n == 1u) {
+      *out = streams[0];
+      *out_size = lens[0];
+      streams[0] = NULL;
+      how->strips = 1u;
+    }
+    else {
+      r = jpeg_join_strips(alloc, &parts, n, streams, lens, out, out_size,
+          &how->subsampled);
+      if (r == GIMG_OK && *out) {
+        size_t end = 0;
+        if (!gimg_jpeg_is_interchange_stream(*out, *out_size, &end) ||
+            end != *out_size) {
+          gimg_free(alloc, *out);
+          *out = NULL;
+          *out_size = 0;
+        }
+        else {
+          how->strips = n;
+        }
+      }
     }
   }
-  else {
-    r = gimg_exif_tiff_jpeg_join(alloc, strip, strip_len, parts.tables,
-        parts.tables_len, &base, &base_len);
+  for (uint32_t k = 0; k < n; k++) {
+    gimg_free(alloc, streams[k]);
   }
-  unsigned char * s = NULL;
-  size_t s_len = 0;
-  bool supplied = false;
-  if (r == GIMG_OK) {
-    r = gimg_jpeg_supply_tables(alloc, (const unsigned char *)base, base_len,
-        &s, &s_len, &supplied);
+  if (!*out) {
+    memset(how, 0, sizeof(*how));
   }
-  gimg_free(alloc, base);
-  if (r == GIMG_ERR_OOM) {
-    return r;
-  }
-  if (r != GIMG_OK || !gimg_jpeg_is_interchange_stream(s, s_len, &end) ||
-      end != s_len) {
-    gimg_free(alloc, s);
-    return GIMG_OK;
-  }
-  *out = s;
-  *out_size = s_len;
-  how->supplied = supplied;
-  return GIMG_OK;
+  return r == GIMG_ERR_OOM ? r : GIMG_OK;
 }
