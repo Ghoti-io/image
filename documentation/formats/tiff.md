@@ -196,9 +196,18 @@ three alike; on an RGB, Palette, YCbCr, WhiteIsZero or BlackIsZero page of
 integer samples), and `GCOL_Transfer` holds named and parametric curves. A
 table every entry of which is within one of linear's, sRGB's, PQ's, HLG's or a
 power curve's own table - the curve evaluated at i / (2^BitsPerSample - 1) and
-rounded, the exponent of a power found from the middle entry - is that curve;
-any other is left unread, as every table was until 2026-11-30, since fitting a
-function to the samples would be inventing one the file never stated. A
+rounded, the exponent of a power found from the middle entry - is that curve.
+Any other is left out, since fitting a function to the samples would be
+inventing one the file never stated and a color description holds no sampled
+curve, and **is reported**: a table that names no curve, three tables that
+differ, or a table for samples of more than 16 bits, as a valid file the model
+cannot hold (`GIMG_DIAG_CAUSE_UNREPRESENTABLE`, which a strict load refuses with
+`GIMG_ERR_UNSUPPORTED`); a table of a type other than SHORT or a count other
+than one or three times 2^BitsPerSample as damage (`GIMG_DIAG_CAUSE_DAMAGE`,
+`GIMG_ERR_CORRUPT` under strict). The page then states no curve, not the
+default below. Until 2026-11-30 every such table was left out without a word.
+On a page the function is not used with (section 20: CMYK, Lab and the rest)
+the tag is passed over in silence. A
 WhiteIsZero table runs from white and is read reversed. **A page with
 WhitePoint, PrimaryChromaticities or both and no TransferFunction reads as a
 gamma of 2.2**, section 20's default ("a single table corresponding to the
@@ -716,7 +725,7 @@ memory was counted nowhere, and a refusal while the LZW options were set was
 | Counts and offsets | 64-bit BigTIFF counts and offsets, compared with the file at 64 bits before narrowing; up to 65,536 entries in a BigTIFF directory | More entries than tag numbers &rarr; `GIMG_ERR_CORRUPT`; a block a 32-bit host cannot address &rarr; `GIMG_ERR_LIMIT`, named |
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
 | SampleFormat | 1 (unsigned integer), and 4 ("undefined"), which section 19 says a reader would typically treat as unsigned; not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |
-| Color tags | ICCProfile (34675) carried unchanged, unless it is not a usable profile (left out at load with a warning); WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut when usable, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut; TransferFunction (301) read as linear, sRGB, PQ, HLG or a power curve when every entry is within one of that curve's table. Written from a description with no profile: a built profile on an RGB page, or 318, 319 and 301 (see *Color on save*) | Any other TransferFunction table is a sampled LUT with no home in `GCOL_Transfer` and is not read; a page with WhitePoint or PrimaryChromaticities and no TransferFunction reads as section 20's default, a gamma of 2.2 (since 2026-11-30); a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
+| Color tags | ICCProfile (34675) carried unchanged, unless it is not a usable profile (left out at load with a warning); WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut when usable, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut; TransferFunction (301) read as linear, sRGB, PQ, HLG or a power curve when every entry is within one of that curve's table. Written from a description with no profile: a built profile on an RGB page, or 318, 319 and 301 (see *Color on save*) | Any other TransferFunction table is a sampled LUT with no home in `GCOL_Transfer` and is not read, with a load warning (since 2026-11-30); a page with WhitePoint or PrimaryChromaticities and no TransferFunction reads as section 20's default, a gamma of 2.2 (since 2026-11-30); a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
 | Geometry | Strips and tiles, tiles of any size (one that is not a multiple of 16, which section 15 requires, with a load warning) | A block list whose length disagrees with the geometry &rarr; `GIMG_ERR_CORRUPT`; a block outside the file &rarr; `GIMG_ERR_CORRUPT`; under a strict load, a tile size that is not a multiple of 16 &rarr; `GIMG_ERR_CORRUPT` |
 | Source | A stream that knows its length | A non-seekable stream &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Limits | `max_decoded_pixels`, `max_frame_count` | `max_chunk_size` has no analogue; a TIFF has no chunk structure |

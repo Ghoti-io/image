@@ -17,6 +17,8 @@
  *  - **TIFF's default curve.** TIFF 6.0 section 20 gives TransferFunction a
  *    default, "the NTSC standard gamma value of 2.2", for a page with
  *    WhitePoint or PrimaryChromaticities and no table.
+ *  - **TIFF tables the model cannot hold.** A TransferFunction that names no
+ *    curve is reported, not left out in silence.
  *
  * What other readers make of the same files is pinned beside each, and where
  * they read a file otherwise than the specification, the option that gives
@@ -469,6 +471,76 @@ TEST(ColorOnRead, TiffAProfileTakesNoDefaultCurve) {
   ASSERT_TRUE(r.has_info);
   EXPECT_EQ(r.icc_size, icc.size());
   EXPECT_EQ(r.info.transfer, GCOL_TRANSFER_UNKNOWN);
+}
+
+/**
+ * A TransferFunction the color description cannot hold is reported, not left
+ * out in silence: a table that matches no curve this library names, and
+ * three tables that differ, are a valid file the model cannot hold
+ * (GIMG_DIAG_CAUSE_UNREPRESENTABLE, which a strict load refuses with
+ * GIMG_ERR_UNSUPPORTED); a table of the wrong type or count is damage
+ * (GIMG_ERR_CORRUPT under strict). Either way the page states no curve - not
+ * section 20's default, which is for a page without the tag. A table that
+ * names a curve is read, with no warning.
+ */
+TEST(ColorOnRead, TiffATransferFunctionTheModelCannotHoldIsReported) {
+  const auto odd = [](double x) {
+    return x < 0.5 ? x * x * 0.5 : x * x * x; // no named curve, no power
+  };
+  struct C {
+    const char * what;
+    Tag table;
+    uint8_t cause;
+    GIMG_Result strict;
+  };
+  Tag long_table = table_of(8, [](double x) { return x; });
+  long_table.type = 4;
+  Tag short_table = table_of(8, [](double x) { return x; });
+  short_table.values.resize(100);
+  Tag three = table_of(8, [](double x) { return x; }, 3);
+  three.values[256 + 10] += 300; // the green table differs
+  const C cases[] = {
+      {"a table that names no curve", table_of(8, odd),
+          GIMG_DIAG_CAUSE_UNREPRESENTABLE, GIMG_ERR_UNSUPPORTED},
+      {"three tables that differ", three, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
+          GIMG_ERR_UNSUPPORTED},
+      {"a table of LONGs", long_table, GIMG_DIAG_CAUSE_DAMAGE,
+          GIMG_ERR_CORRUPT},
+      {"a table of 100 entries", short_table, GIMG_DIAG_CAUSE_DAMAGE,
+          GIMG_ERR_CORRUPT},
+  };
+  for (const C & c : cases) {
+    SCOPED_TRACE(c.what);
+    const Bytes file = tiff_with(2, 3, 8, rgb8(), {kD65, kP3, c.table});
+    const Read r = decode_tiff(file);
+    ASSERT_EQ(r.load, GIMG_OK);
+    ASSERT_EQ(r.decode, GIMG_OK);
+    ASSERT_TRUE(r.has_info) << "the gamut is still stated";
+    EXPECT_EQ(gamut_of(r), GCOL_PRIMARIES_DISPLAY_P3);
+    EXPECT_EQ(r.info.transfer, GCOL_TRANSFER_UNKNOWN)
+        << "no curve, and not the default";
+    ASSERT_EQ(r.diags.size(), 1u);
+    EXPECT_EQ(r.diags[0].severity, GIMG_DIAG_WARNING);
+    EXPECT_EQ(r.diags[0].chunk_or_tag_id, 301u);
+    EXPECT_EQ(r.diags[0].cause, c.cause);
+    EXPECT_EQ(decode_tiff(file, 1).load, c.strict);
+  }
+  // The controls: a table that names a curve is read without a word, gray as
+  // RGB, and three equal tables as one.
+  for (const Tag & t :
+      {table_of(8, [](double x) { return std::pow(x, 2.2); }),
+          table_of(8, [](double x) { return x; }, 3)}) {
+    const Read r = decode_tiff(tiff_with(2, 3, 8, rgb8(), {kD65, kP3, t}));
+    ASSERT_TRUE(r.has_info);
+    EXPECT_NE(r.info.transfer, GCOL_TRANSFER_UNKNOWN);
+    EXPECT_TRUE(r.diags.empty());
+  }
+  // Where the function is not used (a separated page), the tag is passed
+  // over in silence, as section 20 has it.
+  const Read cmyk = decode_tiff(tiff_with(5, 4, 8, Bytes{0, 0, 0, 0},
+      {table_of(8, odd)}));
+  EXPECT_EQ(cmyk.decode, GIMG_OK);
+  EXPECT_TRUE(cmyk.diags.empty());
 }
 
 // ---------------------------------------------------------------------------

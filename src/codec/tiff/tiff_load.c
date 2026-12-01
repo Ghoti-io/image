@@ -179,6 +179,23 @@ static const char tiff_msg_ycbcr_vert[] =
 static const char tiff_msg_tile_size[] =
     "TileWidth or TileLength is not a multiple of 16, which TIFF 6.0 section "
     "15 requires; the tiles were read as stored";
+static const char tiff_msg_transfer_shape[] =
+    "TransferFunction is not one or three tables of 2^BitsPerSample SHORTs "
+    "(TIFF 6.0 section 20); it was ignored, and the page states no transfer "
+    "function";
+static const char tiff_msg_transfer_unnamed[] =
+    "TransferFunction is a table that matches no curve a color description "
+    "can hold (linear, sRGB, PQ, HLG or a power curve, each within one of "
+    "its own table); it was left out, and the page states no transfer "
+    "function";
+static const char tiff_msg_transfer_per_channel[] =
+    "TransferFunction gives each channel a table of its own, which a color "
+    "description cannot hold; it was left out, and the page states no "
+    "transfer function";
+static const char tiff_msg_transfer_wide[] =
+    "TransferFunction is for samples of more than 16 bits or of floating "
+    "point, which this codec does not read as a curve; it was left out, and "
+    "the page states no transfer function";
 static const char tiff_msg_ycbcr_partial[] =
     "ImageWidth or ImageLength (or a tile's) is not a multiple of the YCbCr "
     "subsampling, which TIFF 6.0 section 21 requires; the last data units "
@@ -712,6 +729,7 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
   bool have_tile_width = false, have_tile_height = false;
   tiff_entry_t transfer_entry; // TransferFunction, read after the loop.
   memset(&transfer_entry, 0, sizeof(transfer_entry));
+  size_t transfer_entry_at = 0;
   uint64_t seen[1024] = {0}; // one bit per tag number
   GIMG_Result r = GIMG_OK;
 
@@ -1035,6 +1053,7 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       // interpretation it depends on are known whatever order the file put
       // its entries in.
       transfer_entry = e;
+      transfer_entry_at = entry_at;
       ifd->transfer_present = true;
       break;
     case GIMG_TIFF_TAG_WHITE_POINT:
@@ -1400,27 +1419,43 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
 
   // TransferFunction (TIFF 6.0 section 20): one table of 2^BitsPerSample
   // SHORTs, or three in a row, for RGB, Palette, YCbCr, WhiteIsZero and
-  // BlackIsZero integer samples; named when it is a curve this library has a
-  // name for, and otherwise left unread as it always was.
-  if (r == GIMG_OK && transfer_entry.values &&
-      transfer_entry.type == GIMG_TIFF_TYPE_SHORT &&
-      ifd->bits_per_sample >= 2u && ifd->bits_per_sample <= 16u &&
-      ifd->sample_format != 3u &&
-      (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_WHITE_IS_ZERO ||
-          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_BLACK_IS_ZERO ||
-          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_RGB ||
-          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_PALETTE ||
-          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_YCBCR)) {
+  // BlackIsZero samples ("not used with other PhotometricInterpretation
+  // types", where it is passed over as it always was). Named when it is a
+  // curve this library has a name for (tiff_transfer.c). A color
+  // description holds no sampled curve, so a table that names none - or
+  // three that differ - is left out and reported as what the model cannot
+  // hold, and one of the wrong type or count as damage. They used to be left
+  // out in silence, and a reader could not tell such a page from one with no
+  // table, which section 20 gives a gamma of 2.2 (tiff_check_color()).
+  const bool transfer_applies =
+      ifd->photometric == GIMG_TIFF_PHOTOMETRIC_WHITE_IS_ZERO ||
+      ifd->photometric == GIMG_TIFF_PHOTOMETRIC_BLACK_IS_ZERO ||
+      ifd->photometric == GIMG_TIFF_PHOTOMETRIC_RGB ||
+      ifd->photometric == GIMG_TIFF_PHOTOMETRIC_PALETTE ||
+      ifd->photometric == GIMG_TIFF_PHOTOMETRIC_YCBCR;
+  if (r == GIMG_OK && transfer_entry.values && transfer_applies &&
+      (ifd->bits_per_sample > 16u || ifd->sample_format == 3u)) {
+    tiff_warn_as(diag, page, transfer_entry_at,
+        GIMG_TIFF_TAG_TRANSFER_FUNCTION, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
+        tiff_msg_transfer_wide);
+  }
+  else if (r == GIMG_OK && transfer_entry.values && transfer_applies) {
     const size_t n = (size_t)1u << ifd->bits_per_sample;
     const bool one = transfer_entry.count == (uint64_t)n;
     const bool three = transfer_entry.count == 3u * (uint64_t)n;
-    uint16_t * table = (one || three)
+    const bool shaped =
+        (one || three) && transfer_entry.type == GIMG_TIFF_TYPE_SHORT;
+    uint16_t * table = shaped
         ? (uint16_t *)gimg_malloc(st->allocator, n * sizeof(uint16_t))
         : NULL;
-    if ((one || three) && !table) {
+    if (!shaped) {
+      tiff_warn(diag, page, transfer_entry_at,
+          GIMG_TIFF_TAG_TRANSFER_FUNCTION, tiff_msg_transfer_shape);
+    }
+    else if (!table) {
       r = GIMG_ERR_OOM;
     }
-    else if (table) {
+    else {
       bool same = true;
       for (size_t k = 0; k < n; k++) {
         table[k] = (uint16_t)tiff_value(st, &transfer_entry, k);
@@ -1445,6 +1480,11 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       ifd->has_transfer =
           same && gimg_tiff_transfer_from_table(table, n, &ifd->transfer);
       gimg_free(st->allocator, table);
+      if (!ifd->has_transfer) {
+        tiff_warn_as(diag, page, transfer_entry_at,
+            GIMG_TIFF_TAG_TRANSFER_FUNCTION, GIMG_DIAG_CAUSE_UNREPRESENTABLE,
+            same ? tiff_msg_transfer_unnamed : tiff_msg_transfer_per_channel);
+      }
     }
   }
 
