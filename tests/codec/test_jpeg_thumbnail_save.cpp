@@ -45,6 +45,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/core.h>
 #include <ghoti.io/image/doc.h>
@@ -56,6 +60,7 @@
 #include <vector>
 
 #include "../../src/codec/jpeg/jpeg_internal.h"
+#include "../oracle_gate.h"
 
 namespace {
 
@@ -749,13 +754,22 @@ TEST(JpegThumbnailSave, WithoutAJfifHeaderTheJfifAndJfxxThumbnailsAreSaid) {
 
 namespace {
 
-/** IFD1's Compression in an Exif APP1 payload ("Exif\0\0" and a TIFF
- * header), or 0 when it has no IFD1 or none can be read. */
-uint16_t ifd1_compression(const Bytes & app1) {
+/** IFD1 of an Exif APP1 payload ("Exif\0\0" and a TIFF header): the first
+ * value of each SHORT or LONG entry, each RATIONAL, and the TIFF bytes. */
+struct Ifd1 {
+  bool found = false;
+  std::map<uint16_t, uint32_t> value;
+  std::map<uint16_t, std::pair<uint32_t, uint32_t>> rational;
+  Bytes tiff;
+};
+
+Ifd1 ifd1_of(const Bytes & app1) {
+  Ifd1 d;
   if (app1.size() < 14 || std::memcmp(app1.data(), "Exif\0\0", 6) != 0) {
-    return 0;
+    return d;
   }
-  const Bytes t(app1.begin() + 6, app1.end());
+  d.tiff.assign(app1.begin() + 6, app1.end());
+  const Bytes & t = d.tiff;
   const bool le = t[0] == 'I';
   auto u16 = [&](size_t o) -> uint32_t {
     return o + 2 > t.size() ? 0u
@@ -768,41 +782,182 @@ uint16_t ifd1_compression(const Bytes & app1) {
   const uint32_t ifd0 = u32(4);
   const uint32_t ifd1 = u32(ifd0 + 2 + 12 * u16(ifd0));
   if (ifd1 == 0 || ifd1 + 2 > t.size()) {
-    return 0;
+    return d;
   }
+  d.found = true;
   for (uint32_t i = 0; i < u16(ifd1); i++) {
     const size_t e = ifd1 + 2 + 12 * (size_t)i;
-    if (u16(e) == 0x0103) {
-      return (uint16_t)u16(e + 8);
+    const uint16_t tag = (uint16_t)u16(e);
+    const uint32_t type = u16(e + 2);
+    if (type == 3) {
+      d.value[tag] = u16(e + 8);
+    }
+    else if (type == 4) {
+      d.value[tag] = u32(e + 8);
+    }
+    else if (type == 5) {
+      const uint32_t at = u32(e + 8);
+      d.rational[tag] = {u32(at), u32(at + 4)};
     }
   }
-  return 0;
+  return d;
 }
 
-} // namespace
+/** IFD1's Compression in an Exif APP1 payload, or 0 when it has no IFD1 or
+ * none can be read. */
+uint16_t ifd1_compression(const Bytes & app1) {
+  const Ifd1 d = ifd1_of(app1);
+  const auto it = d.value.find(0x0103);
+  return it == d.value.end() ? 0u : (uint16_t)it->second;
+}
 
-/**
- * A file's own TIFF TechNote 2 thumbnail (IFD1 Compression 7, one strip
- * holding a whole JPEG) is read, as damage: Exif 2.3 defines only 1 and 6
- * for IFD1, so a lenient load says so and a strict one refuses it as
- * GIMG_ERR_CORRUPT (until 2026-11-30 it was read without a word). ExifTool's
- * -validate calls a 7 there invalid, so the writer never makes one: untouched, the Exif goes back as it came (the caller's metadata, not
- * the writer's choice); changed, the thumbnail is written as Exif's JPEG,
- * Compression 6; and asking for 7 is refused before anything is written.
- * Until 2026-11-30 `exif_thumbnail_format` = 7 wrote it.
- */
-TEST(JpegThumbnailSave, ATechNote2ThumbnailIsReadAndRewrittenAsExifJpeg) {
-  const Source src;
-  std::vector<std::vector<Ent>> dirs = {
-      {ascii(0x010F, "Ghoti Test Camera"), lng(0x8769, 0xD101)},
-      {shrt(0xA001, 1)},
-      {shrt(0x0103, 7), lng(0x0111, 0xB10B),
-          lng(0x0117, (uint32_t)src.exif_jpeg.size())},
+/** The bytes IFD1's JPEGInterchangeFormat and its length name, or none. */
+Bytes ifd1_jpeg(const Bytes & app1) {
+  const Ifd1 d = ifd1_of(app1);
+  const auto at = d.value.find(0x0201);
+  const auto n = d.value.find(0x0202);
+  if (at == d.value.end() || n == d.value.end() ||
+      (size_t)at->second + n->second > d.tiff.size()) {
+    return {};
+  }
+  return Bytes(d.tiff.begin() + at->second,
+      d.tiff.begin() + at->second + n->second);
+}
+
+/** A JPEG of @p r as jpeg_of() makes one, with @p o's options. */
+Bytes jpeg_with(const GIMG_Raster * r, const GIMG_Save_Options & o) {
+  GIMG_Doc * doc = nullptr;
+  EXPECT_EQ(gimg_doc_from_raster(r, &doc), GIMG_OK);
+  const Bytes b = saved(doc, &o);
+  gimg_doc_destroy(doc);
+  return b;
+}
+
+/** @p jpeg cut as TIFF TechNote 2 stores a JPEG strip whose tables are
+ * hoisted out: its DQT and DHT segments as a table-specification stream
+ * (SOI, tables, EOI) for JPEGTables, and the rest - SOI, the frame header
+ * and the scan - as the strip, an abbreviated stream (T.81 B.4). */
+void split_tables(const Bytes & jpeg, Bytes * tables, Bytes * strip) {
+  *tables = {0xFF, 0xD8};
+  *strip = {0xFF, 0xD8};
+  size_t at = 2;
+  while (at + 4 <= jpeg.size() && jpeg[at] == 0xFF && jpeg[at + 1] != 0xDA) {
+    const size_t len = 2 + ((size_t)jpeg[at + 2] << 8 | jpeg[at + 3]);
+    Bytes & to = jpeg[at + 1] == 0xDB || jpeg[at + 1] == 0xC4 ? *tables : *strip;
+    to.insert(to.end(), jpeg.begin() + (long)at, jpeg.begin() + (long)(at + len));
+    at += len;
+  }
+  strip->insert(strip->end(), jpeg.begin() + (long)at, jpeg.end());
+  tables->push_back(0xFF);
+  tables->push_back(0xD9);
+}
+
+/** @p jpeg with every AC table taken out of its DHT segments: a stream that
+ * leans on a reader's default (Annex K) tables, as motion-JPEG frames do.
+ * This library's writer codes with Annex K's tables, so a gray picture's
+ * stream still decodes to the same pixels with the default put back. */
+Bytes without_ac_tables(const Bytes & jpeg) {
+  Bytes out = {0xFF, 0xD8};
+  size_t at = 2;
+  while (at + 4 <= jpeg.size() && jpeg[at] == 0xFF && jpeg[at + 1] != 0xDA) {
+    const size_t len = 2 + ((size_t)jpeg[at + 2] << 8 | jpeg[at + 3]);
+    if (jpeg[at + 1] != 0xC4) {
+      out.insert(out.end(), jpeg.begin() + (long)at, jpeg.begin() + (long)(at + len));
+    }
+    else {
+      Bytes keep;
+      size_t k = at + 4;
+      while (k + 17 <= at + len) {
+        size_t codes = 0;
+        for (size_t i = 1; i <= 16; i++) {
+          codes += jpeg[k + i];
+        }
+        if ((jpeg[k] >> 4) == 0) {
+          keep.insert(keep.end(), jpeg.begin() + (long)k,
+              jpeg.begin() + (long)(k + 17 + codes));
+        }
+        k += 17 + codes;
+      }
+      if (!keep.empty()) {
+        const Bytes s = seg(0xC4, keep);
+        out.insert(out.end(), s.begin(), s.end());
+      }
+    }
+    at += len;
+  }
+  out.insert(out.end(), jpeg.begin() + (long)at, jpeg.end());
+  return out;
+}
+
+/** @p jpeg from its SOS marker on: the entropy-coded data, which a stream
+ * not re-encoded carries unchanged. */
+Bytes scan_of(const Bytes & jpeg) {
+  size_t at = 2;
+  while (at + 4 <= jpeg.size() && jpeg[at] == 0xFF && jpeg[at + 1] != 0xDA) {
+    at += 2 + ((size_t)jpeg[at + 2] << 8 | jpeg[at + 3]);
+  }
+  return Bytes(jpeg.begin() + (long)at, jpeg.end());
+}
+
+/** A file whose Exif IFD1 holds a TIFF TechNote 2 thumbnail: Compression 7,
+ * @p strips (one or several), @p tables as JPEGTables when not empty, and a
+ * resolution of 300 dots per inch; IFD0 names a camera, and it and the Exif
+ * IFD hold what Exif requires. *@p payload (when given) is the APP1
+ * payload. */
+Bytes tn2_file(const Bytes & tables, const std::vector<Bytes> & strips,
+    Bytes * payload = nullptr) {
+  Bytes tail;
+  std::vector<uint32_t> at;
+  for (const Bytes & s : strips) {
+    at.push_back((uint32_t)tail.size());
+    tail.insert(tail.end(), s.begin(), s.end());
+  }
+  auto dirs_at = [&](uint32_t tail_at) {
+    std::vector<Ent> ifd1 = {shrt(0x0103, 7)};
+    if (strips.size() == 1) {
+      ifd1.push_back(lng(0x0111, 0xB10B));
+      ifd1.push_back(lng(0x0117, (uint32_t)strips[0].size()));
+    }
+    else {
+      Ent off{0x0111, 4, (uint32_t)strips.size(), {}};
+      Ent len{0x0117, 4, (uint32_t)strips.size(), {}};
+      for (size_t i = 0; i < strips.size(); i++) {
+        be32(off.value, tail_at + at[i]);
+        be32(len.value, (uint32_t)strips[i].size());
+      }
+      ifd1.push_back(off);
+      ifd1.push_back(len);
+    }
+    ifd1.push_back(rational(0x011A, 300, 1));
+    ifd1.push_back(rational(0x011B, 300, 1));
+    ifd1.push_back(shrt(0x0128, 2));
+    if (!tables.empty()) {
+      ifd1.push_back({0x015B, 7, (uint32_t)tables.size(), tables});
+    }
+    // IFD0 and the Exif IFD as camera_exif() has them (every tag Exif 2.3
+    // requires of a JPEG), so ExifTool's -validate has only IFD1 to judge.
+    return std::vector<std::vector<Ent>>{
+        {ascii(0x010F, "Ghoti Test Camera"), ascii(0x0110, "Model Seven"),
+            shrt(0x0112, 1), rational(0x011A, 72, 1), rational(0x011B, 72, 1),
+            shrt(0x0128, 2), ascii(0x0132, "2026:11:30 12:00:00"),
+            shrt(0x0213, 1), lng(0x8769, 0xD101)},
+        {rational(0x829A, 1, 250), {0x9000, 7, 4, {'0', '2', '3', '0'}},
+            ascii(0x9003, "2026:11:30 11:59:58"), {0x9101, 7, 4, {1, 2, 3, 0}},
+            shrt(0xA001, 1), shrt(0xA002, 32), shrt(0xA003, 16)},
+        ifd1,
+    };
   };
   std::vector<uint32_t> offs;
-  const Bytes body = lay_out(dirs, 2, src.exif_jpeg, 8, offs);
+  // Laid out twice: the second time with the strips' offsets, which the
+  // first gives (nothing before the tail depends on them).
+  const Bytes first = lay_out(dirs_at(0), 2, tail, 8, offs);
+  const Bytes body = lay_out(
+      dirs_at(8u + (uint32_t)(first.size() - tail.size())), 2, tail, 8, offs);
   Bytes p = {'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8};
   p.insert(p.end(), body.begin(), body.end());
+  if (payload) {
+    *payload = p;
+  }
   GIMG_Raster * m = raster_of(32, 16, &GIMG_PIXEL_RGBA8, 3);
   const Bytes main = jpeg_of(m);
   gimg_raster_destroy(m);
@@ -810,49 +965,346 @@ TEST(JpegThumbnailSave, ATechNote2ThumbnailIsReadAndRewrittenAsExifJpeg) {
   const Bytes app1 = seg(0xE1, p);
   file.insert(file.end(), app1.begin(), app1.end());
   file.insert(file.end(), main.begin() + 2, main.end());
+  return file;
+}
+
+/** A load's result, what it said (warnings and errors), and each one's
+ * cause. */
+struct Loaded {
+  GIMG_Result result = GIMG_ERR_INTERNAL;
+  GIMG_Doc * doc = nullptr;
+  std::vector<std::string> said;
+  std::vector<uint8_t> cause;
+  ~Loaded() { gimg_doc_destroy(doc); }
+  /** Whether a diagnostic says @p what. */
+  bool says(const std::string & what) const {
+    for (const std::string & s : said) {
+      if (s.find(what) != std::string::npos) {
+        return true;
+      }
+    }
+    return false;
+  }
+};
+
+void try_load(const Bytes & file, bool strict, Loaded * out) {
+  GIMG_Stream * s = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  o.strict = strict ? 1 : 0;
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  out->result = gimg_doc_load(s, &o, &d, &out->doc);
+  for (size_t i = 0; i < d.count; i++) {
+    out->said.push_back(d.items[i].recommended_action
+            ? d.items[i].recommended_action
+            : "");
+    out->cause.push_back(d.items[i].cause);
+  }
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+}
+
+/** Whether one of @p said contains @p what. */
+bool any_says(const std::vector<std::string> & said, const std::string & what) {
+  for (const std::string & s : said) {
+    if (s.find(what) != std::string::npos) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const char * const kTn2Read = "TIFF TechNote 2's form (IFD1 Compression 7)";
+const char * const kRelabelled = "from the same JPEG data, not re-encoded, so "
+                                 "no pixel of it changed";
+const char * const kReencoded = "it was re-encoded as Exif's JPEG";
+
+} // namespace
+
+/**
+ * The structural test a TechNote 2 thumbnail's stream must pass to be
+ * written as Exif's JPEG without re-encoding: one complete interchange
+ * stream, every table its scans read defined in it. Each of this writer's
+ * processes passes (sequential, progressive, arithmetic, lossless); each
+ * half of a stream cut as TechNote 2 cuts it, a stream with no AC tables, a
+ * truncated one and a tables-only one do not. What follows EOI is not part
+ * of it.
+ */
+TEST(JpegThumbnailSave, AnInterchangeStreamHoldsEveryTableItsScansRead) {
+  GIMG_Raster * r = smooth_of(24, 16, 4);
+  const Bytes base = jpeg_of(r);
+  size_t end = 0;
+  EXPECT_TRUE(gimg_jpeg_is_interchange_stream(base.data(), base.size(), &end));
+  EXPECT_EQ(end, base.size());
+  for (int k = 0; k < 3; k++) {
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    if (k == 0) {
+      o.jpeg_progressive = 1;
+    }
+    else if (k == 1) {
+      o.jpeg_arithmetic = 1;
+    }
+    else {
+      o.jpeg_lossless_predictor = 1;
+    }
+    const Bytes j = jpeg_with(r, o);
+    EXPECT_TRUE(gimg_jpeg_is_interchange_stream(j.data(), j.size(), nullptr))
+        << "process " << k;
+  }
+  gimg_raster_destroy(r);
+
+  Bytes trailing = base;
+  trailing.insert(trailing.end(), {0x00, 0x11, 0x22});
+  EXPECT_TRUE(gimg_jpeg_is_interchange_stream(
+      trailing.data(), trailing.size(), &end));
+  EXPECT_EQ(end, base.size()) << "up to and including EOI";
+
+  Bytes tables, strip;
+  split_tables(base, &tables, &strip);
+  EXPECT_FALSE(gimg_jpeg_is_interchange_stream(tables.data(), tables.size(), nullptr))
+      << "tables only: no frame";
+  EXPECT_FALSE(gimg_jpeg_is_interchange_stream(strip.data(), strip.size(), nullptr))
+      << "abbreviated: no tables";
+  const Bytes no_ac = without_ac_tables(base);
+  EXPECT_FALSE(gimg_jpeg_is_interchange_stream(no_ac.data(), no_ac.size(), nullptr))
+      << "no AC tables";
+  const Bytes cut(base.begin(), base.end() - 2);
+  EXPECT_FALSE(gimg_jpeg_is_interchange_stream(cut.data(), cut.size(), nullptr))
+      << "no EOI";
+}
+
+/**
+ * Exif 2.3 defines Compression 1 and 6 for IFD1 (4.6.5); TIFF TechNote 2's 7
+ * is neither, so a file's Compression 7 thumbnail is damage. The default
+ * load still reads it, as TechNote 2 has it, and says so; a strict load
+ * refuses it as GIMG_ERR_CORRUPT. Until 2026-11-30 it was read without a
+ * word. The control, the same thumbnail as Compression 6, is clean under
+ * strict.
+ */
+TEST(JpegThumbnailSave, ATechNote2ThumbnailIsDamage) {
+  const Source src;
+  const Bytes file = tn2_file({}, {src.exif_jpeg});
+  {
+    Loaded l;
+    try_load(file, false, &l);
+    ASSERT_EQ(l.result, GIMG_OK);
+    EXPECT_EQ(gimg_doc_item_count(l.doc), 2u) << "read";
+    bool damage = false;
+    for (size_t i = 0; i < l.said.size(); i++) {
+      damage = damage ||
+          (l.said[i].find(kTn2Read) != std::string::npos &&
+              l.cause[i] == GIMG_DIAG_CAUSE_DAMAGE);
+    }
+    EXPECT_TRUE(damage) << "said, as damage";
+  }
+  {
+    Loaded l;
+    try_load(file, true, &l);
+    EXPECT_EQ(l.result, GIMG_ERR_CORRUPT);
+    EXPECT_EQ(l.doc, nullptr);
+    EXPECT_TRUE(l.says(kTn2Read));
+  }
+  {
+    GIMG_Raster * m = raster_of(32, 16, &GIMG_PIXEL_RGBA8, 3);
+    const Bytes main = jpeg_of(m);
+    gimg_raster_destroy(m);
+    Bytes control = {0xFF, 0xD8};
+    const Bytes app1 = camera_exif(src.exif_jpeg);
+    control.insert(control.end(), app1.begin(), app1.end());
+    control.insert(control.end(), main.begin() + 2, main.end());
+    Loaded l;
+    try_load(control, true, &l);
+    EXPECT_EQ(l.result, GIMG_OK) << "Compression 6: clean";
+    EXPECT_TRUE(l.said.empty());
+  }
+}
+
+/**
+ * An untouched TechNote 2 thumbnail whose one strip is a whole JPEG goes
+ * back as Exif's JPEG, Compression 6, JPEGInterchangeFormat pointing at the
+ * strip's own bytes: not re-encoded, so nothing about its pixels changes,
+ * and the save report says the form changed and that. IFD1's resolution
+ * goes with it, and the rest of the Exif stays. Every policy that writes the
+ * Exif does this. Until 2026-11-30 it went back as it came, Compression 7.
+ */
+TEST(JpegThumbnailSave, AnUntouchedTechNote2ThumbnailIsWrittenAsExifJpegFromItsOwnData) {
+  const Source src;
+  const Bytes file = tn2_file({}, {src.exif_jpeg});
+  Loaded in;
+  try_load(file, false, &in);
+  ASSERT_EQ(in.result, GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(in.doc), 2u);
+  const std::vector<uint32_t> thumb = item_rgb(in.doc, 1);
+  for (GIMG_Meta_Policy policy : {GIMG_META_PRESERVE_ALL, GIMG_META_STRIP_GPS,
+           GIMG_META_NORMALIZE_EXIF, GIMG_META_KEEP_RAW_ONLY}) {
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.metadata_policy = policy;
+    std::vector<std::string> said;
+    const Bytes out = saved(in.doc, &o, &said);
+    EXPECT_TRUE(any_says(said, "Thumbnail form changed")) << policy;
+    EXPECT_TRUE(any_says(said, kRelabelled)) << policy;
+    Loaded back;
+    try_load(out, true, &back);
+    ASSERT_EQ(back.result, GIMG_OK) << policy << ": a clean file";
+    const std::vector<Bytes> ex = blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF);
+    ASSERT_EQ(ex.size(), 1u);
+    const Ifd1 d = ifd1_of(ex[0]);
+    EXPECT_EQ(d.value.count(0x0103) ? d.value.at(0x0103) : 0u, 6u) << policy;
+    EXPECT_EQ(ifd1_jpeg(ex[0]), src.exif_jpeg)
+        << policy << ": the strip's own bytes";
+    for (uint16_t tag : {0x0111, 0x0117, 0x015B}) {
+      EXPECT_EQ(d.value.count(tag), 0u) << policy << ": no strip tags";
+    }
+    EXPECT_EQ(d.rational.count(0x011A) ? d.rational.at(0x011A).first : 0u, 300u);
+    EXPECT_EQ(d.value.count(0x0128) ? d.value.at(0x0128) : 0u, 2u);
+    EXPECT_TRUE(has(out, std::string("Ghoti Test Camera"))) << policy;
+    EXPECT_EQ(item_rgb(back.doc, 1), thumb) << policy << ": the same pixels";
+  }
+  {
+    // Nothing of the Exif written, nothing to say about its thumbnail.
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.metadata_policy = GIMG_META_DROP_ALL;
+    std::vector<std::string> said;
+    (void)saved(in.doc, &o, &said);
+    EXPECT_FALSE(any_says(said, "Thumbnail form changed"));
+  }
+}
+
+/**
+ * An abbreviated strip - its tables hoisted into JPEGTables, as TechNote 2
+ * allows - is joined to them the way a reader joins them (SOI, the tables,
+ * the frame and the scan), which is one complete interchange stream: written
+ * as Compression 6, the entropy-coded data unchanged, the pixels the same.
+ */
+TEST(JpegThumbnailSave, AnAbbreviatedTechNote2ThumbnailIsJoinedToItsTablesNotReencoded) {
+  const Source src;
+  Bytes tables, strip;
+  split_tables(src.exif_jpeg, &tables, &strip);
+  Loaded in;
+  try_load(tn2_file(tables, {strip}), false, &in);
+  ASSERT_EQ(in.result, GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(in.doc), 2u);
+  const std::vector<uint32_t> thumb = item_rgb(in.doc, 1);
+  std::vector<std::string> said;
+  const Bytes out = saved(in.doc, nullptr, &said);
+  EXPECT_TRUE(any_says(said, kRelabelled));
+  Loaded back;
+  try_load(out, true, &back);
+  ASSERT_EQ(back.result, GIMG_OK);
+  const std::vector<Bytes> ex = blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF);
+  ASSERT_EQ(ex.size(), 1u);
+  EXPECT_EQ(ifd1_compression(ex[0]), 6u);
+  Bytes joined(tables.begin(), tables.end() - 2);
+  joined.insert(joined.end(), strip.begin() + 2, strip.end());
+  const Bytes written = ifd1_jpeg(ex[0]);
+  EXPECT_EQ(written, joined);
+  EXPECT_EQ(scan_of(written), scan_of(src.exif_jpeg)) << "not re-encoded";
+  EXPECT_EQ(item_rgb(back.doc, 1), thumb);
+}
+
+/**
+ * A strip that cannot be made one complete stream - here one with no AC
+ * Huffman tables, which the reader decodes with Annex K's in their place
+ * (said as a recovery; a progressive frame, where it may) - is re-encoded
+ * from the thumbnail as read, as Exif's JPEG, and the report says so. A gray
+ * picture: the reader's Annex K table is the one it was coded with, so the
+ * reading is the picture's.
+ */
+TEST(JpegThumbnailSave, ATechNote2ThumbnailOnDefaultTablesIsReencoded) {
+  GIMG_Raster * g = raster_of(8, 8, &GIMG_PIXEL_GRAY8, 5);
+  GIMG_Save_Options po = GIMG_SAVE_OPTIONS_INIT;
+  po.jpeg_progressive = 1;
+  const Bytes gray = jpeg_with(g, po);
+  gimg_raster_destroy(g);
+  const Bytes strip = without_ac_tables(gray);
+  ASSERT_FALSE(gimg_jpeg_is_interchange_stream(strip.data(), strip.size(), nullptr));
+  Loaded in;
+  try_load(tn2_file({}, {strip}), false, &in);
+  ASSERT_EQ(in.result, GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(in.doc), 2u) << "read, with Annex K's table";
+  EXPECT_TRUE(in.says("no DHT defined")) << "a recovery";
+  const std::vector<uint32_t> thumb = item_rgb(in.doc, 1);
+  {
+    Loaded whole;
+    try_load(gray, true, &whole);
+    ASSERT_EQ(whole.result, GIMG_OK);
+    EXPECT_EQ(item_rgb(whole.doc, 0), thumb) << "the picture it was coded from";
+  }
+  std::vector<std::string> said;
+  const Bytes out = saved(in.doc, nullptr, &said);
+  EXPECT_TRUE(any_says(said, kReencoded));
+  EXPECT_FALSE(any_says(said, kRelabelled));
+  Loaded back;
+  try_load(out, true, &back);
+  ASSERT_EQ(back.result, GIMG_OK) << (back.said.empty() ? "" : back.said[0]);
+  const std::vector<Bytes> ex = blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF);
+  ASSERT_EQ(ex.size(), 1u);
+  EXPECT_EQ(ifd1_compression(ex[0]), 6u);
+  const Bytes written = ifd1_jpeg(ex[0]);
+  EXPECT_TRUE(gimg_jpeg_is_interchange_stream(written.data(), written.size(), nullptr));
+  const std::vector<uint32_t> again = item_rgb(back.doc, 1);
+  EXPECT_EQ(again.size(), thumb.size());
+  EXPECT_LE(max_diff(again, thumb), 24) << "a JPEG of the same picture";
+}
+
+/**
+ * A TechNote 2 thumbnail split across two strips is not read (each strip is
+ * a stream of its own, and the reader takes one), so there is no picture to
+ * re-encode and no single stream to relabel: the save leaves IFD1 out of the
+ * Exif, keeps the rest, and says so. Until 2026-11-30 it went back as it
+ * came, Compression 7.
+ */
+TEST(JpegThumbnailSave, ATechNote2ThumbnailThatCannotBeWrittenIsLeftOutAndSaid) {
+  const Source src;
+  Bytes tables, strip;
+  split_tables(src.exif_jpeg, &tables, &strip);
+  const size_t half = strip.size() / 2;
+  const Bytes a(strip.begin(), strip.begin() + (long)half);
+  const Bytes b(strip.begin() + (long)half, strip.end());
+  Loaded in;
+  try_load(tn2_file(tables, {a, b}), false, &in);
+  ASSERT_EQ(in.result, GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(in.doc), 1u) << "not read";
+  std::vector<std::string> said;
+  const Bytes out = saved(in.doc, nullptr, &said);
+  EXPECT_TRUE(any_says(said, "Items dropped: the Exif thumbnail was in TIFF "
+                             "TechNote 2's form"));
+  Loaded back;
+  try_load(out, true, &back);
+  ASSERT_EQ(back.result, GIMG_OK) << (back.said.empty() ? "" : back.said[0]);
+  const std::vector<Bytes> ex = blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF);
+  ASSERT_EQ(ex.size(), 1u);
+  EXPECT_FALSE(ifd1_of(ex[0]).found) << "IFD1 left out";
+  EXPECT_TRUE(has(out, std::string("Ghoti Test Camera")));
+}
+
+/**
+ * Changed, or with a thumbnail form asked for, a TechNote 2 thumbnail is
+ * written from its raster as Compression 6, as any Exif thumbnail is; asking
+ * for 7 is refused before anything is written. Until 2026-11-30
+ * `exif_thumbnail_format` = 7 wrote it.
+ */
+TEST(JpegThumbnailSave, ATechNote2ThumbnailIsReadAndRewrittenAsExifJpeg) {
+  const Source src;
+  Bytes p;
+  const Bytes file = tn2_file({}, {src.exif_jpeg}, &p);
   ASSERT_EQ(ifd1_compression(p), 7u) << "the fixture";
 
-  std::vector<std::string> said;
-  GIMG_Doc * doc = load(file, false, &said);
-  ASSERT_NE(doc, nullptr);
+  Loaded in;
+  try_load(file, false, &in);
+  ASSERT_EQ(in.result, GIMG_OK);
+  GIMG_Doc * doc = in.doc;
   ASSERT_EQ(gimg_doc_item_count(doc), 2u) << "the TechNote 2 thumbnail is read";
-  ASSERT_FALSE(said.empty());
-  EXPECT_NE(said[0].find("TIFF TechNote 2's form (IFD1 Compression 7)"),
-      std::string::npos)
-      << "and said to be damage: " << said[0];
-  {
-    // Damage: a strict load refuses it, saying why.
-    GIMG_Stream * s = nullptr;
-    ASSERT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
-    GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
-    o.strict = 1;
-    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
-    GIMG_Doc * none = nullptr;
-    EXPECT_EQ(gimg_doc_load(s, &o, &d, &none), GIMG_ERR_CORRUPT);
-    EXPECT_EQ(none, nullptr);
-    ASSERT_EQ(d.count, 1u);
-    EXPECT_EQ(d.items[0].cause, GIMG_DIAG_CAUSE_DAMAGE);
-    EXPECT_NE(std::string(d.items[0].recommended_action).find("TechNote 2"),
-        std::string::npos);
-    gimg_diagnostics_destroy(&d);
-    gimg_stream_destroy(s);
-  }
   const std::vector<uint32_t> thumb = item_rgb(doc, 1);
   EXPECT_EQ(thumb.size(), 64u) << "8 x 8";
-  {
-    const Bytes out = saved(doc, nullptr);
-    GIMG_Doc * again = load(out, false);
-    ASSERT_NE(again, nullptr);
-    EXPECT_EQ(blocks(again, GIMG_JPEG_RAW_APP1_EXIF),
-        blocks(doc, GIMG_JPEG_RAW_APP1_EXIF))
-        << "untouched, the file's own Exif as it came";
-    gimg_doc_destroy(again);
-  }
   {
     // A thumbnail form asked for re-encodes it: JPEG, Compression 6.
     GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
     o.exif_thumbnail_quality = 90;
-    const Bytes out = saved(doc, &o);
+    std::vector<std::string> said;
+    const Bytes out = saved(doc, &o, &said);
+    EXPECT_FALSE(any_says(said, "Thumbnail form changed"))
+        << "the caller asked for the re-encode";
     GIMG_Doc * again = load(out);
     ASSERT_NE(again, nullptr);
     const std::vector<Bytes> ex = blocks(again, GIMG_JPEG_RAW_APP1_EXIF);
@@ -898,7 +1350,158 @@ TEST(JpegThumbnailSave, ATechNote2ThumbnailIsReadAndRewrittenAsExifJpeg) {
     gimg_diagnostics_destroy(&d);
     gimg_stream_destroy(out);
   }
-  gimg_doc_destroy(doc);
+}
+
+// ---------------------------------------------------------------------------
+// What ExifTool, a reader that is not this library, makes of it
+// ---------------------------------------------------------------------------
+
+ORACLE_SENTINEL(JpegThumbnailSave, exiftool)
+
+namespace {
+
+/** tests/out/jpeg-thumbnail-save, spelled without ".." so a recording keys
+ * it the same way however it is reached. */
+std::string out_dir() {
+  return (std::filesystem::path(GIMG_TEST_OUT_PNG).parent_path() /
+      "jpeg-thumbnail-save")
+      .string();
+}
+
+std::string put(const std::string & name, const Bytes & file) {
+  std::error_code ec;
+  std::filesystem::create_directories(out_dir(), ec);
+  const std::string path = out_dir() + "/" + name;
+  std::ofstream(path, std::ios::binary)
+      .write((const char *)file.data(), (std::streamsize)file.size());
+  return path;
+}
+
+std::string slurp(const std::string & path) {
+  std::ifstream f(path, std::ios::binary);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
+
+/** ExifTool's standard output for @p argv, or "" when it did not run. */
+std::string exiftool(const std::vector<std::string> & argv,
+    const std::vector<std::string> & inputs, const std::string & tag) {
+  const std::string answer = out_dir() + "/" + tag + ".exiftool.out";
+  oracle_gate::Call call;
+  call.reference = "exiftool";
+  call.scratch = {out_dir()};
+  call.argv = argv;
+  call.inputs = inputs;
+  call.stdout_path = answer;
+  return oracle_gate::run(call) == 0 ? slurp(answer) : std::string();
+}
+
+/** ExifTool's -validate verdict on each file, by base name: its Validate
+ * line's value ("OK", or how many warnings and errors). */
+std::map<std::string, std::string> validate(
+    const std::vector<std::string> & paths, std::string * raw) {
+  std::vector<std::string> argv = {"exiftool", "-validate", "-warning", "-a",
+      "-s", "-s"};
+  argv.insert(argv.end(), paths.begin(), paths.end());
+  *raw = exiftool(argv, paths, "validate");
+  std::map<std::string, std::string> out;
+  std::istringstream in(*raw);
+  std::string line, key = paths.size() == 1
+      ? std::filesystem::path(paths[0]).filename().string()
+      : std::string();
+  while (std::getline(in, line)) {
+    if (line.rfind("======== ", 0) == 0) {
+      key = std::filesystem::path(line.substr(9)).filename().string();
+    }
+    else if (line.rfind("Validate: ", 0) == 0) {
+      out[key] = line.substr(10);
+    }
+  }
+  return out;
+}
+
+} // namespace
+
+/**
+ * ExifTool's -validate objects to every TechNote 2 file here (Compression 7
+ * is not Exif's) and to nothing this writer made of them; the thumbnail it
+ * extracts from each written file is the JPEG IFD1 names, byte for byte - for
+ * the relabelled ones, the file's own strip, or the strip joined to its
+ * tables. A file that keeps no thumbnail (the split one) validates too.
+ */
+TEST(JpegThumbnailSave, ExifToolValidatesWhatATechNote2SaveWrote) {
+  if (!oracle_gate::reachable("exiftool")) {
+    GTEST_SKIP() << "the sentinel for exiftool has failed the run";
+  }
+  const Source src;
+  Bytes tables, strip;
+  split_tables(src.exif_jpeg, &tables, &strip);
+  GIMG_Raster * g = raster_of(8, 8, &GIMG_PIXEL_GRAY8, 5);
+  GIMG_Save_Options po = GIMG_SAVE_OPTIONS_INIT;
+  po.jpeg_progressive = 1;
+  const Bytes gray = jpeg_with(g, po);
+  const Bytes no_ac = without_ac_tables(gray);
+  gimg_raster_destroy(g);
+  (void)put("gray_source.jpeg", gray);
+  const size_t half = strip.size() / 2;
+  const struct {
+    const char * name;
+    Bytes file;
+    bool kept; ///< The written file keeps a thumbnail.
+  } cases[] = {
+      {"tn2_whole", tn2_file({}, {src.exif_jpeg}), true},
+      {"tn2_tables", tn2_file(tables, {strip}), true},
+      {"tn2_default_tables", tn2_file({}, {no_ac}), true},
+      {"tn2_split",
+          tn2_file(tables,
+              {Bytes(strip.begin(), strip.begin() + (long)half),
+                  Bytes(strip.begin() + (long)half, strip.end())}),
+          false},
+  };
+  std::vector<std::string> paths;
+  std::map<std::string, Bytes> written_thumb;
+  // The JPEG the first two were cut from, for a decoder to compare against
+  // what was written (the batch's djpeg probe reads this directory).
+  (void)put("source_thumb.jpeg", src.exif_jpeg);
+  for (const auto & c : cases) {
+    Loaded in;
+    try_load(c.file, false, &in);
+    ASSERT_EQ(in.result, GIMG_OK) << c.name;
+    const Bytes out = saved(in.doc, nullptr);
+    Loaded back;
+    try_load(out, true, &back);
+    ASSERT_EQ(back.result, GIMG_OK) << c.name;
+    const std::vector<Bytes> ex = blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF);
+    ASSERT_EQ(ex.size(), 1u) << c.name;
+    written_thumb[std::string(c.name) + "_saved.jpg"] = ifd1_jpeg(ex[0]);
+    EXPECT_EQ(ifd1_jpeg(ex[0]).empty(), !c.kept) << c.name;
+    paths.push_back(put(std::string(c.name) + ".jpg", c.file));
+    paths.push_back(put(std::string(c.name) + "_saved.jpg", out));
+  }
+  std::string raw;
+  const std::map<std::string, std::string> verdict = validate(paths, &raw);
+  ASSERT_EQ(verdict.size(), paths.size()) << raw;
+  for (const auto & c : cases) {
+    const std::string in = std::string(c.name) + ".jpg";
+    const std::string out = std::string(c.name) + "_saved.jpg";
+    EXPECT_NE(verdict.at(in), "OK")
+        << in << ": the control, a Compression 7 IFD1\n" << raw;
+    EXPECT_EQ(verdict.at(out), "OK") << out << "\n" << raw;
+    if (!c.kept) {
+      continue;
+    }
+    const std::string thumb = exiftool(
+        {"exiftool", "-b", "-ThumbnailImage", out_dir() + "/" + out},
+        {out_dir() + "/" + out}, std::string(c.name) + "_thumb");
+    const Bytes & ours = written_thumb.at(out);
+    EXPECT_EQ(Bytes(thumb.begin(), thumb.end()), ours)
+        << out << ": ExifTool extracts the JPEG IFD1 names";
+  }
+  // The relabelled thumbnails are the file's own JPEG data.
+  EXPECT_EQ(written_thumb.at("tn2_whole_saved.jpg"), src.exif_jpeg);
+  EXPECT_EQ(scan_of(written_thumb.at("tn2_tables_saved.jpg")),
+      scan_of(src.exif_jpeg));
 }
 
 int main(int argc, char ** argv) {

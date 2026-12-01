@@ -344,6 +344,18 @@ GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
     const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size);
 
 /**
+ * gimg_exif_build_with_thumbnail_jpeg() with no base (an empty IFD0), for
+ * gimg_exif_with_thumbnail_of(): IFD1 holds @p jpeg_data as Exif's JPEG
+ * thumbnail (Compression 6), with the XResolution, YResolution and
+ * ResolutionUnit of @p old_exif's IFD1 where it states usable ones (else 72
+ * by 72 dots per inch). For an IFD1 rewritten in another form, which keeps
+ * what the old one said of the thumbnail. Caller frees *@p out.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg_like(
+    const GIMG_Allocator * allocator, const void * old_exif, size_t old_size,
+    const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size);
+
+/**
  * Build an Exif (TIFF) blob with IFD1 containing an uncompressed thumbnail
  * (Compression=1). strip_data is raw pixel data (one strip): grayscale 8-bit
  * or RGB 8-bit (R,G,B per pixel). samples_per_pixel 1 or 3; bits_per_sample 8.

@@ -202,7 +202,7 @@ static const char * const writer_codec_name[W_COUNT] = {
 #define STRUCTURAL_KINDS \
   (K(GIMG_LOSS_LOOP_COUNT) | K(GIMG_LOSS_FRAME_DELAY) | K(GIMG_LOSS_HOTSPOT) | \
       K(GIMG_LOSS_ITEM_ROLES) | K(GIMG_LOSS_ITEMS) | K(GIMG_LOSS_DISPOSE) | \
-      K(GIMG_LOSS_BLEND))
+      K(GIMG_LOSS_BLEND) | K(GIMG_LOSS_THUMBNAIL_FORM))
 
 /**
  * Document fields that say how to show the picture rather than what it is: a

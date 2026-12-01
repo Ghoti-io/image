@@ -1876,6 +1876,29 @@ size_t gimg_jpeg_exif_thumb_item(const GIMG_Doc * doc);
  * header), and says so itself. */
 size_t gimg_jpeg_thumbs_written(const GIMG_Doc * doc, bool app_segments);
 
+/**
+ * Whether the @p size bytes at @p data are one complete JPEG interchange
+ * stream (T.81 B.2): SOI, then marker segments, frames and scans, and EOI,
+ * every table a scan decodes with defined before it - a quantization table
+ * for each component of a DCT frame's scan, and for a Huffman frame the DC
+ * and AC tables the scan reads (a progressive DC refinement scan reads none,
+ * a first DC scan its DC table, an AC scan its AC table; a lossless scan its
+ * DC table). An arithmetic frame needs no DAC (its conditioning has
+ * defaults). What follows EOI is not looked at; *@p end (when given) is the
+ * length up to and including it.
+ *
+ * This is the test for writing a TIFF TechNote 2 Exif thumbnail as Exif's
+ * JPEG without re-encoding it: Exif 2.3 4.5.8 records a compressed thumbnail
+ * as a JPEG interchange stream, so a stream that leans on tables it does not
+ * hold (an abbreviated one, B.4, or one that relies on a reader's defaults)
+ * is not one, and a reader handed it as one could not decode it. It reads
+ * structure, not entropy-coded data, and is false on anything it cannot
+ * account for: a hierarchical process (DHP), a DNL segment, a marker T.81
+ * reserves, a segment past the end.
+ */
+bool gimg_jpeg_is_interchange_stream(
+    const unsigned char * data, size_t size, size_t * end);
+
 /** @} */
 
 #ifdef __cplusplus

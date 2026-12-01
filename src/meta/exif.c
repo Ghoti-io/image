@@ -1698,6 +1698,77 @@ GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg(
       out_size);
 }
 
+GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_jpeg_like(
+    const GIMG_Allocator * allocator, const void * old_exif, size_t old_size,
+    const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size) {
+  if (!jpeg_data || jpeg_size == 0 || !out || !out_size) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  *out_size = 0;
+  if (jpeg_size > UINT32_MAX) {
+    return GIMG_ERR_LIMIT;
+  }
+  exif_thumb_entry_t e[] = {
+      {GIMG_EXIF_TAG_COMPRESSION, GIMG_EXIF_TYPE_SHORT, 1u, {6u, 0u, 0u}, false},
+      EXIF_THUMB_RESOLUTION,
+      {GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT, GIMG_EXIF_TYPE_LONG, 1u,
+          {0u, 0u, 0u}, true},
+      {GIMG_EXIF_TAG_JPEG_INTERCHANGE_FORMAT_LENGTH, GIMG_EXIF_TYPE_LONG, 1u,
+          {(uint32_t)jpeg_size, 0u, 0u}, false},
+  };
+  // The old IFD1's resolution, where it states one Exif can carry (a RATIONAL
+  // of one value with a non-zero denominator; a unit of 1, 2 or 3): the
+  // thumbnail is the same picture, so its resolution is too. Anything else
+  // keeps the 72 by 72 dots per inch the builders write.
+  const unsigned char * buf = (const unsigned char *)old_exif;
+  int le = 0;
+  if (buf && old_size >= GIMG_EXIF_MIN_SIZE && exif_read_header(buf, &le)) {
+    const uint32_t ifd0 = read_u32(buf + 4, le);
+    const uint16_t num0 = exif_region_fits(ifd0, 2u, old_size)
+        ? read_u16(buf + ifd0, le)
+        : 0u;
+    const uint32_t ifd1 =
+        exif_region_fits(ifd0, 2u + (uint64_t)num0 * 12u + 4u, old_size)
+        ? read_u32(buf + ifd0 + 2 + (size_t)num0 * 12, le)
+        : 0u;
+    const uint16_t num1 = ifd1 != 0u && exif_region_fits(ifd1, 2u, old_size)
+        ? read_u16(buf + ifd1, le)
+        : 0u;
+    if (num1 != 0u &&
+        exif_region_fits(ifd1, 2u + (uint64_t)num1 * 12u, old_size)) {
+      for (uint16_t i = 0; i < num1; i++) {
+        const size_t off = ifd1 + 2 + (size_t)i * 12;
+        const uint16_t tag = read_u16(buf + off, le);
+        const uint16_t type = read_u16(buf + off + 2, le);
+        const uint32_t count = read_u32(buf + off + 4, le);
+        if ((tag == GIMG_EXIF_TAG_X_RESOLUTION ||
+                tag == GIMG_EXIF_TAG_Y_RESOLUTION) &&
+            type == GIMG_EXIF_TYPE_RATIONAL && count == 1u) {
+          const uint32_t at = read_u32(buf + off + 8, le);
+          if (exif_region_fits(at, 8u, old_size) &&
+              read_u32(buf + at + 4, le) != 0u) {
+            exif_thumb_entry_t * t =
+                tag == GIMG_EXIF_TAG_X_RESOLUTION ? &e[1] : &e[2];
+            t->value[0] = read_u32(buf + at, le);
+            t->value[1] = read_u32(buf + at + 4, le);
+          }
+        }
+        else if (tag == GIMG_EXIF_TAG_RESOLUTION_UNIT &&
+            type == GIMG_EXIF_TYPE_SHORT && count == 1u) {
+          const uint16_t unit = read_u16(buf + off + 8, le);
+          if (unit >= 1u && unit <= 3u) {
+            e[3].value[0] = unit;
+          }
+        }
+      }
+    }
+  }
+  return exif_thumbnail_blob(allocator, NULL, 0, e,
+      (uint16_t)(sizeof(e) / sizeof(e[0])), jpeg_data, jpeg_size, out,
+      out_size);
+}
+
 GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
     const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
     const void * strip_data, size_t strip_size, uint32_t width, uint32_t height,

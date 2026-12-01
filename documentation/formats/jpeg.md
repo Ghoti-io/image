@@ -536,7 +536,7 @@ marker's second byte.
 | A restart marker or a second SOI outside any scan; it is ignored | load | `0xD0`-`0xD7`, `0xD8` | the marker |
 | A JPEG thumbnail (Exif IFD1, JFXX) cannot be read; it is dropped, what its load refused is kept as warnings, and one more says it was dropped | load | 0 | where the thumbnail starts |
 | A thumbnail the file holds is not one this reader can take, and is dropped with the same warning: an Exif IFD1 that holds one (it has a Compression, JPEGInterchangeFormat or StripOffsets entry) whose entries the parser calls corrupt (a JPEG or strip past the block, a zero length), an uncompressed one whose strips are shorter than its pixels or overlap, or whose depth (other than 8 or 16, or 16-bit RGB), photometric interpretation (other than 0, 1 or 2), BitsPerSample or size (past 65,536 pixels) is not read here, or a compression none of the three readers takes; a JFIF or JFXX thumbnail whose segment holds fewer bytes than its pixels, of zero size, past the size bound, or of an extension code JFIF 1.02 does not define (until 2026-11-30 also a JFXX 1- or 3-byte one without the JFIF APP0 it follows, which is now read and its place reported). Until 2026-11-29 each of these was dropped silently. An uncompressed YCbCr or planar RGB one is dropped the same way when it cannot be read: a subsampling of 0 or past 4, samples other than three of eight bits, a PlanarConfiguration other than 1 or 2, a strip table of the wrong length, RowsPerStrip not a multiple of the vertical subsampling across several strips, a strip past the block or shorter than its samples. Each is damage (its cause `GIMG_DIAG_CAUSE_DAMAGE`; strict refuses it as `GIMG_ERR_CORRUPT`). Every form Exif 2.3 allows is read (see "Exif thumbnails in TIFF form" below); until 2026-11-30 a YCbCr or planar RGB one was dropped as a valid file the document could not hold (`GIMG_DIAG_CAUSE_UNREPRESENTABLE`), and before that a planar RGB one was read as though it were chunky, its colours wrong and nothing said | load | 0 | the Exif APP1 or the JFIF or JFXX APP0 that holds it |
-| The Exif thumbnail is in TIFF TechNote 2's form, IFD1 Compression 7: "the Exif thumbnail is in TIFF TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does not define for a thumbnail; it is read as TechNote 2 has it where it can be". Exif 2.3 4.6.5 defines 1 and 6 for IFD1, so the file is damaged whether or not the thumbnail can then be read; it is said first, and the thumbnail is read where it can be (one strip, joined to its JPEGTables), the reading every reader that takes it gives. One split across several strips is not read, and is dropped with the warning above. Until 2026-11-30 it was read without a word. Damage | load | 0 | the Exif APP1 |
+| The Exif thumbnail is in TIFF TechNote 2's form, IFD1 Compression 7: "the Exif thumbnail is in TIFF TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does not define for a thumbnail; it is read as TechNote 2 has it where it can be". Exif 2.3 4.6.5 defines 1 and 6 for IFD1, so the file is damaged whether or not the thumbnail can then be read; it is said first, and the thumbnail is read where it can be (one strip, joined to its JPEGTables), the reading every reader that takes it gives. One split across several strips is not read, and is dropped with the warning above. A JPEG save writes it as Compression 6 (see "Saving thumbnails"). Until 2026-11-30 it was read without a word. Damage | load | 0 | the Exif APP1 |
 | An uncompressed YCbCr Exif thumbnail breaks a rule that leaves it a reading, and is read that way: "the Exif thumbnail breaks a rule of Exif 2.3 or TIFF 6.0 that leaves it a reading (...), and was read that way" - no YCbCrSubSampling, which Table 21 makes mandatory (read as TIFF's default of 2, 2); a subsampling other than Exif's 2, 1 and 2, 2 (1, 2, 3 or 4 in each field, read by section 21's layout); a size that is not a whole number of subsampling units (read padded); a YCbCrPositioning other than 1 or 2 (the reading does not depend on it); YCbCrCoefficients or ReferenceBlackWhite that are not a conversion (their defaults are used, as the TIFF reader uses them). Damage | load | 0 | the Exif APP1 |
 | Extended XMP segments that do not make one (each case its own sentence: see @ref jpeg_extended_xmp "Extended XMP"); they stay among the unknown APP segments as they came, and no `GIMG_JPEG_RAW_APP1_XMP_EXTENDED` block is made | load | `0xE1` | the main XMP packet's APP1, 0 when there is none |
 | The APP2 ICC profile is not one (too short, no `acsp`), is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see @ref api_options_color_info); it is left out of every decoded raster's colour description and stays in the document's raw APP2 blocks, so a JPEG save writes it back. Until 2026-11 it was attached | load | `0xE2` | the APP2 segment that completed it |
@@ -617,7 +617,28 @@ writes it there again:
   byte for byte (the JFIF density is the document's either way), and the Exif
   APP1 as the metadata policy has it, its IFD1 thumbnail not re-encoded. An
   explicit `exif_thumbnail_format` or `exif_thumbnail_quality` asks for the
-  Exif one to be re-encoded.
+  Exif one to be re-encoded. The one exception is below.
+- **TIFF TechNote 2 thumbnails become Exif's JPEG.** An IFD1 that says
+  Compression 7 is not written back, even untouched: Exif 2.3 does not define
+  the value, and the writer writes none Exif does not define. It is written
+  as Exif's JPEG, Compression 6, with JPEGInterchangeFormat and its length,
+  and IFD1's resolution kept. Where its strip is one complete JPEG
+  interchange stream - every table its scans read in it, from SOI to EOI - the
+  same bytes are pointed at; where the strip is abbreviated and JPEGTables
+  completes it, the two are joined as a reader joins them (SOI, the tables,
+  the frame and the scan). Either way nothing is re-encoded, no coefficient
+  changes, and the save report says "Thumbnail form changed: ... from the
+  same JPEG data, not re-encoded, so no pixel of it changed". A stream that
+  cannot be made one complete stream that way (one that leans on a reader's
+  default Huffman tables) is re-encoded from the thumbnail as read, and the
+  report says "... it was re-encoded as Exif's JPEG ..."; one there is no
+  raster for either (split across strips, so never read) is left out of the
+  Exif, and the report says "Items dropped: the Exif thumbnail was in TIFF
+  TechNote 2's form ...". ExifTool's `-validate` says OK of each written file
+  and objects to the Compression 7 one it came from, and the thumbnail it
+  extracts is what IFD1 names; libjpeg-turbo's djpeg decodes each, and the
+  relabelled ones to the very pixels of the JPEG they were cut from. Until
+  2026-11-30 an untouched one went back as it came, Compression 7.
 - **Changed, from the raster.** An item given another raster
   (`gimg_item_set_raster()`), or whose raster was written to - a call to
   `gimg_raster_pixels()`, which hands out a writable pointer, or

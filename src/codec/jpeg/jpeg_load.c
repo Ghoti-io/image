@@ -3142,7 +3142,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       // be read, so this is said first. It is read as TechNote 2 has it
       // where it can be (one strip, with its JPEGTables), which is the
       // reading every reader that takes it gives; strict refuses it. Until
-      // 2026-11-30 it was read without a word.
+      // 2026-11-30 it was read without a word. A JPEG save writes it as
+      // Compression 6 (jpeg_save.c).
       gimg_exif_tiff_jpeg_parts_t tn2_parts;
       if (gimg_exif_tiff_jpeg_parts(exif_tiff, exif_tiff_len, &tn2_parts) !=
               GIMG_ERR_INTERNAL &&

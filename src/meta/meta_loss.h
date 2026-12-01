@@ -70,6 +70,12 @@ typedef enum {
   GIMG_LOSS_ASPECT,      ///< A pixel aspect ratio other than square.
   GIMG_LOSS_DISPOSE,     ///< An item's dispose operation.
   GIMG_LOSS_BLEND,       ///< An item's blend operation.
+  /** Not a loss: a thumbnail the writer had to write in another form than
+   * it came in (an Exif one in TIFF TechNote 2's Compression 7, which Exif
+   * does not define), reported so the change is not silent. Only ever
+   * noted by a writer, with its own sentence ("Thumbnail form changed:
+   * ..."), and no policy removes it. */
+  GIMG_LOSS_THUMBNAIL_FORM,
   GIMG_LOSS_COUNT
 } gimg_loss_kind_t;
 

@@ -135,3 +135,193 @@ size_t gimg_jpeg_thumbs_written(const GIMG_Doc * doc, bool app_segments) {
   }
   return placed;
 }
+
+bool gimg_jpeg_is_interchange_stream(
+    const unsigned char * data, size_t size, size_t * end) {
+  if (!data || size < 4u || data[0] != 0xFFu || data[1] != 0xD8u) {
+    return false;
+  }
+  unsigned q_defined = 0u;  // bit per quantization table Tq
+  unsigned dc_defined = 0u; // bit per Huffman DC table Th
+  unsigned ac_defined = 0u; // bit per Huffman AC table Th
+  int frame = -1;           // the SOF marker's low nibble, -1 before one
+  unsigned char comp_tq[256];
+  bool comp_in_frame[256];
+  memset(comp_tq, 0, sizeof(comp_tq));
+  memset(comp_in_frame, 0, sizeof(comp_in_frame));
+  size_t p = 2u;
+  for (;;) {
+    // A marker: 0xFF, any number of fill bytes 0xFF (B.1.1.2), the code.
+    if (p >= size || data[p] != 0xFFu) {
+      return false;
+    }
+    while (p < size && data[p] == 0xFFu) {
+      p++;
+    }
+    if (p >= size) {
+      return false;
+    }
+    const unsigned char m = data[p++];
+    if (m == 0xD9u) { // EOI: the end, once a frame has been coded.
+      if (end) {
+        *end = p;
+      }
+      return frame >= 0;
+    }
+    if (m == 0x01u) {
+      continue; // TEM, which stands alone (B.1.1.3).
+    }
+    // SOI again, RSTn outside a scan, DHP/EXP (hierarchical), DNL, JPG and
+    // the reserved codes: none is accounted for here.
+    if (m == 0x00u || m == 0xD8u || (m >= 0xD0u && m <= 0xD7u) ||
+        m == 0xDEu || m == 0xDFu || m == 0xDCu || m == 0xC8u ||
+        (m >= 0x02u && m <= 0xBFu)) {
+      return false;
+    }
+    if (p + 2u > size) {
+      return false;
+    }
+    const size_t len = ((size_t)data[p] << 8) | data[p + 1u];
+    if (len < 2u || len > size - p) {
+      return false;
+    }
+    const unsigned char * seg = data + p + 2u;
+    const size_t n = len - 2u;
+    p += len;
+    if (m == 0xDBu) { // DQT (B.2.4.1)
+      size_t k = 0;
+      while (k < n) {
+        const unsigned pq = seg[k] >> 4;
+        const unsigned tq = seg[k] & 0x0Fu;
+        const size_t body = pq == 0u ? 64u : 128u;
+        if (pq > 1u || tq > 3u || n - k - 1u < body) {
+          return false;
+        }
+        q_defined |= 1u << tq;
+        k += 1u + body;
+      }
+    }
+    else if (m == 0xC4u) { // DHT (B.2.4.2)
+      size_t k = 0;
+      while (k < n) {
+        if (n - k < 17u) {
+          return false;
+        }
+        const unsigned tc = seg[k] >> 4;
+        const unsigned th = seg[k] & 0x0Fu;
+        size_t codes = 0;
+        for (size_t i = 1; i <= 16u; i++) {
+          codes += seg[k + i];
+        }
+        if (tc > 1u || th > 3u || codes > 256u || n - k - 17u < codes) {
+          return false;
+        }
+        if (tc == 0u) {
+          dc_defined |= 1u << th;
+        }
+        else {
+          ac_defined |= 1u << th;
+        }
+        k += 17u + codes;
+      }
+    }
+    else if (m >= 0xC0u && m <= 0xCFu && m != 0xC4u && m != 0xCCu) {
+      // SOFn (B.2.2). One frame: a second, or a differential one (which
+      // only a hierarchical stream has), is not accounted for.
+      const unsigned kind = m & 0x0Fu;
+      if (frame >= 0 || kind == 5u || kind == 6u || kind == 7u ||
+          kind == 13u || kind == 14u || kind == 15u || n < 6u) {
+        return false;
+      }
+      const unsigned y = ((unsigned)seg[1] << 8) | seg[2];
+      const unsigned x = ((unsigned)seg[3] << 8) | seg[4];
+      const unsigned nf = seg[5];
+      if (y == 0u || x == 0u || nf == 0u || n != 6u + 3u * nf) {
+        return false;
+      }
+      for (unsigned i = 0; i < nf; i++) {
+        const unsigned char id = seg[6u + 3u * i];
+        const unsigned tq = seg[8u + 3u * i];
+        if (comp_in_frame[id] || tq > 3u) {
+          return false;
+        }
+        comp_in_frame[id] = true;
+        comp_tq[id] = (unsigned char)tq;
+      }
+      frame = (int)kind;
+    }
+    else if (m == 0xDAu) { // SOS (B.2.3)
+      if (frame < 0 || n < 1u) {
+        return false;
+      }
+      const unsigned ns = seg[0];
+      if (ns == 0u || ns > 4u || n != 4u + 2u * ns) {
+        return false;
+      }
+      const unsigned ss = seg[1u + 2u * ns];
+      const unsigned ah = seg[3u + 2u * ns] >> 4;
+      const bool lossless = frame == 3 || frame == 11;
+      const bool huffman = frame < 8;
+      const bool progressive = frame == 2 || frame == 10;
+      for (unsigned i = 0; i < ns; i++) {
+        const unsigned char id = seg[1u + 2u * i];
+        const unsigned td = seg[2u + 2u * i] >> 4;
+        const unsigned ta = seg[2u + 2u * i] & 0x0Fu;
+        if (!comp_in_frame[id]) {
+          return false;
+        }
+        if (!lossless && !(q_defined & (1u << comp_tq[id]))) {
+          return false;
+        }
+        if (!huffman) {
+          continue;
+        }
+        bool need_dc = false;
+        bool need_ac = false;
+        if (lossless) {
+          need_dc = true;
+        }
+        else if (!progressive) {
+          need_dc = true;
+          need_ac = true;
+        }
+        else if (ss == 0u) {
+          need_dc = ah == 0u; // a DC refinement scan reads no table
+        }
+        else {
+          need_ac = true;
+        }
+        if ((need_dc && (td > 3u || !(dc_defined & (1u << td)))) ||
+            (need_ac && (ta > 3u || !(ac_defined & (1u << ta))))) {
+          return false;
+        }
+      }
+      // The entropy-coded data: up to the next marker that is not a stuffed
+      // zero or a restart marker (B.1.1.5, B.2.1).
+      for (;;) {
+        if (p >= size) {
+          return false;
+        }
+        if (data[p] != 0xFFu) {
+          p++;
+          continue;
+        }
+        if (p + 1u >= size) {
+          return false;
+        }
+        const unsigned char next = data[p + 1u];
+        if (next == 0x00u || (next >= 0xD0u && next <= 0xD7u)) {
+          p += 2u;
+        }
+        else if (next == 0xFFu) {
+          p++; // fill before a marker
+        }
+        else {
+          break;
+        }
+      }
+    }
+    // DRI, DAC, COM, APPn and the rest of the miscellaneous segments carry
+    // nothing a table check reads.
+  }
+}

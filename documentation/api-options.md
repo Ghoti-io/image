@@ -226,7 +226,7 @@ given option costs in a real file.
 | `metadata_policy` | **GIMG_Meta_Policy** — which metadata to write (see @ref api_options_meta_policy). |
 | `png_interlaced` | For PNG: `0` = non-interlaced (default), `1` = Adam7 interlaced. |
 | `jpeg_quality` | For JPEG: `1`–`100` (100 = finest). `0` = unspecified, codec default (85). 101 and above are `GIMG_ERR_INVALID` (they were clamped to 100 until 2026-11). Ignored by a lossless frame, which reconstructs exactly. Ignored by other codecs. |
-| `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1` (uncompressed) or `6` (JPEG), the two Exif 2.3 defines for IFD1 (4.6.5). `7`, TIFF TechNote 2's JPEG, is `GIMG_ERR_INVALID`: Exif does not define it for a thumbnail, and ExifTool's `-validate` calls such an IFD1 invalid, so the writer does not make one (a file's own Compression 7 thumbnail is still read, as damage). Until 2026-11-30 it was written, and `GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG` named it. A loaded JPEG's own Exif thumbnail, unchanged, is written as it came unless this or `exif_thumbnail_quality` is set (see @ref format_jpeg "JPEG", Saving thumbnails). |
+| `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1` (uncompressed) or `6` (JPEG), the two Exif 2.3 defines for IFD1 (4.6.5). `7`, TIFF TechNote 2's JPEG, is `GIMG_ERR_INVALID`: Exif does not define it for a thumbnail, and ExifTool's `-validate` calls such an IFD1 invalid, so the writer does not make one. A file's own Compression 7 thumbnail is read, as damage, and written back as Compression 6 even untouched (from its own JPEG data where that is one complete stream, so no pixel changes; else re-encoded), with a "Thumbnail form changed" warning in the save report (@ref api_options_save_loss). Until 2026-11-30 `7` was written, `GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG` named it, and an untouched Compression 7 thumbnail went back as it came. A loaded JPEG's own Exif thumbnail, unchanged, is written as it came unless this or `exif_thumbnail_quality` is set (see @ref format_jpeg "JPEG", Saving thumbnails). |
 | `exif_thumbnail_quality` | Thumbnail JPEG quality `1`–`100` when the format is 6; `0` = default (85). |
 
 **JPEG.** Ignored by other codecs.
@@ -379,6 +379,18 @@ What a policy asks to remove, and so does not warn about:
 | `GIMG_META_KEEP_RAW_ONLY` | resolution, description and the profile read from the raster, background color, pixel aspect ratio; for PNG also Exif, XMP and text |
 | `GIMG_META_STRIP_GPS` | the XMP packet (and the GPS directory inside Exif, which is not a separate kind) |
 | `GIMG_META_NORMALIZE_EXIF`, `GIMG_META_PRESERVE_ALL` | nothing |
+
+One warning is not a loss: **Thumbnail form changed**, after the table's
+rows, when the JPEG writer had to write a thumbnail in another form than it
+came in. That is an Exif IFD1 thumbnail in TIFF TechNote 2's form
+(Compression 7), which Exif 2.3 does not define and the writer does not
+write, even untouched: written as Exif's JPEG (Compression 6) from the same
+JPEG data, the sentence ends "not re-encoded, so no pixel of it changed";
+re-encoded from its decoded pixels, because its strips do not hold one
+complete JPEG stream, it says "it was re-encoded as Exif's JPEG". One that
+can be neither (it was not read) is left out and reported under Items
+("Items dropped: the Exif thumbnail was in TIFF TechNote 2's form ...").
+See @ref format_jpeg "JPEG", Saving thumbnails.
 
 Three things are deliberately not reported. **Orientation** is applied to the
 pixels when an item is decoded, so no writer has a loss to report; every one
@@ -895,7 +907,7 @@ strictest and whose third level ("more heuristics") had no defined meaning.
 
 ## Save report
 
-**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see @ref api_options_struct_header); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss), or, from a save a writer refused for something its format cannot hold, the one error that says what (see @ref api_options_save_refusals).
+**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see @ref api_options_struct_header); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss) - and one, not a loss, when a thumbnail had to be written in another form than it came in - or, from a save a writer refused for something its format cannot hold, the one error that says what (see @ref api_options_save_refusals).
 
 ## Result and diagnostics
 

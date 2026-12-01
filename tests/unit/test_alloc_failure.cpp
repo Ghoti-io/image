@@ -157,6 +157,12 @@ TEST(AllocFailure, EveryFailedExifCallFreesEverythingItTook) {
             return gimg_exif_build_with_thumbnail_uncompressed(a, gps.data(),
                 gps.size(), px.data(), px.size(), 4u, 2u, 1u, 8u, o, n);
           }},
+      {"build_with_thumbnail_jpeg_like",
+          [&](const GIMG_Allocator * a, void ** o, size_t * n) {
+            return gimg_exif_build_with_thumbnail_jpeg_like(a,
+                technote2.data(), technote2.size(), jpg.data(), jpg.size(), o,
+                n);
+          }},
       {"embedded_thumbnail_tiff_jpeg",
           [&](const GIMG_Allocator * a, void ** o, size_t * n) {
             return gimg_exif_embedded_thumbnail_tiff_jpeg(
@@ -929,6 +935,77 @@ TEST(AllocFailure, EveryFailedResaveFreesEverythingItTook) {
   ASSERT_GT(swept, 100)
       << "only " << swept << " fixtures round-tripped, which is too few for "
          "this sweep to be reaching the preservation paths it is here for";
+}
+
+/**
+ * The same for a JPEG whose Exif thumbnail is in TIFF TechNote 2's form,
+ * which a save writes as Exif's JPEG since 2026-11-30, even untouched: from
+ * its one strip when that is a whole JPEG, and from the strip joined to its
+ * JPEGTables when it is abbreviated. Each allocation of the re-save, refused
+ * in turn, leaves nothing behind and returns GIMG_ERR_OOM or succeeds.
+ */
+TEST(AllocFailure, EveryFailedTechNote2ResaveFreesEverythingItTook) {
+  std::vector<uint8_t> jpg;
+  ASSERT_TRUE(read_file(GIMG_TEST_DATA_JPEG, "baseline_8x8_gray.jpg", jpg));
+  size_t sos = 0;
+  for (size_t i = 2; i + 1 < jpg.size(); i++) {
+    if (jpg[i] == 0xFF && jpg[i + 1] == 0xDA) { sos = i; break; }
+  }
+  ASSERT_GT(sos, 2u);
+  std::vector<uint8_t> tables(jpg.begin(), jpg.begin() + (long)sos);
+  tables.push_back(0xFF);
+  tables.push_back(0xD9);
+  const std::vector<uint8_t> strip(jpg.begin() + (long)sos, jpg.end());
+  const struct {
+    const char * name;
+    std::vector<uint8_t> exif;
+  } forms[] = {
+      {"technote 2, whole strip",
+          exif_test::make_exif_with_tiff_jpeg_thumbnail({}, jpg)},
+      {"technote 2, strip and tables",
+          exif_test::make_exif_with_tiff_jpeg_thumbnail(tables, strip)},
+  };
+  for (const auto & form : forms) {
+    std::vector<uint8_t> bytes = {0xFF, 0xD8, 0xFF, 0xE1};
+    const size_t seg = 2u + 6u + form.exif.size();
+    bytes.push_back((uint8_t)(seg >> 8));
+    bytes.push_back((uint8_t)(seg & 0xFF));
+    const char * tag = "Exif\0\0";
+    bytes.insert(bytes.end(), tag, tag + 6);
+    bytes.insert(bytes.end(), form.exif.begin(), form.exif.end());
+    bytes.insert(bytes.end(), jpg.begin() + 2, jpg.end());
+
+    Failing probe;
+    init(probe);
+    long after_load = 0;
+    bool loaded = false;
+    ASSERT_EQ(reload_and_resave("jpeg", bytes, probe, &after_load, &loaded),
+        GIMG_OK)
+        << form.name;
+    ASSERT_TRUE(loaded) << form.name;
+    ASSERT_EQ(probe.outstanding, 0) << form.name;
+    const long total = probe.attempts;
+    ASSERT_GT(total, after_load) << form.name << ": the save allocates";
+    std::printf("  %-30s %ld allocations in the re-save\n", form.name,
+        total - after_load);
+    for (long n = after_load + 1; n <= total; n++) {
+      Failing f;
+      init(f);
+      f.fail_at = n;
+      long again = 0;
+      bool loaded_again = false;
+      const GIMG_Result r =
+          reload_and_resave("jpeg", bytes, f, &again, &loaded_again);
+      EXPECT_TRUE(r == GIMG_OK || r == GIMG_ERR_OOM)
+          << form.name << ": allocation " << n << " of " << total
+          << " failed and the re-save returned " << (int)r;
+      EXPECT_EQ(f.outstanding, 0)
+          << form.name << ": " << f.outstanding
+          << " block(s) leaked when allocation " << n << " of " << total
+          << " failed";
+      if (f.outstanding != 0) { break; }
+    }
+  }
 }
 
 int main(int argc, char ** argv) {
