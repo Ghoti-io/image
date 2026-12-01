@@ -1123,9 +1123,12 @@ JPEG is the one that manufactures rather than repeats, because APP2 is the
 only place the format can name a colour space — there is no `gAMA` or `cHRM`
 equivalent. A profile the raster already carries is always written unchanged
 in preference to a built one; a model missing either half is written as
-nothing; and only a three-component frame gets one. A model that is stated but
-gets no profile - either of those, or a gamut libs/color builds none for - is
-reported in the save report (@ref api_options_save_loss), under the ICC profile
+nothing; and only a three-component frame gets one. A built profile is read
+back before it is written and is used only when it states the raster's model:
+libs/color writes the sRGB tone curve for BT.709's camera curve, BT.1886, PQ
+and HLG, and until 2026-11-30 such a raster's JPEG said it was sRGB-encoded.
+A model that is stated but gets no profile - any of those, or a gamut
+libs/color builds none for - is reported in the save report (@ref api_options_save_loss), under the ICC profile
 row; a raster that states no model has nothing to lose and gets no warning. See
 \ref format_jpeg "JPEG"'s *Color on save*.
 

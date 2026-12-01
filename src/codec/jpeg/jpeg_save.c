@@ -43,8 +43,8 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_save_internal.h"
 #include "../../core/resolution_internal.h"
-#include <ghoti.io/color/icc.h>
 #include "../../core/safe_math_internal.h"
 #include "../../meta/exif_internal.h"
 #include "../../meta/md5_internal.h"
@@ -408,17 +408,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
   "transfer function"
 
 /**
- * Whether @p info states any part of a color model a profile would carry: a
- * gamut (its primaries or its white) or a transfer function. Asked of the
- * description itself, so that a builder answering "nothing" is never taken
- * for the raster having said nothing.
- */
-static bool jpeg_info_states_model(const GCOL_Color_Info * info) {
-  return info->primaries_stated || info->white_stated ||
-      info->transfer != GCOL_TRANSFER_UNKNOWN;
-}
-
-/**
  * Write the raster's ICC profile as APP2 ICC_PROFILE segment(s).
  *
  * This is the fallback for a document that did not arrive as a JPEG and so
@@ -443,13 +432,14 @@ static bool jpeg_info_states_model(const GCOL_Color_Info * info) {
  * of profile and gets none.
  *
  * A stated model that does not become a profile is reported as dropped, never
- * left out in silence: a gray or CMYK frame, and every model libs/color builds
- * no profile for.  gcol_icc_write() answers GCOL_OK with no bytes both for a
- * model it declines by design (half a model, a gamma its curve cannot hold)
- * and for one it cannot build (a gamut without tabulated colorants: Display
- * P3, BT.2020 and ProPhoto as of 2026-11-30), so "OK and nothing" is read here
- * as "no profile", whatever the reason, and never as "nothing to say": what
- * the raster says is asked of the raster, not of the answer.
+ * left out in silence: a gray or CMYK frame, and every model no profile is
+ * built for.  The profile comes from gimg_color_icc_synthesize(), the one
+ * builder every writer uses, which answers "none" both for a model libs/color
+ * declines (half a model, a gamut without tabulated colorants) and for a
+ * profile that does not read back as the raster's model (libs/color writes the
+ * sRGB curve for BT.709's curve, BT.1886, PQ and HLG), so "none" is never read
+ * as "nothing to say": what the raster says is asked of the raster, not of the
+ * answer.
  *
  * @param stream Destination.
  * @param info The raster's color info; nothing is written when it has neither
@@ -473,22 +463,20 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
   size_t icc_size = info->icc_size;
   void * synthesized = NULL;
   if (!src || icc_size == 0) {
-    if (!jpeg_info_states_model(info)) {
+    if (!gimg_color_states_model(info)) {
       return GIMG_OK; // Nothing stated, so nothing to carry or to lose.
     }
     if (num_components != 3) {
       gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_JPEG_MODEL_NOT_RGB);
       return GIMG_OK;
     }
-    icc_size = 0;
-    GCOL_Result sr = gcol_icc_write(alloc, info, &synthesized, &icc_size);
-    if (sr != GCOL_OK) {
-      gimg_free(alloc, synthesized);
-      return sr == GCOL_ERR_OOM ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
+    GIMG_Result sr =
+        gimg_color_icc_synthesize(alloc, info, &synthesized, &icc_size);
+    if (sr != GIMG_OK) {
+      return sr;
     }
-    if (!synthesized || icc_size == 0) {
-      // OK with nothing: no profile, so the model the raster states is lost.
-      gimg_free(alloc, synthesized);
+    if (!synthesized) {
+      // No profile says what the raster states, so the model is lost.
       gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_JPEG_MODEL_NO_PROFILE);
       return GIMG_OK;
     }

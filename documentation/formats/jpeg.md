@@ -293,12 +293,27 @@ stating:
   gamut is named but absent from that table - Display P3, BT.2020 and
   ProPhoto as of 2026-11-30 - is written without one rather than with the
   wrong colorants.
+- **A profile that says something else is not written.** Every built
+  profile is read back with libs/color's parser before it is used, and is
+  written only when its primaries, white point and tone curve are the
+  raster's (coordinates within 0.001; a gamma within the 1/256 an ICC curve
+  holds it to). libs/color writes the sRGB tone curve for BT.709's camera
+  curve, BT.1886, PQ and HLG (measured 2026-11-30), and until then such a
+  raster was saved as a JPEG whose profile said it was sRGB-encoded; it now
+  gets no profile, reported as below. The same builder, with the same check,
+  is what every writer that synthesizes a profile uses.
+- **Primaries with no white point name their space.** A BMP's calibrated
+  header states three primaries and has nowhere to put a white; primaries
+  that are exactly a named space's (Adobe RGB, sRGB) are that space, white
+  included. Primaries that name nothing get no profile, because the white
+  would be made up.
 - **Only a three-component frame.** What is built describes an RGB image.
   A gray or CMYK frame would need a different kind of profile and gets none.
 - **A model that gets no profile is reported, not dropped in silence.** In
   each of the three cases above the save report (@ref api_options_save_loss)
   carries one warning under the ICC profile row, *"Color description dropped:
-  a JPEG states color only as an ICC profile, and ..."*, saying which. The
+  a JPEG states color only as an ICC profile, and ..."*, saying which (a
+  profile that read back as another model is reported as none built). The
   writer asks the raster whether it states a gamut, a white point or a
   transfer function, not the profile builder whether it built anything:
   libs/color answers `GCOL_OK` with no bytes both when it declines half a

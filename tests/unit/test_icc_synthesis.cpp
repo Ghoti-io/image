@@ -973,6 +973,101 @@ TEST(JpegSynthesizedIcc, APolicyThatWritesNoProfileReportsNoneDropped) {
   }
 }
 
+namespace {
+
+/** What libs/color's own profile for a description says its curve is, read
+ * back through its own parser: GCOL_TRANSFER_COUNT when it builds none. */
+GCOL_Transfer libcolor_profile_transfer(const GCOL_Color_Info & ci) {
+  void * bytes = nullptr;
+  size_t n = 0;
+  GCOL_Transfer said = GCOL_TRANSFER_COUNT;
+  if (gcol_icc_write(nullptr, &ci, &bytes, &n) == GCOL_OK && bytes && n) {
+    GCOL_ICC_Profile * p = nullptr;
+    if (gcol_icc_parse(nullptr, nullptr, bytes, n, &p) == GCOL_OK) {
+      GCOL_Color_Info back;
+      gcol_color_info_default(&back);
+      if (gcol_icc_to_color_info(p, &back) == GCOL_OK) {
+        said = back.transfer;
+      }
+      gcol_icc_free(p);
+    }
+  }
+  gcol_icc_bytes_free(nullptr, bytes);
+  return said;
+}
+
+} // namespace
+
+/**
+ * A profile that states a different curve is not written.
+ *
+ * libs/color (ef88910) answers BT.709's camera curve, BT.1886, PQ and HLG
+ * with a profile whose tone curves are sRGB's: the same 976 bytes as an sRGB
+ * raster. The JPEG writer embedded it, so a PQ raster was saved as a JPEG that
+ * says it is sRGB, which is a wrong statement and worse than none. The writer
+ * now reads every built profile back before using it, so such a raster gets no
+ * profile and the save report says its description was dropped. Each case is
+ * asked of libs/color first: once it builds a profile that reads back as the
+ * curve asked for, the case expects that profile, tagged and silent, so the
+ * test follows libs/color rather than pinning its defect. sRGB and linear on
+ * the same gamut are the controls.
+ */
+TEST(JpegSynthesizedIcc, AProfileThatStatesAnotherCurveIsNotWritten) {
+  struct Case {
+    const char * what;
+    GCOL_Transfer transfer;
+  };
+  static const Case cases[] = {
+      {"BT.709's curve", GCOL_TRANSFER_PARAMETRIC},
+      {"BT.1886", GCOL_TRANSFER_BT1886},
+      {"PQ", GCOL_TRANSFER_PQ},
+      {"HLG", GCOL_TRANSFER_HLG},
+  };
+  size_t misstated = 0;
+  for (const Case & c : cases) {
+    SCOPED_TRACE(c.what);
+    GIMG_Raster * raster =
+        stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_UNKNOWN, 0.0);
+    ASSERT_NE(raster, nullptr);
+    GCOL_Color_Info ci = *gimg_raster_color_info_const(raster);
+    ci.transfer = c.transfer;
+    if (c.transfer == GCOL_TRANSFER_PARAMETRIC) {
+      // H.273 code 1 as libs/color reads it (cicp.c).
+      const double terms[] = {
+          1.0 / 0.45, 1.0 / 1.099, 0.099 / 1.099, 1.0 / 4.5, 0.081};
+      for (size_t i = 0; i < 5; i++) {
+        ci.transfer_params[i] = terms[i];
+      }
+    }
+    (void)gcol_transfer_conventions(
+        ci.transfer, &ci.reference, &ci.sample_scale, &ci.white_luminance);
+    ASSERT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_OK);
+    const GCOL_Transfer built = libcolor_profile_transfer(ci);
+    std::vector<uint8_t> jpeg;
+    std::vector<std::string> said;
+    ASSERT_TRUE(save_reporting(raster, "jpeg", jpeg, said));
+    if (built == c.transfer) {
+      EXPECT_FALSE(profile_in(jpeg).empty()) << "libs/color states it now";
+      EXPECT_EQ(count_color_said(said), 0u);
+      continue;
+    }
+    misstated += built != GCOL_TRANSFER_COUNT ? 1u : 0u;
+    EXPECT_TRUE(profile_in(jpeg).empty())
+        << "a profile stating curve " << (int)built << " is not written for "
+        << "a raster stating curve " << (int)c.transfer;
+    EXPECT_EQ(count_said(said, kNoProfile), 1u);
+  }
+  for (GCOL_Transfer control : {GCOL_TRANSFER_SRGB, GCOL_TRANSFER_LINEAR}) {
+    std::vector<uint8_t> jpeg;
+    std::vector<std::string> said;
+    ASSERT_TRUE(save_reporting(
+        stating(GCOL_PRIMARIES_SRGB, control, 0.0), "jpeg", jpeg, said));
+    EXPECT_FALSE(profile_in(jpeg).empty()) << (int)control;
+    EXPECT_EQ(count_color_said(said), 0u) << (int)control;
+  }
+  RecordProperty("libcolor_misstated_curves", (int)misstated);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
