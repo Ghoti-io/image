@@ -137,12 +137,13 @@ Everything is prefixed `gimg_` / `GIMG_`, under `<ghoti.io/image/...>`.
 
 ## Dependencies
 
-All three are found through pkg-config, and the installed `.pc` file names them,
+All four are found through pkg-config, and the installed `.pc` file names them,
 so a program that links `ghoti.io-image-0` links these too.
 
 - [ghoti.io-cutil](https://github.com/Ghoti-io/cutil) — the allocator and the overflow-checked size arithmetic.
 - [ghoti.io-compress](https://github.com/Ghoti-io/compress) — deflate, LZW and CRC-32.
 - [ghoti.io-color](https://github.com/Ghoti-io/color) — color descriptions, ICC profiles and color transforms.
+- [ghoti.io-math](https://github.com/Ghoti-io/math) — the floating-point functions (power, cosine, floor and the rest); the library calls no libm function.
 
 ## Documentation
 

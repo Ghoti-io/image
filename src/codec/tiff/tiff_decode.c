@@ -47,7 +47,8 @@
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/color/math.h>
 #include <ghoti.io/image/raster.h>
-#include <math.h>
+#include <ghoti.io/math/basic.h>
+#include <ghoti.io/math/elementary.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -423,7 +424,9 @@ static unsigned char tiff_ycbcr_clamp(double v) {
   if (!(v < 254.5)) {
     return 255u;
   }
-  return (unsigned char)floor(v + 0.5);
+  // v + 0.5 is in [1, 255) here, so truncation is the floor, and this
+  // runs once per sample: no call.
+  return (unsigned char)(v + 0.5);
 }
 
 /** floor(v / 2^32), without shifting a negative number. */
@@ -504,7 +507,7 @@ static void tiff_ycbcr_to_rgb(const gimg_tiff_ifd_t * ifd, unsigned y,
   // about one code wide or narrower - is evaluated in double precision
   // instead. Nothing a writer produces for a picture reaches it.
   const double big = 65536.0;
-  if (!(fabs(ey) < big && fabs(ecb) < big && fabs(ecr) < big &&
+  if (!(gmath_fabs(ey) < big && gmath_fabs(ecb) < big && gmath_fabs(ecr) < big &&
           m_gr < 8192.0 && m_gb < 8192.0)) {
     const double r = ey + (d1 * ecr);
     const double b = ey + (d3 * ecb);
@@ -517,13 +520,13 @@ static void tiff_ycbcr_to_rgb(const gimg_tiff_ifd_t * ifd, unsigned y,
 
   // The four multipliers at 16 fractional bits, rounded, and the expanded
   // values at the same scale.
-  const int64_t fix_r = (int64_t)floor((d1 * 65536.0) + 0.5);
-  const int64_t fix_b = (int64_t)floor((d3 * 65536.0) + 0.5);
-  const int64_t fix_gr = -(int64_t)floor((m_gr * 65536.0) + 0.5);
-  const int64_t fix_gb = -(int64_t)floor((m_gb * 65536.0) + 0.5);
-  const int64_t qy = (int64_t)floor((ey * 65536.0) + 0.5);
-  const int64_t qcb = (int64_t)floor((ecb * 65536.0) + 0.5);
-  const int64_t qcr = (int64_t)floor((ecr * 65536.0) + 0.5);
+  const int64_t fix_r = (int64_t)gmath_floor((d1 * 65536.0) + 0.5);
+  const int64_t fix_b = (int64_t)gmath_floor((d3 * 65536.0) + 0.5);
+  const int64_t fix_gr = -(int64_t)gmath_floor((m_gr * 65536.0) + 0.5);
+  const int64_t fix_gb = -(int64_t)gmath_floor((m_gb * 65536.0) + 0.5);
+  const int64_t qy = (int64_t)gmath_floor((ey * 65536.0) + 0.5);
+  const int64_t qcb = (int64_t)gmath_floor((ecb * 65536.0) + 0.5);
+  const int64_t qcr = (int64_t)gmath_floor((ecr * 65536.0) + 0.5);
 
   // A multiplier times an expanded value has 32 fractional bits; Y is moved
   // up to match, and half of one is added before the division so that it
@@ -707,7 +710,7 @@ static bool tiff_lab_init(tiff_lab_t * lab, const gimg_tiff_ifd_t * ifd) {
   lab->step = (100.0F - 1.0F) / (float)GIMG_TIFF_LAB_TABLE;
   for (size_t i = 0; i <= (size_t)GIMG_TIFF_LAB_TABLE; i++) {
     const float v = 255.0F *
-        (float)pow((double)i / (double)GIMG_TIFF_LAB_TABLE, inv_gamma);
+        (float)gmath_pow((double)i / (double)GIMG_TIFF_LAB_TABLE, inv_gamma);
     lab->yr2r[i] = v;
     lab->yg2g[i] = v;
     lab->yb2b[i] = v;

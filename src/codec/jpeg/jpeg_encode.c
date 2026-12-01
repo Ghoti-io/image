@@ -24,10 +24,10 @@
 
 #include <ghoti.io/image/macros.h>
 #include <ghoti.io/image/codec.h>
+#include <ghoti.io/math/elementary.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <math.h>
 #include <string.h>
 
 #include "../../core/alloc_internal.h"
@@ -132,7 +132,7 @@ void gimg_jpeg_fdct_ref(int32_t * data) {
   double cosine[8][8];
   for (int i = 0; i < 8; i++) {
     for (int k = 0; k < 8; k++) {
-      cosine[i][k] = cos((2.0 * (double)i + 1.0) * (double)k *
+      cosine[i][k] = gmath_cos((2.0 * (double)i + 1.0) * (double)k *
           3.14159265358979323846 / 16.0);
     }
   }

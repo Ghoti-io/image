@@ -59,7 +59,7 @@
 #include <ghoti.io/image/core.h>
 #include <ghoti.io/image/doc.h>
 #include <ghoti.io/image/raster.h>
-#include <math.h>
+#include <ghoti.io/math/elementary.h>
 #include <string.h>
 
 #include "../../container/doc_internal.h"
@@ -134,7 +134,7 @@ static uint8_t bmp_s2_13_to_srgb8(int16_t sample) {
   }
   double encoded = linear <= 0.0031308
       ? linear * 12.92
-      : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
+      : 1.055 * gmath_pow(linear, 1.0 / 2.4) - 0.055;
   double scaled = encoded * 255.0 + 0.5;
   return scaled >= 255.0 ? 255u : (uint8_t)scaled;
 }

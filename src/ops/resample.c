@@ -56,7 +56,8 @@
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/color/math.h>
-#include <math.h>
+#include <ghoti.io/math/basic.h>
+#include <ghoti.io/math/elementary.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -109,7 +110,7 @@ static double gimg_resample_sinc(double x) {
     return 1.0;
   }
   x *= GIMG_RESAMPLE_PI;
-  return sin(x) / x;
+  return gmath_sin(x) / x;
 }
 
 static double gimg_resample_kernel(GIMG_Resample_Filter filter, double x) {
@@ -119,14 +120,14 @@ static double gimg_resample_kernel(GIMG_Resample_Filter filter, double x) {
       // between two output pixels is counted once rather than twice.
       return (x > -0.5 && x <= 0.5) ? 1.0 : 0.0;
     case GIMG_FILTER_TRIANGLE: {
-      double t = fabs(x);
+      double t = gmath_fabs(x);
       return (t < 1.0) ? (1.0 - t) : 0.0;
     }
     case GIMG_FILTER_CATMULL_ROM: {
       // The a = -0.5 member of the Mitchell-Netravali family, which is the
       // cubic that interpolates its samples rather than approximating them.
       const double a = -0.5;
-      double t = fabs(x);
+      double t = gmath_fabs(x);
       if (t < 1.0) {
         return ((a + 2.0) * t - (a + 3.0)) * t * t + 1.0;
       }
@@ -186,7 +187,7 @@ GIMG_NODISCARD static GIMG_Result gimg_resample_axis_build(const GIMG_Allocator 
   // Never plan for more taps than the axis has samples; the clamped bounds
   // below could not reach them anyway, and the allocation would be wasted.
   // Clamped as a double first, because the radius itself can pass any int.
-  const double radius = ceil(support);
+  const double radius = gmath_ceil(support);
   int32_t support_max = (radius >= (double)in_size)
       ? (int32_t)in_size
       : (int32_t)((int64_t)radius * 2 + 1 > (int64_t)in_size

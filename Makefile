@@ -398,13 +398,17 @@ LIB_CFLAGS := $(CFLAGS) -fvisibility=hidden -DGIMG_BUILD $(EXTRA_CFLAGS)
 # failed to link ("DSO missing from command line"). The C++ links only worked
 # because their driver adds -lm after everything.
 #
+# It is empty now: the library calls no libm function (its floating point is
+# libs/math's, MATH_LIBS, and check-symbols refuses an import of one), and the
+# examples call none either. check-link reads both back for a NEEDED libm.
+#
 # No -lstdc++: the library and the examples are C, linked by $(CC), and use
 # nothing from it; the C++ programs get it from $(CXX), which names it itself.
 # It sat in the old LDFLAGS and was carried here with the order fix, and it put
 # a NEEDED libstdc++ into the shipped library that nothing in it called.
 # check-link reads the library and the examples back for it.
 LDFLAGS := -L /usr/lib $(HARDEN_LDFLAGS) $(EXTRA_LDFLAGS)
-LDLIBS := -lm
+LDLIBS :=
 ifdef PREFIX
 # So that a library, a test or an example finds its Ghoti.io dependencies in the
 # prefix at run time without LD_LIBRARY_PATH.
@@ -509,6 +513,31 @@ endif
 endif
 INCLUDE += $(COLOR_CFLAGS)
 
+# ghoti.io-math: the library's floating-point functions (gmath_pow, gmath_cos,
+# gmath_floor and the rest). The library calls no libm function, so a gamma
+# table, the reference DCT's cosines or a resampling kernel come from one
+# implementation on every target rather than from each platform's libm.
+MATH_PC ?= ghoti.io-math$(BRANCH)
+MATH_CFLAGS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --cflags $(MATH_PC) 2>/dev/null)
+MATH_LIBS := $(shell PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs $(MATH_PC) 2>/dev/null)
+ifeq ($(strip $(MATH_CFLAGS)),)
+ifndef SKIP_DEP_CHECK
+$(error ghoti.io-math was not found by pkg-config. Install it into a prefix (the suite repository's install.sh builds and installs every library), then pass that PREFIX here - or point PKG_CONFIG_PATH at the directory holding its .pc file. There is deliberately no sibling-checkout fallback: a second resolution path that only in-tree builds exercise is one that silently rots.)
+endif
+endif
+INCLUDE += $(MATH_CFLAGS)
+# Every function C17's <math.h> declares (7.12), with its f and l forms, and the
+# two GCC can emit without being asked (sincos for a sin and cos of one
+# argument; exp10). check-symbols refuses a library that imports any of them.
+LIBM_FUNCTIONS := acos asin atan atan2 cos sin tan acosh asinh atanh cosh sinh \
+	tanh exp exp2 expm1 frexp ilogb ldexp log log10 log1p log2 logb modf scalbn \
+	scalbln cbrt fabs hypot pow sqrt erf erfc lgamma tgamma ceil floor nearbyint \
+	rint lrint llrint round lround llround trunc fmod remainder remquo copysign \
+	nan nextafter nexttoward fdim fmax fmin fma sincos exp10
+LIBM_FUNCTIONS_EMPTY :=
+LIBM_FUNCTIONS_SPACE := $(LIBM_FUNCTIONS_EMPTY) $(LIBM_FUNCTIONS_EMPTY)
+LIBM_FUNCTIONS_RE := ($(subst $(LIBM_FUNCTIONS_SPACE),|,$(strip $(LIBM_FUNCTIONS))))[fl]?
+
 # Automatically collect all .c source files under the src directory.
 SOURCES := $(shell find src -type f -name '*.c')
 
@@ -570,7 +599,7 @@ TEST_HELPER_OBJ := $(patsubst tests/%.cpp,$(OBJ_DIR)/tests/%.o,$(TEST_HELPER_SRC
 # --whole-archive because anything registering itself from a constructor is
 # otherwise dropped - a plain archive link only pulls in object files that
 # something references by name.
-IMAGELIBRARY := -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS)
+IMAGELIBRARY := -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS)
 
 # Single shell: discover test sources and compute executable name for each (path|name per line).
 # test.cpp -> testImage; test_foo.cpp -> testFoo. Avoids hundreds of $(call test-name) / CreateProcess on Windows.
@@ -706,7 +735,7 @@ $(APP_DIR)/$(TARGET): \
 		$(LIBOBJECTS)
 	@printf "\n### Compiling Image Library ###\n"
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -shared -o $@ $^ $(LDFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG) $(LDLIBS)
+	$(CC) $(CFLAGS) -shared -o $@ $^ $(LDFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG) $(LDLIBS)
 
 ifeq ($(OS_NAME), Linux)
 	@ln -f -s $(TARGET) $(APP_DIR)/$(SO_NAME)
@@ -866,7 +895,7 @@ $(APP_DIR)/$2$(EXE_EXTENSION): \
 		$(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking %s Test ###\n" "$2"
 	@mkdir -p $$(@D)
-	$$(CXX) $$(CXXFLAGS) -o $$@ $$(TEST_OBJ_$1) $$(TEST_HELPER_OBJ) $$(LDFLAGS) $$(TESTFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $$(LDLIBS)
+	$$(CXX) $$(CXXFLAGS) -o $$@ $$(TEST_OBJ_$1) $$(TEST_HELPER_OBJ) $$(LDFLAGS) $$(TESTFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $$(LDLIBS)
 endef
 
 # Test binaries need $(COMPRESS_LIBS) and $(CUTIL_LIBS) $(COLOR_LIBS) as well as the image
@@ -884,13 +913,13 @@ $(foreach pair,$(TEST_PAIRS_OTHER),$(eval $(call test-executable-rule,$(word 1,$
 $(APP_DIR)/testJpeg_load$(EXE_EXTENSION): $(OBJ_DIR)/tests/test_jpeg_load.o $(TEST_HELPER_OBJ) $(JPEG_TEST_UTILS_OBJ) $(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking testJpeg_load Test ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/test_jpeg_load.o $(TEST_HELPER_OBJ) $(JPEG_TEST_UTILS_OBJ) $(LDFLAGS) $(TESTFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/test_jpeg_load.o $(TEST_HELPER_OBJ) $(JPEG_TEST_UTILS_OBJ) $(LDFLAGS) $(TESTFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 # JPEG encode test links jpeg_test_utils (load_jpeg_file, raster_pixel_hash for round-trip test).
 $(APP_DIR)/testJpeg_encode$(EXE_EXTENSION): $(OBJ_DIR)/tests/test_jpeg_encode.o $(TEST_HELPER_OBJ) $(JPEG_TEST_UTILS_OBJ) $(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking testJpeg_encode Test ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/test_jpeg_encode.o $(TEST_HELPER_OBJ) $(JPEG_TEST_UTILS_OBJ) $(LDFLAGS) $(TESTFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/test_jpeg_encode.o $(TEST_HELPER_OBJ) $(JPEG_TEST_UTILS_OBJ) $(LDFLAGS) $(TESTFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 # Dump JPEG raster to stdout (for compare_pillow_ours.py).
 $(OBJ_DIR)/tests/dump_jpeg_raster.o: tests/codec/jpeg/dump_jpeg_raster.cpp $(FLAGS_STAMP) | $(LIBVER_GEN)
@@ -900,7 +929,7 @@ $(OBJ_DIR)/tests/dump_jpeg_raster.o: tests/codec/jpeg/dump_jpeg_raster.cpp $(FLA
 $(APP_DIR)/dump_jpeg_raster$(EXE_EXTENSION): $(OBJ_DIR)/tests/dump_jpeg_raster.o $(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking dump_jpeg_raster ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/dump_jpeg_raster.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/dump_jpeg_raster.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 # Dump JPEG file structure: segments in order with offset, size, hex dump (no library dependency).
 $(OBJ_DIR)/tests/dump_jpeg_structure.o: tests/codec/jpeg/dump_jpeg_structure.cpp $(FLAGS_STAMP) | $(LIBVER_GEN)
@@ -922,7 +951,7 @@ $(OBJ_DIR)/tests/dump_bmp_raster.o: tests/codec/bmp/dump_bmp_raster.cpp $(FLAGS_
 $(APP_DIR)/dump_bmp_raster$(EXE_EXTENSION): $(OBJ_DIR)/tests/dump_bmp_raster.o $(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking dump_bmp_raster ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/dump_bmp_raster.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/dump_bmp_raster.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 $(OBJ_DIR)/tests/resample_tool.o: tests/tools/resample/resample_tool.cpp $(FLAGS_STAMP) | $(LIBVER_GEN)
 	@printf "\n### Compiling resample_tool ###\n"
@@ -932,7 +961,7 @@ $(OBJ_DIR)/tests/resample_tool.o: tests/tools/resample/resample_tool.cpp $(FLAGS
 $(APP_DIR)/resample_tool$(EXE_EXTENSION): $(OBJ_DIR)/tests/resample_tool.o $(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking resample_tool ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/resample_tool.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/resample_tool.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 resample-tool: $(APP_DIR)/resample_tool$(EXE_EXTENSION) ## Build resample_tool; used by tests/data/verify_resample.py
 
@@ -946,7 +975,7 @@ $(OBJ_DIR)/tests/dump_ico_raster.o: tests/codec/ico/dump_ico_raster.cpp $(FLAGS_
 $(APP_DIR)/dump_ico_raster$(EXE_EXTENSION): $(OBJ_DIR)/tests/dump_ico_raster.o $(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking dump_ico_raster ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/dump_ico_raster.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/dump_ico_raster.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 ico-dump-raster: $(APP_DIR)/dump_ico_raster$(EXE_EXTENSION) ## Build dump_ico_raster; used by tests/data/ico/verify_ico_pixels.py
 
@@ -958,7 +987,7 @@ $(OBJ_DIR)/tests/dump_webp_raster.o: tests/codec/webp/dump_webp_raster.cpp $(FLA
 $(APP_DIR)/dump_webp_raster$(EXE_EXTENSION): $(OBJ_DIR)/tests/dump_webp_raster.o $(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking dump_webp_raster ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/dump_webp_raster.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/dump_webp_raster.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 webp-dump-raster: $(APP_DIR)/dump_webp_raster$(EXE_EXTENSION) ## Build dump_webp_raster; used by tests/data/webp/verify_webp_pixels.py
 
@@ -970,7 +999,7 @@ $(OBJ_DIR)/tests/encode_webp_lossy.o: tests/codec/webp/encode_webp_lossy.cpp $(F
 $(APP_DIR)/encode_webp_lossy$(EXE_EXTENSION): $(OBJ_DIR)/tests/encode_webp_lossy.o $(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Linking encode_webp_lossy ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/encode_webp_lossy.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/tests/encode_webp_lossy.o $(LDFLAGS) $(IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 webp-encode-lossy: $(APP_DIR)/encode_webp_lossy$(EXE_EXTENSION) ## Build encode_webp_lossy; used by tests/data/webp/verify_webp_rd.py
 
@@ -1271,9 +1300,8 @@ $(APP_DIR)/testPng_encode$(EXE_EXTENSION): $(OBJ_DIR)/tests/test_png_encode.o $(
 # library left nothing in the chain that builds the archive, so a clean tree
 # could not build the examples at all.
 #
-# A $(CC) link, as the library's is: $(LDLIBS) after the archive is what
-# supplies libm to it (see LDLIBS), where the $(CXX) links also get it from
-# their driver.
+# A $(CC) link, as the library's is, whose driver adds nothing after the
+# archive: $(LDLIBS) goes last, as on every link (see LDLIBS).
 $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 		$(APP_DIR)/$(STATIC_TARGET) | $(APP_DIR)/$(TARGET)
 	@printf "\n### Compiling Example: $* ###\n"
@@ -1546,6 +1574,19 @@ ifeq ($(OS_NAME), Linux)
 		exit 1; \
 	fi; \
 	printf "  %s imported symbols, none of them abort, exit or assert\n" "$$n"
+	@# The floating-point functions are libs/math's (see MATH_PC). Read from the
+	@# imports, so a call the compiler made on its own is seen too: GCC turns a
+	@# sin and a cos of one argument into sincos, which no source names.
+	@undef=$$(nm -D --undefined-only $(APP_DIR)/$(TARGET) | awk '{print $$2}' | sed 's/@.*//'); \
+	libm=$$(printf '%s\n' $$undef | grep -xE '$(LIBM_FUNCTIONS_RE)' || true); \
+	if [ -n "$$libm" ]; then \
+		printf "\033[0;31m\n### The library calls libm ###\033[0m\n" >&2; \
+		printf "%s\n" "$$libm" >&2; \
+		printf "\nCall the gmath_ function of the same name from ghoti.io/math instead,\n" >&2; \
+		printf "so every target computes the result with the same code.\n" >&2; \
+		exit 1; \
+	fi; \
+	printf "  no <math.h> function among them\n"
 	@nomacros=$$(find include src -name '*.h' \
 		! -name 'libver.h' ! -name 'libver_gen.h' ! -name 'namespace.h' ! -name 'macros.h' \
 		-exec grep -L '#include <ghoti.io/image/macros.h>' {} + || true); \
@@ -1659,8 +1700,11 @@ endif
 # What the C links name. The library and the examples are C, and a NEEDED
 # libstdc++ in either is a C++ runtime loaded by every program that uses them
 # for nothing (it came from a -lstdc++ in LDFLAGS, then LDLIBS, and from linking
-# the library with $(CXX)). readelf reads each one back.
-check-link: ## Fail if the library or an example needs libstdc++
+# the library with $(CXX)). Neither needs libm: the floating point is
+# libs/math's, so that every target computes it with the same code, and a
+# NEEDED libm means something calls it again (check-symbols names the
+# function). readelf reads each one back.
+check-link: ## Fail if the library or an example needs libstdc++ or libm
 check-link: $(APP_DIR)/$(TARGET) $(EXAMPLES)
 ifeq ($(OS_NAME), Linux)
 	@printf "\n### Checking what the C links name ###\n"
@@ -1670,11 +1714,13 @@ ifeq ($(OS_NAME), Linux)
 		dyn=$$(readelf -d -W "$$f") || exit 1; \
 		if printf '%s\n' "$$dyn" | grep -q '(NEEDED).*\[libstdc++'; then \
 			printf '  %s needs libstdc++, and it is C\n' "$$f" >&2; bad=1; \
-		else printf '  %s: no libstdc++\n' "$$(basename "$$f")"; fi; \
+		elif printf '%s\n' "$$dyn" | grep -q '(NEEDED).*\[libm\.so'; then \
+			printf '  %s needs libm, where libs/math is to supply it\n' "$$f" >&2; bad=1; \
+		else printf '  %s: no libstdc++, no libm\n' "$$(basename "$$f")"; fi; \
 	done; \
 	if [ "$$bad" != 0 ]; then \
-		printf '\033[0;31m### a C link names libstdc++ ###\033[0m\n' >&2; exit 1; fi; \
-	printf '\033[0;32mThe library and the examples need no libstdc++.\033[0m\n'
+		printf '\033[0;31m### a C link names libstdc++ or libm ###\033[0m\n' >&2; exit 1; fi; \
+	printf '\033[0;32mThe library and the examples need neither libstdc++ nor libm.\033[0m\n'
 else
 	@printf "check-link: not looked at (it reads ELF; this is $(OS_NAME))\n"
 endif
@@ -2115,7 +2161,7 @@ test-tsan: $(LIBVER_GEN)
 			-o $(TSAN_DIR)/tests/$$name.o || exit 1; \
 		$(CXX) $(TSAN_FLAGS) -o $(TSAN_DIR)/tests/$$name \
 			$(TSAN_DIR)/tests/$$name.o $(TSAN_DIR)/*.o \
-			$(LDFLAGS) $(TESTFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) \
+			$(LDFLAGS) $(TESTFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) \
 			$(LDLIBS) -lpthread || exit 1; \
 		env -u LD_PRELOAD $(TSAN_DIR)/tests/$$name || exit 1; \
 	done
@@ -2334,7 +2380,7 @@ $(ASAN_OBJ_DIR)/%.o: src/%.c $(ASAN_FLAGS_STAMP) | $(LIBVER_GEN)
 $(ASAN_APP_DIR)/$(ASAN_TARGET): $(ASAN_LIBOBJECTS)
 	@printf "\n### Linking ASan+UBSan Image Library ###\n"
 	@mkdir -p $(@D)
-	$(CC) $(ASAN_CFLAGS) -shared -o $@ $^ $(ASAN_LDFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CC) $(ASAN_CFLAGS) -shared -o $@ $^ $(ASAN_LDFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 # ASan test helper (optional)
 ASAN_TEST_HELPER_OBJ := $(patsubst $(OBJ_DIR)/%,$(ASAN_OBJ_DIR)/%,$(TEST_HELPER_OBJ))
@@ -2412,7 +2458,7 @@ $(ASAN_APP_DIR)/$2$(EXE_EXTENSION): \
 		| $(ASAN_APP_DIR)/$(ASAN_TARGET)
 	@printf "\n### Linking ASan %s Test ###\n" "$2"
 	@mkdir -p $$(@D)
-	$$(CXX) $$(ASAN_CXXFLAGS) -o $$@ $$(ASAN_TEST_OBJ_$1) $$(ASAN_TEST_HELPER_OBJ) $$(ASAN_LDFLAGS) $$(TESTFLAGS) $$(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $$(LDLIBS)
+	$$(CXX) $$(ASAN_CXXFLAGS) -o $$@ $$(ASAN_TEST_OBJ_$1) $$(ASAN_TEST_HELPER_OBJ) $$(ASAN_LDFLAGS) $$(TESTFLAGS) $$(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $$(LDLIBS)
 endef
 
 $(foreach pair,$(TEST_PAIRS_OTHER),$(eval $(call asan-test-executable-rule,$(word 1,$(subst |, ,$(pair))),$(word 2,$(subst |, ,$(pair))))))
@@ -2420,12 +2466,12 @@ $(foreach pair,$(TEST_PAIRS_OTHER),$(eval $(call asan-test-executable-rule,$(wor
 $(ASAN_APP_DIR)/testPng_decode$(EXE_EXTENSION): $(ASAN_OBJ_DIR)/tests/test_png_decode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/png_test_utils.o | $(ASAN_APP_DIR)/$(ASAN_TARGET)
 	@printf "\n### Linking ASan testPng_decode ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_png_decode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/png_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_png_decode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/png_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 $(ASAN_APP_DIR)/testPng_encode$(EXE_EXTENSION): $(ASAN_OBJ_DIR)/tests/test_png_encode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/png_test_utils.o | $(ASAN_APP_DIR)/$(ASAN_TARGET)
 	@printf "\n### Linking ASan testPng_encode ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_png_encode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/png_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_png_encode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/png_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 $(ASAN_OBJ_DIR)/tests/test_jpeg_encode.o: tests/codec/jpeg/test_jpeg_encode.cpp $(ASAN_FLAGS_STAMP) | $(LIBVER_GEN)
 	@printf "\n### Compiling ASan Test: test_jpeg_encode ###\n"
@@ -2440,7 +2486,7 @@ $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o: tests/codec/jpeg/jpeg_test_utils.cpp $(
 $(ASAN_APP_DIR)/testJpeg_encode$(EXE_EXTENSION): $(ASAN_OBJ_DIR)/tests/test_jpeg_encode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o | $(ASAN_APP_DIR)/$(ASAN_TARGET)
 	@printf "\n### Linking ASan testJpeg_encode ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_jpeg_encode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_jpeg_encode.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 $(ASAN_OBJ_DIR)/tests/test_jpeg_load.o: tests/codec/jpeg/test_jpeg_load.cpp $(ASAN_FLAGS_STAMP) | $(LIBVER_GEN)
 	@printf "\n### Compiling ASan Test: test_jpeg_load ###\n"
@@ -2450,7 +2496,7 @@ $(ASAN_OBJ_DIR)/tests/test_jpeg_load.o: tests/codec/jpeg/test_jpeg_load.cpp $(AS
 $(ASAN_APP_DIR)/testJpeg_load$(EXE_EXTENSION): $(ASAN_OBJ_DIR)/tests/test_jpeg_load.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o | $(ASAN_APP_DIR)/$(ASAN_TARGET)
 	@printf "\n### Linking ASan testJpeg_load ###\n"
 	@mkdir -p $(@D)
-	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_jpeg_load.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(LDLIBS)
+	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_jpeg_load.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_NAMES)))
 
@@ -2583,7 +2629,7 @@ LDCONF_INSTALL_PATH ?= /etc/ld.so.conf.d
 # What goes in the .pc Requires: field. Built from the same variables the
 # compile uses, so a dependency on another branch cannot be named one way for
 # the build and another way for consumers.
-PC_REQUIRES := $(COMPRESS_PC) $(CUTIL_PC) $(COLOR_PC)
+PC_REQUIRES := $(COMPRESS_PC) $(CUTIL_PC) $(COLOR_PC) $(MATH_PC)
 
 # Where this project's own .pc file is installed. Defaults to the directory
 # pkg-config is already being told to search, but separate from it so a
@@ -2739,7 +2785,7 @@ $(FUZZ_OBJ_DIR)/%.o: src/%.c $(FUZZ_FLAGS_STAMP) | $(LIBVER_GEN)
 FUZZ_DEPFILES := $(FUZZ_LIBOBJECTS:.o=.d)
 -include $(FUZZ_DEPFILES)
 
-FUZZ_LIBS := $(FUZZ_LIBOBJECTS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS)
+FUZZ_LIBS := $(FUZZ_LIBOBJECTS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS)
 
 # One directory per harness under tests/fuzz/corpus/<name>/, matching the rest
 # of the suite. Only *.seed files are tracked; campaign units are gitignored.

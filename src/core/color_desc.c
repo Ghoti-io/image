@@ -43,8 +43,8 @@
 
 #include <ghoti.io/color/icc.h>
 #include <ghoti.io/color/math.h>
+#include <ghoti.io/math/basic.h>
 #include <float.h>
-#include <math.h>
 
 #include "alloc_internal.h"
 #include "color_desc_internal.h"
@@ -52,7 +52,7 @@
 
 /* Not isfinite: the Windows headers' macro converts its argument to float on
  * one path, which -Wfloat-conversion refuses. libs/color says the same. */
-#define gimg_cd_finite(x) (fabs((double)(x)) <= DBL_MAX)
+#define gimg_cd_finite(x) (gmath_fabs((double)(x)) <= DBL_MAX)
 
 /**
  * Below this, a quantity that is zero for a degenerate gamut is taken to be
@@ -164,7 +164,7 @@ static double gimg_cd_det3(const double a[3], const double b[3],
 }
 
 static double gimg_cd_norm(const double v[3]) {
-  return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  return gmath_sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
 bool gimg_color_primaries_usable(const GCOL_Gamut * gamut) {
@@ -181,7 +181,7 @@ bool gimg_color_primaries_usable(const GCOL_Gamut * gamut) {
   const double n = gimg_cd_norm(r) * gimg_cd_norm(g) * gimg_cd_norm(b);
   const double v = gimg_cd_det3(r, g, b) / n;
   return gimg_cd_finite(n) && gimg_cd_finite(v) &&
-      fabs(v) > GIMG_CD_DEGENERATE;
+      gmath_fabs(v) > GIMG_CD_DEGENERATE;
 }
 
 bool gimg_color_gamut_usable(const GCOL_Gamut * gamut) {
@@ -205,10 +205,10 @@ bool gimg_color_gamut_usable(const GCOL_Gamut * gamut) {
     if (!gimg_cd_finite(s[i])) {
       return false;
     }
-    big = fabs(s[i]) > big ? fabs(s[i]) : big;
+    big = gmath_fabs(s[i]) > big ? gmath_fabs(s[i]) : big;
   }
   for (int i = 0; i < 3; i++) {
-    if (!(fabs(s[i]) > GIMG_CD_DEGENERATE * big)) {
+    if (!(gmath_fabs(s[i]) > GIMG_CD_DEGENERATE * big)) {
       return false;
     }
   }
