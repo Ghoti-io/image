@@ -30,8 +30,12 @@
  *
  * - data past the image's rows or past the zlib stream: every one reads the
  *   image (Go refuses further rows);
- * - a wrong or missing Adler-32: Chrome and image-rs read the rows, libpng and
- *   Go refuse;
+ * - every row there and the Adler-32 wrong: Chrome and image-rs read the rows,
+ *   libpng, Go, Pillow and ffmpeg refuse (ffmpeg leaves an APNG frame out);
+ * - every row there and the Adler-32 missing, part missing, or the DEFLATE
+ *   data never ended: Chrome and image-rs read the rows, as do Pillow and
+ *   ffmpeg for most of these shapes, and libpng and Go refuse;
+ * - every row there and then damaged DEFLATE data: none of them reads it;
  * - data that stops short: Pillow and ffmpeg read the rows there are;
  * - a frame that does not inflate: ffmpeg leaves it out and plays on;
  * - errors in the animation's chunks: ffmpeg does not check sequence numbers,
@@ -147,8 +151,7 @@ struct Bad {
   GIMG_Result refused; ///< What a decode without READ answers.
 };
 const std::vector<Bad> kBad = {
-    {"a wrong Adler-32", 4, GIMG_ERR_CORRUPT},
-    {"no Adler-32", 4, GIMG_ERR_CORRUPT},
+    {"damaged DEFLATE data after the last row", 4, GIMG_ERR_CORRUPT},
     {"the stream cut in its third row", 2, GIMG_ERR_CORRUPT},
     {"a whole stream of two rows", 2, GIMG_ERR_CORRUPT},
     {"a filter type of 7 in the third row", 2, GIMG_ERR_CORRUPT},
@@ -164,34 +167,35 @@ Bytes bad(size_t kind, Rgb c) {
   const size_t row = 1 + 4 * 3;
   switch (kind) {
   case 0:
-    z.back() ^= 1;
+    // The block is not the last, and the next one is of the type DEFLATE
+    // reserves.
+    z[2] = 0;
+    z.resize(z.size() - 4);
+    z.insert(z.end(), {0x07, 0, 0, 0, 0});
     break;
   case 1:
-    z.resize(z.size() - 4);
-    break;
-  case 2:
     z.resize(2 + 5 + 2 * row + 5);
     break;
-  case 3:
+  case 2:
     z = zlib_stored(rows_of(c, 4, 2));
     break;
-  case 4: {
+  case 3: {
     Bytes raw = rows_of(c, 4, 4);
     raw[2 * row] = 7;
     z = zlib_stored(raw);
     break;
   }
-  case 5:
+  case 4:
     z[2] = 0x07;
     break;
-  case 6:
+  case 5:
     z[0] = 0x79;
     z[1] = 0x9C;
     break;
-  case 7:
+  case 6:
     z = {0x78, 0xBB, 0, 0, 0, 1, 3, 0, 0, 0, 0, 1};
     break;
-  case 8:
+  case 7:
     z.resize(3);
     break;
   default:
@@ -488,6 +492,92 @@ TEST(PngBadData, ReadTakesWhatTheDataGives) {
   }
 }
 
+/** Every row of a 4 x 4 image there, under a stream with no Adler-32 that
+ * agrees with them. */
+std::vector<std::pair<const char *, Bytes>> unchecked(Rgb c) {
+  const Bytes z = good(c);
+  Bytes wrong = z;
+  wrong.back() ^= 1;
+  Bytes wrong_and_more = wrong;
+  wrong_and_more.insert(wrong_and_more.end(), {'j', 'u', 'n', 'k'});
+  Bytes unended(z.begin(), z.end() - 4);
+  unended[2] = 0; // The one stored block is not the last.
+  auto less = [&](size_t n) { return Bytes(z.begin(), z.end() - (long)n); };
+  return {{"a wrong Adler-32", wrong},
+      {"a wrong Adler-32 and bytes after it", wrong_and_more},
+      {"no Adler-32", less(4)},
+      {"one byte of the Adler-32", less(3)},
+      {"three bytes of the Adler-32", less(1)},
+      {"DEFLATE data with no last block", unended}};
+}
+
+/** Whether ffmpeg, which GIMG_PNG_BAD_DATA_SKIP follows, leaves such a frame
+ * out: an Adler-32 that is there and wrong. */
+bool wrong_check(const char * name) {
+  return std::string(name).rfind("a wrong", 0) == 0;
+}
+
+TEST(PngBadData, RowsUnderAWrongOrMissingAdler32AreReadAndReported) {
+  for (const uint8_t mode :
+      {GIMG_PNG_BAD_DATA_STATIC, GIMG_PNG_BAD_DATA_SKIP,
+          GIMG_PNG_BAD_DATA_READ}) {
+    SCOPED_TRACE((int)mode);
+    How how;
+    how.data = mode;
+    How strict = how;
+    strict.strict = 1;
+    for (const auto & c : unchecked(kBlue)) {
+      SCOPED_TRACE(c.first);
+      // A still image: the load does not inflate it, so the decode says it.
+      const Bytes f = png({ihdr(), {"IDAT", c.second}, kIend});
+      const Loaded still = load(f, how);
+      ASSERT_EQ(still.result, GIMG_OK);
+      EXPECT_TRUE(still.said.empty());
+      const Decoded d = decode(still.doc);
+      ASSERT_EQ(d.result, GIMG_OK);
+      EXPECT_EQ(d.rows, "BBBB");
+      EXPECT_EQ(d.warnings, 1u);
+      EXPECT_EQ(decode(still.doc, 0, 1).result, GIMG_ERR_CORRUPT);
+      // A strict load's decodes are strict.
+      const Loaded strictly = load(f, strict);
+      ASSERT_EQ(strictly.result, GIMG_OK);
+      EXPECT_EQ(decode(strictly.doc, 0, 1).result, GIMG_ERR_CORRUPT);
+
+      // A frame of an animation: it plays, and the load says it too.
+      const Bytes a = apart(good(kGreen), c.second, good(kWhite));
+      const bool skipped =
+          mode == GIMG_PNG_BAD_DATA_SKIP && wrong_check(c.first);
+      const Loaded l = load(a, how);
+      ASSERT_EQ(l.result, GIMG_OK);
+      EXPECT_TRUE(all_damage(l));
+      EXPECT_EQ(items(l), skipped ? "GGGG WWWW RRRR" : "GGGG BBBB WWWW RRRR");
+      if (!skipped) {
+        EXPECT_EQ(l.said.size(), 1u);
+        EXPECT_EQ(decode(l.doc, 1).warnings, 1u);
+        EXPECT_EQ(decode(l.doc, 1, 1).result, GIMG_ERR_CORRUPT);
+        EXPECT_EQ(decode(l.doc, 0, 1).result, GIMG_OK);
+      }
+      expect_refused_when_strict(a, how);
+      // The IDAT image as the first frame.
+      const Loaded first =
+          load(shown(c.second, good(kGreen), good(kWhite)), how);
+      EXPECT_EQ(items(first), skipped ? "GGGG WWWW" : "BBBB GGGG WWWW");
+    }
+  }
+}
+
+TEST(PngBadData, AStreamShorterThanSixBytesCanHoldEveryRow) {
+  // One gray pixel: two bytes of rows, three of DEFLATE data in a fixed block
+  // that never ends, and the two of the header.
+  const Chunk header = {"IHDR", {0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0}};
+  const Loaded l =
+      load(png({header, {"IDAT", {0x78, 0x01, 0x62, 0x60, 0x00}}, kIend}));
+  ASSERT_EQ(l.result, GIMG_OK);
+  const Decoded d = decode(l.doc);
+  EXPECT_EQ(d.result, GIMG_OK);
+  EXPECT_EQ(d.warnings, 1u);
+}
+
 TEST(PngBadData, DataPastTheImageIsIgnoredAndReported) {
   Bytes tail = good(kBlue);
   tail.insert(tail.end(), {'j', 'u', 'n', 'k'});
@@ -566,12 +656,14 @@ TEST(PngBadData, AFrameLargerThanTheLoadsWindowIsJudgedWhole) {
   ASSERT_EQ(fine.result, GIMG_OK);
   EXPECT_TRUE(fine.said.empty());
   EXPECT_EQ(gimg_doc_item_count(fine.doc), 2u);
-  for (const Bytes & b : {zlib_stored(filter), adler}) {
-    const Loaded l = load(file(b));
-    ASSERT_EQ(l.result, GIMG_OK);
-    EXPECT_TRUE(all_damage(l));
-    EXPECT_EQ(gimg_doc_item_count(l.doc), 1u);
-  }
+  const Loaded bad_filter = load(file(zlib_stored(filter)));
+  ASSERT_EQ(bad_filter.result, GIMG_OK);
+  EXPECT_TRUE(all_damage(bad_filter));
+  EXPECT_EQ(gimg_doc_item_count(bad_filter.doc), 1u);
+  const Loaded bad_adler = load(file(adler));
+  ASSERT_EQ(bad_adler.result, GIMG_OK);
+  EXPECT_TRUE(all_damage(bad_adler));
+  EXPECT_EQ(gimg_doc_item_count(bad_adler.doc), 2u);
 }
 
 TEST(PngBadData, ValuesNoFieldDefinesAreRefused) {

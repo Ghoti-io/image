@@ -407,7 +407,7 @@ tests/data/png/png_rgb_no_palette.png | gamut=no white=no named=- transfer=- ref
 tests/data/png/png_rgb_suggested_palette.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_rgba_suggested_palette.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_srgb.png | gamut=yes white=yes named=sRGB transfer=sRGB reference=- scale=- icc=0 linked=no
-tests/data/png/png_zlib_bad_adler.png | decode-refused
+tests/data/png/png_zlib_bad_adler.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_zlib_bad_header.png | decode-refused
 tests/data/png/png_zlib_ok.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_zlib_preset_dict.png | decode-refused

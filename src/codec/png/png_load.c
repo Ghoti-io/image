@@ -46,7 +46,8 @@
  *   image (13.1), except under GIMG_Load_Options.png_apng_errors.
  * - A frame whose compressed data fails (every frame's data is inflated by
  *   the load for this): the static image, except under
- *   GIMG_Load_Options.png_bad_data.
+ *   GIMG_Load_Options.png_bad_data. A frame with every row under a wrong or
+ *   missing Adler-32 has not failed: it is played, with a warning.
  *
  * Ancillary chunks that are kept are stored in read order, each noting
  * whether it came after IDAT, so that save can round-trip them when metadata
@@ -537,11 +538,20 @@ GIMG_NODISCARD static GIMG_Result png_check_frame_data(
     if (r != GIMG_OK) {
       return r;
     }
-    if (!gimg_png_data_failed(&data, &layout)) {
+    const bool failed = gimg_png_data_failed(&data, &layout);
+    if (!failed && !data.unchecked) {
       continue;
     }
     const size_t at = f->data_offset;
     const gimg_png_chunk_type_t type = f->data_type;
+    // ffmpeg leaves out a frame whose Adler-32 is another one, and reads one
+    // whose Adler-32 is missing.
+    if (!failed && !(mode == GIMG_PNG_BAD_DATA_SKIP && data.wrong_check)) {
+      png_load_warn(diagnostics, (uint32_t)i, at, type,
+          "an APNG frame's zlib stream does not end with the Adler-32 of its "
+          "rows (PNG 10.3); the rows are read without it");
+      continue;
+    }
     if (mode == GIMG_PNG_BAD_DATA_STATIC) {
       png_animation_error(state, apng, diagnostics, at, type,
           "an APNG frame's compressed data does not decode (PNG 10, 13.1); "

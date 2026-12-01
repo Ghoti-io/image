@@ -166,10 +166,6 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_sta
     *out_damage = NULL;
   }
 
-  if (!state->read_damaged &&
-      (!idat_ptr || idat_len < GIMG_PNG_ZLIB_MIN_BYTES)) {
-    return GIMG_ERR_CORRUPT; // Truncated or empty zlib payload.
-  }
   size_t row_bytes = gimg_png_row_bytes_from_ihdr(ihdr, w);
   gimg_png_data_layout_t layout;
   GIMG_Result gr = gimg_png_data_layout(ihdr, w, h, &layout);
@@ -206,9 +202,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_sta
       *out_damage = data.good < raw_size
           ? "the image data stops or breaks before the image does; the rows "
             "from there were read as zero samples"
-          : "the zlib stream does not end with its Adler-32 (PNG 10.3); the "
-            "rows were read without it";
+          : "the DEFLATE data is damaged after the image's last row; the "
+            "rows were read without the rest";
     }
+  }
+  else if (data.unchecked && out_damage) {
+    *out_damage = "the zlib stream does not end with the Adler-32 of its rows "
+                  "(PNG 10.3); the rows were read without it";
   }
   else if (data.surplus && out_damage) {
     *out_damage = "the image data goes on past the image; the rest was ignored";

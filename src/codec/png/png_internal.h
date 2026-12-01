@@ -563,20 +563,26 @@ typedef struct {
   /** The bytes of whole rows, from the first, whose filter byte is one of
    * 9.2's five: the layout's size when every row is there. */
   size_t good;
-  /** Every row is there and the stream's end is not what RFC 1950 has: the
-   * Adler-32 is wrong or missing, or the DEFLATE data does not end. */
+  /** The inflater found the DEFLATE data damaged, as distinct from data that
+   * only stops. */
+  bool broken;
+  /** Every row is there and no Adler-32 agrees with them: it is wrong or
+   * missing, or the DEFLATE data stops without its end. */
   bool unchecked;
+  /** unchecked, and the stream ended with four bytes that are another
+   * Adler-32. */
+  bool wrong_check;
   /** Every row is there, and more: further output, or bytes after the
    * Adler-32. */
   bool surplus;
 } gimg_png_data_t;
 
-/** Whether @a data cannot be decoded as it stands (surplus can: every
- * reference reads such an image). */
+/** Whether @a data cannot be decoded as it stands. Surplus can, as every
+ * reference reads such an image; so can rows that are all there under an
+ * Adler-32 that is wrong or missing (Chrome, image-rs), which is damage. */
 static inline bool gimg_png_data_failed(
     const gimg_png_data_t * data, const gimg_png_data_layout_t * layout) {
-  return data->header != GIMG_OK || data->good < layout->size ||
-      data->unchecked;
+  return data->header != GIMG_OK || data->good < layout->size || data->broken;
 }
 
 /**

@@ -1319,8 +1319,9 @@ TEST(PngDecode, ZlibWrapperIsCheckedNotSkipped) {
   };
   const Case cases[] = {
       {"png_zlib_ok.png", GIMG_OK, "control: a correct zlib stream"},
-      {"png_zlib_bad_adler.png", GIMG_ERR_CORRUPT,
-          "Adler-32 of the wrong bytes (RFC 1950 2.2); DEFLATE alone accepts it"},
+      {"png_zlib_bad_adler.png", GIMG_OK,
+          "Adler-32 of the wrong bytes (RFC 1950 2.2): every row is there, so "
+          "it is read, as damage a strict decode refuses"},
       {"png_zlib_bad_header.png", GIMG_ERR_FORMAT,
           "CMF/FLG not a multiple of 31 and method 9, not the 8 PNG 10.3 allows"},
       {"png_zlib_preset_dict.png", GIMG_ERR_FORMAT,
@@ -1341,6 +1342,14 @@ TEST(PngDecode, ZlibWrapperIsCheckedNotSkipped) {
     EXPECT_EQ(r, c.expect) << c.filename << ": " << c.why;
     if (raster) {
       gimg_raster_destroy(raster);
+    }
+    if (std::string(c.filename) == "png_zlib_bad_adler.png") {
+      GIMG_Decode_Options strict = GIMG_DECODE_OPTIONS_INIT;
+      strict.strict = 1;
+      GIMG_Raster * refused = nullptr;
+      EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &strict, &refused),
+          GIMG_ERR_CORRUPT);
+      EXPECT_EQ(refused, nullptr);
     }
     if (doc) {
       gimg_doc_destroy(doc);

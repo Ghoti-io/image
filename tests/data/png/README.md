@@ -43,7 +43,7 @@ Tests in `tests/codec/png/test_png_decode.cpp` load these files when built with 
 | `png_pal{1,2,4}_{32x8,33x9}.png` and `_interlaced.png` | The same for palette images. The only palette fixture before these was 8-bit, which is why a write overrun in the sub-byte packing survived so long. |
 | `png_gray*.raw`, `png_pal*.raw` | The expected decoded pixels, computed in `generate.py` from the rescaling rule of PNG 13.12 - not captured from this library's own output. Used by the decode tests and by `verify_png_output.py`. |
 | `png_zlib_ok.png` | Control: a correct zlib stream. Every file below differs from it only in the wrapper bytes, and all chunk CRCs are correct, so nothing else can account for rejecting them. |
-| `png_zlib_bad_adler.png` | Adler-32 of the wrong bytes. DEFLATE alone accepts this stream; only the check RFC 1950 requires catches it. |
+| `png_zlib_bad_adler.png` | Adler-32 of the wrong bytes. DEFLATE alone accepts this stream; only the check RFC 1950 requires catches it. Every row is there, so it is read, as damage a strict decode refuses. |
 | `png_zlib_bad_header.png` | CMF/FLG that is not a multiple of 31, declaring a compression method other than the 8 PNG 10.3 allows. |
 | `png_zlib_preset_dict.png` | FDICT set, which PNG forbids. The header still passes the multiple-of-31 test, so only the flag marks it - and a decoder ignoring it reads the DICTID as DEFLATE data. |
 | `png_rgb_suggested_palette.png`, `png_rgba_suggested_palette.png` | PLTE on a truecolor image, which PNG 11.2.2 allows as a suggested palette. The palette deliberately does not contain the image's colors. |

@@ -298,9 +298,10 @@ GIMG_NODISCARD GIMG_Result gimg_png_scan_data(const GIMG_Allocator * alloc,
   }
   memset(out, 0, sizeof(*out));
   out->header = GIMG_OK;
-  // Two header bytes plus a four-byte Adler-32; the DEFLATE data itself may be
-  // empty, so anything shorter than six bytes is not a zlib stream at all.
-  if (!zlib_data || zlib_size < GIMG_PNG_ZLIB_MIN_BYTES) {
+  // Two header bytes are what makes it a zlib stream.  Nothing more is asked
+  // of its length: a stream that has lost its Adler-32 can still hold every row
+  // in fewer than the six bytes a whole one needs.
+  if (!zlib_data || zlib_size < 2u) {
     out->header = GIMG_ERR_CORRUPT;
     return GIMG_OK;
   }
@@ -310,6 +311,11 @@ GIMG_NODISCARD GIMG_Result gimg_png_scan_data(const GIMG_Allocator * alloc,
   // corruption, and the two are told apart here.
   out->header = png_zlib_header_ok(zlib_data, zlib_size);
   if (out->header != GIMG_OK) {
+    // Bytes too few to be a whole stream, and with no header either, are
+    // damage rather than another format.
+    if (zlib_size < GIMG_PNG_ZLIB_MIN_BYTES) {
+      out->header = GIMG_ERR_CORRUPT;
+    }
     return GIMG_OK;
   }
 
@@ -324,7 +330,8 @@ GIMG_NODISCARD GIMG_Result gimg_png_scan_data(const GIMG_Allocator * alloc,
   // The decoder's own blocks come from the caller's allocator, like the
   // rows' (gcomp_alloc_internal.h).  The DEFLATE data is inflated here and the
   // Adler-32 checked here, so that rows a stream with a wrong or missing check
-  // holds can be told from rows that are not there.
+  // holds can be told from rows that are not there, and from DEFLATE data that
+  // is itself damaged.
   gimg_gcomp_t g;
   GIMG_Result r = gimg_gcomp_open(&g, alloc, "deflate");
   if (r != GIMG_OK) {
@@ -376,7 +383,8 @@ GIMG_NODISCARD GIMG_Result gimg_png_scan_data(const GIMG_Allocator * alloc,
     r = png_scan_status(s);
     if (!finishing) {
       if (s != GCOMP_OK) {
-        break; // Damaged here: what came out is what there is.
+        out->broken = true; // Damaged here: what came out is what there is.
+        break;
       }
       finishing = output.used == 0 && input.used == before;
     }
@@ -384,12 +392,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_scan_data(const GIMG_Allocator * alloc,
       ended = true;
     }
     else if (s != GCOMP_ERR_LIMIT || output.used == 0) {
-      break; // The input ran out part way through the stream, or damage.
+      break; // The input ran out part way through the stream.
     }
   }
 
   out->good = rows.good;
-  if (r == GIMG_OK && rows.good == layout->size && !out->surplus) {
+  if (r == GIMG_OK && rows.good == layout->size && !out->surplus &&
+      !out->broken) {
     if (!ended) {
       out->unchecked = true;
     }
@@ -412,6 +421,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_scan_data(const GIMG_Allocator * alloc,
       }
       if (held_size + rest < 4u || stored != adler) {
         out->unchecked = true;
+        out->wrong_check = held_size + rest >= 4u;
       }
       else if (held_size + rest > 4u) {
         out->surplus = true;

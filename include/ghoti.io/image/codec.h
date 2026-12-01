@@ -320,11 +320,11 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
  * a static image with such data fails to decode. The default. */
 #define GIMG_PNG_BAD_DATA_STATIC 0
 /** The frames whose data does not decode are left out of the animation and
- * the others play (ffmpeg). A still PNG is as under STATIC. */
+ * the others play (ffmpeg), as is a frame that holds every row under a wrong
+ * Adler-32. A still PNG is as under STATIC. */
 #define GIMG_PNG_BAD_DATA_SKIP 1
-/** Image data is read as far as it goes, in a still PNG and in every frame: a
- * wrong or missing Adler-32 is not held against the rows (Chrome, image-rs),
- * and the rows from where the data stops or breaks read as zero samples (as
+/** Image data is read as far as it goes, in a still PNG and in every frame:
+ * the rows from where the data stops or breaks read as zero samples (as
  * Pillow and ffmpeg read data that stops short). */
 #define GIMG_PNG_BAD_DATA_READ 2
 
@@ -503,10 +503,9 @@ typedef struct {
    * is refused with GIMG_ERR_INVALID before anything is read, whatever the
    * format. Ignored for non-PNG. */
   uint8_t png_apng_errors;
-  /** PNG: image data that does not decode - a zlib stream that is damaged,
-   * ends early, has a wrong or missing Adler-32 or a header PNG does not
-   * accept, holds fewer rows than the image, or a row with a filter type PNG
-   * does not define.
+  /** PNG: image data that does not decode - DEFLATE data that is damaged, a
+   * header PNG does not accept, fewer rows than the image, or a row with a
+   * filter type PNG does not define.
    *
    * The load inflates every APNG frame's data to find it, since PNG 13.1 has
    * a viewer of a broken animation show the static image. Under
@@ -524,7 +523,15 @@ typedef struct {
    *
    * Image data that goes on past the image's rows, or past the zlib stream,
    * is not this: every reference reads such an image, and so does this under
-   * every value, the decode reporting it (a strict decode refuses). */
+   * every value, the decode reporting it (a strict decode refuses).
+   *
+   * Nor is a stream that holds every row and no Adler-32 that agrees with
+   * them (wrong, missing, or DEFLATE data with no last block): Chrome and
+   * image-rs read it, and so does this, as damage - warned by the decode, and
+   * by the load for an APNG frame; refused with GIMG_ERR_CORRUPT by a strict
+   * decode, and by a strict load of such an animation. The one exception is
+   * ::GIMG_PNG_BAD_DATA_SKIP, which leaves out an APNG frame whose Adler-32
+   * is wrong, as ffmpeg does. */
   uint8_t png_bad_data;
   /** ICO and CUR: whether the orientation a PNG entry's eXIf chunk states is
    * applied.

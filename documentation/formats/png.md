@@ -67,13 +67,15 @@ PNG 5.6 (Table 7) says which chunks a file may hold once and where each goes. Br
 
 ffmpeg's canvas after a frame with an undefined blend operation or data it cannot inflate holds black where the file says nothing of the kind; a frame left out here leaves no trace, so a later frame that covers only part of the canvas can differ from ffmpeg's.
 
-**A frame whose data does not decode.** The data fails when its zlib header is not one PNG 10.3 accepts, its DEFLATE data is damaged or stops, its Adler-32 is wrong or missing, it holds fewer rows than the frame, or a row has a filter type 9.2 does not define. The load inflates every APNG frame to find it, through a 16 KiB window, so loading an APNG costs about what decoding each frame's rows costs. `GIMG_Load_Options.png_bad_data` chooses; the failure is damage under every value:
+**Rows under a wrong or missing Adler-32.** A zlib stream that holds every row of its image, and no Adler-32 that agrees with them - it is wrong, missing or part missing, or the DEFLATE data stops without its last block - is read, as damage: a still image's decode warns, an APNG frame is warned about by the load and by its decode, and a strict decode (and a strict load of such an animation) refuses with `GIMG_ERR_CORRUPT`. Chrome 156 and image-rs read all of these; libpng 1.6.48 and Go refuse all of them; Pillow 11.1.0 and ffmpeg 7.1 refuse a wrong Adler-32 and read most of the missing ones. A refusal is not a reading, so there is no option for it; the one that differs is ffmpeg leaving out an APNG frame whose Adler-32 is wrong, which `GIMG_PNG_BAD_DATA_SKIP` does. DEFLATE data that is damaged after the last row is not this: none of those readers reads it, and it fails as below. Until 2026-12-01 a wrong or missing Adler-32 failed too.
+
+**A frame whose data does not decode.** The data fails when its zlib header is not one PNG 10.3 accepts, its DEFLATE data is damaged (wherever in it) or stops before the last row, it holds fewer rows than the frame, or a row has a filter type 9.2 does not define. The load inflates every APNG frame to find it, through a 16 KiB window, so loading an APNG costs about what decoding each frame's rows costs. `GIMG_Load_Options.png_bad_data` chooses; the failure is damage under every value:
 
 | Value | A frame that fails | Readers that do the same |
 |---|---|---|
 | `GIMG_PNG_BAD_DATA_STATIC` (default) | The static image, as for any other error. Where the frame that fails is the IDAT image, the one item left fails to decode | libpng, Go (PNG 13.1) |
-| `GIMG_PNG_BAD_DATA_SKIP` | Left out; the others play. With none left, the static image | ffmpeg, for data it cannot inflate |
-| `GIMG_PNG_BAD_DATA_READ` | Kept, its rows read as far as the data goes - the Adler-32 not asked - and the rest as zero samples; the decode reports it, and a strict decode refuses | Chrome and image-rs for the Adler-32; Pillow and ffmpeg for data that stops short |
+| `GIMG_PNG_BAD_DATA_SKIP` | Left out, as is a frame with a wrong Adler-32 under all its rows; the others play. With none left, the static image | ffmpeg, for data it cannot inflate |
+| `GIMG_PNG_BAD_DATA_READ` | Kept, its rows read as far as the data goes and the rest as zero samples; the decode reports it, and a strict decode refuses | Pillow and ffmpeg for data that stops short |
 
 `READ` also applies to a still PNG and to a static image, whose data the load does not inflate: by default such a decode fails (`GIMG_ERR_CORRUPT`, or `GIMG_ERR_FORMAT` for the header), and under `READ` it gives the rows there are, unless there are none. Chrome shows a frame's error and plays the frames that do not depend on it, and Firefox shows such a frame blank; neither is a file's reading of its own and neither has a value.
 
@@ -512,7 +514,8 @@ The load's recoveries from a chunk repeated or out of order, and from an error i
 | When | What was wrong | What the decoder does | Item | Chunk and offset |
 |---|---|---|---|---|
 | Decode | Image data past the image's rows, or past the zlib stream | Ignored. Until 2026-12-01 the decode failed | The item decoded | IDAT or fdAT |
-| Decode | Under `png_bad_data` = `READ`, image data that stops, breaks, or has a wrong or missing Adler-32 | The rows there are; zero samples for the rest | The item decoded | IDAT or fdAT |
+| Decode | Every row there, and no Adler-32 that agrees with them: wrong, missing, or DEFLATE data with no last block. Until 2026-12-01 the decode failed | The rows are read | The item decoded | IDAT or fdAT |
+| Decode | Under `png_bad_data` = `READ`, image data that stops before the last row, or breaks | The rows there are; zero samples for the rest | The item decoded | IDAT or fdAT |
 | Decode | A palette index past the PLTE entries (11.2.3) | That pixel is opaque black | The frame whose data holds it | The frame's first IDAT or fdAT |
 | Decode | cICP with a matrix other than 0, a range flag past 1, or a narrow range (the last `GIMG_DIAG_CAUSE_UNREPRESENTABLE`) | Ignored; the next color chunk in precedence (iCCP, sRGB, then cHRM and gAMA) speaks. Until 2026-11-30 the image was left without a color description | The item decoded | cICP |
 | Decode | cICP whose colour primaries or transfer characteristics (other than 2, "unspecified") the colour library has no description for | That half of the colour description is left unsaid (both: untagged); nothing else is consulted | The item decoded | cICP |
