@@ -162,7 +162,7 @@ TEST(LoadOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                   [](GIMG_Load_Options * o, unsigned v) {
                     o->jpeg_duplicate_jfif = static_cast<uint8_t>(v);
                   }),
-        (Values{GIMG_JPEG_DUPLICATE_JFIF_FIRST, GIMG_JPEG_DUPLICATE_JFIF_LAST}));
+        (Values{GIMG_JPEG_DUPLICATE_JFIF_LAST, GIMG_JPEG_DUPLICATE_JFIF_FIRST}));
     EXPECT_EQ(sweep_load(file,
                   [](GIMG_Load_Options * o, unsigned v) {
                     o->jpeg_app_after_scan = static_cast<uint8_t>(v);

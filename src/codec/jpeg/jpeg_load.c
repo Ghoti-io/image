@@ -1023,7 +1023,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
   bool seen_scan = false;
   bool jfif_chain = false;
   unsigned jfif_chain_version = 0u;
-  const uint8_t dup_jfif = options ? options->jpeg_duplicate_jfif : 0u;
+  const uint8_t dup_jfif = options ? options->jpeg_duplicate_jfif
+                                   : (uint8_t)GIMG_JPEG_DUPLICATE_JFIF_LAST;
   const uint8_t app_after_scan = options ? options->jpeg_app_after_scan : 0u;
 
   for (;;) {
@@ -2076,10 +2077,10 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         }
         else {
           // A file has one JFIF APP0. Both are kept, the document's first
-          // among the raw blocks; which is the document's is an option,
-          // because the readers that choose (djpeg, Pillow, ImageMagick) all
-          // take the last, and the first is this library's reading (a
-          // second header cannot take back what the first one said).
+          // among the raw blocks. No specification says which a reader
+          // takes, and the readers that choose (djpeg, Pillow, ImageMagick)
+          // all take the last, so the last is the document's by default;
+          // jpeg_duplicate_jfif offers the first.
           jpeg_load_warn(diagnostics, seg_start, marker,
               dup_jfif == GIMG_JPEG_DUPLICATE_JFIF_LAST
                   ? "a second JFIF APP0, where JFIF has one; the last is the "

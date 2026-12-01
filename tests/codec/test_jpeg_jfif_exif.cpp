@@ -1310,9 +1310,13 @@ TEST(JpegSegmentPlacement, AMisplacedJfxxIsReadSaidAndRefusedUnderStrict) {
  * readings stay available: every one is a raw block, the document's first
  * (gimg_meta_raw_get()) and the rest behind it in file order. For Exif the
  * first is the document's, as Pillow and ImageMagick read it (ExifTool lists
- * both and warns "Duplicate EXIF"). For JFIF djpeg, Pillow and ImageMagick
- * all take the last; the first is the default and
- * GIMG_JPEG_DUPLICATE_JFIF_LAST gives theirs. Until 2026-11-30 the later
+ * both and warns "Duplicate EXIF"). For JFIF no specification says which a
+ * reader takes, and libjpeg-turbo 3.0.4's djpeg (the density its BMP
+ * carries), Pillow 11.1.0 (jfif_density) and ImageMagick 7.1.1-43
+ * (Resolution) all take the last, of two and of a JFIF behind a table,
+ * while ExifTool 13.25 lists both and its -validate says nothing: so the
+ * last is the default, and
+ * GIMG_JPEG_DUPLICATE_JFIF_FIRST gives the first. Until 2026-11-30 the later
  * segment replaced the earlier without a word, so the first was lost.
  */
 TEST(JpegSegmentPlacement, ASecondJfifOrExifIsDamageAndBothAreKept) {
@@ -1322,13 +1326,30 @@ TEST(JpegSegmentPlacement, ASecondJfifOrExifIsDamageAndBothAreKept) {
   const Bytes j300 = jfif_v(1, 2, 300, 1, 1, rgb);
   const Bytes e6 = exif(ifd0(6), {});
   const Bytes e3 = exif(ifd0(3), {});
-  GIMG_Load_Options first = GIMG_LOAD_OPTIONS_INIT;
-  GIMG_Load_Options last = GIMG_LOAD_OPTIONS_INIT;
-  last.jpeg_duplicate_jfif = GIMG_JPEG_DUPLICATE_JFIF_LAST;
+  const GIMG_Load_Options first = [] {
+    GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+    o.jpeg_duplicate_jfif = GIMG_JPEG_DUPLICATE_JFIF_FIRST;
+    return o;
+  }();
+  // The default is the oracles' reading, the last; it is not spelled here,
+  // so that a default that drifts from it fails.
+  const GIMG_Load_Options last = GIMG_LOAD_OPTIONS_INIT;
+  static_assert(GIMG_JPEG_DUPLICATE_JFIF_LAST == 0,
+      "the zeroed field is the default");
 
   const Bytes jj = file_of(base, {j72, j300});
   expect_said(jj, {kJfifTwiceFirst}, first);
   expect_said(jj, {kJfifTwiceLast}, last);
+  {
+    // With no options at all, too.
+    GIMG_Stream * st = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(jj.data(), jj.size(), &st), GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(st, nullptr, nullptr, &doc), GIMG_OK);
+    EXPECT_EQ(dpi_of(doc), 300u) << "NULL options take the last";
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(st);
+  }
   {
     Loaded l;
     load_with(jj, first, l);
@@ -1437,8 +1458,7 @@ TEST(JpegSegmentPlacement, ASaveWritesTheDocumentsJfifAndExifAndSaysTheRest) {
       "Exif dropped: the document holds more than one Exif APP1, as a damaged "
       "file can, and a JPEG has one; the JPEG writer writes the document's "
       "(the first raw block)";
-  GIMG_Load_Options last = GIMG_LOAD_OPTIONS_INIT;
-  last.jpeg_duplicate_jfif = GIMG_JPEG_DUPLICATE_JFIF_LAST;
+  const GIMG_Load_Options last = GIMG_LOAD_OPTIONS_INIT; // the default
   // The control: one of each says nothing, and its Exif as written (a save
   // writes the orientation it applied as 1) is what the other must write.
   Bytes control_exif;
@@ -1500,9 +1520,11 @@ TEST(JpegSegmentPlacement, AJfifOrExifAfterANonAppSegmentIsReadAndSaid) {
       {"DQT, Exif", placed(base, {}, 0xDB, e), {kExifLate}, false, true},
       {"SOF, Exif", placed(base, {}, 0xC0, e), {kExifLate}, false, true},
       {"COM, Exif", file_of(base, {com, e}), {kExifLate}, false, true},
+      // The second, late one is the document's: djpeg, Pillow and
+      // ImageMagick each give its density.
       {"JFIF, DQT, JFIF: late and a second",
           placed(base, {jfif_v(1, 2, 72)}, 0xDB, j),
-          {kJfifLate, kJfifTwiceFirst}, false, false},
+          {kJfifLate, kJfifTwiceLast}, true, false},
       {"control: JFIF, COM", file_of(base, {j, com}), {}, true, false},
       {"control: APP2, JFIF, Exif", file_of(base, {icc_like, j, e}), {}, true,
           true},

@@ -268,11 +268,12 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
 #define GIMG_WEBP_LATE_ALPH_APPLY 1
 
 /** GIMG_Load_Options.jpeg_duplicate_jfif: of several JFIF APP0 segments
- * (damage: JFIF has one), the first is the document's. The default. */
-#define GIMG_JPEG_DUPLICATE_JFIF_FIRST 0
-/** The last is the document's, which is what djpeg, Pillow and ImageMagick
- * read such a file as. */
-#define GIMG_JPEG_DUPLICATE_JFIF_LAST 1
+ * (damage: JFIF has one), the last is the document's, which is what djpeg,
+ * Pillow and ImageMagick read such a file as. The default. */
+#define GIMG_JPEG_DUPLICATE_JFIF_LAST 0
+/** The first is the document's (no reader that chooses takes it; ExifTool
+ * lists every one). */
+#define GIMG_JPEG_DUPLICATE_JFIF_FIRST 1
 
 /** GIMG_Load_Options.jpeg_app_after_scan: a JFIF APP0 or Exif APP1 after a
  * scan (damage: both put theirs directly after SOI) is read, as djpeg and
@@ -384,11 +385,12 @@ typedef struct {
    * file), and keeps every one as a raw block of id GIMG_JPEG_RAW_APP0, the
    * document's first and the others behind it in file order
    * (gimg_meta_raw_get_at()). The document's gives the density and the JFIF
-   * thumbnail. GIMG_JPEG_DUPLICATE_JFIF_FIRST (0, the default) takes the
-   * first; GIMG_JPEG_DUPLICATE_JFIF_LAST takes the last, which is what
-   * djpeg, Pillow and ImageMagick read (ExifTool lists every one). A second
-   * Exif APP1 is not affected: the first is the document's, as Pillow and
-   * ImageMagick read it. Any other value is refused with GIMG_ERR_INVALID
+   * thumbnail. No specification says which a reader takes, and the readers
+   * that choose agree: GIMG_JPEG_DUPLICATE_JFIF_LAST (0, the default) takes
+   * the last, which is what djpeg, Pillow and ImageMagick read (ExifTool
+   * lists every one); GIMG_JPEG_DUPLICATE_JFIF_FIRST (1) takes the first. A
+   * second Exif APP1 is not affected: the first is the document's, as Pillow
+   * and ImageMagick read it. Any other value is refused with GIMG_ERR_INVALID
    * before anything is read, whatever the format. Ignored for non-JPEG. */
   uint8_t jpeg_duplicate_jfif;
   /** JPEG: what becomes of a JFIF APP0 or an Exif APP1 after a scan.
