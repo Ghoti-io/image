@@ -461,6 +461,7 @@ def main() -> None:
     _write_suggested_palette_fixtures()
     _write_filter_fixtures()
     _write_third_edition_fixtures()
+    _write_color_precedence_fixtures()
     _write_color_typed_ancillary_fixtures()
     _write_filter_validity_fixtures()
     _write_apng_frame_bounds_fixtures()
@@ -1169,6 +1170,79 @@ def _write_third_edition_fixtures() -> None:
         + png_chunk(b"mDCv", mdcv)
         + png_chunk(b"cLLi", struct.pack(">II", 10000000, 1000000))
         + idat + iend)
+
+
+# ---------------------------------------------------------------------------
+# Color chunks that disagree, for the Third Edition's precedence (PNG 3rd ed.
+# 4.3, Table 1): cICP 1, iCCP 2, sRGB 3, cHRM and gAMA 4. "The chunk with the
+# lowest Priority number should take precedence and any higher-numbered chunk
+# types should be ignored", and each chunk "is ignored unless it is the
+# highest-precedence color chunk understood by the decoder" - so a damaged
+# chunk hands the description to the next one down.
+#
+# Every file is one RGB pixel (200, 40, 40), and every pair disagrees in a way
+# a reader can be seen to take: swap_rg.icc names sRGB's green as its red, so
+# a color-managed reader that uses the profile turns the pixel green, and one
+# that uses the sRGB chunk leaves it red. File order is varied too, because a
+# reader that takes the first chunk it meets and one that ranks them give the
+# same answer when the higher-ranked chunk comes first.
+# ---------------------------------------------------------------------------
+
+
+def _write_color_precedence_fixtures() -> None:
+    signature = b"\x89PNG\r\n\x1a\n"
+    iend = png_chunk(b"IEND", b"")
+    ihdr = png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+    idat = png_chunk(b"IDAT", idat_zlib(bytes([0x00, 200, 40, 40])))
+    icc_dir = os.path.join(os.path.dirname(SCRIPT_DIR), "icc")
+
+    def iccp(profile_name: str) -> bytes:
+        path = os.path.join(icc_dir, profile_name)
+        if not os.path.exists(path):
+            raise SystemExit(
+                "missing %s; run tests/data/icc/generate.py first" % path)
+        with open(path, "rb") as f:
+            profile = f.read()
+        return png_chunk(b"iCCP", profile_name.encode("ascii").replace(
+            b".icc", b"") + b"\0" + bytes([0x00]) + zlib.compress(profile, 9))
+
+    srgb = png_chunk(b"sRGB", bytes([0]))
+    # Display P3's primaries and D65, and a gamma of 1.0: neither is sRGB's.
+    chrm = png_chunk(b"cHRM", struct.pack(">8I", 31270, 32900, 68000, 32000,
+        26500, 69000, 15000, 6000))
+    gama = png_chunk(b"gAMA", struct.pack(">I", 100000))
+    cicp = png_chunk(b"cICP", bytes([9, 16, 0, 1]))  # BT.2020 with PQ
+    # Compression method 1, which PNG does not define: a chunk no decoder
+    # understands, so the sRGB beside it is the highest one understood.
+    bad_iccp = png_chunk(b"iCCP", b"bad\0" + bytes([0x01])
+        + zlib.compress(b"not inflated", 9))
+    # Compression method 0 over bytes that are no zlib stream: a profile that
+    # does not inflate is not understood either.
+    noinflate_iccp = png_chunk(b"iCCP", b"bad\0" + bytes([0x00])
+        + b"\x78\x9c not a deflate stream")
+    # A matrix other than identity, which PNG does not allow (11.3.2.6).
+    bad_cicp = png_chunk(b"cICP", bytes([9, 16, 1, 1]))
+    # The cHRM and gAMA PNG 12.2 and Table 17 write beside sRGB: they agree
+    # with it.
+    srgb_chrm = png_chunk(b"cHRM", struct.pack(">8I", 31270, 32900, 64000,
+        33000, 30000, 60000, 15000, 6000))
+    srgb_gama = png_chunk(b"gAMA", struct.pack(">I", 45455))
+    for name, chunks in (
+            ("png_prec_srgb_iccp.png", srgb + iccp("swap_rg.icc")),
+            ("png_prec_iccp_srgb.png", iccp("swap_rg.icc") + srgb),
+            ("png_prec_srgb_iccp_chrm_gama.png",
+                chrm + gama + srgb + iccp("swap_rg.icc")),
+            ("png_prec_cicp_srgb_iccp.png",
+                srgb + iccp("swap_rg.icc") + cicp + gama),
+            ("png_prec_chrm_gama_srgb.png", chrm + gama + srgb),
+            ("png_prec_srgb_chrm.png", srgb + chrm),
+            ("png_prec_badiccp_srgb.png", bad_iccp + srgb + gama),
+            ("png_prec_iccp_chrm_gama.png",
+                chrm + gama + iccp("adobergb_g22.icc")),
+            ("png_prec_noinflate_srgb.png", noinflate_iccp + srgb + gama),
+            ("png_prec_badcicp_srgb.png", bad_cicp + srgb + gama),
+            ("png_prec_srgb_agreeing.png", srgb + srgb_chrm + srgb_gama)):
+        write_png(name, signature + ihdr + chunks + idat + iend)
 
 
 def _write_color_typed_ancillary_fixtures() -> None:

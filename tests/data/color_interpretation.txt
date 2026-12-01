@@ -390,6 +390,17 @@ tests/data/png/png_pal4_33x9.png | gamut=no white=no named=- transfer=- referenc
 tests/data/png/png_pal4_33x9_interlaced.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_palette_trns_bkgd_hist.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_phys_aspect_4_3.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_prec_badcicp_srgb.png | gamut=yes white=yes named=sRGB transfer=sRGB reference=- scale=- icc=0 linked=no
+tests/data/png/png_prec_badiccp_srgb.png | gamut=yes white=yes named=sRGB transfer=sRGB reference=- scale=- icc=0 linked=no
+tests/data/png/png_prec_chrm_gama_srgb.png | gamut=yes white=yes named=sRGB transfer=sRGB reference=- scale=- icc=0 linked=no
+tests/data/png/png_prec_cicp_srgb_iccp.png | gamut=yes white=yes named=BT2020 transfer=PQ reference=display scale=absolute white_cdm2=10000.0 icc=0 linked=no
+tests/data/png/png_prec_iccp_chrm_gama.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=536 linked=no
+tests/data/png/png_prec_iccp_srgb.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
+tests/data/png/png_prec_noinflate_srgb.png | gamut=yes white=yes named=sRGB transfer=sRGB reference=- scale=- icc=0 linked=no
+tests/data/png/png_prec_srgb_agreeing.png | gamut=yes white=yes named=sRGB transfer=sRGB reference=- scale=- icc=0 linked=no
+tests/data/png/png_prec_srgb_chrm.png | gamut=yes white=yes named=sRGB transfer=sRGB reference=- scale=- icc=0 linked=no
+tests/data/png/png_prec_srgb_iccp.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
+tests/data/png/png_prec_srgb_iccp_chrm_gama.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
 tests/data/png/png_rgb16_bkgd.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_rgb16_trns_4x2.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_rgb_no_palette.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no

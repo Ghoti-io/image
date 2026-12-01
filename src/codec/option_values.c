@@ -75,7 +75,8 @@ bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {
       (options->anim_keep <= GIMG_ANIM_KEEP_MAX_PERCENT ||
           options->anim_keep == GIMG_ANIM_KEEP_NONE) &&
       options->anim_backward <= GIMG_ANIM_BACKWARD_WINDOW &&
-      options->png_gray_canvas <= GIMG_PNG_GRAY_CANVAS_OPAQUE;
+      options->png_gray_canvas <= GIMG_PNG_GRAY_CANVAS_OPAQUE &&
+      options->png_srgb_chrm_gama <= GIMG_PNG_SRGB_CHRM_GAMA_APPLY;
 }
 
 /** The sentence for the first JPEG field out of range, or NULL. */

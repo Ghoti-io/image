@@ -195,8 +195,8 @@ bool gimg_load_options_in_range(const GIMG_Load_Options * options);
 
 /** GIMG_Decode_Options: `strict`, `jpeg_zero_fill_truncated_scans`,
  * `jpeg_hierarchical_unclamped`, `jpeg_chroma_upsampling`, `jpeg_precision`,
- * `gif_background`, `anim_keep`, `anim_backward`, `png_gray_canvas`, and
- * `_reserved` all zero. */
+ * `gif_background`, `anim_keep`, `anim_backward`, `png_gray_canvas`,
+ * `png_srgb_chrm_gama`, and `_reserved` all zero. */
 bool gimg_decode_options_in_range(const GIMG_Decode_Options * options);
 
 /**

@@ -1948,15 +1948,17 @@ TEST(DecodeDiagPng, ZeroGammaIsIgnoredAndReported) {
   expect_clean(png_rgb_with({{"gAMA", {0, 0, 0xB1, 0x8F}}}, &at), 0);
 }
 
-TEST(DecodeDiagPng, CicpWithANonIdentityMatrixLeavesTheImageUntagged) {
+TEST(DecodeDiagPng, CicpWithANonIdentityMatrixHandsOverToTheNextChunk) {
   size_t at = 0;
   // BT.709 primaries and transfer, matrix 1, full range: not allowed in PNG.
   const Bytes file = png_rgb_with(
       {{"cICP", {1, 1, 1, 1}}, {"sRGB", {0}}}, &at);
   const Decoded d = expect_recovery(
       file, 0, {"png", 0u, GIMG_DIAG_NO_INDEX, at, fourcc("cICP")}, kRgbPixel);
-  // Untagged: the sRGB chunk is not consulted once cICP is present.
-  EXPECT_EQ(d.color.transfer, GCOL_TRANSFER_UNKNOWN);
+  // A chunk not understood is ignored, and the highest-precedence one that
+  // is speaks (PNG Third Edition 11.3.2): the sRGB chunk. Until 2026-11-30
+  // the image was left untagged.
+  EXPECT_EQ(d.color.transfer, GCOL_TRANSFER_SRGB);
 }
 
 TEST(DecodeDiagPng, MalformedIccpFallsThroughToGamma) {

@@ -316,6 +316,18 @@ TEST(ResultsAreKept, ADecodeThatSucceedsUnderAFailedAllocationLeftNothingOut) {
           reported++;
           continue;
         }
+        // A part left out for want of memory, in a warning of its own where
+        // the clean decode warned about the same part: png_prec_noinflate_
+        // srgb.png's iCCP does not inflate, so the clean decode reads the sRGB
+        // chunk below it; with no memory to try the inflate, whether the
+        // profile would have been understood is not known, and the image is
+        // left untagged, which the memory warning says.
+        if (got.decode_warnings[i] == clean.decode_warnings[i] &&
+            got.decode_diags[i].find("no memory") != std::string::npos &&
+            clean.decode_diags[i].find("no memory") == std::string::npos) {
+          reported++;
+          continue;
+        }
         ADD_FAILURE() << in.name << " item " << i << ": allocation " << n
                       << " of " << probe.attempts
                       << " failed, the decode returned GIMG_OK, and the "

@@ -3282,8 +3282,8 @@ bool replace_chunk_payload(std::vector<uint8_t> & png, const char * type,
 // The reader translates every primaries and transfer code point the colour
 // model can state, which since the gamut became coordinates is most of what
 // H.273 names.  What is refused outright is a matrix other than identity or
-// a limited range: PNG 3rd ed. requires both of an RGB image, and a file
-// saying otherwise is not one this decoder is reading.
+// a limited range: PNG 3rd ed. requires both of an RGB image, so such a
+// chunk is not understood, and the next color chunk down speaks.
 //
 // The linear arm had never run.  The two committed fixtures cover the sRGB
 // pair and one unrepresentable combination, and a cICP payload is four bytes,
@@ -3329,13 +3329,16 @@ TEST(PngDecode, EachCicpCombinationThisModelCanHoldIsTranslated) {
       // chunk being refused: it was read and held no claim.
       {"both unspecified", 2, 2, 0, 1, GCOL_PRIMARIES_UNKNOWN,
           GCOL_TRANSFER_UNKNOWN},
-      // Still refused outright, whatever the other two bytes say.
+      // Still refused, whatever the other two bytes say - and a chunk not
+      // understood is ignored, so the next one in precedence speaks (PNG
+      // Third Edition 11.3.2): the fixture's gAMA of 1.0. Until 2026-11-30
+      // these left the image untagged.
       {"a matrix other than identity", 1, 13, 1, 1, GCOL_PRIMARIES_UNKNOWN,
-          GCOL_TRANSFER_UNKNOWN},
+          GCOL_TRANSFER_GAMMA},
       {"limited range", 1, 13, 0, 0, GCOL_PRIMARIES_UNKNOWN,
-          GCOL_TRANSFER_UNKNOWN},
+          GCOL_TRANSFER_GAMMA},
       {"linear pair, limited range", 1, 8, 0, 0, GCOL_PRIMARIES_UNKNOWN,
-          GCOL_TRANSFER_UNKNOWN},
+          GCOL_TRANSFER_GAMMA},
   };
 
   for (const Case & c : cases) {

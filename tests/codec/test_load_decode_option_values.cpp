@@ -272,6 +272,11 @@ TEST(DecodeOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                     o->png_gray_canvas = static_cast<uint8_t>(v);
                   }),
         (Values{GIMG_PNG_GRAY_CANVAS_ALPHA, GIMG_PNG_GRAY_CANVAS_OPAQUE}));
+    EXPECT_EQ(sweep_decode(file,
+                  [](GIMG_Decode_Options * o, unsigned v) {
+                    o->png_srgb_chrm_gama = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_PNG_SRGB_CHRM_GAMA_IGNORE, GIMG_PNG_SRGB_CHRM_GAMA_APPLY}));
     files++;
   }
   EXPECT_EQ(files, 6u);

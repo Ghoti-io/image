@@ -1357,6 +1357,17 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
 #define GIMG_PNG_GRAY_CANVAS_OPAQUE 1u
 /** @} */
 
+/** @name An sRGB chunk beside cHRM or gAMA (GIMG_Decode_Options.png_srgb_chrm_gama)
+ * @{ */
+/** The sRGB chunk is the description and cHRM and gAMA are ignored, as PNG
+ * Third Edition 4.3 Table 1 ranks them (sRGB 3, cHRM and gAMA 4). The
+ * default. */
+#define GIMG_PNG_SRGB_CHRM_GAMA_IGNORE 0u
+/** cHRM and gAMA state their halves over the sRGB chunk, which states the
+ * rest: ImageMagick's reading. */
+#define GIMG_PNG_SRGB_CHRM_GAMA_APPLY 1u
+/** @} */
+
 /**
  * @brief Decode options.
  * @see api_options
@@ -1538,12 +1549,32 @@ typedef struct {
    * with GIMG_ERR_INVALID before anything is decoded, whatever the format.
    * Until 2026-11-30 the opaque canvas was the only reading. */
   uint8_t png_gray_canvas;
+  /** PNG: what cHRM and gAMA say beside an sRGB chunk that is the image's
+   * color description (no cICP or iCCP outranks it).
+   *
+   * PNG Third Edition 4.3 Table 1 ranks the color chunks cICP, iCCP, sRGB,
+   * then cHRM and gAMA, and has the highest-ranked one the decoder
+   * understands taken and the others ignored. ::GIMG_PNG_SRGB_CHRM_GAMA_IGNORE
+   * (0, default) reads so: an sRGB chunk is sRGB's primaries, white and
+   * curve whatever cHRM and gAMA beside it say. ImageMagick reads such a file
+   * otherwise: a cHRM gives the primaries and white and a gAMA the curve,
+   * over the sRGB chunk's. ::GIMG_PNG_SRGB_CHRM_GAMA_APPLY gives that
+   * reading: a cHRM naming other than sRGB's primaries and white replaces
+   * the gamut, and a gAMA other than the 45455 Table 17 pairs with sRGB
+   * replaces the curve with that power curve; what they do not replace stays
+   * the sRGB chunk's, its rendering intent included. A cHRM or gAMA that
+   * cannot be used is reported as it is when nothing outranks it. A file
+   * with an iCCP or a cICP the decoder understands is not affected: those
+   * outrank all three under either value, as they do in ImageMagick. Any
+   * other value is refused with GIMG_ERR_INVALID before anything is decoded,
+   * whatever the format. Ignored for other formats. */
+  uint8_t png_srgb_chrm_gama;
   /** Zero; room to grow.  The two animation fields took the last two bytes
    * of the old reserve, so it was made eight again (the struct grew by
    * eight bytes, which its struct_size header carries); png_gray_canvas
-   * took one of those. A byte other than zero is refused with
-   * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
-  uint8_t _reserved[7];
+   * and png_srgb_chrm_gama took two of those. A byte other than zero is
+   * refused with GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
+  uint8_t _reserved[6];
   /** Where the decode reports what it recovered from, or NULL for nothing.
    *
    * When set it must point to a GIMG_Diagnostics the caller has initialized,

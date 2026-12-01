@@ -42,11 +42,12 @@
  * reassemble into a single raster by writing each pass into the correct
  * pixel positions (x = x_offset + i*x_step, y = y_offset + j*y_step).
  *
- * Color chunk priority: PNG allows at most one of sRGB, iCCP, or gAMA (with
- * optional cHRM) for color interpretation. We use first in priority order:
- * sRGB > iCCP > gAMA. gimg_png_fill_color_info_from_ancillary() implements
- * this; iCCP payload is decompressed (DEFLATE) with a max size limit (bomb
- * protection) and the decompressed ICC bytes are attached to the raster.
+ * Color chunk priority: PNG Third Edition 4.3 Table 1 ranks cICP (1), iCCP
+ * (2), sRGB (3), then cHRM and gAMA (4); the highest-ranked chunk the decoder
+ * understands is the description and the others are ignored.
+ * gimg_png_fill_color_info_from_ancillary() implements this; iCCP payload is
+ * decompressed (DEFLATE) with a max size limit (bomb protection) and the
+ * decompressed ICC bytes are attached to the raster.
  *
  * Limits: GIMG_Decode_Options.limits (max_decoded_pixels) is enforced before
  * allocating the raster. The compress library DEFLATE decoder is given
@@ -87,19 +88,13 @@
 #include "png_internal.h"
 
 /**
- * Color chunk policy (PNG allows at most one of sRGB, iCCP, or gAMA+cHRM).
- * We use first in priority order: sRGB > iCCP > gAMA/cHRM.
- * Fills @a out_info; for iCCP allocates decompressed profile and sets
- * @a out_icc_owned (caller frees). Returns true if color info was set, false if none.
- */
-/**
  * @name cHRM
  *
  * cHRM (PNG 11.3.2.1) states the white point and the three primaries as x,y
  * chromaticities, each stored as the value times 100000.  It says nothing
  * about the transfer function, which is gAMA's job; the two are a pair, and a
  * file carrying gAMA alone leaves its gamut to the reader's assumption -
- * which is sRGB's, and is what the writer here relies on when it omits cHRM.
+ * which is sRGB's.
  *
  * The payload is carried through exactly.  GCOL_Color_Info stores
  * coordinates rather than a name, so a gamut this library has no name for is
@@ -142,7 +137,19 @@ static bool gimg_png_gamut_from_chrm(
 
 /** @name Colour description from ancillary chunks
  *
- * Priority is cICP (PNG Third Edition), then sRGB, then iCCP, then cHRM+gAMA.
+ * Priority is PNG Third Edition 4.3 Table 1's: cICP (1), iCCP (2), sRGB (3),
+ * cHRM and gAMA (4). "The chunk with the lowest Priority number should take
+ * precedence and any higher-numbered chunk types should be ignored", and each
+ * chunk "is ignored unless it is the highest-precedence color chunk
+ * understood by the decoder" (11.3.2), so one that cannot be read - an iCCP
+ * that does not inflate or is not a profile - is reported and the next one
+ * down speaks. Until 2026-11-30 sRGB outranked iCCP, so a file carrying both
+ * was read as sRGB whatever its profile said; every reference that applies a
+ * profile (ImageMagick through libpng, in either chunk order) uses the iCCP.
+ *
+ * ImageMagick also lets cHRM and gAMA state their halves over an sRGB chunk,
+ * against Table 1; GIMG_Decode_Options.png_srgb_chrm_gama =
+ * GIMG_PNG_SRGB_CHRM_GAMA_APPLY gives that reading (png_srgb_with_chrm_gama()).
  * Container parsing stays here; H.273 code-point meaning is
  * ::gcol_cicp_to_color_info in libs/color.
  * @{
@@ -160,6 +167,124 @@ static bool png_color_recovered(const GIMG_Decode_Options * options,
   if (r != GIMG_OK) {
     *fail = r;
     return false;
+  }
+  return true;
+}
+
+/** What cHRM and gAMA state, read for a description of rank 4 or for an sRGB
+ * chunk under GIMG_PNG_SRGB_CHRM_GAMA_APPLY. */
+typedef struct {
+  GCOL_Gamut gamut;
+  bool have_gamut;
+  double gamma;    ///< The decoding exponent, light = sample^gamma.
+  uint32_t gama;   ///< gAMA's own value (the encoding exponent x 100000).
+  bool have_gamma;
+} png_chrm_gama_t;
+
+/**
+ * Read the first cHRM and gAMA of @p state into @p out, reporting either
+ * when it cannot be used (and leaving it out). Returns false when a strict
+ * decode refuses that recovery, with *@p fail set.
+ */
+static bool png_read_chrm_gama(const gimg_png_doc_state_t * state,
+    size_t first_chrm, size_t first_gama, const GIMG_Decode_Options * options,
+    uint32_t item_index, png_chrm_gama_t * out, GIMG_Result * fail) {
+  memset(out, 0, sizeof *out);
+  if (first_chrm != (size_t)-1) {
+    out->have_gamut =
+        gimg_png_gamut_from_chrm(state->ancillary[first_chrm].payload,
+            state->ancillary[first_chrm].payload_size, &out->gamut);
+    // A white or primary with y of zero, or a gamut with no inverse, is no
+    // gamut a transform could use. It used to be kept, and the transform
+    // then called the caller's argument invalid.
+    if (out->have_gamut && !gimg_color_gamut_usable(&out->gamut)) {
+      out->have_gamut = false;
+      if (!png_color_recovered(options, item_index,
+              &state->ancillary[first_chrm], GIMG_DIAG_CAUSE_DAMAGE,
+              gimg_color_msg_chromaticities,
+              fail)) {
+        return false;
+      }
+    }
+  }
+  if (first_gama != (size_t)-1) {
+    const unsigned char * p = state->ancillary[first_gama].payload;
+    size_t len = state->ancillary[first_gama].payload_size;
+    if (len >= 4) {
+      uint32_t gama_val = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
+          (uint32_t)p[2] << 8 | (uint32_t)p[3];
+      // gAMA is the encoding exponent, sample = light^gamma (11.3.2.2: "a
+      // gamma of 1/2.2 would be stored as 45455"), and GCOL_TRANSFER_GAMMA's
+      // gamma_value the decoding one, light = sample^gamma_value, as libs/color
+      // applies it and as a BMP's bV4Gamma states it. Until 2026-11 the chunk's
+      // value was stored as it stood, so a gAMA of 45455 decoded as an
+      // exponent of 0.45 - a transform into sRGB took a mid-grey 128 to 222 -
+      // and the writer, its mirror, wrote 220000 for a gamma of 2.2.
+      const double gamma = gama_val > 0
+          ? (double)GIMG_PNG_GAMA_SCALE / (double)gama_val
+          : 0.0;
+      if (gama_val > 0 && gimg_color_gamma_usable(gamma)) {
+        out->gamma = gamma;
+        out->gama = gama_val;
+        out->have_gamma = true;
+      }
+      else if (gama_val == 0) {
+        if (!png_color_recovered(options, item_index,
+                &state->ancillary[first_gama], GIMG_DIAG_CAUSE_DAMAGE,
+                "gAMA is zero, which PNG does not allow; it was ignored",
+                fail)) {
+          return false;
+        }
+      }
+      // Past 2^31 - 1, which a PNG four-byte integer may not be (5.1), or a
+      // gamma no transform applies (libpng applies none outside 0.01 to 100,
+      // which is 1000 to 10000000 here). It used to be kept whatever it was.
+      else if (!png_color_recovered(options, item_index,
+                   &state->ancillary[first_gama],
+                   GIMG_DIAG_CAUSE_UNREPRESENTABLE, gimg_color_msg_gamma,
+                   fail)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** gAMA's value beside an sRGB chunk that says the same curve (PNG 11.3.2.5
+ * Table 17). */
+#define GIMG_PNG_SRGB_GAMA 45455u
+
+/**
+ * The sRGB chunk's description in @p out, with what cHRM and gAMA say over it
+ * under GIMG_PNG_SRGB_CHRM_GAMA_APPLY: ImageMagick's reading, which Table 1
+ * does not give (there sRGB outranks both, and they are ignored). A cHRM
+ * naming sRGB's own primaries and white, and the gAMA of 45455 Table 17 pairs
+ * with sRGB, agree with the chunk and leave it whole; anything else replaces
+ * its half - a gamma of 1.0 beside sRGB reads as linear light, as
+ * ImageMagick takes it ("RGB" with gamma 1). Returns false when a strict
+ * decode refuses a recovery in either chunk.
+ */
+static bool png_srgb_with_chrm_gama(const gimg_png_doc_state_t * state,
+    size_t first_chrm, size_t first_gama, const GIMG_Decode_Options * options,
+    uint32_t item_index, GCOL_Color_Info * out, GIMG_Result * fail) {
+  if (!options || options->png_srgb_chrm_gama != GIMG_PNG_SRGB_CHRM_GAMA_APPLY) {
+    return true;
+  }
+  png_chrm_gama_t cg;
+  if (!png_read_chrm_gama(
+          state, first_chrm, first_gama, options, item_index, &cg, fail)) {
+    return false;
+  }
+  if (cg.have_gamut &&
+      gcol_gamut_identify(&cg.gamut, GCOL_GAMUT_TOLERANCE_DEFAULT) !=
+          GCOL_PRIMARIES_SRGB) {
+    out->gamut = cg.gamut;
+    out->primaries_stated = true;
+    out->white_stated = true;
+  }
+  if (cg.have_gamma && cg.gama != GIMG_PNG_SRGB_GAMA) {
+    out->transfer = GCOL_TRANSFER_GAMMA;
+    out->gamma_value = cg.gamma;
   }
   return true;
 }
@@ -227,16 +352,22 @@ static bool gimg_png_fill_color_info_from_ancillary(
       unsigned int matrix = p[2];
       unsigned int full_range = p[3];
       // PNG 3rd ed. requires matrix 0 (identity) and full range of an RGB
-      // image; anything else describes a file this decoder is not reading.
+      // image; anything else describes a file this decoder is not reading,
+      // so the chunk is not understood and the next one down speaks (11.3.2:
+      // each is "ignored unless it is the highest-precedence color chunk
+      // understood by the decoder"). Until 2026-11-30 it left the image
+      // without a description whatever else the file carried.
       if (matrix != 0u || full_range != 1u) {
-        (void)png_color_recovered(options, item_index,
-            &state->ancillary[first_cicp], GIMG_DIAG_CAUSE_DAMAGE,
-            "cICP names a matrix other than identity or a narrow range, "
-            "which PNG does not allow; the image is left without a colour "
-            "description",
-            fail);
-        return false;
+        if (!png_color_recovered(options, item_index,
+                &state->ancillary[first_cicp], GIMG_DIAG_CAUSE_DAMAGE,
+                "cICP names a matrix other than identity or a narrow range, "
+                "which PNG does not allow; it was ignored, and the color "
+                "chunks below it in precedence speak instead",
+                fail)) {
+          return false;
+        }
       }
+      else {
       // H.273 code point 2 is "unspecified": the file saying nothing, not
       // a value to report.  Any other code the colour library has no
       // mapping for (it names three gamuts and the common transfers) leaves
@@ -257,30 +388,10 @@ static bool gimg_png_fill_color_info_from_ancillary(
         return false;
       }
       return said;
+      }
     }
   }
 
-  // Priority: sRGB > iCCP > gAMA.
-  if (first_srgb != (size_t)-1) {
-    const unsigned char * p = state->ancillary[first_srgb].payload;
-    size_t len = state->ancillary[first_srgb].payload_size;
-    if (len >= 1) {
-      unsigned int intent = (unsigned int)p[0];
-      if (intent > 3) {
-        if (!png_color_recovered(options, item_index,
-                &state->ancillary[first_srgb], GIMG_DIAG_CAUSE_DAMAGE,
-                "sRGB names a rendering intent past 3; perceptual (0) was used",
-                fail)) {
-          return false;
-        }
-        intent = 0;
-      }
-      (void)gcol_color_info_set_gamut(out_info, GCOL_PRIMARIES_SRGB);
-      out_info->transfer = GCOL_TRANSFER_SRGB;
-      out_info->intent = (GCOL_Rendering_Intent)intent;
-      return true;
-    }
-  }
   if (first_iccp != (size_t)-1) {
     const unsigned char * payload = state->ancillary[first_iccp].payload;
     size_t payload_len = state->ancillary[first_iccp].payload_size;
@@ -339,61 +450,69 @@ static bool gimg_png_fill_color_info_from_ancillary(
             *out_refused = true;
             return false;
           }
-          (void)png_color_recovered(options, item_index,
-              &state->ancillary[first_iccp],
-              zr == GIMG_ERR_LIMIT ? GIMG_DIAG_CAUSE_LIMIT
-                                   : GIMG_DIAG_CAUSE_DAMAGE,
-              "the iCCP profile could not be inflated; the image is left "
-              "without a colour description",
-              fail);
-          return false;
-        }
-        // A profile that is not one, or whose matrix and curves describe
-        // nothing a transform could use, is left out as a malformed chunk
-        // is, and the chunks below it speak instead. It used to be attached,
-        // and the transform answered GIMG_ERR_UNSUPPORTED for it.
-        const char * why = NULL;
-        const GIMG_Result pr =
-            gimg_color_profile_check(alloc, decoded, out_len, &why);
-        if (pr == GIMG_ERR_OOM) {
-          gimg_free(alloc, decoded);
-          *fail = gimg_decode_left_out(options, GIMG_ERR_OOM, "png",
-              item_index, GIMG_DIAG_NO_INDEX, state->ancillary[first_iccp].offset,
-              (uint32_t)state->ancillary[first_iccp].type,
-              "no memory to read the iCCP profile; the image is left without "
-              "a colour description");
-          if (out_no_memory) {
-            *out_no_memory = *fail == GIMG_OK;
+          // A profile that does not inflate is no profile understood, so
+          // the chunks below it speak (until 2026-11-30 the image was left
+          // untagged whatever they said).
+          if (!png_color_recovered(options, item_index,
+                  &state->ancillary[first_iccp],
+                  zr == GIMG_ERR_LIMIT ? GIMG_DIAG_CAUSE_LIMIT
+                                       : GIMG_DIAG_CAUSE_DAMAGE,
+                  "the iCCP profile could not be inflated; it was ignored, "
+                  "and the color chunks below it in precedence speak "
+                  "instead",
+                  fail)) {
+            return false;
           }
-          return false;
+          unusable = true;
         }
-        if (pr != GIMG_OK) {
+        else {
+          // A profile that is not one, or whose matrix and curves describe
+          // nothing a transform could use, is left out as a malformed chunk
+          // is, and the chunks below it speak instead. It used to be attached,
+          // and the transform answered GIMG_ERR_UNSUPPORTED for it.
+          const char * why = NULL;
+          const GIMG_Result pr =
+              gimg_color_profile_check(alloc, decoded, out_len, &why);
+          if (pr == GIMG_ERR_OOM) {
+            gimg_free(alloc, decoded);
+            *fail = gimg_decode_left_out(options, GIMG_ERR_OOM, "png",
+                item_index, GIMG_DIAG_NO_INDEX, state->ancillary[first_iccp].offset,
+                (uint32_t)state->ancillary[first_iccp].type,
+                "no memory to read the iCCP profile; the image is left without "
+                "a colour description");
+            if (out_no_memory) {
+              *out_no_memory = *fail == GIMG_OK;
+            }
+            return false;
+          }
+          if (pr != GIMG_OK) {
+            gimg_free(alloc, decoded);
+            *fail = pr;
+            return false;
+          }
+          if (!why) {
+            out_info->primaries_stated = false;
+            out_info->white_stated = false;
+            out_info->transfer = GCOL_TRANSFER_UNKNOWN;
+            out_info->icc_bytes = decoded;
+            out_info->icc_size = out_len;
+            *out_icc_owned = decoded;
+            *out_icc_size = out_len;
+            return true;
+          }
           gimg_free(alloc, decoded);
-          *fail = pr;
-          return false;
+          if (!png_color_recovered(options, item_index,
+                  &state->ancillary[first_iccp], gimg_color_msg_cause(why), why,
+                  fail)) {
+            return false;
+          }
+          unusable = true;
         }
-        if (!why) {
-          out_info->primaries_stated = false;
-          out_info->white_stated = false;
-          out_info->transfer = GCOL_TRANSFER_UNKNOWN;
-          out_info->icc_bytes = decoded;
-          out_info->icc_size = out_len;
-          *out_icc_owned = decoded;
-          *out_icc_size = out_len;
-          return true;
-        }
-        gimg_free(alloc, decoded);
-        if (!png_color_recovered(options, item_index,
-                &state->ancillary[first_iccp], gimg_color_msg_cause(why), why,
-                fail)) {
-          return false;
-        }
-        unusable = true;
       }
     }
     // No keyword terminator, a compression method other than 0, or no room
     // for a zlib stream: there is no profile to read.  The chunks below it
-    // in priority speak instead.
+    // in priority (sRGB, then cHRM and gAMA) speak instead.
     if (!unusable && !png_color_recovered(options, item_index,
             &state->ancillary[first_iccp], GIMG_DIAG_CAUSE_DAMAGE,
             "the iCCP chunk is malformed; it was ignored for the image's "
@@ -402,73 +521,46 @@ static bool gimg_png_fill_color_info_from_ancillary(
       return false;
     }
   }
-  // gAMA and cHRM are a pair rather than alternatives: one states the
-  // transfer and the other the gamut, and a file may carry either or both.
-  // Read whichever is there and say nothing about the half that is absent - a
-  // gamma with no cHRM leaves the gamut to the reader's assumption, which is
-  // what the writer here relies on when it omits cHRM for an sRGB gamut.
-  GCOL_Gamut gamut;
-  bool have_gamut = false;
-  if (first_chrm != (size_t)-1) {
-    have_gamut = gimg_png_gamut_from_chrm(state->ancillary[first_chrm].payload,
-        state->ancillary[first_chrm].payload_size, &gamut);
-    // A white or primary with y of zero, or a gamut with no inverse, is no
-    // gamut a transform could use. It used to be kept, and the transform
-    // then called the caller's argument invalid.
-    if (have_gamut && !gimg_color_gamut_usable(&gamut)) {
-      have_gamut = false;
-      if (!png_color_recovered(options, item_index,
-              &state->ancillary[first_chrm], GIMG_DIAG_CAUSE_DAMAGE,
-              gimg_color_msg_chromaticities,
-              fail)) {
-        return false;
-      }
-    }
-  }
-  bool said_something = false;
-  if (first_gama != (size_t)-1) {
-    const unsigned char * p = state->ancillary[first_gama].payload;
-    size_t len = state->ancillary[first_gama].payload_size;
-    if (len >= 4) {
-      uint32_t gama_val = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 |
-          (uint32_t)p[2] << 8 | (uint32_t)p[3];
-      // gAMA is the encoding exponent, sample = light^gamma (11.3.2.2: "a
-      // gamma of 1/2.2 would be stored as 45455"), and GCOL_TRANSFER_GAMMA's
-      // gamma_value the decoding one, light = sample^gamma_value, as libs/color
-      // applies it and as a BMP's bV4Gamma states it. Until 2026-11 the chunk's
-      // value was stored as it stood, so a gAMA of 45455 decoded as an
-      // exponent of 0.45 - a transform into sRGB took a mid-grey 128 to 222 -
-      // and the writer, its mirror, wrote 220000 for a gamma of 2.2.
-      const double gamma = gama_val > 0
-          ? (double)GIMG_PNG_GAMA_SCALE / (double)gama_val
-          : 0.0;
-      if (gama_val > 0 && gimg_color_gamma_usable(gamma)) {
-        out_info->transfer = GCOL_TRANSFER_GAMMA;
-        out_info->gamma_value = gamma;
-        said_something = true;
-      }
-      else if (gama_val == 0) {
+  // Rank 3: sRGB, when no cICP or iCCP was understood.
+  if (first_srgb != (size_t)-1) {
+    const unsigned char * p = state->ancillary[first_srgb].payload;
+    size_t len = state->ancillary[first_srgb].payload_size;
+    if (len >= 1) {
+      unsigned int intent = (unsigned int)p[0];
+      if (intent > 3) {
         if (!png_color_recovered(options, item_index,
-                &state->ancillary[first_gama], GIMG_DIAG_CAUSE_DAMAGE,
-                "gAMA is zero, which PNG does not allow; it was ignored",
+                &state->ancillary[first_srgb], GIMG_DIAG_CAUSE_DAMAGE,
+                "sRGB names a rendering intent past 3; perceptual (0) was used",
                 fail)) {
           return false;
         }
+        intent = 0;
       }
-      // Past 2^31 - 1, which a PNG four-byte integer may not be (5.1), or a
-      // gamma no transform applies (libpng applies none outside 0.01 to 100,
-      // which is 1000 to 10000000 here). It used to be kept whatever it was.
-      else if (!png_color_recovered(options, item_index,
-                   &state->ancillary[first_gama],
-                   GIMG_DIAG_CAUSE_UNREPRESENTABLE, gimg_color_msg_gamma,
-                   fail)) {
-        return false;
-      }
+      (void)gcol_color_info_set_gamut(out_info, GCOL_PRIMARIES_SRGB);
+      out_info->transfer = GCOL_TRANSFER_SRGB;
+      out_info->intent = (GCOL_Rendering_Intent)intent;
+      return png_srgb_with_chrm_gama(state, first_chrm, first_gama, options,
+          item_index, out_info, fail);
     }
   }
-  if (have_gamut) {
+  // Rank 4: gAMA and cHRM, a pair rather than alternatives: one states the
+  // transfer and the other the gamut, and a file may carry either or both.
+  // Read whichever is there and say nothing about the half that is absent - a
+  // gamma with no cHRM leaves the gamut to the reader's assumption.
+  png_chrm_gama_t cg;
+  if (!png_read_chrm_gama(
+          state, first_chrm, first_gama, options, item_index, &cg, fail)) {
+    return false;
+  }
+  bool said_something = false;
+  if (cg.have_gamma) {
+    out_info->transfer = GCOL_TRANSFER_GAMMA;
+    out_info->gamma_value = cg.gamma;
+    said_something = true;
+  }
+  if (cg.have_gamut) {
     // cHRM states all four points, so both halves are present.
-    out_info->gamut = gamut;
+    out_info->gamut = cg.gamut;
     out_info->primaries_stated = true;
     out_info->white_stated = true;
     said_something = true;
@@ -1138,7 +1230,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
     return r;
   }
 
-  // Apply color chunks (sRGB > iCCP > gAMA/cHRM); store in raster color_info.
+  // Apply color chunks (cICP > iCCP > sRGB > cHRM/gAMA); store in raster color_info.
   {
     GCOL_Color_Info color_info;
     void * icc_owned = NULL;
