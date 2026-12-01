@@ -531,8 +531,10 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_decode(GIMG_Codec * codec, const GIMG_Item *
     // What the inner codec reports, at its place in this file.
     const size_t mark =
         (options && options->diagnostics) ? options->diagnostics->count : 0u;
+    // An embedded APNG is the picture a reader without APNG shows.
     GIMG_Result er = gimg_item_decode(
-        gimg_doc_item(state->embedded, 0), options, out_raster);
+        gimg_doc_item(state->embedded, gimg_doc_static_item(state->embedded)),
+        options, out_raster);
     gimg_diag_rebase(options ? options->diagnostics : NULL, mark,
         state->pixels_offset, (uint32_t)item->index);
     return er;

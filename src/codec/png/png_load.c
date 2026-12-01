@@ -1326,8 +1326,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
     return GIMG_ERR_CORRUPT;
   }
 
-  // Build document.
-  size_t item_count = state->is_apng ? state->frame_count : 1;
+  // Build document.  An APNG whose IDAT image is not a frame keeps it as one
+  // more item, after the frames, so that the frames are items 0 to N - 1 as
+  // for any animation.
+  state->has_static = state->is_apng && !apng.fcTL_before_first_idat &&
+      state->idat_size > 0u;
+  size_t item_count =
+      state->is_apng ? state->frame_count + (state->has_static ? 1u : 0u) : 1;
   // The APNG canvas cache's checkpoints, sized now that the frame count is
   // known.  Failing to take their table costs only the head start they give.
   if (state->is_apng && state->frames) {
@@ -1381,9 +1386,14 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       // document still carries num_plays, but the item is not one of several
       // moments and saying it was would cost a caller counting pictures the
       // only one this file has.
-      if (state->frame_count > 1u) {
+      // With a static image beside it, one frame is a frame all the same.
+      if (state->frame_count > 1u || state->has_static) {
         doc->items[i].role = GIMG_ITEM_FRAME;
       }
+    }
+    if (state->has_static) {
+      doc->items[state->frame_count].role = GIMG_ITEM_STATIC_IMAGE;
+      doc->items[state->frame_count].role_subject = 0u;
     }
   }
 

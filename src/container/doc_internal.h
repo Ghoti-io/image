@@ -89,6 +89,10 @@ void gimg_raster_note_decode(GIMG_Raster * raster, const GIMG_Item * item);
  * pointer since, and for an item with nothing coded behind it and no raster. */
 bool gimg_item_holds_decode(const GIMG_Item * item);
 
+/** The item a reader that shows one picture of @p doc shows: its static
+ * image (GIMG_ITEM_STATIC_IMAGE) when it has one, else item 0. */
+size_t gimg_doc_static_item(const GIMG_Doc * doc);
+
 /** Note that the item's raster is, as it stands, what the file's bytes for
  * it hold (GIMG_Item.raw_raster). */
 void gimg_item_mark_raw_raster(GIMG_Item * item);

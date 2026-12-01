@@ -71,6 +71,7 @@
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/image/doc.h>
 #include <ghoti.io/image/meta.h>
+#include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/image/stream.h>
 #include <stddef.h>
@@ -1012,7 +1013,9 @@ static bool png_chunk_stays_after_idat(const gimg_png_ancillary_t * chunk) {
  */
 static bool png_pixels_as_loaded(
     const GIMG_Doc * doc, const gimg_png_doc_state_t * state) {
-  const size_t loaded = state->is_apng ? state->frame_count : 1u;
+  const size_t loaded = state->is_apng
+      ? state->frame_count + (state->has_static ? 1u : 0u)
+      : 1u;
   const size_t count = gimg_doc_item_count(doc);
   if (count != loaded) {
     return false;
@@ -2040,6 +2043,61 @@ static bool gimg_png_raster_fits_palette(const GIMG_Raster * raster,
 }
 
 /**
+ * Which items of a document are the animation's frames, and which its static
+ * image that is not one (GIMG_ITEM_STATIC_IMAGE).
+ */
+typedef struct {
+  size_t frames;     ///< How many frames the file has.
+  size_t first;      ///< The item of the first frame.
+  size_t still;      ///< The static image's item, or SIZE_MAX for none.
+  /** The raster the static image is written from; NULL for none. */
+  const GIMG_Raster * still_raster;
+} gimg_png_roles_t;
+
+/** Sort @p doc's items: the first static image item beside at least one other
+ * item is the file's IDAT image, and every item that is not of that role is a
+ * frame.  A document of static images alone has frames and no static image. */
+static void gimg_png_roles_of(const GIMG_Doc * doc, gimg_png_roles_t * out) {
+  const size_t count = gimg_doc_item_count(doc);
+  memset(out, 0, sizeof(*out));
+  out->still = SIZE_MAX;
+  out->first = SIZE_MAX;
+  for (size_t i = 0; i < count; i++) {
+    if (gimg_item_role(gimg_doc_item((GIMG_Doc *)doc, i)) ==
+        GIMG_ITEM_STATIC_IMAGE) {
+      if (out->still == SIZE_MAX) {
+        out->still = i;
+      }
+    }
+    else {
+      if (out->first == SIZE_MAX) {
+        out->first = i;
+      }
+      out->frames++;
+    }
+  }
+  if (out->first == SIZE_MAX) {
+    out->first = 0u;
+    out->still = SIZE_MAX;
+    out->frames = count;
+  }
+}
+
+/** Whether item @p i is written as a frame. */
+static bool gimg_png_is_frame(
+    const GIMG_Doc * doc, const gimg_png_roles_t * roles, size_t i) {
+  return roles->still == SIZE_MAX ||
+      gimg_item_role(gimg_doc_item((GIMG_Doc *)doc, i)) !=
+          GIMG_ITEM_STATIC_IMAGE;
+}
+
+/** Whether item @p i's data is written at all: a frame, or the static image. */
+static bool gimg_png_is_written(
+    const GIMG_Doc * doc, const gimg_png_roles_t * roles, size_t i) {
+  return i == roles->still || gimg_png_is_frame(doc, roles, i);
+}
+
+/**
  * The color type for an APNG whose frames are RGBA at @p bit_depth, from
  * every frame and not frame 0 alone: one IHDR governs them all, and one tRNS.
  * Frame 0 is @p frame0; the rest are the document's items, decoded where no
@@ -2050,7 +2108,8 @@ static bool gimg_png_raster_fits_palette(const GIMG_Raster * raster,
  * needed another color type refused the save.
  */
 GIMG_NODISCARD static GIMG_Result gimg_png_doc_rgba_color_type(
-    const GIMG_Doc * doc, const GIMG_Raster * frame0,
+    const GIMG_Doc * doc, const gimg_png_roles_t * roles,
+    const GIMG_Raster * frame0,
     const gimg_png_doc_state_t * state, uint8_t bit_depth,
     uint8_t * out_color_type, unsigned char * out_trns,
     size_t * out_trns_size) {
@@ -2068,7 +2127,13 @@ GIMG_NODISCARD static GIMG_Result gimg_png_doc_rgba_color_type(
     for (size_t i = 0; i < count && key_clear; i++) {
       GIMG_Raster * owned = NULL;
       const GIMG_Raster * r = frame0;
-      if (i > 0) {
+      if (!gimg_png_is_written(doc, roles, i)) {
+        continue;
+      }
+      if (i == roles->still) {
+        r = roles->still_raster;
+      }
+      else if (i != roles->first) {
         GIMG_Item * item = gimg_doc_item((GIMG_Doc *)doc, i);
         if (!item) {
           return GIMG_ERR_INTERNAL;
@@ -2127,14 +2192,20 @@ GIMG_NODISCARD static GIMG_Result gimg_png_doc_rgba_color_type(
  * and a writer that assumed otherwise could not save a file it had just read.
  */
 GIMG_NODISCARD static GIMG_Result gimg_png_doc_fits_palette(const GIMG_Doc * doc,
-    const GIMG_Raster * frame0, const gimg_png_doc_state_t * state,
-    bool * out_fits) {
+    const gimg_png_roles_t * roles, const GIMG_Raster * frame0,
+    const gimg_png_doc_state_t * state, bool * out_fits) {
   *out_fits = false;
-  if (!gimg_png_raster_fits_palette(frame0, state)) {
+  if (!gimg_png_raster_fits_palette(frame0, state) ||
+      (roles->still_raster &&
+          !gimg_png_raster_fits_palette(roles->still_raster, state))) {
     return GIMG_OK;
   }
   size_t count = gimg_doc_item_count(doc);
-  for (size_t i = 1; i < count; i++) {
+  for (size_t i = 0; i < count; i++) {
+    if (i == roles->first || i == roles->still ||
+        !gimg_png_is_frame(doc, roles, i)) {
+      continue;
+    }
     GIMG_Item * item = gimg_doc_item((GIMG_Doc *)doc, i);
     if (!item) {
       return GIMG_ERR_INTERNAL;
@@ -2298,7 +2369,7 @@ GIMG_NODISCARD static GIMG_Result gimg_png_raster_to_zlib(const GIMG_Raster * ra
 GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report,
-    void ** out_icc_copy) {
+    void ** out_icc_copy, GIMG_Raster ** out_still) {
   (void)format_name;
   if (!codec || !doc || !stream || !report) {
     return GIMG_ERR_INTERNAL;
@@ -2313,7 +2384,9 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   if (gimg_doc_item_count(doc) == 0) {
     return GIMG_ERR_FORMAT;
   }
-  GIMG_Item * item = gimg_doc_item((GIMG_Doc *)doc, 0);
+  gimg_png_roles_t roles;
+  gimg_png_roles_of(doc, &roles);
+  GIMG_Item * item = gimg_doc_item((GIMG_Doc *)doc, roles.first);
   if (!item) {
     return GIMG_ERR_INTERNAL;
   }
@@ -2380,6 +2453,53 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   else {
     gcol_color_info_default(&color_info_for_save);
   }
+  // The static image that is not a frame, in the frames' own form.  A raster
+  // this makes is *out_still, which the caller of this body frees however it
+  // returns.
+  if (roles.still != SIZE_MAX) {
+    GIMG_Item * si = gimg_doc_item((GIMG_Doc *)doc, roles.still);
+    const GIMG_Raster * sr = gimg_item_raster(si);
+    if (!sr) {
+      r = gimg_item_decode(si, NULL, out_still);
+      if (r == GIMG_OK && !*out_still) {
+        r = GIMG_ERR_INTERNAL;
+      }
+      sr = *out_still;
+    }
+    if (r == GIMG_OK &&
+        (gimg_raster_width(sr) != gimg_raster_width(raster) ||
+            gimg_raster_height(sr) != gimg_raster_height(raster))) {
+      r = GIMG_ERR_UNSUPPORTED; // One IHDR sizes them all.
+    }
+    // A gray static image beside frames that are RGBA - which is how a gray
+    // animation whose canvas can be transparent decodes - is written as them.
+    if (r == GIMG_OK) {
+      const GIMG_Pixel_Format * ff = gimg_raster_format(raster);
+      const GIMG_Pixel_Format * sf = gimg_raster_format(sr);
+      if (ff->channel_model == GIMG_CHANNEL_RGBA &&
+          sf->channel_model == GIMG_CHANNEL_GRAY &&
+          ff->bits_per_channel[0] == sf->bits_per_channel[0] &&
+          (sf->bits_per_channel[0] == 8 || sf->bits_per_channel[0] == 16)) {
+        GIMG_Raster * wide = NULL;
+        r = gimg_ops_convert_pixel_format(sr,
+            sf->bits_per_channel[0] == 8 ? &GIMG_PIXEL_RGBA8
+                                         : &GIMG_PIXEL_RGBA16,
+            &wide);
+        if (r == GIMG_OK) {
+          gimg_raster_destroy(*out_still);
+          *out_still = wide;
+          sr = wide;
+        }
+      }
+    }
+    if (r != GIMG_OK) {
+      if (raster_owned) {
+        gimg_raster_destroy(raster);
+      }
+      return r;
+    }
+    roles.still_raster = sr;
+  }
   uint8_t color_type = 0;
   uint8_t bit_depth = 0;
   bool use_palette = false;
@@ -2415,7 +2535,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   bool palette_fits = false;
   if (use_palette) {
     const GIMG_Result fr =
-        gimg_png_doc_fits_palette(doc, raster, state, &palette_fits);
+        gimg_png_doc_fits_palette(doc, &roles, raster, state, &palette_fits);
     if (fr != GIMG_OK) {
       if (raster_owned) {
         gimg_raster_destroy(raster);
@@ -2456,15 +2576,23 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   uint32_t width = gimg_raster_width(raster);
   uint32_t height = gimg_raster_height(raster);
   int do_interlaced = options && options->png_interlaced;
-  size_t num_items = gimg_doc_item_count(doc);
-  int is_apng = (num_items > 1);
+  const size_t num_items = gimg_doc_item_count(doc);
+  const int is_apng = roles.still != SIZE_MAX || roles.frames > 1u;
+  for (size_t i = 0; i < num_items; i++) {
+    if (!gimg_png_is_written(doc, &roles, i)) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ITEMS,
+          "Items dropped: a PNG holds one static image beside the frames of "
+          "its animation, and the first is the one written");
+      break;
+    }
+  }
   // An APNG of RGBA frames takes the color type every frame fits, not frame
   // 0's alone (gimg_png_doc_rgba_color_type).
   const bool rgba_frames = !use_palette &&
       gimg_raster_format(raster)->channel_model == GIMG_CHANNEL_RGBA;
   if (is_apng && rgba_frames) {
-    const GIMG_Result cr = gimg_png_doc_rgba_color_type(doc, raster, state,
-        bit_depth, &color_type, derived_trns, &derived_trns_size);
+    const GIMG_Result cr = gimg_png_doc_rgba_color_type(doc, &roles, raster,
+        state, bit_depth, &color_type, derived_trns, &derived_trns_size);
     if (cr != GIMG_OK) {
       if (raster_owned) {
         gimg_raster_destroy(raster);
@@ -2476,10 +2604,31 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   // found after frame 0, this left a truncated APNG on the caller's stream
   // with an error after it.  Only rasters already attached can be measured
   // without decoding; the rest come from one codec and share its size.
-  for (size_t i = 1; i < num_items && is_apng; i++) {
+  for (size_t i = 0; i < num_items && is_apng; i++) {
+    if (!gimg_png_is_frame(doc, &roles, i)) {
+      continue;
+    }
     const GIMG_Raster * fr = gimg_item_raster(gimg_doc_item((GIMG_Doc *)doc, i));
     if (fr &&
         (gimg_raster_width(fr) != width || gimg_raster_height(fr) != height)) {
+      if (raster_owned) {
+        gimg_raster_destroy(raster);
+      }
+      return GIMG_ERR_UNSUPPORTED;
+    }
+  }
+
+  // A static image that is not RGBA, and not in a palette, must be the form
+  // the frames are, as a frame must.
+  if (roles.still_raster && !use_palette && !rgba_frames) {
+    uint8_t ct = 0;
+    uint8_t bd = 0;
+    unsigned char still_trns[6];
+    size_t still_trns_size = 0;
+    if (!gimg_png_raster_to_ihdr(roles.still_raster, state, &ct, &bd,
+            still_trns, &still_trns_size) ||
+        ct != color_type || bd != bit_depth) {
+      gimg_save_refuse_color_model(gimg_raster_format(roles.still_raster));
       if (raster_owned) {
         gimg_raster_destroy(raster);
       }
@@ -2584,8 +2733,10 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   }
 
   if (!zlib_buf) {
-    r = gimg_png_raster_to_zlib(raster, color_type, bit_depth, palette_state,
-        do_interlaced, filter_choice, codec->allocator, &zlib_buf, &zlib_len);
+    r = gimg_png_raster_to_zlib(
+        roles.still_raster ? roles.still_raster : raster, color_type, bit_depth,
+        palette_state, do_interlaced, filter_choice, codec->allocator,
+        &zlib_buf, &zlib_len);
   }
   if (raster_owned) {
     gimg_raster_destroy(raster);
@@ -3306,7 +3457,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       num_plays = GIMG_PNG_UINT31_MAX;
     }
     unsigned char actl[GIMG_PNG_acTL_LEN];
-    gimg_png_build_actl(actl, (uint32_t)num_items, num_plays);
+    gimg_png_build_actl(actl, (uint32_t)roles.frames, num_plays);
     r = gimg_png_write_chunk(stream, GIMG_PNG_acTL, actl, sizeof(actl));
     if (r != GIMG_OK) {
       gimg_free(gimg_alloc_or_default(codec->allocator), zlib_buf);
@@ -3328,9 +3479,11 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   // refused the file.
   uint32_t apng_sequence = 0u;
 
-  // fcTL for frame 0 (APNG only).
-  if (is_apng) {
-    GIMG_Item * frame_item = gimg_doc_item((GIMG_Doc *)doc, 0);
+  // fcTL for the first frame, before IDAT when IDAT is that frame (APNG
+  // only).  With a static image of its own, IDAT has none and every frame is
+  // in fdAT.
+  if (is_apng && roles.still == SIZE_MAX) {
+    GIMG_Item * frame_item = gimg_doc_item((GIMG_Doc *)doc, roles.first);
     uint16_t delay_num = 0, delay_den = 0;
     r = gimg_own_call(
         gimg_item_frame_delay(frame_item, &delay_num, &delay_den));
@@ -3401,10 +3554,15 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   gimg_free(gimg_alloc_or_default(codec->allocator), zlib_buf);
   zlib_buf = NULL;
 
-  // APNG: fcTL + fdAT for frames 1 .. N-1. Sequence numbers are a single
-  // increasing run: fcTL 0, fcTL 1, fdAT 2, fdAT 3, ... (see APNG spec).
-  for (size_t frame_index = 1; frame_index < num_items && is_apng;
+  // APNG: fcTL + fdAT for every frame not written as IDAT. Sequence numbers
+  // are a single increasing run: fcTL 0, fcTL 1, fdAT 2, fdAT 3, ... (see
+  // APNG spec).
+  for (size_t frame_index = 0; frame_index < num_items && is_apng;
        frame_index++) {
+    if (!gimg_png_is_frame(doc, &roles, frame_index) ||
+        (roles.still == SIZE_MAX && frame_index == roles.first)) {
+      continue;
+    }
     GIMG_Item * frame_item = gimg_doc_item((GIMG_Doc *)doc, frame_index);
     if (!frame_item) {
       return GIMG_ERR_INTERNAL;
@@ -3626,10 +3784,13 @@ GIMG_NODISCARD GIMG_Result gimg_png_save(GIMG_Codec * codec, const GIMG_Doc * do
     return r;
   }
   void * icc_copy = NULL;
+  GIMG_Raster * still = NULL;
   GIMG_Save_Report staged_report;
   gimg_save_report_default(&staged_report);
   r = png_save_body(
-      codec, doc, staged, format_name, options, &staged_report, &icc_copy);
+      codec, doc, staged, format_name, options, &staged_report, &icc_copy,
+      &still);
+  gimg_raster_destroy(still);
   gimg_free(gimg_alloc_or_default(codec->allocator), icc_copy);
   if (r == GIMG_OK) {
     const void * data = NULL;

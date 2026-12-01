@@ -540,7 +540,8 @@ static const message_t messages[GIMG_LOSS_COUNT][W_COUNT] = {
                    "an animation frame",
             NULL},
         [W_TIFF] = {"Item roles dropped: the TIFF writer keeps the level "
-                    "role only; a thumbnail or alternate becomes a plain page",
+                    "role only; a thumbnail, alternate or static image becomes a plain "
+                    "page",
             NULL},
         [W_WEBP] = {"Item roles dropped: the WebP writer writes every item "
                     "as an animation frame",
@@ -1093,7 +1094,8 @@ static uint32_t item_losses(const GIMG_Doc * doc, writer_t w, int p) {
   case W_TIFF:
     for (size_t i = 1; i < n; i++) {
       const GIMG_Item_Role role = gimg_item_role(&doc->items[i]);
-      if (is_role_of_interest(role) && role != GIMG_ITEM_LEVEL) {
+      if ((is_role_of_interest(role) && role != GIMG_ITEM_LEVEL) ||
+          role == GIMG_ITEM_STATIC_IMAGE) {
         out |= K(GIMG_LOSS_ITEM_ROLES);
       }
     }

@@ -1301,14 +1301,15 @@ which is the thing a format-independent document model exists to avoid.
 | `GIMG_ITEM_FRAME` | A moment in an animation; the delay, dispose and blend fields describe how it is played. | GIF, APNG and WebP, when the document has more than one item |
 | `GIMG_ITEM_THUMBNAIL` | A small preview of another item. | A JPEG's items after the first: Exif's IFD1 thumbnail, then JFIF's, then each JFXX one |
 | `GIMG_ITEM_LEVEL` | A reduced-resolution version of another item — a pyramid level. | TIFF: a reduced-resolution subfile in the main chain, and each SubIFD of a page |
+| `GIMG_ITEM_STATIC_IMAGE` | An animation's static image that is not one of its frames: what a viewer that does not play it shows. | An APNG whose IDAT no fcTL precedes: the item after the last frame, its subject the first frame |
 | `GIMG_ITEM_ALTERNATE` | Another rendering of the same picture, for the caller to choose between. | BMP `BA` array entries after the first; ICO/CUR directory entries after the first |
 
 `gimg_item_role_subject()` names the item a thumbnail, level or alternate is
-*of*. For `GIMG_ITEM_IMAGE` and `GIMG_ITEM_FRAME` it is the item's own index,
+*of*, and the first frame of the animation a static image stands for. For `GIMG_ITEM_IMAGE` and `GIMG_ITEM_FRAME` it is the item's own index,
 so it can be read without testing the role first. `gimg_item_set_role()`
 refuses, with `GIMG_ERR_INVALID`, a role past the enum and a thumbnail, level
 or alternate whose subject is the item itself or past the document's last
-item. A subject always names another item of the document: shrinking the
+item (a static image's likewise). A subject always names another item of the document: shrinking the
 document past an item's subject (`gimg_doc_set_item_count()`), or copying an
 item to where its subject names nothing (`gimg_item_copy()` into a document
 too short for it, or onto the subject itself), makes that item a
@@ -1326,6 +1327,16 @@ declare "this is an animation" - every file is nominally one - so the item
 count is the only thing that can settle it, and APNG follows the same rule
 rather than keeping a second one: an `acTL` declaring a single frame still
 sets the document's loop count, so nothing about the animation is lost.
+(An APNG whose one frame is not its IDAT image is two items, the frame and the
+static image.)
+
+A PNG save writes the static image item as IDAT and the others as frames (the
+first of several; the rest are reported), wherever it stands in the document. A
+TIFF writes it as a page and reports the role. An icon takes only image and
+alternate items. The GIF, WebP, JPEG and BMP writers leave it out - writing it
+as a frame would add it to the animation, and a JPEG would take it for its
+thumbnail - and say so in the save report. An icon's PNG payload, and a BMP's
+`BI_PNG`, that is an APNG decodes to its static image.
 
 ## Threads
 

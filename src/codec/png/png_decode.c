@@ -951,7 +951,11 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
   const unsigned char * idat_ptr = state->idat;
   size_t idat_len = state->idat_size;
 
-  if (state->is_apng && state->frames) {
+  // The static image that is not a frame is the item after the last frame,
+  // and is decoded as a still PNG is.
+  const bool static_item =
+      state->has_static && item->index == state->frame_count;
+  if (state->is_apng && state->frames && !static_item) {
     if (item->index >= state->frame_count) {
       return GIMG_ERR_UNSUPPORTED;
     }
@@ -1170,7 +1174,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
       return ar;
     }
   }
-  else if (item->index >= 1) {
+  else if (!static_item && item->index >= 1) {
     return GIMG_ERR_UNSUPPORTED;  // Single-frame only for non-APNG.
   }
 
@@ -1249,7 +1253,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode(GIMG_Codec * codec, const GIMG_Item *
     GIMG_Result cr = GIMG_OK;
     if (gimg_png_fill_color_info_from_ancillary(state, alloc, limits,
             &color_info, &icc_owned, &icc_size, &icc_refused, NULL, options,
-            0u, &cr)) {
+            (uint32_t)item->index, &cr)) {
       r = gimg_raster_set_color_info_own(*out_raster, &color_info);
       if (icc_owned) {
         gimg_free(alloc, icc_owned);

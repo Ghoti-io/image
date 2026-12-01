@@ -518,6 +518,15 @@ bool gimg_item_holds_decode(const GIMG_Item * item) {
       gimg_raster_generation(raster) == raster->decoded_generation;
 }
 
+size_t gimg_doc_static_item(const GIMG_Doc * doc) {
+  for (size_t i = 0; doc && i < doc->item_count; i++) {
+    if (doc->items[i].role == GIMG_ITEM_STATIC_IMAGE) {
+      return i;
+    }
+  }
+  return 0u;
+}
+
 void gimg_item_mark_raw_raster(GIMG_Item * item) {
   if (!item) {
     return;

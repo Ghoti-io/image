@@ -93,6 +93,13 @@ typedef enum {
    * - an OS/2 `BA` array's entries, one per display device. The picture it is
    * a rendering of is gimg_item_role_subject(). */
   GIMG_ITEM_ALTERNATE,
+  /** An animation's static image that is not one of its frames: what a viewer
+   * that does not play the animation shows (APNG's IDAT image when no fcTL
+   * precedes it). The animation it stands for is the one whose first frame
+   * gimg_item_role_subject() names. A PNG save writes it as the IDAT image;
+   * a TIFF save writes it as a page; the other writers leave it out and say
+   * so. */
+  GIMG_ITEM_STATIC_IMAGE,
   GIMG_ITEM_ROLE_COUNT
 } GIMG_Item_Role;
 
@@ -103,7 +110,7 @@ GIMG_API GIMG_Item_Role gimg_item_role(const GIMG_Item * item);
 
 /**
  * @brief The index of the item this one is a thumbnail, level or alternate
- * rendering of.
+ * rendering of, or the static image of.
  *
  * Its own index for ::GIMG_ITEM_IMAGE and ::GIMG_ITEM_FRAME, which are not
  * *of* anything, so a caller may read it without first testing the role.
@@ -116,15 +123,15 @@ GIMG_API size_t gimg_item_role_subject(const GIMG_Item * item);
  * @param item Item to label.
  * @param role The role.
  * @param subject The index of the item it is a thumbnail, level or alternate
- *   rendering of: another item of the same document. Ignored - and set to the
+ *   rendering of, or the static image of: another item of the same document. Ignored - and set to the
  *   item's own index - for ::GIMG_ITEM_IMAGE and ::GIMG_ITEM_FRAME.
  * @return GIMG_OK, or GIMG_ERR_INVALID - the item then as it was - for a NULL
  *   @p item, a @p role outside GIMG_Item_Role, or, for a thumbnail, level or
  *   alternate, a @p subject that is not the index of another item of the
  *   document (the item's own index, or one past the item count).
  *
- * A thumbnail, level or alternate's subject always names another item of its
- * document. This refuses one that would not, and the two operations that
+ * A thumbnail, level, alternate or static image's subject always names another
+ * item of its document. This refuses one that would not, and the two operations that
  * could otherwise leave one behind keep it so: gimg_doc_set_item_count()
  * makes an item whose subject it cuts off a ::GIMG_ITEM_IMAGE, and
  * gimg_item_copy() makes its destination one when the source's subject names

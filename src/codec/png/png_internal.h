@@ -309,6 +309,9 @@ struct gimg_png_doc_state {
   gimg_png_frame_t *
       frames;         ///< Array of length frame_count; NULL for non-APNG.
   size_t frame_count; ///< 1 for static PNG, acTL num_frames for APNG.
+  /** The IDAT image of an APNG is not one of its frames: it is the document's
+   * item after the last frame, of role GIMG_ITEM_STATIC_IMAGE. */
+  bool has_static;
 
   /** @name Canvas cache (APNG only).
    *

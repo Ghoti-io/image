@@ -850,7 +850,7 @@ TEST(MetaLossReport, WhatEveryWriterSaysOfADocumentThatCarriesEverything) {
           "Loop count dropped: the TIFF format has no animation loop count",
           "Frame delays dropped: the TIFF format has no frame delays",
           "Cursor hotspot dropped: the TIFF format has no cursor hotspot",
-          "Item roles dropped: the TIFF writer keeps the level role only; a thumbnail or alternate becomes a plain page",
+          "Item roles dropped: the TIFF writer keeps the level role only; a thumbnail, alternate or static image becomes a plain page",
       },
       // webp
       {
@@ -918,7 +918,7 @@ TEST(MetaLossReport, WhatEveryWriterSaysOfADocumentThatCarriesEverything) {
           "Loop count dropped: the TIFF format has no animation loop count",
           "Frame delays dropped: the TIFF format has no frame delays",
           "Cursor hotspot dropped: the TIFF format has no cursor hotspot",
-          "Item roles dropped: the TIFF writer keeps the level role only; a thumbnail or alternate becomes a plain page",
+          "Item roles dropped: the TIFF writer keeps the level role only; a thumbnail, alternate or static image becomes a plain page",
       },
       // webp
       {

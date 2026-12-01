@@ -131,7 +131,9 @@ GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, si
     return r != GIMG_OK ? r : GIMG_ERR_CORRUPT;
   }
   const size_t mark = diag ? diag->count : 0u;
-  r = png->decode_cb(png, gimg_doc_item(doc, 0), options, out_raster);
+  // An APNG in an icon is the picture a reader without APNG shows.
+  r = png->decode_cb(
+      png, gimg_doc_item(doc, gimg_doc_static_item(doc)), options, out_raster);
   gimg_doc_destroy(doc);
   gimg_diag_rebase(diag, mark, at, index);
   if (r != GIMG_OK && *out_raster) {

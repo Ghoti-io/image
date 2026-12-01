@@ -367,6 +367,16 @@ GCOL_Color_Info color_of(const GIMG_Doc * doc) {
   return info;
 }
 
+GIMG_Raster * decoded(GIMG_Doc * doc, size_t i) {
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, i), nullptr, &r), GIMG_OK);
+  return r;
+}
+
+void attach(GIMG_Doc * doc, size_t i, GIMG_Raster * r) {
+  EXPECT_EQ(gimg_item_set_raster(gimg_doc_item(doc, i), r), GIMG_OK);
+}
+
 /** Every diagnostic of a default load of damage is a warning caused by damage,
  * naming @p type; a strict load refuses the file as corrupt. */
 void expect_damage(const Bytes & file, const std::string & type,
@@ -927,6 +937,250 @@ TEST(PngChunkRules, FramesPastTheDeclaredCountCanBeIgnored) {
 }
 
 // ---------------------------------------------------------------------------
+// APNG's static image that is not a frame.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** Red in IDAT, with green and blue frames of their own. */
+Bytes apng_with_static(uint32_t frames = 2) {
+  Chunks c = {ihdr(2), actl(frames), {"IDAT", rgb_data(255, 0, 0)}, fctl(0),
+      fdat(1, rgb_data(0, 255, 0))};
+  if (frames == 2) {
+    c.push_back(fctl(2));
+    c.push_back(fdat(3, rgb_data(0, 0, 255)));
+  }
+  c.push_back(kIend);
+  return png(c);
+}
+
+Bytes bytes_of(const GIMG_Doc * doc, const char * format,
+    std::vector<std::string> * said = nullptr) {
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
+  GIMG_Save_Report report;
+  gimg_save_report_default(&report);
+  GIMG_Diagnostics d;
+  gimg_diagnostics_default(&d);
+  report.diagnostics = &d;
+  Bytes out;
+  const GIMG_Result r = gimg_doc_save(doc, s, format, nullptr, &report);
+  EXPECT_EQ(r, GIMG_OK) << format;
+  if (r == GIMG_OK) {
+    const void * p = nullptr;
+    size_t n = 0;
+    EXPECT_EQ(gimg_stream_output_buffer(s, &p, &n), GIMG_OK);
+    out.assign((const uint8_t *)p, (const uint8_t *)p + n);
+  }
+  for (size_t i = 0; said && i < d.count; i++) {
+    said->push_back(d.items[i].recommended_action);
+  }
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+bool mentions(const std::vector<std::string> & said, const char * what) {
+  for (const std::string & s : said) {
+    if (s.find(what) != std::string::npos) {
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+TEST(PngStaticImage, ItIsAnItemAfterTheFrames) {
+  for (uint32_t frames : {1u, 2u}) {
+    SCOPED_TRACE(frames);
+    const Bytes f = apng_with_static(frames);
+    expect_clean(f);
+    const Loaded l = load(f);
+    ASSERT_EQ(l.result, GIMG_OK);
+    ASSERT_EQ(gimg_doc_item_count(l.doc), frames + 1u);
+    for (size_t i = 0; i < frames; i++) {
+      EXPECT_EQ(
+          gimg_item_role(gimg_doc_item(l.doc, i)), GIMG_ITEM_FRAME);
+    }
+    const GIMG_Item * still = gimg_doc_item(l.doc, frames);
+    EXPECT_EQ(gimg_item_role(still), GIMG_ITEM_STATIC_IMAGE);
+    EXPECT_EQ(gimg_item_role_subject(still), 0u);
+    EXPECT_EQ(pixel(l.doc, 0), "00ff00ff");
+    EXPECT_EQ(pixel(l.doc, frames), "ff0000ff");
+  }
+  // A control: an IDAT that is a frame is no item of its own.
+  const Loaded l = load(png({ihdr(2), actl(2), fctl(0), kRgbIdat, fctl(1),
+      fdat(2, rgb_data(0, 255, 0)), kIend}));
+  EXPECT_EQ(gimg_doc_item_count(l.doc), 2u);
+}
+
+TEST(PngStaticImage, ASaveWritesItBackAsIdat) {
+  for (uint32_t frames : {1u, 2u}) {
+    SCOPED_TRACE(frames);
+    const Loaded l = load(apng_with_static(frames));
+    const Saved s = save(l.doc);
+    ASSERT_EQ(s.result, GIMG_OK);
+    EXPECT_EQ(types(s.chunks),
+        frames == 2 ? "IHDR acTL IDAT fcTL fdAT fcTL fdAT IEND"
+                    : "IHDR acTL IDAT fcTL fdAT IEND");
+    EXPECT_EQ(all_of(s.chunks, "acTL"),
+        std::vector<Bytes>{actl(frames).data});
+    EXPECT_TRUE(s.said.empty()) << s.said[0];
+    const Loaded again = load(png(s.chunks));
+    ASSERT_EQ(again.result, GIMG_OK);
+    EXPECT_TRUE(again.said.empty());
+    ASSERT_EQ(gimg_doc_item_count(again.doc), frames + 1u);
+    EXPECT_EQ(pixel(again.doc, frames), "ff0000ff");
+    EXPECT_EQ(pixel(again.doc, 0), "00ff00ff");
+  }
+  // An edit of the static image is the one written.
+  Loaded l = load(apng_with_static());
+  GIMG_Raster * r = decoded(l.doc, 2);
+  ASSERT_NE(r, nullptr);
+  uint8_t * p = (uint8_t *)gimg_raster_pixels(r);
+  p[0] = 1;
+  p[1] = 2;
+  p[2] = 3;
+  attach(l.doc, 2, r);
+  const Loaded again = load(png(save(l.doc).chunks));
+  EXPECT_EQ(pixel(again.doc, 2), "010203ff");
+}
+
+TEST(PngStaticImage, OtherWritersLeaveItOutAndSaySo) {
+  const Loaded l = load(apng_with_static());
+  ASSERT_EQ(l.result, GIMG_OK);
+  for (const char * format : {"gif", "webp", "jpeg", "bmp"}) {
+    SCOPED_TRACE(format);
+    std::vector<std::string> said;
+    const Bytes f = bytes_of(l.doc, format, &said);
+    EXPECT_TRUE(mentions(said, "static image"));
+    const Loaded back = load(f);
+    ASSERT_EQ(back.result, GIMG_OK);
+    const bool animated =
+        std::string(format) == "gif" || std::string(format) == "webp";
+    EXPECT_EQ(gimg_doc_item_count(back.doc), animated ? 2u : 1u);
+  }
+  // One frame and a static image: a still WebP of the frame, and the loop
+  // count it cannot hold said to be lost.
+  const Loaded one = load(apng_with_static(1));
+  std::vector<std::string> said;
+  const Loaded back = load(bytes_of(one.doc, "webp", &said));
+  EXPECT_EQ(gimg_doc_item_count(back.doc), 1u);
+  EXPECT_TRUE(mentions(said, "static image"));
+  EXPECT_TRUE(mentions(said, "Loop count"));
+  // A TIFF holds it as a page, and says it keeps no such role.
+  said.clear();
+  const Loaded tiff = load(bytes_of(l.doc, "tiff", &said));
+  ASSERT_EQ(tiff.result, GIMG_OK);
+  EXPECT_EQ(gimg_doc_item_count(tiff.doc), 3u);
+  EXPECT_TRUE(mentions(said, "Item roles dropped"));
+}
+
+TEST(PngStaticImage, AGrayOneBesideFramesWithAlphaIsKept) {
+  // A grayscale animation whose first frame leaves part of the canvas
+  // transparent decodes to RGBA frames; its static image is GRAY8.
+  const Bytes gray = zlib_stored({0, 10, 20, 0, 30, 40});
+  Bytes small = words({0, 1, 1, 0, 0});
+  const Bytes rest = {0, 1, 0, 10, 0, 0};
+  small.insert(small.end(), rest.begin(), rest.end());
+  const Bytes f = png({ihdr(0), actl(1), {"IDAT", gray}, {"fcTL", small},
+      fdat(1, zlib_stored({0, 99})), kIend});
+  const Loaded l = load(f);
+  ASSERT_EQ(l.result, GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(l.doc), 2u);
+  EXPECT_EQ(pixel(l.doc, 0), "636363ff");
+  const Saved s = save(l.doc);
+  ASSERT_EQ(s.result, GIMG_OK);
+  const Loaded again = load(png(s.chunks));
+  ASSERT_EQ(again.result, GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(again.doc), 2u);
+  GIMG_Raster * a = decoded(l.doc, 1);
+  GIMG_Raster * b = decoded(again.doc, 1);
+  ASSERT_NE(a, nullptr);
+  ASSERT_NE(b, nullptr);
+  const uint8_t * pa = (const uint8_t *)gimg_raster_pixels_const(a);
+  const uint8_t * pb = (const uint8_t *)gimg_raster_pixels_const(b);
+  // Gray in the first, gray or gray as RGBA in the second.
+  EXPECT_EQ(pa[0], 10);
+  EXPECT_EQ(pb[0], 10);
+  gimg_raster_destroy(a);
+  gimg_raster_destroy(b);
+}
+
+TEST(PngStaticImage, APaletteOneIsKept) {
+  const Bytes red_index = zlib_stored({0, 0, 0, 0, 0, 0});
+  const Bytes green_index = zlib_stored({0, 1, 1, 0, 1, 1});
+  const Bytes f = png({ihdr(3), kPlte, actl(1), {"IDAT", red_index}, fctl(0),
+      fdat(1, green_index), kIend});
+  const Loaded l = load(f);
+  ASSERT_EQ(l.result, GIMG_OK);
+  const Loaded again = load(png(save(l.doc).chunks));
+  ASSERT_EQ(again.result, GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(again.doc), 2u);
+  EXPECT_EQ(pixel(again.doc, 0), "00c800ff");
+  EXPECT_EQ(pixel(again.doc, 1), "c80000ff");
+}
+
+TEST(PngStaticImage, ABuiltDocumentWritesTheItemOfThatRole) {
+  const Loaded l = load(apng_with_static());
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_copy(l.doc, &doc), GIMG_OK);
+  for (size_t i = 0; i < 3; i++) {
+    GIMG_Raster * r = decoded(l.doc, i);
+    attach(doc, i, r);
+  }
+  EXPECT_EQ(gimg_item_role(gimg_doc_item(doc, 2)), GIMG_ITEM_STATIC_IMAGE);
+  Saved s = save(doc);
+  EXPECT_EQ(types(s.chunks), "IHDR acTL IDAT fcTL fdAT fcTL fdAT IEND");
+  // A second item of the role has no place, and is said.
+  ASSERT_EQ(gimg_item_set_role(
+                gimg_doc_item(doc, 1), GIMG_ITEM_STATIC_IMAGE, 0),
+      GIMG_OK);
+  s = save(doc);
+  EXPECT_TRUE(mentions(s.said, "Items dropped"));
+  gimg_doc_destroy(doc);
+}
+
+TEST(PngStaticImage, AnIconAndABmpWrapperShowIt) {
+  const Bytes apng = apng_with_static();
+  // An ICO of one PNG entry.
+  Bytes ico = {0, 0, 1, 0, 1, 0, 2, 2, 0, 0, 1, 0, 32, 0};
+  for (uint32_t v : {(uint32_t)apng.size(), 22u}) {
+    for (int k = 0; k < 4; k++) {
+      ico.push_back((uint8_t)(v >> (8 * k)));
+    }
+  }
+  ico.insert(ico.end(), apng.begin(), apng.end());
+  // A BI_PNG BMP: a file header, a 40-byte info header, the PNG.
+  Bytes bmp = {'B', 'M'};
+  auto le = [&bmp](uint32_t v, int n) {
+    for (int k = 0; k < n; k++) {
+      bmp.push_back((uint8_t)(v >> (8 * k)));
+    }
+  };
+  le(54u + (uint32_t)apng.size(), 4);
+  le(0, 4);
+  le(54, 4);
+  le(40, 4);
+  le(2, 4);
+  le(2, 4);
+  le(1, 2);
+  le(0, 2);
+  le(5, 4); // BI_PNG
+  le((uint32_t)apng.size(), 4);
+  for (int k = 0; k < 4; k++) {
+    le(0, 4);
+  }
+  bmp.insert(bmp.end(), apng.begin(), apng.end());
+  for (const Bytes & f : {ico, bmp}) {
+    const Loaded l = load(f);
+    ASSERT_EQ(l.result, GIMG_OK);
+    EXPECT_EQ(pixel(l.doc, 0), "ff0000ff");
+  }
+}
+
+// ---------------------------------------------------------------------------
 // PNG 14.2: an unknown safe-to-copy chunk keeps its side of IDAT.
 // ---------------------------------------------------------------------------
 
@@ -1021,15 +1275,6 @@ void expect_dropped(const GIMG_Doc * doc) {
   }
 }
 
-GIMG_Raster * decoded(GIMG_Doc * doc, size_t i) {
-  GIMG_Raster * r = nullptr;
-  EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, i), nullptr, &r), GIMG_OK);
-  return r;
-}
-
-void attach(GIMG_Doc * doc, size_t i, GIMG_Raster * r) {
-  EXPECT_EQ(gimg_item_set_raster(gimg_doc_item(doc, i), r), GIMG_OK);
-}
 
 } // namespace
 

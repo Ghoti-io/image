@@ -501,14 +501,21 @@ GIMG_NODISCARD GIMG_Result gimg_codec_save_staged(GIMG_Codec * codec, gimg_codec
  * report.diagnostics a warning for each kind of metadata the document holds
  * and the file does not (see meta_loss.h).  @p doc is the caller's document:
  * @p saved is what the writer is handed, which differs from it only when
- * premultiplied rasters were copied.
+ * premultiplied rasters were copied, or when @p dropped_static: the writer's
+ * view is then without the animation's static image, which is said here.
  */
 GIMG_NODISCARD static GIMG_Result gimg_codec_save_reporting(GIMG_Codec * codec,
     const GIMG_Doc * doc, const GIMG_Doc * saved, GIMG_Stream * stream,
     const char * format_name, const GIMG_Save_Options * options,
-    GIMG_Save_Report * report, bool capped) {
+    GIMG_Save_Report * report, bool capped, bool dropped_static) {
   gimg_save_loss_t scope;
   gimg_save_loss_begin(&scope);
+  if (dropped_static) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ITEMS,
+        "Items dropped: the animation's static image, which is not one of its "
+        "frames, is not written; a PNG holds one, and a TIFF holds it as a "
+        "page");
+  }
   // BMP, JPEG and TIFF hand the stream their bytes as they go, and the memory
   // cap can turn an allocation down after the first of them - the growth of a
   // memory stream used as the destination, for one.  Under a cap they compose
@@ -548,17 +555,29 @@ GIMG_NODISCARD static GIMG_Result gimg_doc_save_in_scope(const GIMG_Doc * doc,
   // document holding one is saved through a view of itself whose such rasters
   // are straight copies; the document the caller holds is not touched, which
   // also keeps a save safe to run beside another on the same document.
+  // A static image that is not one of the animation's frames has a place in a
+  // PNG (IDAT) and in a TIFF (a page), and an icon takes only its own roles.
+  // GIF and WebP write every item as a frame, which would add it to the
+  // animation, and JPEG would take a second item for its thumbnail, so those
+  // and BMP are handed a view without it.
+  const bool keeps_static = strcmp(codec->name, "png") == 0 ||
+      strcmp(codec->name, "tiff") == 0 || strcmp(codec->name, "ico") == 0;
   size_t premultiplied = 0;
+  size_t statics = 0;
   for (size_t i = 0; i < doc->item_count; i++) {
     const GIMG_Raster * ras = doc->items[i].raster;
     if (ras && gimg_raster_format(ras)->alpha_form == GIMG_ALPHA_PREMULTIPLIED) {
       premultiplied++;
     }
+    if (doc->items[i].role == GIMG_ITEM_STATIC_IMAGE) {
+      statics++;
+    }
   }
-  if (premultiplied == 0) {
-    return gimg_codec_save_reporting(
-        (GIMG_Codec *)codec, doc, doc, stream, format_name, options, report,
-        capped);
+  const bool drop_static =
+      !keeps_static && statics > 0u && statics < doc->item_count;
+  if (premultiplied == 0 && !drop_static) {
+    return gimg_codec_save_reporting((GIMG_Codec *)codec, doc, doc, stream,
+        format_name, options, report, capped, false);
   }
 
   const GIMG_Allocator * alloc = gimg_alloc_or_default(doc->allocator);
@@ -568,11 +587,17 @@ GIMG_NODISCARD static GIMG_Result gimg_doc_save_in_scope(const GIMG_Doc * doc,
   if (!items) {
     return GIMG_ERR_OOM;
   }
-  memcpy(items, doc->items, doc->item_count * sizeof(GIMG_Item));
   view.items = items;
+  view.item_count = 0;
   GIMG_Result r = GIMG_OK;
   for (size_t i = 0; i < doc->item_count; i++) {
-    items[i].doc = &view;
+    if (drop_static && doc->items[i].role == GIMG_ITEM_STATIC_IMAGE) {
+      continue;
+    }
+    // The item keeps its index, which is what names its coded data.
+    GIMG_Item * to = &items[view.item_count++];
+    *to = doc->items[i];
+    to->doc = &view;
     const GIMG_Raster * ras = doc->items[i].raster;
     if (r != GIMG_OK || !ras ||
         gimg_raster_format(ras)->alpha_form != GIMG_ALPHA_PREMULTIPLIED) {
@@ -587,15 +612,19 @@ GIMG_NODISCARD static GIMG_Result gimg_doc_save_in_scope(const GIMG_Doc * doc,
         copy = NULL;
       }
     }
-    items[i].raster = copy;
+    to->raster = copy;
   }
   if (r == GIMG_OK) {
-    r = gimg_codec_save_reporting((GIMG_Codec *)codec, doc, &view, stream,
-        format_name, options, report, capped);
+    // The report is of the caller's document, except that a view without the
+    // static image is what the loop count and delays are judged against.
+    r = gimg_codec_save_reporting((GIMG_Codec *)codec,
+        drop_static ? &view : doc, &view, stream, format_name, options,
+        report, capped, drop_static);
   }
-  for (size_t i = 0; i < doc->item_count; i++) {
-    if (items[i].raster != doc->items[i].raster) {
-      gimg_raster_destroy(items[i].raster);
+  for (size_t k = 0; k < view.item_count; k++) {
+    const size_t i = items[k].index;
+    if (items[k].raster != doc->items[i].raster) {
+      gimg_raster_destroy(items[k].raster);
     }
   }
   gimg_free(alloc, items);
