@@ -502,6 +502,7 @@ void gimg_raster_note_decode(GIMG_Raster * raster, const GIMG_Item * item) {
   raster->decoded_from = item->doc->load_serial;
   raster->decoded_item = item->index;
   raster->decoded_generation = gimg_raster_generation(raster);
+  raster->decoded_color_generation = raster->color_generation;
 }
 
 bool gimg_item_holds_decode(const GIMG_Item * item) {
@@ -516,6 +517,17 @@ bool gimg_item_holds_decode(const GIMG_Item * item) {
   return doc->load_serial != 0u && raster->decoded_from == doc->load_serial &&
       raster->decoded_item == item->index &&
       gimg_raster_generation(raster) == raster->decoded_generation;
+}
+
+bool gimg_item_color_edited(const GIMG_Item * item) {
+  if (!item || !item->doc || !item->raster) {
+    return false;
+  }
+  const GIMG_Doc * doc = item->doc;
+  const GIMG_Raster * raster = item->raster;
+  return !(doc->load_serial != 0u && raster->decoded_from == doc->load_serial &&
+      raster->decoded_item == item->index &&
+      raster->color_generation == raster->decoded_color_generation);
 }
 
 size_t gimg_doc_static_item(const GIMG_Doc * doc) {

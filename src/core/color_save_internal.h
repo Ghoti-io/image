@@ -51,6 +51,8 @@
 extern "C" {
 #endif
 
+struct GIMG_Item;
+
 /**
  * Whether @p info states any part of a colour model: primaries, a white
  * point or a transfer function. Asked of the description itself, so that a
@@ -122,6 +124,50 @@ bool gimg_color_cicp_codes(
  */
 GIMG_NODISCARD GIMG_Result gimg_color_icc_synthesize(const GIMG_Allocator * alloc,
     const GCOL_Color_Info * info, void ** out_bytes, size_t * out_size);
+
+/** Whether @p a and @p b are one description: every field a writer states
+ * (the gamut and which parts of it are stated, the transfer and its terms,
+ * reference, sample scale, luminances, intent, the profile's bytes and a
+ * linked path). The CMYK polarity is not color, and is not compared. */
+bool gimg_color_info_same(
+    const GCOL_Color_Info * a, const GCOL_Color_Info * b);
+
+/**
+ * Whether @p info is still what a file's embedded profile of @p size bytes at
+ * @p profile means: a decoder attaches a usable profile and nothing else, and
+ * leaves out one that is not usable.
+ *
+ * @return GIMG_OK with *@p out set; GIMG_ERR_OOM or GIMG_ERR_INTERNAL as
+ *   gimg_color_profile_check() returns them.
+ */
+GIMG_NODISCARD GIMG_Result gimg_color_profile_is(const GIMG_Allocator * alloc,
+    const void * profile, size_t size, const GCOL_Color_Info * info,
+    bool * out);
+
+/**
+ * Whether the profile a file arrived with, @p size bytes at @p profile, is
+ * stale for @p item, whose description is @p info: the raster's description
+ * may have been changed (gimg_item_color_edited()), it is not what the
+ * profile means (gimg_color_profile_is()), and it states something, or the
+ * document was loaded, so that stating nothing is itself the change. (A
+ * built document's raster that states nothing makes no claim against a
+ * profile block its caller attached.)
+ *
+ * @return As gimg_color_profile_is().
+ */
+GIMG_NODISCARD GIMG_Result gimg_color_profile_stale(
+    const GIMG_Allocator * alloc, const struct GIMG_Item * item,
+    const void * profile, size_t size, const GCOL_Color_Info * info,
+    bool * out_stale);
+
+/** Whether @p info states any color: a profile or a model. */
+bool gimg_color_states_anything(const GCOL_Color_Info * info);
+
+/** The save report's sentence for a file's color data that no longer says
+ * what the raster does, where the writer puts nothing in its place. */
+#define GIMG_COLOR_STALE_DROPPED                                               \
+  "Color description dropped: the raster's description was changed, so the "   \
+  "color data the file arrived with is left out"
 
 #ifdef __cplusplus
 }

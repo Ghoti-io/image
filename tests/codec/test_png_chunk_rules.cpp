@@ -1366,7 +1366,13 @@ TEST(PngContentLight, ChangedPixelsDropIt) {
     info.transfer = GCOL_TRANSFER_SRGB;
     ASSERT_EQ(gimg_raster_set_color_info(r, &info), GIMG_OK);
     attach(l.doc, 0, r);
-    expect_dropped(l.doc);
+    // Another cICP is written, and neither HDR chunk goes with it.
+    const Saved s = save(l.doc);
+    EXPECT_TRUE(all_of(s.chunks, "cLLI").empty()) << types(s.chunks);
+    EXPECT_TRUE(all_of(s.chunks, "mDCV").empty()) << types(s.chunks);
+    EXPECT_TRUE(mentions(s.said,
+        "Format-specific metadata dropped: cLLI"));
+    EXPECT_TRUE(mentions(s.said, "and mDCV"));
   }
   {
     SCOPED_TRACE("a raster of the caller's own");
@@ -1432,6 +1438,150 @@ TEST(PngChunkRules, ValuesNoFieldDefinesAreRefused) {
   how = How();
   how.extra = 2;
   EXPECT_EQ(load(f, how).result, GIMG_ERR_INVALID);
+}
+
+// ---------------------------------------------------------------------------
+// A color description changed after the load.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** Set item 0's description to @p change applied to what the file gave it. */
+template <typename F> void recolor(GIMG_Doc * doc, F change) {
+  GIMG_Item * item = gimg_doc_item(doc, 0);
+  ASSERT_EQ(gimg_item_ensure_decoded(item, nullptr), GIMG_OK);
+  GIMG_Raster * r = gimg_item_raster(item);
+  GCOL_Color_Info info = *gimg_raster_color_info_const(r);
+  change(info);
+  ASSERT_EQ(gimg_raster_set_color_info(r, &info), GIMG_OK);
+}
+
+void to_linear_srgb(GCOL_Color_Info & ci) {
+  gcol_color_info_default(&ci);
+  (void)gcol_color_info_set_gamut(&ci, GCOL_PRIMARIES_SRGB);
+  ci.transfer = GCOL_TRANSFER_LINEAR;
+}
+
+} // namespace
+
+TEST(PngColorEdit, EveryStaleColorChunkIsReplaced) {
+  const Chunk gama = {"gAMA", words({45455})};
+  const Chunk chrm = {"cHRM",
+      words({31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000})};
+  const Chunk srgb = {"sRGB", {1}};
+  const Bytes f = png({ihdr(2), cicp(9, 16), mdcv(40000000), iccp('a'), srgb,
+      gama, chrm, kRgbIdat, kIend});
+  const Loaded l = load(f);
+  ASSERT_EQ(l.result, GIMG_OK);
+  // Unedited: every color chunk byte for byte.
+  Saved s = save(l.doc);
+  for (const char * type : {"cICP", "mDCV", "iCCP", "sRGB", "gAMA", "cHRM"}) {
+    EXPECT_EQ(all_of(s.chunks, type), all_of(chunks_of(f), type)) << type;
+  }
+  recolor(l.doc, to_linear_srgb);
+  s = save(l.doc);
+  ASSERT_EQ(s.result, GIMG_OK);
+  EXPECT_EQ(types(s.chunks), "IHDR cHRM gAMA IDAT IEND");
+  EXPECT_EQ(all_of(s.chunks, "gAMA"), std::vector<Bytes>{words({100000})});
+  EXPECT_TRUE(mentions(s.said, "mDCV belongs to the cICP"));
+  // KEEP_RAW_ONLY keeps a cICP, so what takes its place is written.
+  s = save(l.doc, GIMG_META_KEEP_RAW_ONLY);
+  EXPECT_EQ(types(s.chunks), "IHDR cHRM gAMA IDAT IEND");
+  // A raster that states nothing: no color chunk, and said.
+  recolor(l.doc, [](GCOL_Color_Info & ci) { gcol_color_info_default(&ci); });
+  s = save(l.doc);
+  EXPECT_EQ(types(s.chunks), "IHDR IDAT IEND");
+  EXPECT_TRUE(mentions(s.said, "the raster's description was changed"));
+}
+
+TEST(PngColorEdit, MdcvStaysWithItsCicp) {
+  const Bytes f =
+      png({ihdr(2), cicp(9, 16), mdcv(40000000), kRgbIdat, kIend});
+  // A change that leaves the cICP as it was: the rendering intent.
+  {
+    const Loaded l = load(f);
+    recolor(l.doc, [](GCOL_Color_Info & ci) {
+      ci.intent = GCOL_INTENT_SATURATION;
+    });
+    const Saved s = save(l.doc);
+    EXPECT_EQ(all_of(s.chunks, "cICP"),
+        std::vector<Bytes>{cicp(9, 16).data})
+        << types(s.chunks);
+    EXPECT_EQ(
+        all_of(s.chunks, "mDCV"), std::vector<Bytes>{mdcv(40000000).data});
+  }
+  // Another cICP: the mDCV goes with the old one.
+  {
+    const Loaded l = load(f);
+    recolor(l.doc, [](GCOL_Color_Info & ci) {
+      ci.transfer = GCOL_TRANSFER_HLG;
+    });
+    const Saved s = save(l.doc);
+    EXPECT_EQ(all_of(s.chunks, "cICP"),
+        std::vector<Bytes>{cicp(9, 18).data})
+        << types(s.chunks);
+    EXPECT_TRUE(all_of(s.chunks, "mDCV").empty());
+    EXPECT_TRUE(mentions(s.said, "mDCV"));
+  }
+}
+
+TEST(PngColorEdit, ADescriptionNotChangedKeepsItsChunks) {
+  // An iCCP the decoder cannot use is not part of the description, and stays.
+  const Bytes f = png({ihdr(2), iccp('a'), kRgbIdat, kIend});
+  for (int how = 0; how < 3; how++) {
+    SCOPED_TRACE(how);
+    const Loaded l = load(f);
+    ASSERT_EQ(l.result, GIMG_OK);
+    GIMG_Raster * r = decoded(l.doc, 0);
+    ASSERT_NE(r, nullptr);
+    if (how == 1) {
+      static_cast<uint8_t *>(gimg_raster_pixels(r))[0] = 7;
+    }
+    if (how == 2) {
+      GIMG_Raster * copy = nullptr;
+      ASSERT_EQ(gimg_raster_copy(r, &copy), GIMG_OK);
+      gimg_raster_destroy(r);
+      r = copy;
+    }
+    attach(l.doc, 0, r);
+    EXPECT_EQ(
+        all_of(save(l.doc).chunks, "iCCP"), std::vector<Bytes>{iccp('a').data});
+  }
+  // The reading of sRGB beside gAMA that applies the gAMA is the file's too.
+  const Bytes g = png({ihdr(2), {"sRGB", {0}}, {"gAMA", words({100000})},
+      kRgbIdat, kIend});
+  const Loaded l = load(g);
+  GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+  o.png_srgb_chrm_gama = GIMG_PNG_SRGB_CHRM_GAMA_APPLY;
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(gimg_item_decode(gimg_doc_item(l.doc, 0), &o, &r), GIMG_OK);
+  GIMG_Raster * copy = nullptr;
+  ASSERT_EQ(gimg_raster_copy(r, &copy), GIMG_OK);
+  gimg_raster_destroy(r);
+  attach(l.doc, 0, copy);
+  EXPECT_EQ(types(save(l.doc).chunks), "IHDR sRGB gAMA IDAT IEND");
+}
+
+TEST(PngColorEdit, AnAnimationsDescriptionIsItsFirstFrames) {
+  const Bytes f = png({ihdr(2), {"sRGB", {0}}, actl(2), fctl(0), kRgbIdat,
+      fctl(1), fdat(2, rgb_data(0, 255, 0)), kIend});
+  {
+    const Loaded l = load(f);
+    recolor(l.doc, to_linear_srgb);
+    const Saved s = save(l.doc);
+    EXPECT_TRUE(all_of(s.chunks, "sRGB").empty()) << types(s.chunks);
+    EXPECT_EQ(all_of(s.chunks, "gAMA"), std::vector<Bytes>{words({100000})});
+  }
+  // Only a later frame changed: the file's chunks stay, and it is said.
+  const Loaded l = load(f);
+  GIMG_Raster * r = decoded(l.doc, 1);
+  GCOL_Color_Info linear;
+  to_linear_srgb(linear);
+  ASSERT_EQ(gimg_raster_set_color_info(r, &linear), GIMG_OK);
+  attach(l.doc, 1, r);
+  const Saved s = save(l.doc);
+  EXPECT_EQ(all_of(s.chunks, "sRGB"), std::vector<Bytes>{Bytes{0}});
+  EXPECT_TRUE(mentions(s.said, "states its own"));
 }
 
 int main(int argc, char ** argv) {

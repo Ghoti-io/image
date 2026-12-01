@@ -89,6 +89,13 @@ void gimg_raster_note_decode(GIMG_Raster * raster, const GIMG_Item * item);
  * pointer since, and for an item with nothing coded behind it and no raster. */
 bool gimg_item_holds_decode(const GIMG_Item * item);
 
+/** Whether @p item holds a raster whose color description may not be the one
+ * a decode of the item gave: a raster set by the caller or made some other
+ * way, or a decode whose description has been set since. False for an item
+ * with no raster. A writer that keeps a file's own color data asks this first,
+ * and compares the descriptions only when it is true. */
+bool gimg_item_color_edited(const GIMG_Item * item);
+
 /** The item a reader that shows one picture of @p doc shows: its static
  * image (GIMG_ITEM_STATIC_IMAGE) when it has one, else item 0. */
 size_t gimg_doc_static_item(const GIMG_Doc * doc);

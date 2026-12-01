@@ -587,6 +587,35 @@ GIMG_NODISCARD static GIMG_Result webp_profile_from_raster(
   return GIMG_OK;
 }
 
+/**
+ * Leave the file's ICCP, *@p iccp, out when @p item's raster, @p raster, no
+ * longer states what it means, and set *@p out_stale: the raster's own
+ * description is then written in its place, under KEEP_RAW_ONLY too.
+ */
+GIMG_NODISCARD static GIMG_Result webp_drop_stale_iccp(
+    const GIMG_Allocator * alloc, const GIMG_Item * item,
+    const GIMG_Raster * raster, unsigned char ** iccp, size_t * iccp_size,
+    bool * out_stale) {
+  *out_stale = false;
+  if (!*iccp) {
+    return GIMG_OK;
+  }
+  const GCOL_Color_Info * info = gimg_raster_color_info_const(raster);
+  bool stale = false;
+  const GIMG_Result r = gimg_color_profile_stale(
+      alloc, item, *iccp, *iccp_size, info, &stale);
+  if (r == GIMG_OK && stale) {
+    gimg_free(alloc, *iccp);
+    *iccp = NULL;
+    *iccp_size = 0;
+    *out_stale = true;
+    if (!gimg_color_states_anything(info)) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_COLOR_STALE_DROPPED);
+    }
+  }
+  return r;
+}
+
 GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const GIMG_Save_Options * options,
     GIMG_Save_Report * report) {
@@ -671,7 +700,17 @@ GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const 
       first_owned = owned;
       owned = 0;
     }
-    else if (w != canvas_w || h != canvas_h) {
+    else if (gimg_item_color_edited(item) && !owned &&
+        meta_policy != GIMG_META_DROP_ALL &&
+        gimg_color_states_anything(gimg_raster_color_info_const(raster)) &&
+        !gimg_color_info_same(gimg_raster_color_info_const(raster),
+            gimg_raster_color_info_const(first))) {
+      // One ICCP for every frame, the first one's.
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC,
+          "Color description dropped: a WebP has one for all its frames, the "
+          "first frame's, and a later one states its own");
+    }
+    if (i != 0u && (w != canvas_w || h != canvas_h)) {
       r = GIMG_ERR_UNSUPPORTED;
       if (owned) {
         gimg_raster_destroy(raster);
@@ -827,7 +866,14 @@ GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const 
     if (r != GIMG_OK) {
       goto Done;
     }
-    if (iccp_size == 0u && meta_policy != GIMG_META_KEEP_RAW_ONLY && first) {
+    bool stale = false;
+    r = webp_drop_stale_iccp(alloc, gimg_doc_item((GIMG_Doc *)doc, 0), first,
+        &iccp, &iccp_size, &stale);
+    if (r != GIMG_OK) {
+      goto Done;
+    }
+    if (iccp_size == 0u &&
+        (meta_policy != GIMG_META_KEEP_RAW_ONLY || stale) && first) {
       r = webp_profile_from_raster(alloc, first, &iccp, &iccp_size);
       if (r != GIMG_OK) {
         goto Done;
@@ -1111,7 +1157,13 @@ GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * d
     if (r != GIMG_OK) {
       goto Done;
     }
-    if (iccp_size == 0u && meta_policy != GIMG_META_KEEP_RAW_ONLY) {
+    bool stale = false;
+    r = webp_drop_stale_iccp(alloc, item, raster, &iccp, &iccp_size, &stale);
+    if (r != GIMG_OK) {
+      goto Done;
+    }
+    if (iccp_size == 0u &&
+        (meta_policy != GIMG_META_KEEP_RAW_ONLY || stale)) {
       r = webp_profile_from_raster(alloc, raster, &iccp, &iccp_size);
       if (r != GIMG_OK) {
         goto Done;

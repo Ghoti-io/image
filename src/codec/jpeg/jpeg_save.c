@@ -5106,9 +5106,49 @@ have_scan:;
       }
 
       // APP2 ICC: multi-segment (CHUNKS) or single segment (APP2_ICC).
+      //
+      // The segments the file came with are written again while the raster's
+      // description is still what their profile means. Once it has been
+      // changed they are stale, and the raster's own is written instead.
       bool wrote_icc_from_raw = false;
-      size_t icc_chunks_size = 0;
+      bool icc_stale = false;
+      size_t raw_icc_size = 0;
+      size_t chunks_size = 0;
+      const bool split = meta_raw &&
+          gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC_CHUNKS,
+              NULL, &chunks_size) == GIMG_OK &&
+          chunks_size >= 2;
       if (meta_raw &&
+          gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC, NULL,
+              &raw_icc_size) == GIMG_OK &&
+          raw_icc_size > 0) {
+        unsigned char * raw_icc =
+            (unsigned char *)gimg_malloc(alloc, raw_icc_size);
+        if (!raw_icc) {
+          r = GIMG_ERR_OOM;
+          goto done;
+        }
+        r = gimg_meta_raw_get(
+            meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC, raw_icc, &raw_icc_size);
+        if (r == GIMG_OK) {
+          // A profile from several segments is stored bare; a single
+          // segment's with its 14-byte header still in front of it.
+          const size_t skip = split ? 0u : 14u;
+          r = gimg_color_profile_stale(alloc, item,
+              raw_icc_size > skip ? raw_icc + skip : NULL,
+              raw_icc_size > skip ? raw_icc_size - skip : 0u, out_color,
+              &icc_stale);
+        }
+        gimg_free(alloc, raw_icc);
+        if (r != GIMG_OK) {
+          goto done;
+        }
+        if (icc_stale && !gimg_color_states_anything(out_color)) {
+          gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_COLOR_STALE_DROPPED);
+        }
+      }
+      size_t icc_chunks_size = 0;
+      if (!icc_stale && meta_raw &&
           gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC_CHUNKS,
               NULL, &icc_chunks_size) == GIMG_OK &&
           icc_chunks_size >= 2) {
@@ -5147,7 +5187,7 @@ have_scan:;
         }
         wrote_icc_from_raw = true;
       }
-      else if (meta_raw) {
+      else if (!icc_stale && meta_raw) {
         size_t icc_size = 0;
         if (gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC, NULL,
                 &icc_size) == GIMG_OK &&
@@ -5174,11 +5214,14 @@ have_scan:;
         }
       }
 
-      // A profile the raster carries but the file did not.  The segment the
-      // file came with wins, the same way the APP0 density does; this is only
-      // a way of not losing a profile that arrived from somewhere else, such
-      // as a BMP's V5 embedded one or a PNG's iCCP.
-      if (!wrote_icc_from_raw && policy != GIMG_META_KEEP_RAW_ONLY) {
+      // A profile the raster carries but the file did not, or one that has
+      // taken the place of the file's: a profile that arrived from somewhere
+      // else, such as a BMP's V5 embedded one or a PNG's iCCP, or the
+      // description the caller set.
+      // KEEP_RAW_ONLY writes no color of its own, except in the place of a
+      // stale segment it would otherwise have kept.
+      if (!wrote_icc_from_raw &&
+          (policy != GIMG_META_KEEP_RAW_ONLY || icc_stale)) {
         r = jpeg_write_icc_from_info(
             stream, out_color, num_components, alloc, report);
         if (r != GIMG_OK) {

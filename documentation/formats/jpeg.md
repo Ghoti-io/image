@@ -331,9 +331,20 @@ The colorants are the published D50-adapted values, so a consumer comparing
 this profile to the one everyone else ships finds the same primaries rather
 than a rounding of them.
 
-**The segments the file came with win.** A document loaded from a JPEG that
+**The segments the file came with win while the raster still says what they
+say.** A document loaded from a JPEG that
 carried APP2 ICC has those segments written back verbatim, single or
-multi-part, and nothing is synthesized on top of them. That includes segments
+multi-part, and nothing is synthesized on top of them. A description changed
+after the load takes their place: when the raster may not be the load's (its
+description has been set, or it was made some other way) and it no longer
+states that profile - or, for segments that are no usable profile, now states
+something - the segments are left out and the raster's description is written
+as for a document that brought none, under `GIMG_META_KEEP_RAW_ONLY` too. A
+raster that then states nothing writes no profile and is reported ("Color
+description dropped: the raster's description was changed ..."). Editing
+pixels, setting the same description again or attaching a copy keeps the
+segments byte for byte. Until 2026-12-01 the old profile was written whatever
+the raster said. That includes segments
 whose payload the loader left out of the raster's colour description because
 it is not a usable profile (see the recovery table): the raw blocks (tag
 `0xE2`, and `0xE201` for how the file split them) are the file's segments as
@@ -354,7 +365,8 @@ one.
 
 `GIMG_META_DROP_ALL` and `GIMG_META_KEEP_RAW_ONLY` write no profile:
 DROP_ALL is asked for a file with nothing attached, and KEEP_RAW_ONLY for the
-segments the file arrived with and no others.
+segments the file arrived with and no others (a profile that has gone stale is
+replaced, as above).
 `GIMG_META_KEEP_COMMON_ONLY` does write it, as PNG's *Color on save* does -
 a color space describes what the samples mean rather than being something
 attached to them.

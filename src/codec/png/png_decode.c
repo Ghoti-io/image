@@ -78,6 +78,7 @@
 #include <ghoti.io/compress/compress.h>
 #include <ghoti.io/compress/options.h>
 
+#include "../../core/color_save_internal.h"
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
 #include "../../core/color_desc_internal.h"
@@ -578,6 +579,40 @@ static bool gimg_png_fill_color_info_from_ancillary(
   return said_something;
 }
 /** @} */
+
+GIMG_NODISCARD GIMG_Result gimg_png_color_chunks_say(
+    const gimg_png_doc_state_t * state, const GIMG_Allocator * alloc,
+    const GIMG_Limits * limits, const GCOL_Color_Info * info, bool * out) {
+  *out = false;
+  const uint8_t readings[2] = {GIMG_PNG_SRGB_CHRM_GAMA_IGNORE,
+      GIMG_PNG_SRGB_CHRM_GAMA_APPLY};
+  for (size_t i = 0; i < 2u && !*out; i++) {
+    GIMG_Decode_Options o;
+    gimg_decode_options_default(&o);
+    o.png_srgb_chrm_gama = readings[i];
+    GCOL_Color_Info said;
+    void * icc_owned = NULL;
+    size_t icc_size = 0;
+    bool refused = false;
+    bool no_memory = false;
+    GIMG_Result fail = GIMG_OK;
+    const bool something = gimg_png_fill_color_info_from_ancillary(state,
+        alloc, limits, &said, &icc_owned, &icc_size, &refused, &no_memory, &o,
+        0u, &fail);
+    if (!something) {
+      gcol_color_info_default(&said);
+    }
+    *out = fail == GIMG_OK && !no_memory && gimg_color_info_same(&said, info);
+    gimg_free(alloc, icc_owned);
+    if (no_memory) {
+      return GIMG_ERR_OOM;
+    }
+    if (fail != GIMG_OK) {
+      return fail;
+    }
+  }
+  return GIMG_OK;
+}
 
 /** The palette-index recovery (PNG 11.2.3), shared by the two decode paths. */
 static const char * const kPngBadIndex =

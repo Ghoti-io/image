@@ -611,6 +611,17 @@ GIMG_NODISCARD GIMG_Result gimg_png_decode_idat_to_pixels(const gimg_png_doc_sta
  * @brief Decode one APNG frame (fcTL + fdAT) to pixels. Thin wrapper around
  * gimg_png_decode_idat_to_pixels. Caller frees *out_pixels.
  */
+/**
+ * Whether @p info is a description the document's own color chunks give: what
+ * a decode attaches under either value of png_srgb_chrm_gama, held to
+ * @p limits.
+ *
+ * @return GIMG_OK with *@p out set, GIMG_ERR_OOM, or GIMG_ERR_INTERNAL.
+ */
+GIMG_NODISCARD GIMG_Result gimg_png_color_chunks_say(
+    const gimg_png_doc_state_t * state, const GIMG_Allocator * alloc,
+    const GIMG_Limits * limits, const GCOL_Color_Info * info, bool * out);
+
 GIMG_NODISCARD GIMG_Result gimg_png_decode_one_apng_frame(
     const gimg_png_doc_state_t * state, const gimg_png_ihdr_t * ihdr,
     size_t frame_index, const GIMG_Pixel_Format * format,

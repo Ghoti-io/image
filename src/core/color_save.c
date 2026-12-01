@@ -43,6 +43,7 @@
 #include "alloc_internal.h"
 #include "color_desc_internal.h"
 #include "color_save_internal.h"
+#include "../container/doc_internal.h"
 
 /** |a - b| <= bound, without fabs. */
 static bool gimg_cs_near(double a, double b, double bound) {
@@ -62,6 +63,98 @@ bool gimg_color_states_model(const GCOL_Color_Info * info) {
   return info &&
       (info->primaries_stated || info->white_stated ||
           info->transfer != GCOL_TRANSFER_UNKNOWN);
+}
+
+bool gimg_color_states_anything(const GCOL_Color_Info * info) {
+  return info &&
+      ((info->icc_bytes && info->icc_size > 0u) || info->icc_linked_path ||
+          gimg_color_states_model(info));
+}
+
+static bool same_point(GCOL_Chromaticity a, GCOL_Chromaticity b) {
+  return a.x == b.x && a.y == b.y;
+}
+
+bool gimg_color_info_same(
+    const GCOL_Color_Info * a, const GCOL_Color_Info * b) {
+  if (!a || !b) {
+    return a == b;
+  }
+  // Field by field: padding says nothing.
+  if (a->primaries_stated != b->primaries_stated ||
+      a->white_stated != b->white_stated || a->transfer != b->transfer ||
+      a->reference != b->reference || a->sample_scale != b->sample_scale ||
+      a->intent != b->intent || a->white_luminance != b->white_luminance ||
+      a->black_luminance != b->black_luminance || a->icc_size != b->icc_size) {
+    return false;
+  }
+  if (a->primaries_stated &&
+      (!same_point(a->gamut.red, b->gamut.red) ||
+          !same_point(a->gamut.green, b->gamut.green) ||
+          !same_point(a->gamut.blue, b->gamut.blue))) {
+    return false;
+  }
+  if (a->white_stated && !same_point(a->gamut.white, b->gamut.white)) {
+    return false;
+  }
+  if (a->transfer == GCOL_TRANSFER_GAMMA && a->gamma_value != b->gamma_value) {
+    return false;
+  }
+  if (a->transfer == GCOL_TRANSFER_PARAMETRIC) {
+    for (size_t i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
+      if (a->transfer_params[i] != b->transfer_params[i]) {
+        return false;
+      }
+    }
+  }
+  if (a->icc_size > 0u &&
+      (!a->icc_bytes || !b->icc_bytes ||
+          memcmp(a->icc_bytes, b->icc_bytes, a->icc_size) != 0)) {
+    return false;
+  }
+  if ((a->icc_linked_path == NULL) != (b->icc_linked_path == NULL)) {
+    return false;
+  }
+  return !a->icc_linked_path ||
+      strcmp(a->icc_linked_path, b->icc_linked_path) == 0;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_color_profile_is(const GIMG_Allocator * alloc,
+    const void * profile, size_t size, const GCOL_Color_Info * info,
+    bool * out) {
+  *out = false;
+  const char * why = NULL;
+  if (profile && size > 0u) {
+    const GIMG_Result r = gimg_color_profile_check(alloc, profile, size, &why);
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
+  if (!profile || size == 0u || why) {
+    *out = !gimg_color_states_anything(info);
+  }
+  else {
+    *out = info->icc_bytes && info->icc_size == size &&
+        memcmp(info->icc_bytes, profile, size) == 0;
+  }
+  return GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_color_profile_stale(
+    const GIMG_Allocator * alloc, const GIMG_Item * item, const void * profile,
+    size_t size, const GCOL_Color_Info * info, bool * out_stale) {
+  *out_stale = false;
+  if (!gimg_item_color_edited(item)) {
+    return GIMG_OK;
+  }
+  bool same = false;
+  const GIMG_Result r =
+      gimg_color_profile_is(alloc, profile, size, info, &same);
+  if (r == GIMG_OK && !same) {
+    *out_stale =
+        gimg_color_states_anything(info) || item->doc->load_serial != 0u;
+  }
+  return r;
 }
 
 bool gimg_color_stated_gamut(const GCOL_Color_Info * info, GCOL_Gamut * out) {

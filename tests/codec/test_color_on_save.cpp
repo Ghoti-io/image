@@ -2104,6 +2104,229 @@ TEST(ColorOnSave, IcoReadersFindTheColourInThePngPayload) {
   EXPECT_FALSE(has(im, "arning"));
 }
 
+// ---------------------------------------------------------------------------
+// A loaded file whose color description the caller changes.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** A document loaded from @p file with item 0 decoded and attached. */
+struct Opened {
+  GIMG_Doc * doc = nullptr;
+  GIMG_Raster * raster = nullptr; ///< Item 0's, the document's.
+  explicit Opened(const Bytes & file) {
+    GIMG_Stream * in = nullptr;
+    EXPECT_EQ(
+        gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
+    EXPECT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
+    gimg_stream_destroy(in);
+    if (doc) {
+      GIMG_Item * item = gimg_doc_item(doc, 0);
+      EXPECT_EQ(gimg_item_ensure_decoded(item, nullptr), GIMG_OK);
+      raster = gimg_item_raster(item);
+    }
+  }
+  Opened(const Opened &) = delete;
+  ~Opened() {
+    gimg_doc_destroy(doc);
+  }
+};
+
+/** save() of a document as it stands. */
+Saved save_doc(const GIMG_Doc * doc, const char * format,
+    GIMG_Meta_Policy policy = GIMG_META_PRESERVE_ALL) {
+  Saved s;
+  GIMG_Stream * stream = nullptr;
+  EXPECT_EQ(GIMG_OK, gimg_stream_create_memory_output(&stream));
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = policy;
+  GIMG_Diagnostics diags = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  report.diagnostics = &diags;
+  s.result = gimg_doc_save(doc, stream, format, &opts, &report);
+  if (s.result == GIMG_OK) {
+    const void * bytes = nullptr;
+    size_t size = 0;
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
+    s.file.assign(static_cast<const uint8_t *>(bytes),
+        static_cast<const uint8_t *>(bytes) + size);
+  }
+  for (size_t k = 0; k < diags.count; k++) {
+    s.said.emplace_back(diags.items[k].recommended_action);
+  }
+  gimg_diagnostics_destroy(&diags);
+  gimg_stream_destroy(stream);
+  return s;
+}
+
+/** What a decode of item 0 of @p file states, as a comparable string. */
+std::string statement(const Bytes & file) {
+  Opened o(file);
+  if (!o.raster) {
+    return "no raster";
+  }
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(o.raster);
+  std::ostringstream out;
+  out << "tr " << (int)ci->transfer << " g " << ci->gamma_value << " prim "
+      << ci->primaries_stated << " " << (ci->primaries_stated ? ci->gamut.red.x : 0)
+      << " " << (ci->primaries_stated ? ci->gamut.green.y : 0) << " icc "
+      << ci->icc_size;
+  uint32_t h = 2166136261u;
+  for (size_t k = 0; k < ci->icc_size; k++) {
+    h = (h ^ static_cast<const uint8_t *>(ci->icc_bytes)[k]) * 16777619u;
+  }
+  out << " " << (ci->icc_size ? h : 0);
+  return out.str();
+}
+
+const char * const kStaleDropped =
+    "the raster's description was changed, so the color data";
+
+} // namespace
+
+TEST(ColorOnSave, AChangedDescriptionTakesThePlaceOfTheFilesColorData) {
+  // Adobe RGB with gamma 2.2 in, which a PNG holds as cHRM and gAMA and a
+  // JPEG, WebP, GIF or TIFF as a profile.
+  GCOL_Color_Info was =
+      describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA);
+  was.gamma_value = 2.2;
+  GCOL_Color_Info now = was;
+  now.gamma_value = 1.8;
+  const GCOL_Color_Info srgb =
+      describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB);
+  for (const char * format :
+      {"png", "jpeg", "webp", "tiff", "bmp", "gif", "ico"}) {
+    SCOPED_TRACE(format);
+    const Saved first =
+        save(raster_stating(was, &GIMG_PIXEL_RGBA8), format);
+    ASSERT_EQ(first.result, GIMG_OK);
+    const std::string held = statement(first.file);
+    for (const GCOL_Color_Info & to : {now, srgb}) {
+      // What the writer makes of the new description from nothing.
+      const Saved fresh = save(raster_stating(to, &GIMG_PIXEL_RGBA8), format);
+      const std::string wanted = statement(fresh.file);
+      ASSERT_NE(wanted, held);
+      Opened o(first.file);
+      ASSERT_NE(o.raster, nullptr);
+      ASSERT_EQ(gimg_raster_set_color_info(o.raster, &to), GIMG_OK);
+      const Saved after = save_doc(o.doc, format);
+      ASSERT_EQ(after.result, GIMG_OK);
+      EXPECT_EQ(statement(after.file), wanted);
+    }
+    // A raster that states nothing leaves no color behind. Where the file's
+    // color data was a block the writer would have copied, that is said.
+    {
+      Opened o(first.file);
+      ASSERT_NE(o.raster, nullptr);
+      GCOL_Color_Info none;
+      gcol_color_info_default(&none);
+      ASSERT_EQ(gimg_raster_set_color_info(o.raster, &none), GIMG_OK);
+      const Saved after = save_doc(o.doc, format);
+      ASSERT_EQ(after.result, GIMG_OK);
+      const Saved bare = save(raster_stating(none, &GIMG_PIXEL_RGBA8), format);
+      EXPECT_EQ(statement(after.file), statement(bare.file));
+      const bool copies = std::string(format) == "png" ||
+          std::string(format) == "jpeg" || std::string(format) == "webp";
+      EXPECT_EQ(said(after, kStaleDropped), copies);
+    }
+    // The control: nothing changed, and the same statement goes out.
+    {
+      Opened o(first.file);
+      const Saved after = save_doc(o.doc, format);
+      ASSERT_EQ(after.result, GIMG_OK);
+      EXPECT_EQ(statement(after.file), held);
+      EXPECT_FALSE(said(after, kStaleDropped));
+    }
+  }
+}
+
+TEST(ColorOnSave, ColorDataTheRasterStillStatesIsWrittenAsItCame) {
+  // A profile no writer would build, split across APP2 segments by the JPEG
+  // writer's own rule: only a copy of the file's bytes gives these back.
+  GCOL_Color_Info was =
+      describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA);
+  was.gamma_value = 2.2;
+  for (const char * format : {"jpeg", "webp"}) {
+    SCOPED_TRACE(format);
+    const Saved made = save(raster_stating(was, &GIMG_PIXEL_RGBA8), format);
+    ASSERT_EQ(made.result, GIMG_OK);
+    // Pad the profile past what one segment holds, keeping it a profile:
+    // its size field counts the padding.
+    Opened source(made.file);
+    ASSERT_NE(source.raster, nullptr);
+    const GCOL_Color_Info * ci = gimg_raster_color_info_const(source.raster);
+    ASSERT_GT(ci->icc_size, 128u);
+    Bytes profile(static_cast<const uint8_t *>(ci->icc_bytes),
+        static_cast<const uint8_t *>(ci->icc_bytes) + ci->icc_size);
+    profile.resize(70000u, 0);
+    profile[0] = 0;
+    profile[1] = 1;
+    profile[2] = 0x11;
+    profile[3] = 0x70;
+    GCOL_Color_Info padded = *ci;
+    padded.icc_bytes = profile.data();
+    padded.icc_size = profile.size();
+    const Saved first = save(raster_stating(padded, &GIMG_PIXEL_RGBA8), format);
+    ASSERT_EQ(first.result, GIMG_OK);
+    const std::string held = statement(first.file);
+    ASSERT_NE(held.find("icc 70000 "), std::string::npos) << held;
+    // Pixels edited; the same description set again; a raster of another
+    // making that states it.
+    for (int how = 0; how < 3; how++) {
+      SCOPED_TRACE(how);
+      Opened o(first.file);
+      ASSERT_NE(o.raster, nullptr);
+      if (how == 0) {
+        static_cast<uint8_t *>(gimg_raster_pixels(o.raster))[0] ^= 0xFF;
+      }
+      else if (how == 1) {
+        const GCOL_Color_Info same = *gimg_raster_color_info_const(o.raster);
+        ASSERT_EQ(gimg_raster_set_color_info(o.raster, &same), GIMG_OK);
+      }
+      else {
+        GIMG_Raster * copy = nullptr;
+        ASSERT_EQ(gimg_raster_copy(o.raster, &copy), GIMG_OK);
+        ASSERT_EQ(
+            gimg_item_set_raster(gimg_doc_item(o.doc, 0), copy), GIMG_OK);
+      }
+      const Saved after = save_doc(o.doc, format);
+      ASSERT_EQ(after.result, GIMG_OK);
+      EXPECT_EQ(statement(after.file), held);
+    }
+    // KEEP_RAW_ONLY keeps the file's profile, and a stale one's place is
+    // taken by what the raster states.
+    Opened o(first.file);
+    ASSERT_EQ(gimg_raster_set_color_info(o.raster, &was), GIMG_OK);
+    const Saved raw = save_doc(o.doc, format, GIMG_META_KEEP_RAW_ONLY);
+    ASSERT_EQ(raw.result, GIMG_OK);
+    EXPECT_EQ(statement(raw.file), statement(made.file));
+    Opened unchanged(first.file);
+    const Saved kept =
+        save_doc(unchanged.doc, format, GIMG_META_KEEP_RAW_ONLY);
+    EXPECT_EQ(statement(kept.file), held);
+  }
+}
+
+TEST(ColorOnSave, ALaterFrameWithAnotherDescriptionIsReported) {
+  const GCOL_Color_Info srgb = describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB);
+  const GCOL_Color_Info adobe =
+      describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_SRGB);
+  for (const char * format : {"png", "webp"}) {
+    SCOPED_TRACE(format);
+    const Saved differ =
+        save_frames({raster_stating(srgb, &GIMG_PIXEL_RGBA8),
+                        raster_stating(adobe, &GIMG_PIXEL_RGBA8)},
+            format);
+    ASSERT_EQ(differ.result, GIMG_OK);
+    EXPECT_TRUE(said(differ, "states its own"));
+    const Saved same = save_frames({raster_stating(srgb, &GIMG_PIXEL_RGBA8),
+                                       raster_stating(srgb, &GIMG_PIXEL_RGBA8)},
+        format);
+    ASSERT_EQ(same.result, GIMG_OK);
+    EXPECT_FALSE(said(same, "states its own"));
+  }
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

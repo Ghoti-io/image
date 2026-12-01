@@ -5222,13 +5222,11 @@ TEST(PngEncode, EachMetadataPolicyDecidesEveryAncillaryChunkForItself) {
       EXPECT_EQ(has_chunk(out, "prVt"), p.keeps_private)
           << "a private chunk is exactly what separates the policies that "
              "keep what the file came with from the ones that do not";
-      // KEEP_COMMON_ONLY writes the document's own common metadata rather
-      // than the chunks the file arrived with, and that metadata lives on the
-      // raster's color info - so replacing the raster replaces it, and there
-      // is no gamma left to write.  Every other policy that keeps gAMA keeps
-      // the chunk itself and is unaffected.
-      const bool gama_expected =
-          p.keeps_common && (palette_kept || p.policy != GIMG_META_KEEP_COMMON_ONLY);
+      // The color is the raster's: replacing the raster with one that states
+      // no gamma replaces it, so the file's gAMA is stale under every policy
+      // and none is written (until 2026-12-01 only KEEP_COMMON_ONLY wrote
+      // none, and the others kept the chunk).
+      const bool gama_expected = p.keeps_common && palette_kept;
       EXPECT_EQ(has_chunk(out, "gAMA"), gama_expected)
           << "gAMA is semantic metadata that is also a common color field";
       EXPECT_EQ(has_chunk(out, "tEXt"), p.keeps_semantic)

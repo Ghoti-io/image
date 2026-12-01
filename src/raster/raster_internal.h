@@ -77,6 +77,13 @@ struct GIMG_Raster {
   size_t decoded_from;
   size_t decoded_item;
   size_t decoded_generation;
+  /** How many times the color description has been set
+   * (gimg_raster_set_color_info() and the library's own setting of it), and
+   * the count at the decode stamped above. Pixel changes do not move it, so a
+   * writer that keeps a file's own color data can tell a description that
+   * may have changed from samples that did (gimg_item_color_edited()). */
+  size_t color_generation;
+  size_t decoded_color_generation;
 };
 
 /** The raster's generation (see GIMG_Raster.generation); 0 for NULL. */

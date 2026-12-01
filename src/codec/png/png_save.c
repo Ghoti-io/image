@@ -1045,6 +1045,18 @@ static const gimg_png_ancillary_t * png_chunk_of(
   return NULL;
 }
 
+/** The save report's sentence for a cLLI and an mDCV both left out. */
+static const char * const png_msg_hdr_both =
+    "Format-specific metadata dropped: cLLI states the light levels of pixels "
+    "or a color description since changed, and mDCV has no cICP of the file's "
+    "to go beside";
+
+/** The save report's sentence for an mDCV left out with the cICP it was
+ * beside. */
+static const char * const png_msg_mdcv_stale =
+    "Format-specific metadata dropped: mDCV belongs to the cICP the file "
+    "arrived with, and the color description has been changed";
+
 /** The save report's sentence for an mDCV with no cICP to go beside. */
 static const char * const png_msg_mdcv_alone =
     "Format-specific metadata dropped: mDCV is not written without the cICP "
@@ -1727,6 +1739,14 @@ GIMG_NODISCARD static GIMG_Result gimg_png_color_chunk(GIMG_Stream * stream,
   return r;
 }
 
+/** The decoding exponent gAMA would hold for @p info; 0 for none. Linear is
+ * a gamma of 1. */
+static double png_gama_of(const GCOL_Color_Info * info) {
+  return info->transfer == GCOL_TRANSFER_LINEAR ? 1.0
+      : info->transfer == GCOL_TRANSFER_GAMMA   ? info->gamma_value
+                                                : 0.0;
+}
+
 /** cHRM for @p gamut: white, then red, green and blue, each x and y times
  * 100000 (11.3.2.1). */
 GIMG_NODISCARD static GIMG_Result gimg_png_write_chrm(GIMG_Stream * stream,
@@ -1761,6 +1781,37 @@ static bool gimg_png_chrm_states(const GCOL_Gamut * gamut) {
       return false;
     }
   }
+  return true;
+}
+
+/**
+ * The cICP that gimg_png_write_color_from_info() writes for @p info, if it
+ * writes one: for a model cHRM and gAMA cannot state and H.273 names.
+ */
+static bool png_cicp_for(const GCOL_Color_Info * info, unsigned char out[4]) {
+  if (gimg_color_is_srgb(info) || (info->icc_bytes && info->icc_size > 0) ||
+      !gimg_color_states_model(info)) {
+    return false;
+  }
+  GCOL_Gamut gamut;
+  const bool chrm =
+      gimg_color_stated_gamut(info, &gamut) && gimg_png_chrm_states(&gamut);
+  const double gamma = png_gama_of(info);
+  const bool gama = gamma > 0.0 && gimg_color_gamma_usable(gamma);
+  const bool gamut_said =
+      chrm || (!info->primaries_stated && !info->white_stated);
+  const bool curve_said = gama || info->transfer == GCOL_TRANSFER_UNKNOWN;
+  uint8_t primaries = 0, transfer = 0;
+  if ((gamut_said && curve_said) ||
+      !gimg_color_cicp_codes(info, &primaries, &transfer)) {
+    return false;
+  }
+  // Matrix 0 (RGB) and full range, the only values 11.3.2.6 allows an image
+  // of this library's to carry.
+  out[0] = primaries;
+  out[1] = transfer;
+  out[2] = 0u;
+  out[3] = 1u;
   return true;
 }
 
@@ -1964,23 +2015,17 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(
   // A gamma outside 0.01 to 100 is one the reader leaves out (libpng applies
   // none there); the setter refuses one, so this is defence. Linear is a
   // gamma of 1.
-  const double gamma = info->transfer == GCOL_TRANSFER_LINEAR ? 1.0
-      : info->transfer == GCOL_TRANSFER_GAMMA                 ? info->gamma_value
-                                                              : 0.0;
+  const double gamma = png_gama_of(info);
   const bool gama = gamma > 0.0 && gimg_color_gamma_usable(gamma);
   const bool gamut_said = chrm || (!info->primaries_stated && !info->white_stated);
   const bool curve_said = gama || info->transfer == GCOL_TRANSFER_UNKNOWN;
 
   GIMG_Result r = GIMG_OK;
-  uint8_t cicp_primaries = 0, cicp_transfer = 0;
+  unsigned char cicp[GIMG_PNG_cICP_LEN];
   if (gamut_said && curve_said) {
     // The classic pair states it all.
   }
-  else if (gimg_color_cicp_codes(info, &cicp_primaries, &cicp_transfer)) {
-    // Matrix 0 (RGB) and full range, the only values 11.3.2.6 allows an
-    // image of this library's to carry.
-    const unsigned char cicp[GIMG_PNG_cICP_LEN] = {
-        cicp_primaries, cicp_transfer, 0u, 1u};
+  else if (png_cicp_for(info, cicp)) {
     r = gimg_png_color_chunk(stream, GIMG_PNG_cICP, cicp, sizeof(cicp), report);
     if (r == GIMG_OK && chrm) {
       r = gimg_png_write_chrm(stream, &gamut, report);
@@ -2516,6 +2561,23 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
     }
     roles.still_raster = sr;
   }
+  const bool color_edited = gimg_item_color_edited(item);
+  // One description for the whole file: a frame or static image whose own
+  // was changed to something else is not what the file says of it.
+  for (size_t i = 0; i < gimg_doc_item_count(doc); i++) {
+    GIMG_Item * other = gimg_doc_item((GIMG_Doc *)doc, i);
+    const GIMG_Raster * fr = gimg_item_raster(other);
+    if (i != roles.first && fr && gimg_png_is_written(doc, &roles, i) &&
+        gimg_item_color_edited(other) &&
+        gimg_color_states_anything(gimg_raster_color_info_const(fr)) &&
+        !gimg_color_info_same(
+            gimg_raster_color_info_const(fr), &color_info_for_save)) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC,
+          "Color description dropped: a PNG has one for all its images, the "
+          "first frame's, and another states its own");
+      break;
+    }
+  }
   uint8_t color_type = 0;
   uint8_t bit_depth = 0;
   bool use_palette = false;
@@ -2829,8 +2891,50 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   GIMG_Meta_Policy policy =
       options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
   const bool pixels_as_loaded = state && png_pixels_as_loaded(doc, state);
-  // mDCV goes only beside a cICP (11.3.2.7).
-  const bool keep_mdcv = png_chunk_of(state, GIMG_PNG_cICP) != NULL;
+  // The color chunks the file arrived with speak for it while the raster's
+  // description is still theirs.  Once it is not, they are stale: all of them
+  // are left out and the raster's own description is written.
+  bool file_has_color = false;
+  for (size_t i = 0; state && i < state->ancillary_count; i++) {
+    file_has_color =
+        file_has_color || gimg_png_chunk_is_color(state->ancillary[i].type);
+  }
+  bool color_stale = false;
+  if (file_has_color && color_edited) {
+    bool same = false;
+    r = gimg_png_color_chunks_say(state,
+        gimg_alloc_or_default(codec->allocator),
+        doc->has_load_limits ? &doc->load_limits : NULL, &color_info_for_save,
+        &same);
+    if (r != GIMG_OK) {
+      gimg_free(gimg_alloc_or_default(codec->allocator), zlib_buf);
+      return r;
+    }
+    color_stale = !same;
+  }
+  // mDCV goes only beside a cICP (11.3.2.7), and describes the content that
+  // cICP does: it stays while the file's cICP is what is written.
+  const gimg_png_ancillary_t * cicp_in = png_chunk_of(state, GIMG_PNG_cICP);
+  bool keep_mdcv = cicp_in != NULL;
+  if (keep_mdcv && color_stale) {
+    unsigned char now[GIMG_PNG_cICP_LEN];
+    keep_mdcv = png_cicp_for(&color_info_for_save, now) &&
+        cicp_in->payload_size == sizeof(now) &&
+        memcmp(cicp_in->payload, now, sizeof(now)) == 0;
+  }
+  // One warning of the kind is all the report has room for, so when both HDR
+  // chunks are left out the one sentence names both.
+  const bool both = !keep_mdcv && !pixels_as_loaded &&
+      png_chunk_of(state, GIMG_PNG_mDCV) && png_chunk_of(state, GIMG_PNG_cLLI);
+  const char * const mdcv_why = both ? png_msg_hdr_both
+      : cicp_in                      ? png_msg_mdcv_stale
+                                     : png_msg_mdcv_alone;
+  const char * const clli_why = both ? png_msg_hdr_both : png_msg_clli_stale;
+  // Nothing takes the stale chunks' place when the raster states nothing.
+  if (color_stale && policy != GIMG_META_DROP_ALL &&
+      !gimg_color_states_anything(&color_info_for_save)) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_COLOR_STALE_DROPPED);
+  }
 
   if (policy == GIMG_META_KEEP_COMMON_ONLY) {
     // A resolution is common metadata, so this policy keeps it (11.3.4.3).
@@ -2872,6 +2976,9 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
           continue;
         }
         if (gimg_png_chunk_is_color(t)) {
+          if (color_stale) {
+            continue;
+          }
           have_color_from_ancillary = true;
         }
         if (t == GIMG_PNG_IHDR || t == GIMG_PNG_IDAT || t == GIMG_PNG_IEND) {
@@ -2882,14 +2989,14 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
           continue;
         }
         if (t == GIMG_PNG_mDCV && !keep_mdcv) {
-          gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, png_msg_mdcv_alone);
+          gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, mdcv_why);
           continue;
         }
         // cLLI is measured from the pixels (11.3.2.8), so one an edit has
         // outrun would state levels the image does not have. mDCV describes
         // the mastering display, which no edit changes.
         if (t == GIMG_PNG_cLLI && !pixels_as_loaded) {
-          gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, png_msg_clli_stale);
+          gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, clli_why);
           continue;
         }
         if (policy == GIMG_META_STRIP_GPS &&
@@ -3260,15 +3367,16 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
         continue;
       }
       if (gimg_png_chunk_is_known_semantic(t) || !png_chunk_may_be_copied(t) ||
-          png_chunk_stays_after_idat(&state->ancillary[i])) {
+          png_chunk_stays_after_idat(&state->ancillary[i]) ||
+          (color_stale && gimg_png_chunk_is_color(t))) {
         continue;
       }
       if (t == GIMG_PNG_mDCV && !keep_mdcv) {
-        gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, png_msg_mdcv_alone);
+        gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, mdcv_why);
         continue;
       }
       if (t == GIMG_PNG_cLLI && !pixels_as_loaded) {
-        gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, png_msg_clli_stale);
+        gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, clli_why);
         continue;
       }
       // Same color-type dependence as above: these three reach this policy
@@ -3309,6 +3417,16 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
         return r;
       }
       report->bytes_written += 8 + raw_size + 4;
+    }
+    // This policy keeps the file's cICP. A stale one is replaced by what the
+    // raster states, as every policy that writes color replaces it.
+    if (color_stale && cicp_in) {
+      r = gimg_png_write_color_from_info(stream, &color_info_for_save,
+          color_type, gimg_alloc_or_default(codec->allocator), report);
+      if (r != GIMG_OK) {
+        gimg_free(gimg_alloc_or_default(codec->allocator), zlib_buf);
+        return r;
+      }
     }
   }
   // DROP_ALL: no ancillary (already skipped above).

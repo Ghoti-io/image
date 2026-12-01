@@ -29,7 +29,7 @@ large payload.
 - **Filtering and interlace:** Filter types (None, Sub, Up, Average, Paeth) per [PNG-Filters](https://www.w3.org/TR/PNG-Filters.html); Adam7 interlace (seven passes) per [Interlaced data order](https://www.w3.org/TR/PNG-DataRep.html#DR.Interlaced-data-order).
 - **pHYs** (11.3.4.3): a density in pixels per meter arrives as a DPI through `gimg_meta_common_dpi()`; unit specifier 0, which states a pixel aspect ratio and no physical size, arrives through `gimg_doc_pixel_aspect_ratio()`. That second case used to be dropped, which lost the only thing such a chunk says.
 - **bKGD** (11.3.4.1): the colour a viewer is told to put behind the image, reported through `gimg_doc_background_color()` - the same accessor GIF's Background Color Index arrives through. See "The background colour" below; it is reported, never painted.
-- **HDR metadata** (11.3.2.7, 11.3.2.8): mDCV and cLLI. Neither is interpreted; their lengths are checked on read (24 and 8 bytes) and they are written back as the file held them. Both are unsafe to copy by their names, and are copied because the writer knows them (14.2), by every policy that keeps what a file came with. mDCV describes the display the content was mastered on, which no edit changes, so it is always copied. cLLI states the maximum and frame-average light levels of the image's own pixels, so it is copied only while they are the file's (see "cLLI after an edit"); nothing recomputes it. The writer never makes one up, and never writes mDCV without the cICP 11.3.2.7 requires beside it. See "The draft names mDCv and cLLi" below.
+- **HDR metadata** (11.3.2.7, 11.3.2.8): mDCV and cLLI. Neither is interpreted; their lengths are checked on read (24 and 8 bytes) and they are written back as the file held them. Both are unsafe to copy by their names, and are copied because the writer knows them (14.2), by every policy that keeps what a file came with. mDCV describes the display the content was mastered on, which no pixel edit changes, so it is copied while the cICP beside it is the file's (see "Color on save"). cLLI states the maximum and frame-average light levels of the image's own pixels, so it is copied only while they are the file's (see "cLLI after an edit"); nothing recomputes it. The writer never makes one up, and never writes mDCV without the cICP 11.3.2.7 requires beside it. See "The draft names mDCv and cLLi" below.
 - **APNG:** acTL, fcTL, fdAT; frame timing, dispose (None/Background/Previous), blend (Source/Over) per APNG spec.
 - **The static image that is not a frame.** An APNG whose IDAT no fcTL precedes has an image a viewer without APNG shows and the animation does not (4.9.1). It is the document's item after the last frame, of role `GIMG_ITEM_STATIC_IMAGE`, so that the frames are items 0 to N-1 as in any animation; it decodes as a still PNG does, and a save writes it back as IDAT with every frame in fdAT. A gray one beside frames that decode as RGBA is written as RGBA, in the frames' colour type. Until 2026-12-01 it was not an item, and a save wrote frame 0 as IDAT (a one-frame animation as a still PNG of that frame), without a word.
 - **A grayscale APNG with alpha.** The extension composes every frame onto an output buffer that starts fully transparent black, and dispose_op BACKGROUND clears to it, whatever the colour type; PNG's form for gray with alpha is colour type 4. So a colour-type-0 animation (without tRNS) whose frames can leave the canvas transparent - the first frame does not cover it, or a frame disposed to the background (or the first, to the previous content) is not drawn over by the next - decodes to RGBA frames whose colour channels are the gray, as image-rs reads it. `GIMG_Decode_Options.png_gray_canvas` = `GIMG_PNG_GRAY_CANVAS_OPAQUE` gives Pillow's reading instead, a GRAY8 or GRAY16 canvas where those pixels are opaque black; the two references disagree, so both are offered. An animation whose frames always cover the canvas decodes to GRAY8 or GRAY16 either way, as before. Until 2026-11-30 the opaque canvas was the only reading.
@@ -108,14 +108,31 @@ cICP, then iCCP, then sRGB, then cHRM and gAMA (Table 1), and an sRGB or
 iCCP chunk is one "embedded profile", of which a file without cICP has at most
 one (11.3.2.3).
 
-**The chunk the file came with wins.** A document loaded from a PNG that
-carried sRGB, iCCP, gAMA, cHRM or cICP has that chunk preserved verbatim, and
-nothing is added from the raster's `GCOL_Color_Info` on top of it - preserving
-what was actually there and then restating it would put two color chunks in
-one file. That holds for a chunk the decoder left out of the raster's colour
-description (an iCCP that is not a profile, a cHRM or gAMA it cannot use; see
-the recovery table): the chunk is the file's, and stays in the document as the
-file held it, while the raster never reports it as the image's colour.
+**The chunks the file came with speak while the raster still says what they
+say.** A document loaded from a PNG that carried sRGB, iCCP, gAMA, cHRM or
+cICP has those chunks preserved verbatim, byte for byte, and nothing is added
+from the raster's `GCOL_Color_Info` on top of them. That holds for a chunk the
+decoder left out of the raster's color description (an iCCP that is not a
+profile, a cHRM or gAMA it cannot use; see the recovery table): the chunk is
+the file's, and the raster never reports it as the image's color.
+
+**A description changed after the load takes their place.** The first frame's
+description is compared with the file's when its raster may not be the load's:
+`gimg_raster_set_color_info()` (or an operation that sets it) has been called
+on it, or it was made some other way. It is the file's when it equals what a
+decode attaches from those chunks, under either `png_srgb_chrm_gama` reading,
+so editing pixels, setting the same description again, or attaching a copy
+keeps the chunks. Otherwise all of cICP, iCCP, sRGB, gAMA and cHRM are left
+out and the raster's description is written as below - including a raster that
+states nothing, such as one made with `gimg_raster_create()` and given no
+description, which writes no color chunk and is reported ("Color description
+dropped: the raster's description was changed ..."). mDCV describes the
+content its cICP does, so it stays only if the cICP written is the file's own
+bytes; otherwise it is left out and reported. `GIMG_META_KEEP_RAW_ONLY`, which
+keeps a file's cICP, writes the new description in the place of a stale one.
+One PNG has one description: a later frame, or a static image, whose raster was
+given another is reported. Until 2026-12-01 the file's chunks always won, so a
+changed description never reached the file and nothing said so.
 
 **A document that brought no color chunk gets them from its raster.** That is
 the case for anything that did not arrive as a PNG. The first row that

@@ -477,6 +477,8 @@ GIMG_NODISCARD static GIMG_Result raster_build(const GIMG_Allocator * allocator,
   r->decoded_from = 0u;
   r->decoded_item = 0u;
   r->decoded_generation = 0u;
+  r->color_generation = 0u;
+  r->decoded_color_generation = 0u;
 
   if (plan->ownership == GIMG_RASTER_OWNED) {
     if (plan->buffer) {
@@ -681,6 +683,7 @@ GIMG_NODISCARD static GIMG_Result raster_set_color_info(GIMG_Raster * raster,
   raster->color_icc_owned = icc_copy;
   raster->color_icc_linked_path_owned = path_copy;
   raster->color_info = next;
+  raster->color_generation++;
   (void)gcu_atomic_size_fetch_add(&raster->generation, 1u);
   return GIMG_OK;
 }
