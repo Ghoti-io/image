@@ -3633,7 +3633,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_jfif_from_raster(
 }
 
 /** A TIFF blob with only an IFD0 (empty) and an IFD1 holding @p raster in
- * Exif's thumbnail form @p fmt (GIMG_EXIF_THUMB_FORMAT_*), for
+ * Exif's thumbnail form @p fmt (GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED, or
+ * JPEG: option validation has refused every other value), for
  * gimg_exif_with_thumbnail_of() to put in a document's own Exif, or to write
  * as the Exif of a document that has none. Caller frees *@p out. */
 GIMG_NODISCARD static GIMG_Result jpeg_exif_thumbnail_blob(
@@ -3661,11 +3662,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_exif_thumbnail_blob(
   GIMG_Result r = jpeg_thumbnail_stream(alloc, raster, quality, fdct_method,
       quant_method, cond, &jpeg, &jpeg_size);
   if (r == GIMG_OK) {
-    r = fmt == GIMG_EXIF_THUMB_FORMAT_JPEG
-        ? gimg_exif_build_with_thumbnail_jpeg(
-              alloc, NULL, 0, jpeg, jpeg_size, out, out_size)
-        : gimg_exif_build_with_thumbnail_tiff_jpeg(
-              alloc, NULL, 0, jpeg, jpeg_size, out, out_size);
+    r = gimg_exif_build_with_thumbnail_jpeg(
+        alloc, NULL, 0, jpeg, jpeg_size, out, out_size);
   }
   gimg_free(alloc, jpeg);
   return r;

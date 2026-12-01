@@ -246,11 +246,6 @@ std::vector<SaveCase> cases() {
         o.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED;
       },
       attach_thumbnail);
-  add("jpeg exif thumbnail, technote 2", "jpeg",
-      [](GIMG_Save_Options & o) {
-        o.exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG;
-      },
-      attach_thumbnail);
   add("jpeg every app segment, raw only", "jpeg",
       [](GIMG_Save_Options & o) { o.metadata_policy = GIMG_META_KEEP_RAW_ONLY; },
       gimg_test::attach_jpeg_app_segments);

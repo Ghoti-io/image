@@ -155,8 +155,9 @@ static const GIMG_Meta_Policy kPolicies[] = {GIMG_META_PRESERVE_ALL,
     GIMG_META_KEEP_RAW_ONLY, GIMG_META_KEEP_COMMON_ONLY};
 
 static inline void exif_thumb(FuzzRng & r, GIMG_Save_Options & o) {
-  static const uint8_t fmts[] = {0, 1, 6, 7};
-  o.exif_thumbnail_format = fmts[r.below(4)];
+  // The forms Exif 2.3 defines for IFD1; 7 (TIFF TechNote 2) is refused.
+  static const uint8_t fmts[] = {0, 1, 6};
+  o.exif_thumbnail_format = fmts[r.below(3)];
   o.exif_thumbnail_quality = r.one_in(3) ? 0 : (uint8_t)(1 + r.below(100));
 }
 

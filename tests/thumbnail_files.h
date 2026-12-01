@@ -26,8 +26,10 @@
  * (Compression 7) and, when asked for, as JPEG (Compression 6); a JFIF APP0
  * one (JFIF 1.02: 24-bit RGB after the fixed fields); and the JFXX
  * extension's 1-byte-per-pixel and 3-byte-per-pixel forms (0x11 and 0x13).
- * Each is built through the library's own writer, and each is checked to load
- * with its thumbnail, so a test over them has a thumbnail to lose.
+ * Each is built through the library's own writer but the TechNote 2 one,
+ * which the writer does not make (Exif 2.3 does not define Compression 7 for
+ * IFD1) and which is put into a written file's Exif by hand; each is checked
+ * to load with its thumbnail, so a test over them has a thumbnail to lose.
  *
  * Shared by the allocation-failure sweeps, which need the forms the fixture
  * tree has no file of.
@@ -95,7 +97,6 @@ inline std::vector<Thumbnail_file> thumbnail_files(bool with_compressed) {
   };
   std::vector<Exif_form> exif_forms = {
       {"exif thumbnail, uncompressed", GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED},
-      {"exif thumbnail, technote 2", GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG},
   };
   if (with_compressed) {
     exif_forms.push_back({"exif thumbnail, jpeg", GIMG_EXIF_THUMB_FORMAT_JPEG});
@@ -112,6 +113,27 @@ inline std::vector<Thumbnail_file> thumbnail_files(bool with_compressed) {
     o.exif_thumbnail_format = f.format;
     out.push_back({f.name, jpeg_file_bytes(doc, o)});
     gimg_doc_destroy(doc);
+  }
+  {
+    // TIFF TechNote 2: an 8 x 6 JPEG as the one strip of a Compression 7
+    // IFD1 (the shape the writer made until 2026-11-30), in the Exif of a
+    // file written without a thumbnail.
+    GIMG_Doc * thumb = nullptr;
+    GIMG_Raster * t = make_raster(GIMG_PIXEL_RGBA8, 8, 6, 0u);
+    EXPECT_EQ(gimg_doc_from_raster(t, &thumb), GIMG_OK);
+    gimg_raster_destroy(t);
+    GIMG_Save_Options plain = GIMG_SAVE_OPTIONS_INIT;
+    plain.metadata_policy = GIMG_META_DROP_ALL;
+    const std::vector<uint8_t> strip = jpeg_file_bytes(thumb, plain);
+    gimg_doc_destroy(thumb);
+    GIMG_Doc * doc = thumbnail_picture_doc();
+    attach_exif(doc);
+    const GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    std::vector<uint8_t> file = jpeg_file_bytes(doc, o);
+    gimg_doc_destroy(doc);
+    EXPECT_TRUE(exif_test::replace_jpeg_exif(
+        file, exif_test::make_exif_with_tiff_jpeg_thumbnail({}, strip)));
+    out.push_back({"exif thumbnail, technote 2", file});
   }
   // APP0 segments as they arrive in a file: kept whole by the writer.
   std::vector<uint8_t> jfif = {'J', 'F', 'I', 'F', 0, 1, 2, 0, 0, 1, 0, 1, 2, 2};

@@ -326,16 +326,6 @@ GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_uncompressed(
     size_t * out_size);
 
 /**
- * Build an Exif (TIFF) blob with IFD1 containing a TIFF TechNote 2 JPEG
- * thumbnail (Compression=7). jpeg_data is a complete JPEG stream; it is stored
- * as a single strip (no JPEGTables). Caller must free *out with the same
- * allocator.
- */
-GIMG_NODISCARD GIMG_Result gimg_exif_build_with_thumbnail_tiff_jpeg(
-    const GIMG_Allocator * allocator, const void * base_exif, size_t base_size,
-    const void * jpeg_data, size_t jpeg_size, void ** out, size_t * out_size);
-
-/**
  * @p exif without its IFD1 (the thumbnail directory): IFD0's link to it is
  * zeroed, the bytes only IFD1 uses (its table, its entries' payloads, the
  * JPEG or the strips it names) are cut off where they end the blob, and

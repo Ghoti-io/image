@@ -488,12 +488,13 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     GIMG_Doc ** out_doc);
 
 /** @brief EXIF IFD1 thumbnail format: 0 = default (6), 1 = uncompressed,
- * 6 = JPEG, 7 = TIFF TechNote 2 JPEG. Used when saving with a second doc item.
+ * 6 = JPEG, the two compressions Exif 2.3 defines for IFD1 (4.6.5). Used when
+ * saving with a second doc item. TIFF TechNote 2's JPEG (Compression 7) is
+ * read from a file's IFD1 but not written: Exif does not define it there.
  */
 #define GIMG_EXIF_THUMB_FORMAT_DEFAULT 0
 #define GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED 1
 #define GIMG_EXIF_THUMB_FORMAT_JPEG 6
-#define GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG 7
 
 /** @brief JPEG chroma subsampling: 0 = 4:2:0 (default), 1 = 4:2:2, 2 = 4:4:4. */
 #define GIMG_JPEG_CHROMA_420 0
@@ -580,9 +581,9 @@ typedef struct {
   /** JPEG quality 1–100 (100 = finest). 0 = unspecified, codec default
    * (85). Ignored for non-JPEG. */
   unsigned int jpeg_quality;
-  uint8_t exif_thumbnail_format;  ///< IFD1 thumbnail: 0 = default (6), 1, 6, 7.
+  uint8_t exif_thumbnail_format;  ///< IFD1 thumbnail: 0 = default (6), 1, 6.
   uint8_t exif_thumbnail_quality; ///< Thumbnail JPEG quality 1–100 when
-                                  ///< format 6 or 7; 0 = default (85).
+                                  ///< format 6; 0 = default (85).
   uint8_t jpeg_chroma_subsampling; ///< GIMG_JPEG_CHROMA_420 (default), 422, 444.
   /** Which forward DCT to use.
    *

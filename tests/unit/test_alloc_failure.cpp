@@ -110,10 +110,10 @@ TEST(AllocFailure, EveryFailedExifCallFreesEverythingItTook) {
   // writers build it first - with the default allocator, since what is under
   // test here is the reader.
   //
-  // The TechNote-2 blob is hand-built rather than taken from the writer,
-  // deliberately: that writer emits no JPEGTables field, so a blob from it
-  // takes the reader's passthrough branch and never reaches the allocation in
-  // the reassembly branch - which is the one with an OOM arm worth sweeping.
+  // The TechNote-2 blob is hand-built (the library writes none: Exif 2.3
+  // does not define Compression 7 for IFD1), with a JPEGTables field, so the
+  // reader takes the reassembly branch - the one with an OOM arm worth
+  // sweeping - rather than the passthrough of a strip that is a whole JPEG.
   std::vector<uint8_t> technote2, uncompressed;
   {
     size_t sos = 0;
@@ -149,11 +149,6 @@ TEST(AllocFailure, EveryFailedExifCallFreesEverythingItTook) {
       {"build_with_thumbnail_jpeg",
           [&](const GIMG_Allocator * a, void ** o, size_t * n) {
             return gimg_exif_build_with_thumbnail_jpeg(
-                a, gps.data(), gps.size(), jpg.data(), jpg.size(), o, n);
-          }},
-      {"build_with_thumbnail_tiff_jpeg",
-          [&](const GIMG_Allocator * a, void ** o, size_t * n) {
-            return gimg_exif_build_with_thumbnail_tiff_jpeg(
                 a, gps.data(), gps.size(), jpg.data(), jpg.size(), o, n);
           }},
       {"build_with_thumbnail_uncompressed",

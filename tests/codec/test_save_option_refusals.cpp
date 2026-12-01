@@ -307,7 +307,14 @@ const Case k_cases[] = {
     {"ExifThumbnailFormatTwo", "jpeg", Source::Gray8,
         SET(o->exif_thumbnail_format = 2u),
         SET(o->exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED),
-        kInvalid, "exif_thumbnail_format", "not 0, 1, 6 or 7"},
+        kInvalid, "exif_thumbnail_format", "not 0, 1 or 6"},
+    // TIFF TechNote 2's JPEG (Compression 7): Exif 2.3 4.6.5 defines 1 and 6
+    // for IFD1, and ExifTool's -validate calls a 7 there invalid. Until
+    // 2026-11-30 the writer wrote it.
+    {"ExifThumbnailFormatTechNote2", "jpeg", Source::Gray8,
+        SET(o->exif_thumbnail_format = 7u),
+        SET(o->exif_thumbnail_format = GIMG_EXIF_THUMB_FORMAT_JPEG), kInvalid,
+        "exif_thumbnail_format", "Exif 2.3 does not define"},
     // TIFF
     {"TiffCompressionAbove3", "tiff", Source::Gray8,
         SET(o->tiff_compression = 4u), SET(o->tiff_compression = 3u),
@@ -687,8 +694,8 @@ TEST(SaveOptionValues, ASetValuedFieldAcceptsItsValuesAndNoOther) {
       [](GIMG_Save_Options * o, unsigned v) {
         o->exif_thumbnail_format = static_cast<uint8_t>(v);
       });
-  EXPECT_EQ(thumb.accepted, (Values{0u, 1u, 6u, 7u}));
-  EXPECT_EQ(thumb.refused.size(), 252u);
+  EXPECT_EQ(thumb.accepted, (Values{0u, 1u, 6u}));
+  EXPECT_EQ(thumb.refused.size(), 253u);
 
   // 16 is defined for a lossless frame; a DCT frame refuses it as the
   // combination it is, which the next sweep shows.

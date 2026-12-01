@@ -702,7 +702,7 @@ std::vector<uint8_t> make_exif_with_orientation(uint16_t orientation) {
 /**
  * Each thumbnail writer carries the orientation over from the base Exif.
  *
- * The three builders exist to put a thumbnail into a blob that a camera's
+ * The two builders exist to put a thumbnail into a blob that a camera's
  * metadata already described, and each documents that it copies the
  * orientation across when it is given a base to copy from. In the suite as it
  * stood, every one of them had been called exactly once and always with no
@@ -752,23 +752,14 @@ TEST(ExifThumbnailWriters, OrientationAndThumbnailSurviveARoundTrip) {
     free(built);
   }
 
-  // --- Compression = 7: tables hoisted out, entropy data in the strip. ---
+  // --- Compression = 7, one strip holding a whole JPEG. ---
+  //
+  // Read, never written: Exif 2.3 defines only 1 and 6 for IFD1, and until
+  // 2026-11-30 a builder here wrote this shape. The blob is built by hand so
+  // the reader's pass-through branch stays checked.
   {
-    void * built = nullptr;
-    size_t built_n = 0;
-    ASSERT_EQ(gimg_exif_build_with_thumbnail_tiff_jpeg(nullptr, base.data(),
-                  base.size(), jpg.data(), jpg.size(), &built, &built_n),
-        GIMG_OK);
-    ASSERT_NE(built, nullptr);
-    const std::vector<uint8_t> blob(
-        (uint8_t *)built, (uint8_t *)built + built_n);
-    free(built);
-
-    GIMG_Orientation o = GIMG_ORIENTATION_UNKNOWN;
-    EXPECT_EQ(gimg_exif_parse_orientation(blob.data(), blob.size(), &o),
-        GIMG_OK);
-    EXPECT_EQ(o, GIMG_ORIENTATION_NORMAL)
-        << "the TechNote-2 writer writes the orientation upright";
+    const std::vector<uint8_t> blob =
+        exif_test::make_exif_with_tiff_jpeg_thumbnail({}, jpg);
 
     void * thumb = nullptr;
     size_t thumb_n = 0;
@@ -779,7 +770,7 @@ TEST(ExifThumbnailWriters, OrientationAndThumbnailSurviveARoundTrip) {
     const std::vector<uint8_t> got((uint8_t *)thumb, (uint8_t *)thumb + thumb_n);
     free(thumb);
     EXPECT_TRUE(got == jpg)
-        << "what this writer stored did not read back as the JPEG it was given";
+        << "the strip did not read back as the JPEG it holds";
   }
 
   // --- Compression = 1: raw pixels in a strip. ---
@@ -884,9 +875,6 @@ TEST(ExifThumbnailWriters, TheUncompressedWriterRejectsWhatItCannotStore) {
                 nullptr, 8u, 4u, 2u, 1u, 8u, &out_p, &out_n),
       GIMG_ERR_INTERNAL);
   EXPECT_EQ(gimg_exif_build_with_thumbnail_jpeg(
-                nullptr, nullptr, 0, nullptr, 8u, &out_p, &out_n),
-      GIMG_ERR_INTERNAL);
-  EXPECT_EQ(gimg_exif_build_with_thumbnail_tiff_jpeg(
                 nullptr, nullptr, 0, nullptr, 8u, &out_p, &out_n),
       GIMG_ERR_INTERNAL);
   EXPECT_EQ(gimg_exif_embedded_thumbnail_tiff_jpeg(

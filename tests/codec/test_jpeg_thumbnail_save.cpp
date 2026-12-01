@@ -747,6 +747,137 @@ TEST(JpegThumbnailSave, WithoutAJfifHeaderTheJfifAndJfxxThumbnailsAreSaid) {
   gimg_doc_destroy(doc);
 }
 
+namespace {
+
+/** IFD1's Compression in an Exif APP1 payload ("Exif\0\0" and a TIFF
+ * header), or 0 when it has no IFD1 or none can be read. */
+uint16_t ifd1_compression(const Bytes & app1) {
+  if (app1.size() < 14 || std::memcmp(app1.data(), "Exif\0\0", 6) != 0) {
+    return 0;
+  }
+  const Bytes t(app1.begin() + 6, app1.end());
+  const bool le = t[0] == 'I';
+  auto u16 = [&](size_t o) -> uint32_t {
+    return o + 2 > t.size() ? 0u
+        : le ? (uint32_t)t[o] | (uint32_t)t[o + 1] << 8
+             : (uint32_t)t[o] << 8 | t[o + 1];
+  };
+  auto u32 = [&](size_t o) -> uint32_t {
+    return le ? u16(o) | u16(o + 2) << 16 : u16(o) << 16 | u16(o + 2);
+  };
+  const uint32_t ifd0 = u32(4);
+  const uint32_t ifd1 = u32(ifd0 + 2 + 12 * u16(ifd0));
+  if (ifd1 == 0 || ifd1 + 2 > t.size()) {
+    return 0;
+  }
+  for (uint32_t i = 0; i < u16(ifd1); i++) {
+    const size_t e = ifd1 + 2 + 12 * (size_t)i;
+    if (u16(e) == 0x0103) {
+      return (uint16_t)u16(e + 8);
+    }
+  }
+  return 0;
+}
+
+} // namespace
+
+/**
+ * A file's own TIFF TechNote 2 thumbnail (IFD1 Compression 7, one strip
+ * holding a whole JPEG) is read. Exif 2.3 defines only 1 and 6 for IFD1 and
+ * ExifTool's -validate calls a 7 there invalid, so the writer never makes
+ * one: untouched, the Exif goes back as it came (the caller's metadata, not
+ * the writer's choice); changed, the thumbnail is written as Exif's JPEG,
+ * Compression 6; and asking for 7 is refused before anything is written.
+ * Until 2026-11-30 `exif_thumbnail_format` = 7 wrote it.
+ */
+TEST(JpegThumbnailSave, ATechNote2ThumbnailIsReadAndRewrittenAsExifJpeg) {
+  const Source src;
+  std::vector<std::vector<Ent>> dirs = {
+      {ascii(0x010F, "Ghoti Test Camera"), lng(0x8769, 0xD101)},
+      {shrt(0xA001, 1)},
+      {shrt(0x0103, 7), lng(0x0111, 0xB10B),
+          lng(0x0117, (uint32_t)src.exif_jpeg.size())},
+  };
+  std::vector<uint32_t> offs;
+  const Bytes body = lay_out(dirs, 2, src.exif_jpeg, 8, offs);
+  Bytes p = {'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8};
+  p.insert(p.end(), body.begin(), body.end());
+  GIMG_Raster * m = raster_of(32, 16, &GIMG_PIXEL_RGBA8, 3);
+  const Bytes main = jpeg_of(m);
+  gimg_raster_destroy(m);
+  Bytes file = {0xFF, 0xD8};
+  const Bytes app1 = seg(0xE1, p);
+  file.insert(file.end(), app1.begin(), app1.end());
+  file.insert(file.end(), main.begin() + 2, main.end());
+  ASSERT_EQ(ifd1_compression(p), 7u) << "the fixture";
+
+  GIMG_Doc * doc = load(file);
+  ASSERT_NE(doc, nullptr);
+  ASSERT_EQ(gimg_doc_item_count(doc), 2u) << "the TechNote 2 thumbnail is read";
+  const std::vector<uint32_t> thumb = item_rgb(doc, 1);
+  EXPECT_EQ(thumb.size(), 64u) << "8 x 8";
+  {
+    const Bytes out = saved(doc, nullptr);
+    GIMG_Doc * again = load(out);
+    ASSERT_NE(again, nullptr);
+    EXPECT_EQ(blocks(again, GIMG_JPEG_RAW_APP1_EXIF),
+        blocks(doc, GIMG_JPEG_RAW_APP1_EXIF))
+        << "untouched, the file's own Exif as it came";
+    gimg_doc_destroy(again);
+  }
+  {
+    // A thumbnail form asked for re-encodes it: JPEG, Compression 6.
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.exif_thumbnail_quality = 90;
+    const Bytes out = saved(doc, &o);
+    GIMG_Doc * again = load(out);
+    ASSERT_NE(again, nullptr);
+    const std::vector<Bytes> ex = blocks(again, GIMG_JPEG_RAW_APP1_EXIF);
+    ASSERT_EQ(ex.size(), 1u);
+    EXPECT_EQ(ifd1_compression(ex[0]), 6u);
+    EXPECT_EQ(item_rgb(again, 1).size(), thumb.size()) << "the same 8 x 8";
+    EXPECT_TRUE(has(out, std::string("Ghoti Test Camera")));
+    gimg_doc_destroy(again);
+  }
+  {
+    // Changed in place: written from the raster, as Compression 6.
+    GIMG_Raster * r = gimg_item_raster(gimg_doc_item(doc, 1));
+    ASSERT_NE(r, nullptr);
+    static_cast<uint8_t *>(gimg_raster_pixels(r))[0] ^= 0x40;
+    const Bytes out = saved(doc, nullptr);
+    GIMG_Doc * again = load(out);
+    ASSERT_NE(again, nullptr);
+    const std::vector<Bytes> ex = blocks(again, GIMG_JPEG_RAW_APP1_EXIF);
+    ASSERT_EQ(ex.size(), 1u);
+    EXPECT_EQ(ifd1_compression(ex[0]), 6u);
+    EXPECT_EQ(gimg_doc_item_count(again), 2u);
+    gimg_doc_destroy(again);
+  }
+  {
+    // Asking for 7 is refused, with the reason, and writes nothing.
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.exif_thumbnail_format = 7u;
+    GIMG_Stream * out = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+    report.diagnostics = &d;
+    EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &o, &report), GIMG_ERR_INVALID);
+    ASSERT_EQ(d.count, 1u);
+    EXPECT_NE(std::string(d.items[0].recommended_action)
+                  .find("Exif 2.3 does not define"),
+        std::string::npos)
+        << d.items[0].recommended_action;
+    const void * data = nullptr;
+    size_t size = 0;
+    EXPECT_EQ(gimg_stream_output_buffer(out, &data, &size), GIMG_OK);
+    EXPECT_EQ(size, 0u);
+    gimg_diagnostics_destroy(&d);
+    gimg_stream_destroy(out);
+  }
+  gimg_doc_destroy(doc);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

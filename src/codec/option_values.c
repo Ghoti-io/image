@@ -161,13 +161,16 @@ const char * gimg_save_options_refusal(const GIMG_Save_Options * o) {
           (unsigned)GIMG_META_POLICY_COUNT
       ? "metadata_policy is not a GIMG_Meta_Policy: it is one of "
         "GIMG_META_PRESERVE_ALL to GIMG_META_KEEP_COMMON_ONLY"
+      : t == 7u
+      ? "exif_thumbnail_format is 7, TIFF TechNote 2's JPEG, which Exif 2.3 "
+        "does not define for a thumbnail: IFD1 is uncompressed (1) or JPEG "
+        "(6, also the default, 0)"
       : !(t == GIMG_EXIF_THUMB_FORMAT_DEFAULT ||
             t == GIMG_EXIF_THUMB_FORMAT_UNCOMPRESSED ||
-            t == GIMG_EXIF_THUMB_FORMAT_JPEG ||
-            t == GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG)
-      ? "exif_thumbnail_format is not 0, 1, 6 or 7: the Exif thumbnail is "
-        "the default (0, which is 6), uncompressed (1), JPEG (6) or TIFF "
-        "TechNote 2 JPEG (7)"
+            t == GIMG_EXIF_THUMB_FORMAT_JPEG)
+      ? "exif_thumbnail_format is not 0, 1 or 6: the Exif thumbnail is the "
+        "default (0, which is 6), uncompressed (1) or JPEG (6), the two "
+        "compressions Exif 2.3 defines for IFD1"
       : o->exif_thumbnail_quality > 100u
       ? "exif_thumbnail_quality is above 100: the thumbnail's JPEG quality "
         "runs from 1 to 100, and 0 asks for the default of 85"

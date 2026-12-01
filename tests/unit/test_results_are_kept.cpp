@@ -512,7 +512,10 @@ TEST(ResultsAreKept, AJpegProfileSplitOverSegmentsIsNeverLoadedWithoutItsLayout)
   for (uint8_t i = 1; i <= 2; i++) {
     std::vector<uint8_t> part = {'I', 'C', 'C', '_', 'P', 'R', 'O', 'F', 'I',
         'L', 'E', 0, i, 2};
-    part.insert(part.end(), 64u, (uint8_t)(0xA0 + i));
+    // Appended from a vector rather than by insert(pos, n, value), whose
+    // inlined fill GCC 16 at -O1 misreads as writing past the 14 bytes.
+    const std::vector<uint8_t> fill(64u, (uint8_t)(0xA0 + i));
+    part.insert(part.end(), fill.begin(), fill.end());
     chunks.push_back(0);
     chunks.push_back((uint8_t)part.size());
     chunks.insert(chunks.end(), part.begin(), part.end());

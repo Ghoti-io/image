@@ -629,7 +629,10 @@ writes it there again:
   behind it, which JFIF 1.02 gives for that; a JFXX one in its own form (a JPEG
   for 0x10; three bytes a pixel, 0x13, for 0x13 and for a palette one, 0x11,
   the same pixels), else in the other; Exif's in the form the options name
-  (JPEG by default), its IFD1 rebuilt inside the document's own Exif. One no
+  (JPEG by default, or uncompressed: the two forms Exif 2.3 defines for IFD1;
+  TIFF TechNote 2's Compression 7 is read but never written, and
+  `exif_thumbnail_format` = 7 is `GIMG_ERR_INVALID`), its IFD1 rebuilt inside
+  the document's own Exif. One no
   form holds - past 65,533 bytes in every form, or in a pixel format none
   takes - is left out and reported ("Items dropped: a thumbnail no JFIF or
   JFXX segment can hold ...", "... a thumbnail Exif's IFD1 cannot hold ...").

@@ -111,6 +111,12 @@ inline std::vector<uint8_t> make_exif_with_gps(bool little_endian = true) {
  * The two halves here are cut from a real JPEG at its SOS marker, so a correct
  * reassembly reproduces that file byte for byte - which is a far stronger
  * check than "the output starts with FFD8".
+ *
+ * Empty @p tables leaves JPEGTables out, and the strip is then a whole JPEG
+ * stream of its own - the other shape such a thumbnail takes, which a reader
+ * hands on as it is. This library reads both and writes neither (Exif 2.3
+ * defines only Compression 1 and 6 for IFD1), so a test that needs one in a
+ * file builds it here.
  */
 inline std::vector<uint8_t> make_exif_with_tiff_jpeg_thumbnail(
     const std::vector<uint8_t> & tables, const std::vector<uint8_t> & strip) {
@@ -125,10 +131,11 @@ inline std::vector<uint8_t> make_exif_with_tiff_jpeg_thumbnail(
     u16(tag); u16(type); u32(count); u32(val);
   };
 
-  // Layout: header(8) IFD0(2 + 0*12 + 4) IFD1(2 + 4*12 + 4) tables strip
+  // Layout: header(8) IFD0(2 + 0*12 + 4) IFD1(2 + n*12 + 4) tables strip
+  const uint16_t n = tables.empty() ? 3u : 4u;
   const uint32_t ifd0_off = 8u;
   const uint32_t ifd1_off = ifd0_off + 2u + 4u;
-  const uint32_t tables_off = ifd1_off + 2u + 4u * 12u + 4u;
+  const uint32_t tables_off = ifd1_off + 2u + (uint32_t)n * 12u + 4u;
   const uint32_t strip_off = tables_off + (uint32_t)tables.size();
 
   e.push_back('I'); e.push_back('I');
@@ -136,7 +143,7 @@ inline std::vector<uint8_t> make_exif_with_tiff_jpeg_thumbnail(
   u32(ifd0_off);
   u16(0);                 // IFD0: no entries...
   u32(ifd1_off);          // ...and IFD1 follows.
-  u16(4);                 // IFD1: four entries, tags ascending.
+  u16(n);                 // IFD1: tags ascending.
   // Compression = 7 is inline and left-justified, so it is two bytes and two
   // of padding - not a 32-bit 7.
   u16(0x0103u); u16(3u); u32(1u);
@@ -144,8 +151,9 @@ inline std::vector<uint8_t> make_exif_with_tiff_jpeg_thumbnail(
   entry(0x0111u, 4u, 1u, strip_off);
   entry(0x0117u, 4u, 1u,
       (uint32_t)strip.size());
-  entry(0x015Bu, 7u,
-      (uint32_t)tables.size(), tables_off);
+  if (!tables.empty()) {
+    entry(0x015Bu, 7u, (uint32_t)tables.size(), tables_off);
+  }
   u32(0);                 // no IFD2
   e.insert(e.end(), tables.begin(), tables.end());
   e.insert(e.end(), strip.begin(), strip.end());

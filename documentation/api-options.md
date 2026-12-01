@@ -226,8 +226,8 @@ given option costs in a real file.
 | `metadata_policy` | **GIMG_Meta_Policy** — which metadata to write (see @ref api_options_meta_policy). |
 | `png_interlaced` | For PNG: `0` = non-interlaced (default), `1` = Adam7 interlaced. |
 | `jpeg_quality` | For JPEG: `1`–`100` (100 = finest). `0` = unspecified, codec default (85). 101 and above are `GIMG_ERR_INVALID` (they were clamped to 100 until 2026-11). Ignored by a lossless frame, which reconstructs exactly. Ignored by other codecs. |
-| `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1`, `6`, `7`. A loaded JPEG's own Exif thumbnail, unchanged, is written as it came unless this or `exif_thumbnail_quality` is set (see @ref format_jpeg "JPEG", Saving thumbnails). |
-| `exif_thumbnail_quality` | Thumbnail JPEG quality `1`–`100` when the format is 6 or 7; `0` = default (85). |
+| `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1` (uncompressed) or `6` (JPEG), the two Exif 2.3 defines for IFD1 (4.6.5). `7`, TIFF TechNote 2's JPEG, is `GIMG_ERR_INVALID`: Exif does not define it for a thumbnail, and ExifTool's `-validate` calls such an IFD1 invalid, so the writer does not make one (a file's own Compression 7 thumbnail is still read). Until 2026-11-30 it was written, and `GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG` named it. A loaded JPEG's own Exif thumbnail, unchanged, is written as it came unless this or `exif_thumbnail_quality` is set (see @ref format_jpeg "JPEG", Saving thumbnails). |
+| `exif_thumbnail_quality` | Thumbnail JPEG quality `1`–`100` when the format is 6; `0` = default (85). |
 
 **JPEG.** Ignored by other codecs.
 
@@ -460,7 +460,7 @@ pair. There are two kinds (see @ref api_options_values).
 `gimg_doc_save()` before any writer runs, for every format - `codec_name` is
 the format named in the call. Every field with a defined set or range is
 checked: `metadata_policy` past the last `GIMG_Meta_Policy`;
-`exif_thumbnail_format` other than 0, 1, 6 and 7; `exif_thumbnail_quality`
+`exif_thumbnail_format` other than 0, 1 and 6 (7 with a sentence of its own); `exif_thumbnail_quality`
 and `jpeg_quality` above 100; `jpeg_chroma_subsampling`, `png_palette`,
 `bmp_wrapper`, `ico_payload`, `tiff_bigtiff` and `jpeg_abbreviated` above 2;
 `jpeg_fdct_method`, `jpeg_quant_method`, `bmp_palette`, `bmp_rle`,
