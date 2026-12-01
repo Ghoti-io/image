@@ -485,6 +485,14 @@ TEST(ColorOnSave, JpegSaysNothingFalseAndReportsWhatItCannotSay) {
   sweep("jpeg", &GIMG_PIXEL_RGBA8);
 }
 
+TEST(ColorOnSave, BmpSaysNothingFalseAndReportsWhatItCannotSay) {
+  sweep("bmp", &GIMG_PIXEL_RGBA8);
+}
+
+TEST(ColorOnSave, AGrayBmpSaysNothingFalseEither) {
+  sweep("bmp", &GIMG_PIXEL_GRAY8);
+}
+
 // ---------------------------------------------------------------------------
 // PNG
 // ---------------------------------------------------------------------------
@@ -641,6 +649,173 @@ TEST(ColorOnSave, PngGivesPrimariesWithNoWhiteTheirSpacesWhite) {
   EXPECT_EQ(be32(&chrm[0]), 31270u);
   EXPECT_EQ(be32(&chrm[4]), 32900u);
   EXPECT_EQ(color_warnings(s), 0u);
+}
+
+// ---------------------------------------------------------------------------
+// BMP
+// ---------------------------------------------------------------------------
+
+namespace {
+
+uint32_t le32(const Bytes & b, size_t at) {
+  return at + 4 <= b.size()
+      ? (uint32_t)b[at] | ((uint32_t)b[at + 1] << 8) |
+          ((uint32_t)b[at + 2] << 16) | ((uint32_t)b[at + 3] << 24)
+      : 0u;
+}
+
+/** A BMP's DIB header size and, for a V4 or V5 one, its bV4CSType as the
+ * four characters it is ("sRGB", "MBED", ...), or a number. */
+std::string bmp_color_header(const Bytes & bmp) {
+  const uint32_t dib = le32(bmp, 14);
+  if (dib < 108u) {
+    return std::to_string(dib);
+  }
+  const uint32_t cs = le32(bmp, 14 + 56);
+  if (cs == 0u) {
+    return std::to_string(dib) + " calibrated";
+  }
+  std::string four;
+  for (int i = 3; i >= 0; i--) {
+    four += (char)((cs >> (i * 8)) & 0xFFu);
+  }
+  return std::to_string(dib) + " " + four;
+}
+
+} // namespace
+
+/**
+ * The defect, in BMP: LCS_sRGB was written whenever the transfer was the sRGB
+ * curve, so a Display P3 or BT.2020 raster was saved as sRGB and read back as
+ * sRGB with no warning. A calibrated header states the primaries (it has no
+ * white point and its gamma is a power, so the sRGB curve needs a profile,
+ * which libs/color builds for neither gamut), and the rest is reported. sRGB
+ * itself is the control.
+ */
+TEST(ColorOnSave, BmpWritesAWideGamutWithTheSrgbCurveAsItsPrimariesNotSrgb) {
+  for (GCOL_Primaries p : {GCOL_PRIMARIES_DISPLAY_P3, GCOL_PRIMARIES_BT2020}) {
+    SCOPED_TRACE((int)p);
+    const Saved s = save(
+        raster_stating(describe(p, GCOL_TRANSFER_SRGB), &GIMG_PIXEL_RGBA8),
+        "bmp");
+    ASSERT_EQ(s.result, GIMG_OK);
+    const ReadBack rb = read_back(s.file);
+    ASSERT_TRUE(rb.ok);
+    if (rb.had_profile) {
+      // libs/color has learnt to build this gamut's profile: it is embedded.
+      EXPECT_EQ(bmp_color_header(s.file), "124 MBED");
+      EXPECT_EQ(color_warnings(s), 0u);
+      continue;
+    }
+    EXPECT_EQ(bmp_color_header(s.file), "108 calibrated");
+    EXPECT_EQ(gcol_gamut_identify(&rb.info.gamut, 0), p);
+    EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_UNKNOWN);
+    EXPECT_EQ(color_warnings(s), 1u) << "the curve is reported";
+  }
+  const Saved srgb = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                             GCOL_TRANSFER_SRGB),
+                              &GIMG_PIXEL_RGBA8),
+      "bmp");
+  EXPECT_EQ(bmp_color_header(srgb.file), "108 sRGB") << "the control";
+  EXPECT_EQ(color_warnings(srgb), 0u);
+}
+
+/**
+ * A model only a profile states - Adobe RGB with the sRGB curve - goes in a
+ * V5 header as an embedded profile built for it (it used to go out as Adobe's
+ * endpoints with no gamma, the curve lost in silence). A model the calibrated
+ * header states whole stays one: a named gamut, whose white the reader takes
+ * back from the name, with a gamma.
+ */
+TEST(ColorOnSave, BmpEmbedsABuiltProfileOnlyWhenTheHeaderCannotSayIt) {
+  const Saved a = save(raster_stating(describe(GCOL_PRIMARIES_ADOBE_RGB,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "bmp");
+  EXPECT_EQ(bmp_color_header(a.file), "124 MBED");
+  const ReadBack rb = read_back(a.file);
+  EXPECT_TRUE(rb.had_profile);
+  EXPECT_EQ(gcol_gamut_identify(&rb.info.gamut, 0), GCOL_PRIMARIES_ADOBE_RGB);
+  EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_SRGB);
+  EXPECT_EQ(color_warnings(a), 0u);
+
+  const Saved b = save(raster_stating(describe(GCOL_PRIMARIES_ADOBE_RGB,
+                                          GCOL_TRANSFER_GAMMA, 2.2),
+                           &GIMG_PIXEL_RGBA8),
+      "bmp");
+  EXPECT_EQ(bmp_color_header(b.file), "108 calibrated");
+  EXPECT_EQ(color_warnings(b), 0u);
+
+  // An unnamed gamut's white has nowhere to go and no profile is built for
+  // it: the endpoints and the gamma are written, and the white reported.
+  GCOL_Color_Info custom =
+      describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_GAMMA, 2.2);
+  custom.gamut = custom_gamut();
+  custom.primaries_stated = true;
+  custom.white_stated = true;
+  const Saved c = save(raster_stating(custom, &GIMG_PIXEL_RGBA8), "bmp");
+  EXPECT_EQ(bmp_color_header(c.file), "108 calibrated");
+  EXPECT_EQ(color_warnings(c), 1u);
+}
+
+/**
+ * RLE24 and Huffman 1D live in an OS/2 header, which has no colour fields.
+ * Choosing one dropped the colour header and an embedded profile without a
+ * word; it is reported now. A raster stating nothing is the control.
+ */
+TEST(ColorOnSave, BmpReportsTheColourAnOs2HeaderCannotHold) {
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.bmp_rle = GIMG_BMP_RLE_AUTO;
+  opts.bmp_allow_rle24 = 1;
+  opts.bmp_palette = GIMG_BMP_PALETTE_NEVER; // RLE24 is for true colour.
+  for (bool stated : {true, false}) {
+    SCOPED_TRACE(stated);
+    // Opaque and flat, so the RLE24 rows come out smaller and are taken.
+    GIMG_Raster * r = raster_stating(
+        stated ? describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA, 2.2)
+               : describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_UNKNOWN),
+        &GIMG_PIXEL_RGBA8);
+    ASSERT_NE(r, nullptr);
+    uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(r));
+    for (size_t i = 3; i < gimg_raster_stride_bytes(r) * 16u; i += 4) {
+      px[i] = 0xFF;
+    }
+    const Saved s = save(r, "bmp", GIMG_META_PRESERVE_ALL, &opts);
+    ASSERT_EQ(s.result, GIMG_OK);
+    ASSERT_EQ(le32(s.file, 14 + 16), 4u) << "RLE24 was chosen";
+    EXPECT_EQ(color_warnings(s), stated ? 1u : 0u)
+        << (s.said.empty() ? std::string() : s.said[0]);
+  }
+}
+
+/**
+ * A BI_JPEG or BI_PNG wrapper's payload is saved by that format's writer from
+ * a copy of the raster, in a save of its own whose report the wrapper threw
+ * away, so a JPEG payload that could carry no profile for a Display P3 raster
+ * lost it in silence. The nested save's colour loss is the wrapper's now; a
+ * PNG payload, which states it (cICP), reports nothing.
+ */
+TEST(ColorOnSave, BmpReportsTheColourItsWrappedPayloadDropped) {
+  for (uint8_t wrapper : {(uint8_t)GIMG_BMP_WRAPPER_JPEG,
+           (uint8_t)GIMG_BMP_WRAPPER_PNG}) {
+    SCOPED_TRACE((int)wrapper);
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.bmp_wrapper = wrapper;
+    GIMG_Raster * r = raster_stating(
+        describe(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_SRGB),
+        &GIMG_PIXEL_RGBA8);
+    ASSERT_NE(r, nullptr);
+    uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(r));
+    for (size_t i = 3; i < gimg_raster_stride_bytes(r) * 16u; i += 4) {
+      px[i] = 0xFF;
+    }
+    const Saved s = save(r, "bmp", GIMG_META_PRESERVE_ALL, &opts);
+    ASSERT_EQ(s.result, GIMG_OK);
+    const bool jpeg_builds_p3 =
+        wrapper == GIMG_BMP_WRAPPER_JPEG && read_back(s.file).had_profile;
+    EXPECT_EQ(color_warnings(s),
+        wrapper == GIMG_BMP_WRAPPER_JPEG && !jpeg_builds_p3 ? 1u : 0u);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -836,6 +1011,67 @@ TEST(ColorOnSave, PngReadersReadEachFileAsTheRasterDescribedIt) {
   EXPECT_TRUE(has(pil, "srgb_curve.png False None 0.45455 0")) << pil;
   EXPECT_TRUE(has(pil, "adobe_srgb.png False None None 988")) << pil;
   EXPECT_TRUE(has(pil, "srgb.png True None None 0")) << pil << "the control";
+}
+
+/**
+ * What exiftool and ImageMagick read the BMP files as (Pillow, GdkPixbuf and
+ * netpbm do not report a BMP's colour). Before, the Display P3 file said
+ * LCS_sRGB, and both read sRGB; now both read its calibrated endpoints as the
+ * P3 primaries, and the Adobe RGB file with the sRGB curve as an embedded
+ * profile describing itself as Adobe RGB. The sRGB file is the control.
+ */
+TEST(ColorOnSave, BmpReadersReadEachFileAsTheRasterDescribedIt) {
+  for (const char * ref : {"exiftool", "imagemagick"}) {
+    if (!oracle_gate::reachable(ref)) {
+      GTEST_SKIP() << "the sentinel for " << ref << " has failed the run";
+    }
+  }
+  struct F {
+    const char * name;
+    GCOL_Color_Info ci;
+  };
+  const F files[] = {
+      {"p3_srgb.bmp", describe(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_SRGB)},
+      {"adobe_srgb.bmp", describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_SRGB)},
+      {"adobe_g22.bmp",
+          describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA, 2.2)},
+      {"srgb.bmp", describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB)},
+  };
+  std::vector<std::string> paths;
+  for (const F & f : files) {
+    const Saved s = save(raster_stating(f.ci, &GIMG_PIXEL_RGBA8), "bmp");
+    ASSERT_EQ(s.result, GIMG_OK) << f.name;
+    paths.push_back(put(f.name, s.file));
+  }
+  std::vector<std::string> ex = {"exiftool", "-a", "-G1", "-s"};
+  ex.insert(ex.end(), paths.begin(), paths.end());
+  const auto et = sections(ask("exiftool", ex, paths, "bmp"), "======== ");
+  ASSERT_EQ(et.size(), 4u) << "exiftool read every file";
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.bmp"), "File", "ColorSpace"),
+      "Calibrated RGB");
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.bmp"), "File", "RedEndpoint"),
+      "0.680000 0.320000 0.000000");
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.bmp"), "File", "GammaRed"), "0");
+  EXPECT_EQ(exif_tag(et.at("adobe_srgb.bmp"), "File", "ColorSpace"),
+      "Embedded Color Profile");
+  EXPECT_EQ(exif_tag(et.at("adobe_srgb.bmp"), "ICC_Profile", "ProfileDescription"),
+      "Adobe RGB (1998)");
+  EXPECT_EQ(exif_tag(et.at("adobe_g22.bmp"), "File", "GammaRed"), "2.2");
+  EXPECT_EQ(exif_tag(et.at("srgb.bmp"), "File", "ColorSpace"), "sRGB")
+      << "the control";
+
+  std::vector<std::string> im = {"magick", "identify", "-verbose"};
+  im.insert(im.end(), paths.begin(), paths.end());
+  const auto ims = sections(ask("imagemagick", im, paths, "bmp"), "  Filename: ");
+  ASSERT_EQ(ims.size(), 4u) << "ImageMagick read every file";
+  for (const auto & [name, text] : ims) {
+    SCOPED_TRACE(name);
+    EXPECT_FALSE(has(text, "arning"));
+  }
+  EXPECT_TRUE(has(ims.at("p3_srgb.bmp"), "red primary: (0.68,0.32"));
+  EXPECT_TRUE(has(ims.at("p3_srgb.bmp"), "green primary: (0.265,0.69"));
+  EXPECT_TRUE(has(ims.at("adobe_srgb.bmp"), "icc:description: Adobe RGB (1998)"));
+  EXPECT_TRUE(has(ims.at("srgb.bmp"), "red primary: (0.64,0.33")) << "control";
 }
 
 int main(int argc, char ** argv) {

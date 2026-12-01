@@ -1537,9 +1537,11 @@ TEST(BmpEncode, LinearIsWrittenAsAGammaOfOne) {
 TEST(BmpEncode, AnIntentOtherThanPerceptualNeedsAV5Header) {
   // bV5Intent is the only V5-only field this writer has anything to put in,
   // so it is what decides between the two header versions when there is no
-  // profile.
+  // profile. The whole of sRGB, which LCS_sRGB states: the sRGB curve alone
+  // is not sRGB, and a BMP has no way to state it alone.
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
+  (void)gcol_color_info_set_gamut(&color, GCOL_PRIMARIES_SRGB);
   color.transfer = GCOL_TRANSFER_SRGB;
   color.intent = GCOL_INTENT_SATURATION;
   GIMG_Raster * raster = colored_raster(color);
@@ -1713,6 +1715,7 @@ TEST(BmpEncode, AnOverLargeProfileDoesNotSuppressTheRestOfTheColor) {
       test_icc_profile(GIMG_METADATA_SIZE_DEFAULT + 1u);
   GCOL_Color_Info color;
   gcol_color_info_default(&color);
+  (void)gcol_color_info_set_gamut(&color, GCOL_PRIMARIES_SRGB);
   color.transfer = GCOL_TRANSFER_SRGB;
   color.intent = GCOL_INTENT_SATURATION;
   color.icc_bytes = profile.data();

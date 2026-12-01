@@ -89,6 +89,17 @@ void gimg_save_loss_end(gimg_save_loss_t * scope) {
     scope->outer->refusal = scope->refusal;
     scope->outer->refusal_result = scope->refusal_result;
   }
+  // A nested save writes a copy of the enclosing save's raster (the BMP
+  // writer's JPEG or PNG payload), so the colour that raster states and the
+  // nested writer could not carry is the enclosing save's loss too. It used
+  // to stay in the nested save's report, which the wrapper discards.
+  const uint32_t icc = UINT32_C(1) << (unsigned)GIMG_LOSS_ICC;
+  if (scope->outer && (scope->noted & icc)) {
+    scope->outer->noted |= icc;
+    if (!scope->outer->reason[GIMG_LOSS_ICC]) {
+      scope->outer->reason[GIMG_LOSS_ICC] = scope->reason[GIMG_LOSS_ICC];
+    }
+  }
 }
 
 void gimg_save_refuse(GIMG_Result result, const char * reason) {

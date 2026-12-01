@@ -72,9 +72,13 @@ bool gimg_color_stated_gamut(const GCOL_Color_Info * info, GCOL_Gamut * out) {
   if (info->white_stated) {
     return true;
   }
+  // gcol_gamut_identify() compares primaries alone for a white of {0, 0}.
+  GCOL_Gamut primaries = info->gamut;
+  primaries.white.x = 0.0;
+  primaries.white.y = 0.0;
   GCOL_Gamut named;
   if (!gcol_gamut_named(
-          gcol_gamut_identify(&info->gamut, GCOL_GAMUT_TOLERANCE_DEFAULT),
+          gcol_gamut_identify(&primaries, GCOL_GAMUT_TOLERANCE_DEFAULT),
           &named)) {
     return false;
   }

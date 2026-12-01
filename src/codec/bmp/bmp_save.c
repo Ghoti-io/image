@@ -729,6 +729,29 @@ typedef struct {
   size_t profile_bytes;     ///< Its length; 0 when there is none.
 } bmp_plan_t;
 
+/** The sentence for a description a BMP header states in part or not at
+ * all (gimg_bmp_color_plan()). */
+#define GIMG_BMP_COLOR_DROPPED                                                \
+  "Color description dropped: a BMP states color as LCS_sRGB, as calibrated " \
+  "endpoints with no white point and a power-curve gamma, or as an "          \
+  "embedded ICC profile, and none of these could state all the raster says"
+
+/** The sentence for a description an OS/2 header has no room for. */
+#define GIMG_BMP_COLOR_OS2                                                    \
+  "Color description dropped: the OS/2 header that RLE24 and Huffman 1D "    \
+  "need (bmp_allow_rle24, bmp_allow_huffman) has no color fields"
+
+/** The plan's colour gone, for an OS/2 header that has nowhere to put it:
+ * reported when there was any. */
+static void bmp_os2_drops_color(
+    bmp_plan_t * plan, const gimg_bmp_color_plan_t * color) {
+  if (color->dib_size > 0u) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_BMP_COLOR_OS2);
+  }
+  plan->profile = NULL;
+  plan->profile_bytes = 0;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report) {
@@ -861,6 +884,8 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
   unsigned char * row_buffer = NULL;
   unsigned char * encoded = NULL;
   bmp_color_table_t * table = NULL;
+  gimg_bmp_color_plan_t color_plan;
+  memset(&color_plan, 0, sizeof(color_plan));
 
   const GIMG_Pixel_Format * format = gimg_raster_format(raster);
   if (!bmp_format_supported(format)) {
@@ -945,28 +970,24 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
       const GCOL_Color_Info * color = gimg_raster_color_info_const(raster);
       if (color && color->icc_bytes &&
           color->icc_size > GIMG_METADATA_SIZE_DEFAULT) {
-        // gimg_bmp_color_to_header embeds nothing past this ceiling (it is
-        // the one a reader of this library holds a profile to), so a larger
+        // gimg_bmp_color_plan() embeds nothing past this ceiling (it is the
+        // one a reader of this library holds a profile to), so a larger
         // profile left the file without a word.
         gimg_save_loss_note_reason(GIMG_LOSS_ICC,
             "ICC profile dropped: larger than the 4 MiB the BMP writer "
             "embeds");
       }
-      uint32_t color_dib = gimg_bmp_color_to_header(color, plan.color_tail);
-      if (color_dib > plan.dib_size) {
-        plan.dib_size = color_dib;
-        // Whether a profile is to be embedded is what the header itself now
-        // says, not what the raster carries: the two differ when the profile
-        // is past what this codec will embed, and reading the decision back
-        // from the tail keeps one answer rather than two that could drift.
-        unsigned char * cs = plan.color_tail + GIMG_BMP_V4_CS_TYPE_AT;
-        uint32_t cs_type = (uint32_t)cs[0] | ((uint32_t)cs[1] << 8) |
-            ((uint32_t)cs[2] << 16) | ((uint32_t)cs[3] << 24);
-        if (cs_type == GIMG_BMP_PROFILE_EMBEDDED) {
-          const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
-          plan.profile = ci->icc_bytes;
-          plan.profile_bytes = ci->icc_size;
-        }
+      result = gimg_bmp_color_plan(color, alloc, plan.color_tail, &color_plan);
+      if (result != GIMG_OK) {
+        goto done;
+      }
+      if (color_plan.dropped) {
+        gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_BMP_COLOR_DROPPED);
+      }
+      if (color_plan.dib_size > plan.dib_size) {
+        plan.dib_size = color_plan.dib_size;
+        plan.profile = color_plan.profile;
+        plan.profile_bytes = color_plan.profile_size;
       }
     }
 
@@ -1030,9 +1051,9 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
           plan.os2 = true;
           plan.dib_size = GIMG_BMP_OS2V2_MAX_SIZE;
           // The OS/2 header has no colour fields, so there is nothing for an
-          // appended profile to be pointed at from.
-          plan.profile = NULL;
-          plan.profile_bytes = 0;
+          // appended profile to be pointed at from, and what the colour
+          // header would have said is lost: reported, not left out in silence.
+          bmp_os2_drops_color(&plan, &color_plan);
           plan.compression = GIMG_BMP_OS2_HUFFMAN1D;
           plan.pixel_bytes = encoded_size;
         }
@@ -1099,10 +1120,8 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
           use_rle = true;
           plan.os2 = true;
           plan.dib_size = GIMG_BMP_OS2V2_MAX_SIZE;
-          // The OS/2 header has no colour fields, so there is nothing for an
-          // appended profile to be pointed at from.
-          plan.profile = NULL;
-          plan.profile_bytes = 0;
+          // As for Huffman 1D above.
+          bmp_os2_drops_color(&plan, &color_plan);
           plan.compression = GIMG_BMP_OS2_RLE24;
           plan.pixel_bytes = encoded_size;
         }
@@ -1318,6 +1337,7 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
   }
 
 done:
+  gimg_free(alloc, color_plan.built);
   gimg_free(alloc, row_buffer);
   gimg_free(alloc, encoded);
   gimg_free(alloc, table);

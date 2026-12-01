@@ -298,29 +298,53 @@ The form follows the raster and the caller's options, in this order:
 ### Color on save
 
 A BMP says what its samples mean only in the header, so stating a color space
-means writing a longer one. The version is chosen by what there is to say -
-the inverse of the read above, and bounded the same way: only what
-`GCOL_Color_Info` holds is written, and a color this model cannot state
-produces no color header at all rather than the nearest thing it can say.
+means writing a longer one. Only what is true is stated, preferring what says
+all of it, and what no header can say is reported. The first row that applies
+is written:
 
 | Raster's `GCOL_Color_Info` | Header | What it carries |
 |---|---|---|
 | An ICC profile is attached | `BITMAPV5HEADER` (124) | `bV5CSType` = `PROFILE_EMBEDDED`, the profile after the pixel data, `bV5ProfileData` and `bV5ProfileSize` locating it |
-| `transfer` is sRGB | `BITMAPV4HEADER` (108) | `bV4CSType` = `LCS_sRGB` |
-| A stated gamut, or a gamma, or linear | `BITMAPV4HEADER` (108) | `LCS_CALIBRATED_RGB`, the endpoints as xyY chromaticities, the gamma in 16.16 on all three channels |
+| The whole of sRGB: primaries and white that `gcol_gamut_identify()` names sRGB, and the sRGB transfer | `BITMAPV4HEADER` (108) | `bV4CSType` = `LCS_sRGB` |
+| What the calibrated fields state whole: primaries with no white, or a gamut `gcol_gamut_identify()` names (whose white the reader takes back from the name); a power curve (gamma, or linear) or none | `BITMAPV4HEADER` (108) | `LCS_CALIBRATED_RGB`, the endpoints as xyY chromaticities, the gamma in 16.16 on all three channels |
+| A model only a profile states, which `gimg_color_icc_synthesize()` builds (read back and used only when it states the raster's model): Adobe RGB with the sRGB curve, say | `BITMAPV5HEADER` (124) | `PROFILE_EMBEDDED`, holding the built profile |
+| Anything else that states something | `BITMAPV4HEADER` (108) | `LCS_CALIBRATED_RGB` with what the fields can state, and one warning in the save report |
 | Any of the above with an intent other than perceptual | `BITMAPV5HEADER` (124) | as above plus `bV5Intent`; that field exists only in a V5 header |
-| None of the above | `BITMAPINFOHEADER` (40), or `BITMAPV3INFOHEADER` (56) when alpha needs masks | nothing about color |
+| Nothing stated | `BITMAPINFOHEADER` (40), or `BITMAPV3INFOHEADER` (56) when alpha needs masks | nothing about color |
 
 Either half of a calibrated header may be left at zero. A triple of zeros does
 not sum to one and so reads back as an unnamed gamut; a gamma of zero reads
 back as no transfer stated. Saying only the half that is known beats inventing
 the other.
 
-`LCS_sRGB` asserts the whole of sRGB, its transfer curve included, so it takes
-the *transfer* actually saying so rather than the primaries - the same rule
-the PNG writer applies to its `sRGB` chunk, and for the same reason:
+`LCS_sRGB` asserts the whole of sRGB: its primaries, its white and its curve.
 bmpsuite's `g/pal8v4.bmp` names sRGB's primaries with a gamma of 2.2 and is
-not an sRGB image.
+not an sRGB image; neither is Display P3 or BT.2020 with the sRGB curve.
+**Until 2026-11-30 the writer chose `LCS_sRGB` whenever the transfer was the
+sRGB curve**, so a Display P3 raster - whose own transfer is that curve - was
+saved as sRGB and read back as sRGB, by this library, ExifTool and
+ImageMagick alike, without a word. It is now written as calibrated endpoints
+naming the P3 primaries (ExifTool: "Calibrated RGB", red endpoint 0.68 0.32;
+ImageMagick: red primary (0.68, 0.32)), with no gamma, because `bV4Gamma` is a
+power and the sRGB curve is not one, and libs/color builds no profile for
+Display P3 or BT.2020 to embed; the curve is reported dropped. The sRGB curve
+with no gamut is reported for the same reason; it used to be written as
+`LCS_sRGB`, stating primaries the raster never had.
+
+**What cannot be stated is reported** under the ICC profile row of the save
+report (@ref api_options_save_loss): *"Color description dropped: a BMP states
+color as LCS_sRGB, as calibrated endpoints with no white point and a
+power-curve gamma, or as an embedded ICC profile, and none of these could state
+all the raster says"* - a white point the primaries do not name (the endpoints
+carry none), a curve other than a power (the sRGB curve, BT.709's, BT.1886, PQ,
+HLG) with no profile, a white point alone. The OS/2 header that
+`bmp_allow_rle24` and `bmp_allow_huffman` write has no color fields at all, and
+a save that takes one with a color planned now reports it (*"... the OS/2
+header that RLE24 and Huffman 1D need ... has no color fields"*); it used to
+drop the color header and any profile in silence. A `bmp_wrapper` payload is
+saved by the JPEG or PNG writer from a copy of the raster, in a save of its
+own: what that writer reports dropped of the color is reported by this save
+too (it was lost with the nested save's report).
 
 `bV4Gamma` is 16.16 fixed point and so states nothing above 65535. A gamma
 outside 0.01 to 100 goes unsaid, as PNG's `gAMA` leaves one out: it is one the
@@ -374,7 +398,7 @@ adding or restricting features.
 | **RLE** | RLE8, RLE4 and RLE24: encoded runs, absolute runs padded to 16 bits, end-of-line, end-of-bitmap, delta. Overhanging runs are clipped | An absolute run or a delta that runs off the end of the data &rarr; `GIMG_ERR_CORRUPT`. RLE data needs a sized stream, since its length is not predictable from the header and it is taken from `bfOffBits` to the end of the file; an unsized stream &rarr; `GIMG_ERR_UNSUPPORTED` |
 | **Embedded streams** | `BI_JPEG` and `BI_PNG` are loaded through that format's own codec and decoded by it, with the caller's load options unchanged | The payload goes to the codec the header named, never to the prober, so a wrapper cannot nest. A payload that is not of that format &rarr; that codec's error |
 | **64 bits per pixel** | `BI_RGB` only, BGRA of s2.13 fixed point in linear light; each sample goes through the sRGB transfer function to reach the 8-bit raster | Microsoft publishes no specification for it; what is implemented is what bmplib and GIMP agree on, pinned by `q/rgba64.bmp` and `bmp_4x1_rgba64.bmp`. Any compression other than `BI_RGB` at 64bpp &rarr; `GIMG_ERR_CORRUPT`: no channel mask can describe a sample that is not an integer. Samples outside 0.0 to 1.0, which s2.13 can hold, clamp |
-| **Color** | V4: `LCS_sRGB`, `LCS_WINDOWS_COLOR_SPACE`, `LCS_CALIBRATED_RGB` endpoints and gammas. V5: `bV5Intent`, `PROFILE_EMBEDDED`, and `PROFILE_LINKED` as a reported path | `PROFILE_LINKED` names a file, which is never opened here: the path is reported as `icc_linked_path` and a caller's `icc_resolver` may supply the bytes, which are then held to the same ceiling an embedded profile is. A path longer than 4096 bytes is not a path and is ignored. A gamut matching neither sRGB nor Adobe RGB, or three gammas that disagree, leaves that field unknown rather than approximated. A profile running past the end of the file, or exceeding `max_memory`, yields no profile rather than no image |
+| **Color** | V4: `LCS_sRGB`, `LCS_WINDOWS_COLOR_SPACE`, `LCS_CALIBRATED_RGB` endpoints and gammas. V5: `bV5Intent`, `PROFILE_EMBEDDED`, and `PROFILE_LINKED` as a reported path | `PROFILE_LINKED` names a file, which is never opened here: the path is reported as `icc_linked_path` and a caller's `icc_resolver` may supply the bytes, which are then held to the same ceiling an embedded profile is. A path longer than 4096 bytes is not a path and is ignored. Endpoints are kept as the chromaticities they state, named or not; three gammas that disagree leave the transfer unknown rather than approximated. A profile running past the end of the file, or exceeding `max_memory`, yields no profile rather than no image |
 | **Resolution** | `biXPelsPerMeter` / `biYPelsPerMeter` read into and written from the document's common metadata | Both axes must be stated: one alone describes a pixel's shape rather than its size. A negative value reads as "not stated". A negative field or one axis alone is a load warning, and refused under strict |
 | **Metadata not carried** | Only the resolution (`biXPelsPerMeter`) and the colour space with an embedded profile (up to 4 MiB; a larger profile is left out and reported), under the policies that keep common metadata | Exif, XMP, comments, text, the description, a loop count, frame delays and every item after the first have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). A `BI_JPEG` or `BI_PNG` wrapper is saved from a bare raster, so it carries no resolution and that is reported too |
 | **Document shape** | One item, decoded to `GIMG_PIXEL_RGBA8`; an OS/2 `BA` container is as many items as it holds entries | A plain BMP holds a single image, so an item index above 0 &rarr; `GIMG_ERR_UNSUPPORTED`. The `BA` exception is real: its entries are one picture rendered for different displays, and which to use is the caller's choice, not this codec's |

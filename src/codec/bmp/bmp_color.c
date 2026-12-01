@@ -57,6 +57,7 @@
 
 #include "../../core/alloc_internal.h"
 #include "../../core/color_desc_internal.h"
+#include "../../core/color_save_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "bmp_internal.h"
@@ -387,11 +388,12 @@ uint32_t gimg_bmp_color_to_header(
   }
 
   bool said_something = false;
-  if (info->transfer == GCOL_TRANSFER_SRGB) {
-    // LCS_sRGB asserts the whole of sRGB, its transfer curve included, so it
-    // takes the transfer actually saying so - the same rule the PNG writer
-    // applies to its sRGB chunk, and for the same reason: a file naming
-    // sRGB's primaries with some other curve is not an sRGB image.
+  if (gimg_color_is_srgb(info)) {
+    // LCS_sRGB asserts the whole of sRGB: its primaries, its white and its
+    // curve - the same rule the PNG writer applies to its sRGB chunk. A file
+    // naming sRGB's primaries with some other curve is not an sRGB image, and
+    // neither is Display P3 or BT.2020 with the sRGB curve, which this used
+    // to write as LCS_sRGB because it asked only for the curve.
     gimg_bmp_write_u32(tail + GIMG_BMP_V4_CS_TYPE_AT, GIMG_BMP_LCS_sRGB);
     said_something = true;
   }
@@ -447,6 +449,73 @@ uint32_t gimg_bmp_color_to_header(
     return GIMG_BMP_V5HEADER_SIZE;
   }
   return GIMG_BMP_V4HEADER_SIZE;
+}
+
+/** Whether a calibrated header's endpoints and one gamma state all of @p
+ * info: a gamut whose white the reader can take back from its name (the
+ * endpoints carry none), and a power curve or none. */
+static bool bmp_calibrated_says_all(const GCOL_Color_Info * info) {
+  bool gamut = !info->primaries_stated && !info->white_stated;
+  if (info->primaries_stated) {
+    // Primaries alone are what the endpoints hold. With a white, the white
+    // goes unwritten and comes back only from the space the primaries name;
+    // gcol_gamut_identify() compares a stated white too, so a white that is
+    // not that space's names nothing.
+    gamut = !info->white_stated ||
+        gcol_gamut_identify(&info->gamut, GCOL_GAMUT_TOLERANCE_DEFAULT) !=
+            GCOL_PRIMARIES_UNKNOWN;
+  }
+  const bool curve = info->transfer == GCOL_TRANSFER_UNKNOWN ||
+      info->transfer == GCOL_TRANSFER_LINEAR ||
+      (info->transfer == GCOL_TRANSFER_GAMMA &&
+          gimg_color_gamma_usable(info->gamma_value));
+  return gamut && curve;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_bmp_color_plan(const GCOL_Color_Info * info,
+    const GIMG_Allocator * alloc, unsigned char * tail,
+    gimg_bmp_color_plan_t * out) {
+  memset(out, 0, sizeof(*out));
+  memset(tail, 0, GIMG_BMP_V5HEADER_SIZE - GIMG_BMP_V4_TAIL_AT);
+  if (!info) {
+    return GIMG_OK;
+  }
+  if (info->icc_bytes && info->icc_size > 0) {
+    out->dib_size = gimg_bmp_color_to_header(info, tail);
+    if (info->icc_size <= GIMG_METADATA_SIZE_DEFAULT) {
+      out->profile = info->icc_bytes;
+      out->profile_size = info->icc_size;
+    }
+    // Past it, the caller reports the profile; what else the description
+    // states is said below it as a calibrated header would.
+    return GIMG_OK;
+  }
+  if (!gimg_color_states_model(info) || gimg_color_is_srgb(info) ||
+      bmp_calibrated_says_all(info)) {
+    out->dib_size = gimg_bmp_color_to_header(info, tail);
+    return GIMG_OK;
+  }
+  void * built = NULL;
+  size_t built_size = 0;
+  const GIMG_Result r =
+      gimg_color_icc_synthesize(alloc, info, &built, &built_size);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  if (built) {
+    GCOL_Color_Info with = *info;
+    with.icc_bytes = built;
+    with.icc_size = built_size;
+    out->dib_size = gimg_bmp_color_to_header(&with, tail);
+    out->profile = built;
+    out->profile_size = built_size;
+    out->built = built;
+    return GIMG_OK;
+  }
+  // What the endpoints and the gamma can say, and the rest reported.
+  out->dib_size = gimg_bmp_color_to_header(info, tail);
+  out->dropped = true;
+  return GIMG_OK;
 }
 
 GIMG_NODISCARD GIMG_Result gimg_bmp_read_linked_path(GIMG_Stream * stream,

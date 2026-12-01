@@ -401,7 +401,8 @@ profile for (Display P3, BT.2020 and ProPhoto as of 2026-11-30; until then each
 of these was left out without a word), and so is the part of a description
 no PNG chunk states (a white point alone; an unnamed gamut with a curve that is
 neither a power curve nor named by H.273, when no profile can be built; see
-\ref format_png "PNG"'s *Color on save*); a damaged JPEG's second
+\ref format_png "PNG"'s *Color on save*), and of what no BMP header states
+(see \ref format_bmp "BMP"'s *Color on save*); a damaged JPEG's second
 JFIF APP0 or Exif APP1, kept among the raw blocks, is left out (a JPEG has one
 of each, and the writer writes the document's), reported as format-specific
 metadata and as Exif; a JPEG thumbnail item changed to one no form of its
@@ -1118,7 +1119,7 @@ offers something different to say them with.
 
 | Format | With an ICC profile on the raster | With only `gamut` and `transfer` |
 |--------|-----------------------------------|--------------------------------------|
-| BMP | `BITMAPV5HEADER` with `PROFILE_EMBEDDED` | V4 header: endpoints and per-channel gamma |
+| BMP | `BITMAPV5HEADER` with `PROFILE_EMBEDDED` | `LCS_sRGB` only for the whole of sRGB; else a V4 calibrated header (endpoints, which carry no white, and a power-curve gamma) when that states it all; else a synthesized profile, embedded; else what the calibrated fields can say, and a warning |
 | PNG | `iCCP` | `sRGB` only for the whole of sRGB (its primaries, white and curve); else `cHRM` for a gamut and `gAMA` for a power curve when those state it all; else `cICP` for a gamut and curve H.273 names (Display P3 or BT.2020 with the sRGB curve, PQ, HLG), with `cHRM` and, for the sRGB curve, `gAMA` 45455 beside it; else a synthesized `iCCP` for an RGB image; else what `cHRM` and `gAMA` can say, and a warning. Coordinates are written as stored, so a space this library cannot name round-trips too |
 | JPEG | APP2 `ICC_PROFILE`, split across segments when needed | APP2 carrying an ICC profile **synthesized** to say it |
 

@@ -95,7 +95,9 @@ void gimg_save_loss_begin(gimg_save_loss_t * scope);
 /** Close it, restoring the enclosing scope (a BMP wrapper saves a PNG). A
  * refusal noted in it is handed to the enclosing scope when that has none of
  * its own, so a wrapper that fails because what it wraps was refused says the
- * same thing. */
+ * same thing. A colour description the nested writer noted as dropped
+ * (GIMG_LOSS_ICC) is handed up too: the nested save writes a copy of the
+ * enclosing save's raster, so it is that save's loss. */
 void gimg_save_loss_end(gimg_save_loss_t * scope);
 
 /**

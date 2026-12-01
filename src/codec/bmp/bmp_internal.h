@@ -310,6 +310,43 @@ static inline void gimg_bmp_write_u32(unsigned char * p, uint32_t value) {
 uint32_t gimg_bmp_color_to_header(
     const GCOL_Color_Info * info, unsigned char * tail);
 
+/** What a BMP's header says of a raster's colour, decided by
+ * gimg_bmp_color_plan(). */
+typedef struct {
+  /** The DIB header size the colour needs (V4 or V5), or 0 for none. */
+  uint32_t dib_size;
+  /** The profile to append after the pixels, or NULL: the raster's own, or
+   * @a built. */
+  const void * profile;
+  size_t profile_size;
+  /** A profile synthesized for the raster, owned by the plan; freed with
+   * gimg_free() on the save's allocator. */
+  void * built;
+  /** Whether the raster states something the header does not. */
+  bool dropped;
+} gimg_bmp_color_plan_t;
+
+/**
+ * @brief Decide what a V4 or V5 header states of @p info, and build that part
+ *   of the header (gimg_bmp_color_to_header()'s @p tail).
+ *
+ * Only what is true is stated, preferring what says all of it: the raster's
+ * own profile (up to the 4 MiB this codec embeds); LCS_sRGB for the whole of
+ * sRGB; LCS_CALIBRATED_RGB when its endpoints and one gamma say everything (a
+ * gamut that gcol_gamut_identify() names, whose white is then that space's,
+ * and a power curve or none); a profile from gimg_color_icc_synthesize(),
+ * embedded in a V5 header, when only a profile says it; and otherwise the
+ * endpoints and gamma it can state, with @a dropped set for the rest. The
+ * endpoints have no white point and the gamma is a power, so a white of a
+ * gamut no name gives, or the sRGB, BT.709, BT.1886, PQ or HLG curve, needs a
+ * profile.
+ *
+ * @return GIMG_OK, or GIMG_ERR_OOM / GIMG_ERR_INTERNAL from building one.
+ */
+GIMG_NODISCARD GIMG_Result gimg_bmp_color_plan(const GCOL_Color_Info * info,
+    const GIMG_Allocator * alloc, unsigned char * tail,
+    gimg_bmp_color_plan_t * out);
+
 /**
  * @brief Read an embedded ICC profile out of a PROFILE_EMBEDDED V5 file.
  *
