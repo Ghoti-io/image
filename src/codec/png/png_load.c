@@ -42,8 +42,9 @@
  *   second fcTL or any fdAT before IDAT, an fcTL or fdAT with no acTL): the
  *   file is read as its static image (PNG 13.1).
  *
- * Ancillary chunks that are kept are stored in read order, so that save can
- * round-trip them in that order when metadata policy permits.
+ * Ancillary chunks that are kept are stored in read order, each noting
+ * whether it came after IDAT, so that save can round-trip them when metadata
+ * policy permits.
  *
  * Ancillary storage: Each ancillary chunk (tEXt, zTXt, iTXt, iCCP, sRGB, gAMA,
  * cHRM, eXIf, or unknown 4-byte type) is appended to state->ancillary with a
@@ -223,6 +224,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_append_ancillary(gimg_png_doc_state_t * stat
   state->ancillary[state->ancillary_count].payload = copy;
   state->ancillary[state->ancillary_count].payload_size = payload_size;
   state->ancillary[state->ancillary_count].offset = 0u;
+  state->ancillary[state->ancillary_count].after_idat = false;
   state->ancillary_count++;
   return GIMG_OK;
 }
@@ -1219,6 +1221,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       }
     }
     state->ancillary[at].offset = chunk_start;
+    state->ancillary[at].after_idat = seen_idat != 0;
   }
 
   // A palette image's misplaced tRNS, read before the palette whose size

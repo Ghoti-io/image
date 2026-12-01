@@ -262,6 +262,9 @@ typedef struct {
   unsigned char * payload;
   size_t payload_size;
   size_t offset; ///< File offset of the chunk (its length field).
+  /** The chunk came after the first IDAT. An unknown safe-to-copy chunk
+   * keeps that side of IDAT on save (PNG 14.2). */
+  bool after_idat;
 } gimg_png_ancillary_t;
 
 /** IHDR payload length (width, height, bit depth, color type, etc.). §11.2.1

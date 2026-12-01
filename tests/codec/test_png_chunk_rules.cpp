@@ -21,7 +21,8 @@
 /**
  * @file
  *
- * PNG's rules about how often a chunk may appear and where (PNG 5.6, Table 7).
+ * PNG's rules about how often a chunk may appear and where (PNG 5.6, Table 7),
+ * and where a PNG editor puts what it copies (14.2).
  *
  * The readings pinned here were measured on files of the same shapes with
  * libpng 1.6.48 (through ImageMagick 7.1.1-43 and netpbm), image-rs and
@@ -809,6 +810,50 @@ TEST(PngChunkRules, AnAnimationOutOfOrderIsReadAsItsStaticImage) {
   expect_clean(png({ihdr(2), actl(2), fctl(0), red, fctl(1), fdat(2, green),
       kIend}));
   expect_clean(png({ihdr(2), actl(1), red, fctl(0), fdat(1, green), kIend}));
+}
+
+// ---------------------------------------------------------------------------
+// PNG 14.2: an unknown safe-to-copy chunk keeps its side of IDAT.
+// ---------------------------------------------------------------------------
+
+TEST(PngChunkRules, AnUnknownChunkStaysOnItsSideOfIdat) {
+  const Chunk early = {"prVt", {1}};
+  const Chunk late = {"poSt", {2}};
+  const Chunk later = {"laTe", {}};
+  const Chunk unsafe = {"poST", {3}};
+  const Chunk comment = {"tEXt", text("k\0v", 3)};
+  const Bytes f = png(
+      {ihdr(2), early, kRgbIdat, late, unsafe, comment, later, kIend});
+  const Loaded l = load(f);
+  for (GIMG_Meta_Policy policy :
+      {GIMG_META_PRESERVE_ALL, GIMG_META_STRIP_GPS, GIMG_META_NORMALIZE_EXIF,
+          GIMG_META_KEEP_RAW_ONLY}) {
+    SCOPED_TRACE((int)policy);
+    const Saved s = save(l.doc, policy);
+    ASSERT_EQ(s.result, GIMG_OK);
+    const std::string order = types(s.chunks);
+    EXPECT_LT(order.find("prVt"), order.find("IDAT")) << order;
+    EXPECT_NE(order.find("IDAT poSt laTe IEND"), std::string::npos) << order;
+    EXPECT_EQ(order.find("poST"), std::string::npos) << order;
+    EXPECT_EQ(all_of(s.chunks, "poSt"), std::vector<Bytes>{late.data});
+    EXPECT_EQ(all_of(s.chunks, "prVt"), std::vector<Bytes>{early.data});
+  }
+  for (GIMG_Meta_Policy policy :
+      {GIMG_META_DROP_ALL, GIMG_META_KEEP_COMMON_ONLY}) {
+    const std::string order = types(save(l.doc, policy).chunks);
+    EXPECT_EQ(order.find("poSt"), std::string::npos) << order;
+    EXPECT_EQ(order.find("prVt"), std::string::npos) << order;
+  }
+}
+
+TEST(PngChunkRules, AnUnknownChunkStaysAfterIdatInAnAnimation) {
+  const Bytes f = png({ihdr(2), {"prVt", {1}}, actl(2), fctl(0), kRgbIdat,
+      {"miDd", {2}}, fctl(1), fdat(2, rgb_data(0, 255, 0)), {"poSt", {3}},
+      kIend});
+  expect_clean(f);
+  const Loaded l = load(f);
+  const std::string order = types(save(l.doc).chunks);
+  EXPECT_EQ(order, "IHDR prVt acTL fcTL IDAT fcTL fdAT miDd poSt IEND");
 }
 
 TEST(PngChunkRules, ValuesNoFieldDefinesAreRefused) {

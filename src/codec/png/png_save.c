@@ -996,6 +996,15 @@ static bool gimg_png_chunk_is_color(gimg_png_chunk_type_t t) {
       t == GIMG_PNG_cHRM || t == GIMG_PNG_cICP;
 }
 
+/** An unknown chunk the file had after IDAT, which keeps that side of it
+ * (PNG 14.2: an editor "shall not move the chunk from before IDAT to after
+ * IDAT or vice versa" when it is safe to copy; an unsafe one is not copied at
+ * all). A chunk this library knows is placed by its own rule. */
+static bool png_chunk_stays_after_idat(const gimg_png_ancillary_t * chunk) {
+  return chunk->after_idat && !png_chunk_is_known(chunk->type) &&
+      png_chunk_may_be_copied(chunk->type);
+}
+
 static bool gimg_png_chunk_is_known_semantic(gimg_png_chunk_type_t t) {
   return t == GIMG_PNG_iCCP || t == GIMG_PNG_sRGB || t == GIMG_PNG_gAMA ||
       t == GIMG_PNG_cHRM || t == GIMG_PNG_eXIf || t == GIMG_PNG_tEXt ||
@@ -2672,7 +2681,8 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
         if (t == GIMG_PNG_IHDR || t == GIMG_PNG_IDAT || t == GIMG_PNG_IEND) {
           continue;
         }
-        if (!png_chunk_may_be_copied(t)) {
+        if (!png_chunk_may_be_copied(t) ||
+            png_chunk_stays_after_idat(&state->ancillary[i])) {
           continue;
         }
         if (policy == GIMG_META_STRIP_GPS &&
@@ -3042,7 +3052,8 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       if (t == GIMG_PNG_IHDR || t == GIMG_PNG_IDAT || t == GIMG_PNG_IEND) {
         continue;
       }
-      if (gimg_png_chunk_is_known_semantic(t) || !png_chunk_may_be_copied(t)) {
+      if (gimg_png_chunk_is_known_semantic(t) || !png_chunk_may_be_copied(t) ||
+          png_chunk_stays_after_idat(&state->ancillary[i])) {
         continue;
       }
       // Same color-type dependence as above: these three reach this policy
@@ -3498,6 +3509,24 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       apng_sequence++;
     }
     gimg_free(gimg_alloc_or_default(codec->allocator), frame_zlib);
+  }
+
+  // The unknown safe-to-copy chunks the file had after IDAT, in their order,
+  // behind every IDAT and fdAT.  The policies that write unknown chunks
+  // before IDAT write these here.
+  for (size_t i = 0; state && i < state->ancillary_count &&
+       policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY;
+       i++) {
+    const gimg_png_ancillary_t * chunk = &state->ancillary[i];
+    if (!png_chunk_stays_after_idat(chunk)) {
+      continue;
+    }
+    r = gimg_png_write_chunk(
+        stream, chunk->type, chunk->payload, chunk->payload_size);
+    if (r != GIMG_OK) {
+      return r;
+    }
+    report->bytes_written += 8 + chunk->payload_size + 4;
   }
 
   // IEND
