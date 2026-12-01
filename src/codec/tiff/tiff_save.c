@@ -59,6 +59,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_save_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../../meta/meta_loss.h"
 #include "../../meta/xmp_internal.h"
@@ -141,8 +142,20 @@ typedef struct {
    * YResolution over XResolution, so x_ratio is the ratio's height term. */
   uint32_t x_ratio, y_ratio;
   bool has_ratio;
-  const unsigned char * icc; ///< Borrowed from the raster's colour info.
+  const unsigned char * icc; ///< The raster's profile, or `icc_built`.
   size_t icc_size;
+  /** A profile built for the raster's colour model (owned), when it carries
+   * none and the tags below could not say all of it. */
+  void * icc_built;
+  /** WhitePoint (318), PrimaryChromaticities (319) and TransferFunction
+   * (301) to write: what the raster's description states, when no profile
+   * does (tiff_plan_color()). */
+  bool has_white;
+  GCOL_Chromaticity white;
+  bool has_primaries;
+  GCOL_Chromaticity primaries[3];
+  bool has_transfer;
+  GCOL_Color_Info transfer;
   const char * description;  ///< Borrowed from the page's metadata.
   const unsigned char * xmp; ///< Borrowed from `xmp_copy`.
   size_t xmp_size;
@@ -157,9 +170,10 @@ typedef struct {
   /**
    * Thirteen tags are always written. NewSubfileType, a predictor, a
    * description, SubIFDs, extra samples, XMP, a profile, the nine
-   * informational strings and an ink page's three section-16 tags can add
-   * eighteen more (extra samples and the ink tags never together), so
-   * thirty-one at most; forty leaves room for the next tag. Sixteen used to
+   * informational strings, an ink page's three section-16 tags and the three
+   * colorimetry tags of section 20 can add twenty-one more (extra samples
+   * and the ink tags never together, nor the ink tags and the colorimetry),
+   * so thirty-one at most; forty leaves room for the next tag. Sixteen used to
    * be the bound, and once it was full `tiff_add_entry` dropped whatever came
    * last without saying so; a full table is now refused, not truncated.
    */
@@ -459,6 +473,7 @@ static void tiff_free_page(const GIMG_Allocator * alloc, tiff_page_t * page) {
   gimg_free(alloc, page->strip_offsets);
   gimg_free(alloc, page->pool);
   gimg_free(alloc, page->xmp_copy);
+  gimg_free(alloc, page->icc_built);
   gimg_free(alloc, page->ink_names_copy);
   for (size_t i = 0; i < GIMG_TIFF_INFO_COUNT; i++) {
     gimg_free(alloc, page->info_copy[i]);
@@ -639,6 +654,100 @@ static void tiff_add_info(tiff_page_t * page, size_t slot) {
       (uint32_t)page->info_size[slot], page->info[slot], page->info_size[slot]);
 }
 
+/** The sentence for a description a TIFF page states in part or not at
+ * all (tiff_plan_color()). */
+#define GIMG_TIFF_COLOR_DROPPED                                                \
+  "Color description dropped: a TIFF page states color as an ICC profile "    \
+  "(built only for an RGB page), or as WhitePoint, PrimaryChromaticities and " \
+  "a TransferFunction table (not on a separated page, and the primaries "     \
+  "with a white only beside a table, which is otherwise gamma 2.2), and none " \
+  "of these could state all the raster says"
+
+/** Whether a RATIONAL over a million holds @p c. */
+static bool tiff_rational_holds(GCOL_Chromaticity c) {
+  return c.x >= 0.0 && c.x <= 4294.0 && c.y >= 0.0 && c.y <= 4294.0;
+}
+
+/**
+ * What a page states of a raster's colour model when the raster carries no
+ * profile, and the report of what it cannot.
+ *
+ * An RGB page gets a profile built for the model (gimg_color_icc_synthesize(),
+ * read back and used only when it states the raster's model): the ICC tag is
+ * what every reader of colour in a TIFF acts on. Otherwise TIFF 6.0 section
+ * 20's tags state what they can, and only what is true:
+ *
+ * - TransferFunction (301) for a curve gimg_tiff_transfer_tabulable() names,
+ *   on a gray or RGB page (section 20 does not use it for separated pages).
+ * - PrimaryChromaticities (319) with WhitePoint (318) only beside a
+ *   TransferFunction: "an image has a colorimetric interpretation if and only
+ *   if both" are present, and then a missing TransferFunction defaults to a
+ *   gamma of 2.2, which would be a statement the raster did not make.
+ * - Either alone where there is no such interpretation to imply a curve:
+ *   primaries with no white point, or a white point with no primaries.
+ *
+ * Whatever is left over is reported once, under the ICC profile row.
+ */
+GIMG_NODISCARD static GIMG_Result tiff_plan_color(const GIMG_Allocator * alloc,
+    tiff_page_t * page, const GCOL_Color_Info * info) {
+  const bool rgb = page->photometric == GIMG_TIFF_PHOTOMETRIC_RGB;
+  const bool gray = page->photometric == GIMG_TIFF_PHOTOMETRIC_BLACK_IS_ZERO;
+  if (rgb) {
+    void * built = NULL;
+    size_t built_size = 0;
+    const GIMG_Result r =
+        gimg_color_icc_synthesize(alloc, info, &built, &built_size);
+    if (r != GIMG_OK) {
+      return r;
+    }
+    if (built) {
+      page->icc_built = built;
+      page->icc = (const unsigned char *)built;
+      page->icc_size = built_size;
+      return GIMG_OK;
+    }
+  }
+  const bool table = (rgb || gray) &&
+      info->transfer != GCOL_TRANSFER_UNKNOWN &&
+      gimg_tiff_transfer_tabulable(info);
+  GCOL_Gamut gamut;
+  const bool named = gimg_color_stated_gamut(info, &gamut);
+  const bool prims_fit = info->primaries_stated &&
+      tiff_rational_holds(info->gamut.red) &&
+      tiff_rational_holds(info->gamut.green) &&
+      tiff_rational_holds(info->gamut.blue);
+  if (!(rgb || gray)) {
+    // A separated page: no tag here describes its inks.
+  }
+  else if (prims_fit && named && table && tiff_rational_holds(gamut.white)) {
+    page->has_primaries = true;
+    page->has_white = true;
+    page->white = gamut.white;
+  }
+  else if (prims_fit && !info->white_stated) {
+    page->has_primaries = true;
+  }
+  else if (info->white_stated && tiff_rational_holds(info->gamut.white)) {
+    page->has_white = true;
+    page->white = info->gamut.white;
+  }
+  if (page->has_primaries) {
+    page->primaries[0] = info->gamut.red;
+    page->primaries[1] = info->gamut.green;
+    page->primaries[2] = info->gamut.blue;
+  }
+  if (table) {
+    page->has_transfer = true;
+    page->transfer = *info;
+  }
+  if ((info->primaries_stated && !page->has_primaries) ||
+      (info->white_stated && !page->has_white) ||
+      (info->transfer != GCOL_TRANSFER_UNKNOWN && !page->has_transfer)) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_TIFF_COLOR_DROPPED);
+  }
+  return GIMG_OK;
+}
+
 /** Build one page's directory entries into its value pool. */
 GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * alloc,
     tiff_page_t * page, const GIMG_Save_Options * options, bool be) {
@@ -652,6 +761,10 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
   need += page->level_count * (page->bigtiff ? 8u : 4u); // SubIFDs
   need += 8u * 2u;                     // Two RATIONAL resolutions
   need += page->icc_size;              // The profile, if there is one
+  need += 8u * 2u + 8u * 6u;           // WhitePoint, PrimaryChromaticities
+  if (page->has_transfer) {
+    need += ((size_t)1u << page->bits) * 2u; // TransferFunction
+  }
   need += page->icc_size > 4u ? (page->icc_size & 1u) : 0u;
   need += page->xmp_size;              // The XMP packet, if there is one
   need += page->xmp_size > 4u ? (page->xmp_size & 1u) : 0u;
@@ -671,6 +784,7 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
   page->pool_size = 0;
 
   unsigned char scratch[8];
+  unsigned char scratch16_white[16];
   // 254 sorts before every other tag, so it goes first. Bit 0 says "reduced
   // resolution", which a level is wherever it is written; a reader that
   // finds it in a SubIFD and one that finds it in the main chain both take
@@ -807,6 +921,25 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
   tiff_put_u16(scratch, page->has_dpi ? 2u : 1u, be);
   tiff_add_entry(page, GIMG_TIFF_TAG_RESOLUTION_UNIT, GIMG_TIFF_TYPE_SHORT,
       1u, scratch, 2u);
+  if (page->has_transfer) {
+    // TransferFunction (301), one table for every channel (section 20).
+    const size_t n = (size_t)1u << page->bits;
+    uint16_t * table = (uint16_t *)gimg_malloc(alloc, n * sizeof(uint16_t));
+    unsigned char * packed = (unsigned char *)gimg_malloc(alloc, n * 2u);
+    if (!table || !packed) {
+      gimg_free(alloc, table);
+      gimg_free(alloc, packed);
+      return GIMG_ERR_OOM;
+    }
+    gimg_tiff_transfer_table(&page->transfer, table, n);
+    for (size_t k = 0; k < n; k++) {
+      tiff_put_u16(packed + (k * 2u), table[k], be);
+    }
+    tiff_add_entry(page, GIMG_TIFF_TAG_TRANSFER_FUNCTION, GIMG_TIFF_TYPE_SHORT,
+        (uint32_t)n, packed, n * 2u);
+    gimg_free(alloc, table);
+    gimg_free(alloc, packed);
+  }
   // 305, 306, 315, 316, then the predictor at 317.
   tiff_add_info(page, 4u);
   tiff_add_info(page, 5u);
@@ -816,6 +949,33 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
     tiff_put_u16(scratch, 2u, be);
     tiff_add_entry(page, GIMG_TIFF_TAG_PREDICTOR, GIMG_TIFF_TYPE_SHORT, 1u,
         scratch, 2u);
+  }
+  // WhitePoint (318) and PrimaryChromaticities (319): RATIONALs, each
+  // coordinate over a million (TIFF 6.0 section 20 gives 3127/10000; six
+  // places is finer than any published table).
+  if (page->has_white || page->has_primaries) {
+    const GCOL_Chromaticity * pts[4] = {&page->white, &page->primaries[0],
+        &page->primaries[1], &page->primaries[2]};
+    unsigned char rat[48];
+    for (size_t k = 0; k < 4u; k++) {
+      if ((k == 0u && !page->has_white) || (k > 0u && !page->has_primaries)) {
+        continue;
+      }
+      const size_t at = k == 0u ? 0u : (k - 1u) * 16u;
+      unsigned char * q = k == 0u ? scratch16_white : rat + at;
+      tiff_put_u32(q, (uint32_t)((pts[k]->x * 1000000.0) + 0.5), be);
+      tiff_put_u32(q + 4, 1000000u, be);
+      tiff_put_u32(q + 8, (uint32_t)((pts[k]->y * 1000000.0) + 0.5), be);
+      tiff_put_u32(q + 12, 1000000u, be);
+    }
+    if (page->has_white) {
+      tiff_add_entry(page, GIMG_TIFF_TAG_WHITE_POINT, GIMG_TIFF_TYPE_RATIONAL,
+          2u, scratch16_white, 16u);
+    }
+    if (page->has_primaries) {
+      tiff_add_entry(page, GIMG_TIFF_TAG_PRIMARY_CHROMATICITIES,
+          GIMG_TIFF_TYPE_RATIONAL, 6u, rat, sizeof(rat));
+    }
   }
   // SubIFDs (330), between the predictor and ExtraSamples. The offsets are
   // zeroes for now, like StripOffsets', and for the same reason: the levels'
@@ -1203,6 +1363,12 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_save(GIMG_Codec * codec, const GIMG_Doc * d
     if (use_common && info && info->icc_bytes && info->icc_size > 0u) {
       page->icc = (const unsigned char *)info->icc_bytes;
       page->icc_size = info->icc_size;
+    }
+    else if (use_common && gimg_color_states_model(info)) {
+      r = tiff_plan_color(alloc, page, info);
+      if (r != GIMG_OK) {
+        break;
+      }
     }
     // Each page writes its own metadata: an item's own, when it has some,
     // or else the document's, which is the first page's and is shared by

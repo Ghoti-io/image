@@ -710,6 +710,8 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
   uint64_t * strip_counts = NULL;
   size_t strip_count_count = 0;
   bool have_tile_width = false, have_tile_height = false;
+  tiff_entry_t transfer_entry; // TransferFunction, read after the loop.
+  memset(&transfer_entry, 0, sizeof(transfer_entry));
   uint64_t seen[1024] = {0}; // one bit per tag number
   GIMG_Result r = GIMG_OK;
 
@@ -1023,6 +1025,12 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       if (!ifd->has_stonits) {
         tiff_warn(diag, page, entry_at, e.tag, tiff_msg_bad_value);
       }
+      break;
+    case GIMG_TIFF_TAG_TRANSFER_FUNCTION:
+      // Named after the loop, when BitsPerSample and the photometric
+      // interpretation it depends on are known whatever order the file put
+      // its entries in.
+      transfer_entry = e;
       break;
     case GIMG_TIFF_TAG_WHITE_POINT:
       // Two RATIONALs: x then y.  A zero denominator is a division this will
@@ -1384,6 +1392,56 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
   }
 
   ifd->tiled = have_tile_width && have_tile_height;
+
+  // TransferFunction (TIFF 6.0 section 20): one table of 2^BitsPerSample
+  // SHORTs, or three in a row, for RGB, Palette, YCbCr, WhiteIsZero and
+  // BlackIsZero integer samples; named when it is a curve this library has a
+  // name for, and otherwise left unread as it always was.
+  if (r == GIMG_OK && transfer_entry.values &&
+      transfer_entry.type == GIMG_TIFF_TYPE_SHORT &&
+      ifd->bits_per_sample >= 2u && ifd->bits_per_sample <= 16u &&
+      ifd->sample_format != 3u &&
+      (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_WHITE_IS_ZERO ||
+          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_BLACK_IS_ZERO ||
+          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_RGB ||
+          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_PALETTE ||
+          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_YCBCR)) {
+    const size_t n = (size_t)1u << ifd->bits_per_sample;
+    const bool one = transfer_entry.count == (uint64_t)n;
+    const bool three = transfer_entry.count == 3u * (uint64_t)n;
+    uint16_t * table = (one || three)
+        ? (uint16_t *)gimg_malloc(st->allocator, n * sizeof(uint16_t))
+        : NULL;
+    if ((one || three) && !table) {
+      r = GIMG_ERR_OOM;
+    }
+    else if (table) {
+      bool same = true;
+      for (size_t k = 0; k < n; k++) {
+        table[k] = (uint16_t)tiff_value(st, &transfer_entry, k);
+        if (three) {
+          // Three tables name one curve only when they are one table.
+          same = same &&
+              tiff_value(st, &transfer_entry, n + k) == table[k] &&
+              tiff_value(st, &transfer_entry, (2u * n) + k) == table[k];
+        }
+      }
+      // A WhiteIsZero table runs from white (section 20: "the zeroth element
+      // ... will likely be 65535"), so its curve is the reverse of the one
+      // the samples are inverted into.
+      if (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_WHITE_IS_ZERO) {
+        for (size_t k = 0; k < n / 2u; k++) {
+          const uint16_t t = table[k];
+          table[k] = table[n - 1u - k];
+          table[n - 1u - k] = t;
+        }
+      }
+      gcol_color_info_default(&ifd->transfer);
+      ifd->has_transfer =
+          same && gimg_tiff_transfer_from_table(table, n, &ifd->transfer);
+      gimg_free(st->allocator, table);
+    }
+  }
 
   // One of the two resolutions alone is half a statement, which neither a
   // resolution nor a ratio can be made from. When the other tag is present

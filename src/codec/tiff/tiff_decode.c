@@ -1378,7 +1378,8 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
     }
   }
   else if (has_icc ||
-      (!lab && (ifd->has_primaries || ifd->has_white_point))) {
+      (!lab &&
+          (ifd->has_primaries || ifd->has_white_point || ifd->has_transfer))) {
     GCOL_Color_Info info;
     gcol_color_info_default(&info);
     const GCOL_Color_Info * existing = gimg_raster_color_info_const(raster);
@@ -1394,6 +1395,13 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
     if (!lab && ifd->has_white_point) {
       info.gamut.white = ifd->white_point;
       info.white_stated = true;
+    }
+    if (!lab && ifd->has_transfer) {
+      info.transfer = ifd->transfer.transfer;
+      info.gamma_value = ifd->transfer.gamma_value;
+      info.reference = ifd->transfer.reference;
+      info.sample_scale = ifd->transfer.sample_scale;
+      info.white_luminance = ifd->transfer.white_luminance;
     }
     if (has_icc) {
       info.icc_bytes = ifd->icc;

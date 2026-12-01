@@ -114,6 +114,7 @@ extern const unsigned char gimg_tiff_magic_be_big[GIMG_TIFF_SIGNATURE_LEN];
 #define GIMG_TIFF_INFO_COUNT 9u
 extern const uint16_t gimg_tiff_info_tags[GIMG_TIFF_INFO_COUNT];
 #define GIMG_TIFF_TAG_XMP 700
+#define GIMG_TIFF_TAG_TRANSFER_FUNCTION 301
 #define GIMG_TIFF_TAG_WHITE_POINT 318
 #define GIMG_TIFF_TAG_PRIMARY_CHROMATICITIES 319
 #define GIMG_TIFF_TAG_ICC_PROFILE 34675
@@ -321,10 +322,12 @@ typedef struct {
    * with no primaries is not a gamut and is kept only so that a reader is
    * told what the file said.
    *
-   * TransferFunction (301) is deliberately not read.  It is a sampled lookup
-   * table of 2^BitsPerSample entries, and GCOL_Transfer holds named and
-   * parametric curves; fitting a curve to those samples would be inventing a
-   * function the file did not state. */
+   * TransferFunction (301) is read only as a curve it is: a sampled lookup
+   * table of 2^BitsPerSample entries, which GCOL_Transfer cannot hold, is
+   * named when every entry is within one of a named curve's or a power
+   * curve's own table (tiff_transfer.c), and otherwise left unread; fitting a
+   * curve to the samples would be inventing a function the file did not
+   * state. */
   GCOL_Chromaticity white_point;
   GCOL_Chromaticity primaries[3];
   bool has_white_point;
@@ -334,6 +337,11 @@ typedef struct {
   size_t white_point_at;
   size_t primaries_at;
   size_t icc_at;
+  /** TransferFunction (301), named (gimg_tiff_transfer_from_table()): the
+   * transfer, its gamma and its reference conventions, in an otherwise
+   * default description. */
+  GCOL_Color_Info transfer;
+  bool has_transfer;
   /** JPEGTables (347), owned: the table-specification stream every strip of
    * a compression-7 file is read with. See tiff_jpeg.c. */
   unsigned char * jpeg_tables;
@@ -702,5 +710,29 @@ void gimg_tiff_free_doc_state(GIMG_Codec * codec, void * codec_private);
 void gimg_tiff_ycbcr_to_rgba8(const double luma[3],
     const double reference_black_white[6], const unsigned char * ycbcr,
     size_t count, unsigned char * rgba);
+
+/**
+ * Whether gimg_tiff_transfer_table() tabulates @p info's transfer and
+ * gimg_tiff_transfer_from_table() names it again: linear, sRGB, a usable
+ * power curve, PQ or HLG.
+ */
+bool gimg_tiff_transfer_tabulable(const GCOL_Color_Info * info);
+
+/**
+ * @p info's transfer as a TransferFunction table (TIFF 6.0 section 20):
+ * @p count entries, entry i the linear light of encoded value i / (count - 1)
+ * as 0 to 65535, rounded to nearest.
+ */
+void gimg_tiff_transfer_table(
+    const GCOL_Color_Info * info, uint16_t * table, size_t count);
+
+/**
+ * Name the curve a TransferFunction table holds: linear, sRGB, PQ, HLG or a
+ * power curve whose own table is within one of every entry. Sets @p out's
+ * transfer (and gamma_value, and the curve's reference conventions) and
+ * returns true; otherwise leaves @p out alone and returns false.
+ */
+bool gimg_tiff_transfer_from_table(
+    const uint16_t * table, size_t count, GCOL_Color_Info * out);
 
 #endif // GHOTI_IO_GIMG_SRC_CODEC_TIFF_TIFF_INTERNAL_H

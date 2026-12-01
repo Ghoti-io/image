@@ -190,10 +190,18 @@ stops a save as PNG writing a `cHRM` whose primaries are all `(0, 0)`.
 A Lab page is the exception, and the section below says why: there tag 318
 is the reference white of the conversion, and neither it nor the file's
 primaries is attached as an RGB gamut.
-**TransferFunction (301) is not read**: it is a sampled lookup table of
-2^BitsPerSample entries, and `GCOL_Transfer` holds named and parametric
-curves, so fitting one to those samples would be inventing a function the
-file never stated.
+**TransferFunction (301) is read as the curve it is, or not at all**: it is
+a sampled lookup table of 2^BitsPerSample sixteen-bit entries (one table, or
+three alike; on an RGB, Palette, YCbCr, WhiteIsZero or BlackIsZero page of
+integer samples), and `GCOL_Transfer` holds named and parametric curves. A
+table every entry of which is within one of linear's, sRGB's, PQ's, HLG's or a
+power curve's own table - the curve evaluated at i / (2^BitsPerSample - 1) and
+rounded, the exponent of a power found from the middle entry - is that curve;
+any other is left unread, as every table was until 2026-11-30, since fitting a
+function to the samples would be inventing one the file never stated. A
+WhiteIsZero table runs from white and is read reversed. The default section 20
+gives a page with WhitePoint and PrimaryChromaticities and no table (a gamma
+of 2.2) is not applied on read.
 ImageDescription (270) becomes the description. DocumentName (269), Make
 (271), Model (272), PageName (285), Software (305), DateTime (306), Artist
 (315), HostComputer (316) and Copyright (33432) are kept as raw metadata and
@@ -220,6 +228,33 @@ arrived in another format is carried, whole. The ICC profile and the resolution 
 rule the BMP and PNG writers apply to them: `GIMG_META_DROP_ALL` and
 `GIMG_META_KEEP_RAW_ONLY` leave both out, and the other four policies write
 them.
+
+**Colour on save.** A page whose raster carries a profile writes it (34675).
+A raster that states a colour model without one used to have it dropped in
+silence; now, under the same four policies, the page states what is true of it
+and reports the rest, the first that applies:
+
+| Raster's `GCOL_Color_Info` | Written |
+|---|---|
+| An RGB page whose model libs/color builds a profile for (`gimg_color_icc_synthesize()`: read back and used only when it states the raster's model; sRGB or Adobe RGB with a linear, sRGB or power curve) | ICCProfile (34675) holding that profile |
+| A gamut (primaries and a white, or primaries that name their space) and a curve the table below names, on a gray or RGB page | WhitePoint (318), PrimaryChromaticities (319), each coordinate over 1,000,000, and TransferFunction (301) |
+| A curve linear, sRGB, a power from 0.01 to 100, PQ or HLG, on a gray or RGB page | TransferFunction: one table of 2^BitsPerSample entries, entry i the curve's linear light at i / (2^BitsPerSample - 1) as 0 to 65535, rounded (256 entries at 8 bits, 65,536 at 16) |
+| Primaries with no white point | PrimaryChromaticities alone |
+| A white point the above did not write | WhitePoint alone |
+
+PrimaryChromaticities and WhitePoint are written together only beside a
+TransferFunction: section 20 gives an image "a colorimetric interpretation if
+and only if both" are present, and its TransferFunction then defaults to a
+gamma of 2.2, which a raster with another curve, or none, did not state. A
+Display P3 raster with the sRGB curve, which libs/color builds no profile for,
+is the three tags; ExifTool, ImageMagick and Pillow read the P3 coordinates,
+and Pillow's table is within one of IEC 61966-2-1's formula evaluated
+independently (PQ's within one of SMPTE ST 2084's). Whatever none of these
+states - a curve such as BT.709's or BT.1886, a gamut with no curve beside it
+(only its white is written), anything on a separated page, where section 20
+uses no TransferFunction - is reported once under the ICC profile row of the
+save report (@ref api_options_save_loss): *"Color description dropped: a TIFF
+page states color as an ICC profile ..."*.
 The writer reads raw metadata under the format id `"tiff"` only, so Exif, further
 comments and other formats' blocks are not carried (there is no Exif directory
 to write), and a save with `GIMG_Save_Report.diagnostics` set names each kind
@@ -667,7 +702,7 @@ memory was counted nowhere, and a refusal while the LZW options were set was
 | Counts and offsets | 64-bit BigTIFF counts and offsets, compared with the file at 64 bits before narrowing; up to 65,536 entries in a BigTIFF directory | More entries than tag numbers &rarr; `GIMG_ERR_CORRUPT`; a block a 32-bit host cannot address &rarr; `GIMG_ERR_LIMIT`, named |
 | PlanarConfiguration | 1 and 2 | Any other value &rarr; `GIMG_ERR_CORRUPT`; the writer always writes 1 |
 | SampleFormat | 1 (unsigned integer), and 4 ("undefined"), which section 19 says a reader would typically treat as unsigned; not read on a LogLuv page | 2 (signed), 3 (float) &rarr; `GIMG_ERR_UNSUPPORTED` |
-| Colour tags | ICCProfile (34675) carried unchanged, unless it is not a usable profile (left out at load with a warning); WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut when usable, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut | TransferFunction (301) is a sampled LUT with no home in `GCOL_Transfer` and is not read; a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
+| Colour tags | ICCProfile (34675) carried unchanged, unless it is not a usable profile (left out at load with a warning); WhitePoint (318) and PrimaryChromaticities (319) read into the raster's gamut when usable, except on a Lab page, where tag 318 is the reference white of the conversion and neither tag is attached as an RGB gamut; TransferFunction (301) read as linear, sRGB, PQ, HLG or a power curve when every entry is within one of that curve's table. Written from a description with no profile: a built profile on an RGB page, or 318, 319 and 301 (see *Colour on save*) | Any other TransferFunction table is a sampled LUT with no home in `GCOL_Transfer` and is not read; section 20's default of gamma 2.2 for a colorimetric page with no table is not applied; a RATIONAL with a zero denominator is treated as unstated; a Lab WhitePoint whose y is zero &rarr; `GIMG_ERR_CORRUPT` |
 | Geometry | Strips and tiles, tiles of any size (one that is not a multiple of 16, which section 15 requires, with a load warning) | A block list whose length disagrees with the geometry &rarr; `GIMG_ERR_CORRUPT`; a block outside the file &rarr; `GIMG_ERR_CORRUPT`; under a strict load, a tile size that is not a multiple of 16 &rarr; `GIMG_ERR_CORRUPT` |
 | Source | A stream that knows its length | A non-seekable stream &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | Limits | `max_decoded_pixels`, `max_frame_count` | `max_chunk_size` has no analogue; a TIFF has no chunk structure |
