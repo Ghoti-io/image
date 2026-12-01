@@ -1002,9 +1002,12 @@ typedef struct {
   /** How the ICO/CUR writer encodes each entry's payload.
    *
    * GIMG_ICO_PAYLOAD_AUTO (0, default) writes a PNG when either dimension is
-   * greater than 128 or the source has non-trivial alpha, and a DIB otherwise.
-   * GIMG_ICO_PAYLOAD_DIB and GIMG_ICO_PAYLOAD_PNG force one kind for every
-   * entry. Ignored for non-ICO. */
+   * greater than 128, when the source has non-trivial alpha, or when its
+   * colour info states a profile or a colour model under a metadata_policy
+   * that keeps colour (a DIB entry has no colour fields), and a DIB
+   * otherwise. GIMG_ICO_PAYLOAD_DIB and GIMG_ICO_PAYLOAD_PNG force one kind
+   * for every entry; a DIB entry's colour is reported dropped. Ignored for
+   * non-ICO. */
   uint8_t ico_payload;
 
   /** WebP: which compressor. GIMG_WEBP_COMPRESS_LOSSLESS (0, default / AUTO)

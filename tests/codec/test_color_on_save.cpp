@@ -521,6 +521,10 @@ TEST(ColorOnSave, GifSaysNothingFalseAndReportsWhatItCannotSay) {
   sweep("gif", &GIMG_PIXEL_RGBA8);
 }
 
+TEST(ColorOnSave, IcoSaysNothingFalseAndReportsWhatItCannotSay) {
+  sweep("ico", &GIMG_PIXEL_RGBA8);
+}
+
 // ---------------------------------------------------------------------------
 // PNG
 // ---------------------------------------------------------------------------
@@ -1122,6 +1126,67 @@ TEST(ColorOnSave, GifLeavesOutAnIccrgbg1ExtensionThatIsNotAProfile) {
 }
 
 // ---------------------------------------------------------------------------
+// ICO
+// ---------------------------------------------------------------------------
+
+/**
+ * An icon's DIB payload is a BITMAPINFOHEADER, which has no colour fields; a
+ * PNG payload states colour as a PNG does. Under GIMG_ICO_PAYLOAD_AUTO a small
+ * opaque raster used to be written as a DIB, its profile reported dropped and
+ * a colour model left out in silence; one that states its colour is now
+ * written as PNG and carries it. GIMG_ICO_PAYLOAD_DIB, asked for, reports the
+ * loss. A raster stating nothing is still a DIB.
+ */
+TEST(ColorOnSave, IcoCarriesColourInAPngPayloadAndReportsADibs) {
+  auto payload_is_png = [](const Bytes & ico) {
+    const size_t at = le32(ico, 6 + 12);
+    return at + 8 <= ico.size() && ico[at] == 0x89 && ico[at + 1] == 'P';
+  };
+  const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_DISPLAY_P3,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "ico");
+  ASSERT_EQ(s.result, GIMG_OK);
+  EXPECT_TRUE(payload_is_png(s.file));
+  const ReadBack rb = read_back(s.file);
+  EXPECT_EQ(gcol_gamut_identify(&rb.info.gamut, 0), GCOL_PRIMARIES_DISPLAY_P3);
+  EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_SRGB);
+  EXPECT_EQ(color_warnings(s), 0u);
+
+  const Saved bare = save(raster_stating(describe(GCOL_PRIMARIES_UNKNOWN,
+                                             GCOL_TRANSFER_UNKNOWN),
+                              &GIMG_PIXEL_RGBA8),
+      "ico");
+  EXPECT_FALSE(payload_is_png(bare.file)) << "nothing stated: still a DIB";
+
+  GIMG_Save_Options dib = GIMG_SAVE_OPTIONS_INIT;
+  dib.ico_payload = GIMG_ICO_PAYLOAD_DIB;
+  const Saved d = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "ico", GIMG_META_PRESERVE_ALL, &dib);
+  EXPECT_FALSE(payload_is_png(d.file));
+  EXPECT_EQ(color_warnings(d), 1u);
+
+  // A PNG payload is saved under the icon's policy: it used to be saved
+  // under PRESERVE_ALL, so a DROP_ALL icon large enough for a PNG payload
+  // carried its profile anyway.
+  GIMG_Raster * big = nullptr;
+  ASSERT_EQ(gimg_raster_create(
+                200, 2, &GIMG_PIXEL_RGBA8, GIMG_RASTER_OWNED, nullptr, 0, &big),
+      GIMG_OK);
+  std::memset(gimg_raster_pixels(big), 0xFF, gimg_raster_stride_bytes(big) * 2u);
+  const GCOL_Color_Info srgb = describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB);
+  ASSERT_EQ(gimg_raster_set_color_info(big, &srgb), GIMG_OK);
+  const Saved dropped = save(big, "ico", GIMG_META_DROP_ALL);
+  ASSERT_EQ(dropped.result, GIMG_OK);
+  EXPECT_TRUE(payload_is_png(dropped.file));
+  const std::string text(dropped.file.begin(), dropped.file.end());
+  EXPECT_EQ(text.find("sRGB"), std::string::npos) << "no colour chunk";
+  EXPECT_EQ(color_warnings(dropped), 0u);
+}
+
+// ---------------------------------------------------------------------------
 // What other readers make of the files
 // ---------------------------------------------------------------------------
 
@@ -1588,6 +1653,34 @@ TEST(ColorOnSave, GifReadersReadTheIccrgbg1Profile) {
   const std::string pil =
       ask("pillow", {"python3", script, path}, {path, script}, "gif");
   EXPECT_TRUE(has(pil, "0 True (96, 96, 96)")) << pil;
+}
+
+ORACLE_SENTINEL(ColorOnSave, icoutils)
+
+/**
+ * icoutils reads the directory (one 16x16 icon), and ImageMagick reads the
+ * entry as a PNG and the P3 chromaticities its cHRM states, through the icon.
+ */
+TEST(ColorOnSave, IcoReadersFindTheColourInThePngPayload) {
+  for (const char * ref : {"icoutils", "imagemagick"}) {
+    if (!oracle_gate::reachable(ref)) {
+      GTEST_SKIP() << "the sentinel for " << ref << " has failed the run";
+    }
+  }
+  const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_DISPLAY_P3,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "ico");
+  ASSERT_EQ(s.result, GIMG_OK);
+  const std::string path = put("p3_srgb.ico", s.file);
+  const std::string list = ask("icoutils", {"icotool", "-l", path}, {path}, "ico");
+  EXPECT_TRUE(has(list, "--icon --index=1 --width=16 --height=16")) << list;
+  const std::string im =
+      ask("imagemagick", {"magick", "identify", "-verbose", path}, {path}, "ico");
+  EXPECT_TRUE(has(im, "Mime type: image/png")) << im;
+  EXPECT_TRUE(has(im, "red primary: (0.68,0.32")) << im;
+  EXPECT_FALSE(has(im, "png:sRGB"));
+  EXPECT_FALSE(has(im, "arning"));
 }
 
 int main(int argc, char ** argv) {

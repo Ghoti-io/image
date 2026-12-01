@@ -34,6 +34,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_save_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../codec_internal.h"
 #include "../../meta/meta_loss.h"
@@ -121,7 +122,21 @@ static int ico_has_nontrivial_alpha(const GIMG_Raster * raster) {
   return 0;
 }
 
-static int ico_choose_png(const GIMG_Raster * raster, uint8_t payload_opt) {
+/** Whether @p raster states anything of its colour: a profile or a model. */
+static bool ico_states_color(const GIMG_Raster * raster) {
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
+  return ci &&
+      ((ci->icc_bytes && ci->icc_size > 0u) || gimg_color_states_model(ci));
+}
+
+/** Whether @p policy keeps a raster's colour (every writer's rule: all but
+ * GIMG_META_DROP_ALL and GIMG_META_KEEP_RAW_ONLY). */
+static bool ico_policy_keeps_color(GIMG_Meta_Policy policy) {
+  return policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_RAW_ONLY;
+}
+
+static int ico_choose_png(const GIMG_Raster * raster, uint8_t payload_opt,
+    GIMG_Meta_Policy policy) {
   if (payload_opt == GIMG_ICO_PAYLOAD_PNG) {
     return 1;
   }
@@ -132,6 +147,13 @@ static int ico_choose_png(const GIMG_Raster * raster, uint8_t payload_opt) {
   uint32_t w = gimg_raster_width(raster);
   uint32_t h = gimg_raster_height(raster);
   if (w > 128u || h > 128u) {
+    return 1;
+  }
+  // An icon's DIB is a BITMAPINFOHEADER, which has no colour fields, and a
+  // PNG payload states a raster's colour as a PNG does; so a raster that
+  // states its colour is written as PNG, where it is carried rather than
+  // dropped.
+  if (ico_policy_keeps_color(policy) && ico_states_color(raster)) {
     return 1;
   }
   return ico_has_nontrivial_alpha(raster);
@@ -206,7 +228,8 @@ GIMG_NODISCARD static GIMG_Result ico_encode_dib(const GIMG_Allocator * alloc,
 }
 
 GIMG_NODISCARD static GIMG_Result ico_encode_png(const GIMG_Allocator * alloc,
-    const GIMG_Raster * raster, unsigned char ** out_bytes, size_t * out_size) {
+    const GIMG_Raster * raster, GIMG_Meta_Policy policy,
+    unsigned char ** out_bytes, size_t * out_size) {
   GIMG_Codec * png = gimg_codec_by_name("png");
   if (!png || !png->save_cb) {
     return GIMG_ERR_UNSUPPORTED;
@@ -223,7 +246,12 @@ GIMG_NODISCARD static GIMG_Result ico_encode_png(const GIMG_Allocator * alloc,
     return r;
   }
   GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
-  r = png->save_cb(png, doc, stream, "png", NULL, &report);
+  // The icon's policy, which the PNG writer applies to the raster's colour:
+  // the payload used to be saved under PRESERVE_ALL whatever the icon's
+  // policy, so a DROP_ALL icon carried its profile anyway.
+  GIMG_Save_Options png_options = GIMG_SAVE_OPTIONS_INIT;
+  png_options.metadata_policy = policy;
+  r = png->save_cb(png, doc, stream, "png", &png_options, &report);
   gimg_doc_destroy(doc);
   if (r != GIMG_OK) {
     gimg_stream_destroy(stream);
@@ -268,6 +296,8 @@ GIMG_NODISCARD GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * do
   const GIMG_Allocator * alloc = gimg_alloc_or_default(codec->allocator);
   uint8_t payload_opt =
       options ? options->ico_payload : (uint8_t)GIMG_ICO_PAYLOAD_AUTO;
+  const GIMG_Meta_Policy policy =
+      options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
 
   size_t n = gimg_doc_item_count(doc);
   if (n == 0u || n > GIMG_ICO_MAX_ENTRIES) {
@@ -350,13 +380,6 @@ GIMG_NODISCARD GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * do
       r = GIMG_ERR_UNSUPPORTED;
       break;
     }
-    if (i == 0u) {
-      // An icon has no place for a profile; the save report names the loss.
-      const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
-      if (ci && ci->icc_bytes && ci->icc_size > 0u) {
-        gimg_save_loss_note(GIMG_LOSS_ICC);
-      }
-    }
     payloads[i].width = gimg_raster_width(raster);
     payloads[i].height = gimg_raster_height(raster);
     r = gimg_own_call(gimg_item_hotspot(
@@ -403,10 +426,20 @@ GIMG_NODISCARD GIMG_Result gimg_ico_save(GIMG_Codec * codec, const GIMG_Doc * do
         owned = 1;
       }
     }
-    payloads[i].is_png = ico_choose_png(raster, payload_opt);
+    payloads[i].is_png = ico_choose_png(raster, payload_opt, policy);
+    if (!payloads[i].is_png && ico_policy_keeps_color(policy) &&
+        ico_states_color(raster)) {
+      // GIMG_ICO_PAYLOAD_DIB asked for a payload with no colour fields. A PNG
+      // payload reports what it could not state itself (the PNG writer runs
+      // in this save).
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC,
+          "Color description dropped: an icon's BMP payload "
+          "(GIMG_ICO_PAYLOAD_DIB) is a BITMAPINFOHEADER, which has no color "
+          "fields; a PNG payload carries it");
+    }
     if (payloads[i].is_png) {
       r = ico_encode_png(
-          alloc, raster, &payloads[i].bytes, &payloads[i].size);
+          alloc, raster, policy, &payloads[i].bytes, &payloads[i].size);
     }
     else {
       r = ico_encode_dib(

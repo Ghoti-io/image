@@ -437,7 +437,7 @@ static const message_t messages[GIMG_LOSS_COUNT][W_COUNT] = {
             NOT_UNDER_COMMON("ICC profile", "profile", "WebP")},
         [W_BMP] = {WEBP_PROFILE("BMP"), NULL},
         [W_GIF] = {WEBP_PROFILE("GIF"), NULL},
-        [W_ICO] = {NO_PLACE("ICC profile", "ICC profile", "ICO"), NULL},
+        [W_ICO] = {WEBP_PROFILE("ICO"), NULL},
     },
     [GIMG_LOSS_RESOLUTION] = {
         [W_WEBP] = {NO_PLACE("Resolution", "resolution", "WebP"), NULL},

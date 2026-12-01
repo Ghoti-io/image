@@ -891,7 +891,6 @@ TEST(MetaLossReport, WhatEveryWriterSaysOfADocumentThatCarriesEverything) {
       {
           "Exif dropped: the ICO format has no Exif",
           "XMP dropped: the ICO format has no XMP",
-          "ICC profile dropped: the ICO format has no ICC profile",
           "Resolution dropped: the ICO format has no resolution",
           "Description dropped: the ICO format has no description",
           "Additional comments dropped: the ICO format has no comments",
@@ -1054,9 +1053,12 @@ TEST(MetaLossReport, TheBytesAreTheOnesWrittenBeforeTheReportExisted) {
       {"bmp",
        {0xb80e2ee90118c2eeull, 0xf81501906c665b2bull, 0xb80e2ee90118c2eeull, 0xb80e2ee90118c2eeull, 0xf81501906c665b2bull, 0xb80e2ee90118c2eeull},
        {458, 246, 458, 458, 246, 458}},
+      // Changed once since the report existed, on purpose (2026-11-30): an
+      // icon whose raster states its colour is written under AUTO as a PNG
+      // payload, which carries it, under the four policies that keep colour.
       {"ico",
-       {0x278809ba489236aeull, 0x278809ba489236aeull, 0x278809ba489236aeull, 0x278809ba489236aeull, 0x278809ba489236aeull, 0x278809ba489236aeull},
-       {350, 350, 350, 350, 350, 350}},
+       {0x3c4f0715939ac8cfull, 0x278809ba489236aeull, 0x3c4f0715939ac8cfull, 0x3c4f0715939ac8cfull, 0x278809ba489236aeull, 0x3c4f0715939ac8cfull},
+       {244, 350, 244, 244, 350, 244}},
   };
   Spec all;
   all.jpeg = all.png = all.webp = all.tiff = all.gif = all.junk = true;

@@ -96,9 +96,21 @@ with the result its own `cause` names.
 
 | Value | Behaviour |
 |-------|-----------|
-| `GIMG_ICO_PAYLOAD_AUTO` (0, default) | PNG when either dimension is greater than 128 or the source has non-trivial alpha; otherwise DIB. A 12- or 16-bit unsigned gray, RGB or RGBA raster is narrowed to 8 bits first, so the alpha test and the DIB see what is written; no other conversion is made |
-| `GIMG_ICO_PAYLOAD_DIB` | every entry as a 32-bpp DIB with AND mask; a raster that is not 8-bit interleaved gray, RGB or RGBA (planar, float, CMYK) is `GIMG_ERR_UNSUPPORTED` |
+| `GIMG_ICO_PAYLOAD_AUTO` (0, default) | PNG when either dimension is greater than 128, when the source has non-trivial alpha, or when its raster states its colour (a profile or a colour model) under a policy that keeps colour; otherwise DIB. A 12- or 16-bit unsigned gray, RGB or RGBA raster is narrowed to 8 bits first, so the alpha test and the DIB see what is written; no other conversion is made |
+| `GIMG_ICO_PAYLOAD_DIB` | every entry as a 32-bpp DIB with AND mask; a raster that is not 8-bit interleaved gray, RGB or RGBA (planar, float, CMYK) is `GIMG_ERR_UNSUPPORTED`; a raster's colour is reported dropped, since the DIB's `BITMAPINFOHEADER` has no colour fields |
 | `GIMG_ICO_PAYLOAD_PNG` | every entry as a PNG |
+
+**Colour.** An icon's colour is its payload's: a DIB entry is a
+`BITMAPINFOHEADER`, which says nothing of colour, and a PNG entry states it as
+\ref format_png "PNG"'s *Color on save* does (`sRGB`, `cHRM` and `gAMA`,
+`cICP`, `iCCP`), reporting what it cannot. So under `GIMG_ICO_PAYLOAD_AUTO` a
+raster that states its colour is written as a PNG entry, where it is carried;
+until 2026-11-30 a small opaque one was a DIB entry, its profile reported
+dropped and a colour model left out in silence. A PNG entry is saved under the
+icon's `metadata_policy` (it used to be saved under `GIMG_META_PRESERVE_ALL`
+whatever the icon's, so a `GIMG_META_DROP_ALL` icon carried its profile
+anyway). ImageMagick reads a Display P3 entry's chromaticities through the icon,
+and icoutils its directory.
 
 A single `GIMG_ITEM_IMAGE` becomes a one-entry icon. `IMAGE` plus
 `ALTERNATE`s (or all `ALTERNATE`s) become one entry each. Any
