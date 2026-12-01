@@ -357,10 +357,6 @@ void gimg_jpeg_work_add(uint64_t blocks);
 /** Charge one lossless scan's @p samples, rounded up to whole blocks. */
 void gimg_jpeg_work_add_samples(uint64_t samples);
 
-/** Max DHT table entries we record (for "first DHT after previous scan" rule).
- */
-#define GIMG_JPEG_MAX_DHT_ENTRIES 128u
-
 /**
  * Max thumbnail pixels (JFIF embedded or JFXX) for bomb protection.
  * Rationale: 256×256 is a common thumbnail cap; avoids overflow in size checks.
@@ -922,29 +918,6 @@ typedef struct gimg_jpeg_doc_state {
   // Scans: one for baseline, multiple for progressive.
   unsigned num_scans;
   gimg_jpeg_scan_t scans[GIMG_JPEG_MAX_SCANS];
-  /** Pillow/libjpeg compatibility: AC table was updated by a DHT between
-   * scans (after first SOS). When snapshotting for the first AC-initial scan,
-   * we leave scan->huff_ac NULL so the decoder uses the default AC table. */
-  unsigned char ac_from_inter_scan_dht[4];
-
-  /** Record of each DHT table (in parse order) for "last DHT before this scan"
-   * (T.81 B.2.4; matches libjpeg-turbo). */
-  struct {
-    uint8_t tc;
-    uint8_t th;
-    unsigned char is_ac_refine; /**< 1 for AC 17-symbol (refinement) table. */
-    unsigned char * payload;
-    size_t len;
-  } dht_entries[GIMG_JPEG_MAX_DHT_ENTRIES];
-  size_t num_dht_entries;
-  /** Index such that dht_entries[j] for j >= this are "after previous scan
-   * data". Set once when we first exit the scan-data loop (before any
-   * inter-scan DHT), so "first DHT after previous scan" uses the right range.
-   */
-  size_t last_scan_data_end_dht_index;
-  /** 1 if we have set last_scan_data_end_dht_index for this inter-scan run. */
-  unsigned char inter_scan_dht_index_set;
-
   // APP segments for metadata (round-trip).
   unsigned char * app0_jfif;
   size_t app0_jfif_len;
@@ -1880,14 +1853,12 @@ int jpeg_sof_is_progressive(uint8_t m);
 int jpeg_sof_is_lossless(uint8_t m);
 int jpeg_sof_is_arithmetic(uint8_t m);
 /** @} */
-/** Apply DHT payload to state (store DC/AC tables). Uses alloc for storage. */
+/** Install a DHT segment's tables (T.81 B.2.4.2), using @p alloc for them.
+ * On GIMG_ERR_FORMAT *out_why says what is not a table; on GIMG_OK a non-NULL
+ * *out_why says what was passed over. */
 GIMG_NODISCARD GIMG_Result jpeg_apply_dht_payload(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload_buf, size_t payload_size,
-    const GIMG_Allocator * alloc);
-/** Record DHT for “first DHT after previous scan” (progressive). */
-GIMG_NODISCARD GIMG_Result jpeg_record_dht_payload(gimg_jpeg_doc_state_t * state,
-    const unsigned char * payload_buf, size_t payload_size,
-    const GIMG_Allocator * alloc);
+    const GIMG_Allocator * alloc, const char ** out_why);
 /** Append SOS scan data to current scan. */
 GIMG_NODISCARD GIMG_Result jpeg_append_scan_data(
     gimg_jpeg_doc_state_t * state, const unsigned char * data, size_t len);

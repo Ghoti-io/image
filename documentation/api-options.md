@@ -628,7 +628,7 @@ What a decoder refuses whatever `strict` says - data missing where no recovery
 is defined, a checksum that does not match - is refused either way and reported
 through the result code. A load's own recoveries (a damaged later TIFF
 directory, a chunk set aside, a value out of range replaced; each format page
-lists them) have the same fields. PNG's load also recovers from a chunk repeated or out of order (@ref format_png "PNG", "Chunks repeated or out of order").
+lists them) have the same fields. JPEG's load also reports bytes after a DQT or DHT segment's last table and an EXP that no differential frame follows (@ref format_jpeg "JPEG"). PNG's load also recovers from a chunk repeated or out of order (@ref format_png "PNG", "Chunks repeated or out of order").
 
 ## Limits (GIMG_Limits)
 

@@ -223,12 +223,13 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_install(const GIMG_JPEG_Tables * tab
     const unsigned char * payload = tables->segments + off;
     off += payload_size;
     GIMG_Result r = GIMG_OK;
+    const char * ignored = NULL;
     switch (marker) {
       case GIMG_JPEG_MARKER_DQT:
         r = gimg_jpeg_apply_dqt(state, payload, payload_size, out_why);
         break;
       case GIMG_JPEG_MARKER_DHT:
-        r = jpeg_apply_dht_payload(state, payload, payload_size, alloc);
+        r = jpeg_apply_dht_payload(state, payload, payload_size, alloc, out_why ? out_why : &ignored);
         break;
       case GIMG_JPEG_MARKER_DAC:
         r = gimg_jpeg_apply_dac(state, payload, payload_size, out_why);

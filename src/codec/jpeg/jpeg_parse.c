@@ -204,102 +204,58 @@ GIMG_NODISCARD GIMG_Result jpeg_parse_sof(const unsigned char * payload, size_t 
 
 GIMG_NODISCARD GIMG_Result jpeg_apply_dht_payload(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload_buf, size_t payload_size,
-    const GIMG_Allocator * alloc) {
+    const GIMG_Allocator * alloc, const char ** out_why) {
   const unsigned char * p = payload_buf;
   size_t remain = payload_size;
   alloc = gimg_alloc_or_default(alloc);
+  *out_why = NULL;
   while (remain >= GIMG_JPEG_DHT_HEADER_LEN) {
-    uint8_t tc_th = p[0];
-    uint8_t th = tc_th & 0x0Fu;
-    uint8_t tc = (tc_th >> 4) & 1;
+    const uint8_t tc = (uint8_t)(p[0] >> 4);
+    const uint8_t th = (uint8_t)(p[0] & 0x0Fu);
     size_t num_symbols = 0;
     for (int i = 1; i <= (int)GIMG_JPEG_DHT_BIT_COUNTS; i++) {
       num_symbols += p[i];
     }
-    // T.81 B.2.4: number of value bytes must equal sum of the 16 bit counts.
-    if (th >= 4 || remain < GIMG_JPEG_DHT_HEADER_LEN + num_symbols) {
-      break;
+    // B.2.4.2: Tc is 0 or 1, Th 0 to 3, and the segment holds the values the
+    // counts add up to.  A table that is not one ends nothing quietly: the
+    // scans after it would be read with whatever stood there before.
+    if (tc > 1u) {
+      *out_why = "DHT Tc must be 0 or 1 (T.81 B.2.4.2)";
+      return GIMG_ERR_FORMAT;
     }
-    size_t table_len = GIMG_JPEG_DHT_HEADER_LEN + num_symbols;
-    if (tc) {
-      // T.81 B.2.4: one AC table per Th, replaced by each DHT that names it.
-      // There is no separate "refinement" table in the spec.  Sorting tables by
-      // symbol count (17 or 18 meaning refinement) misfiles any refinement
-      // table of another size - a 15-symbol one is perfectly legal and common -
-      // and then a scan that wanted it found the wrong table or none.
-      unsigned char ** dest = &state->huff_ac[th];
-      size_t * dest_len = &state->huff_ac_len[th];
-      if (*dest) {
-        gimg_free(alloc, *dest);
-      }
-      *dest = (unsigned char *)gimg_malloc(alloc, table_len);
-      if (!*dest) {
-        // Left as it was, a stale length beside a NULL table would read as a
-        // table that is there; and a load that goes on without it decodes
-        // with whichever table came last.
-        *dest_len = 0;
-        return GIMG_ERR_OOM;
-      }
-      memcpy(*dest, p, table_len);
-      *dest_len = table_len;
+    if (th >= 4u) {
+      *out_why = "DHT Th above 3 (T.81 B.2.4.2)";
+      return GIMG_ERR_FORMAT;
     }
-    else {
-      unsigned char ** dest = &state->huff_dc[th];
-      size_t * dest_len = &state->huff_dc_len[th];
-      if (*dest) {
-        gimg_free(alloc, *dest);
-      }
-      *dest = (unsigned char *)gimg_malloc(alloc, table_len);
-      if (!*dest) {
-        // Left as it was, a stale length beside a NULL table would read as a
-        // table that is there; and a load that goes on without it decodes
-        // with whichever table came last.
-        *dest_len = 0;
-        return GIMG_ERR_OOM;
-      }
-      memcpy(*dest, p, table_len);
-      *dest_len = table_len;
+    if (remain < GIMG_JPEG_DHT_HEADER_LEN + num_symbols) {
+      *out_why = "DHT segment shorter than the table it declares "
+                 "(T.81 B.2.4.2)";
+      return GIMG_ERR_FORMAT;
     }
+    const size_t table_len = GIMG_JPEG_DHT_HEADER_LEN + num_symbols;
+    // One table per class and destination, replaced by each DHT that names
+    // it.  T.81 has no separate "refinement" table: sorting AC tables by
+    // symbol count misfiles one of another size.
+    unsigned char ** dest = tc ? &state->huff_ac[th] : &state->huff_dc[th];
+    size_t * dest_len = tc ? &state->huff_ac_len[th] : &state->huff_dc_len[th];
+    if (*dest) {
+      gimg_free(alloc, *dest);
+    }
+    *dest = (unsigned char *)gimg_malloc(alloc, table_len);
+    if (!*dest) {
+      // Left as it was, a stale length beside a NULL table would read as a
+      // table that is there; and a load that goes on without it decodes with
+      // whichever table came last.
+      *dest_len = 0;
+      return GIMG_ERR_OOM;
+    }
+    memcpy(*dest, p, table_len);
+    *dest_len = table_len;
     p += table_len;
     remain -= table_len;
   }
-  return GIMG_OK;
-}
-
-GIMG_NODISCARD GIMG_Result jpeg_record_dht_payload(gimg_jpeg_doc_state_t * state,
-    const unsigned char * payload_buf, size_t payload_size,
-    const GIMG_Allocator * alloc) {
-  const unsigned char * p = payload_buf;
-  size_t remain = payload_size;
-  alloc = gimg_alloc_or_default(alloc);
-  while (remain >= GIMG_JPEG_DHT_HEADER_LEN &&
-      state->num_dht_entries < GIMG_JPEG_MAX_DHT_ENTRIES) {
-    uint8_t tc_th = p[0];
-    uint8_t th = tc_th & 0x0Fu;
-    uint8_t tc = (tc_th >> 4) & 1;
-    size_t num_symbols = 0;
-    for (int i = 1; i <= (int)GIMG_JPEG_DHT_BIT_COUNTS; i++) {
-      num_symbols += p[i];
-    }
-    if (th >= 4 || remain < GIMG_JPEG_DHT_HEADER_LEN + num_symbols) {
-      break;
-    }
-    size_t table_len = GIMG_JPEG_DHT_HEADER_LEN + num_symbols;
-    unsigned char is_ac_refine =
-        (tc && (num_symbols == 17 || num_symbols == 18)) ? 1 : 0;
-    unsigned char * copy = (unsigned char *)gimg_malloc(alloc, table_len);
-    if (!copy) {
-      return GIMG_ERR_OOM;
-    }
-    memcpy(copy, p, table_len);
-    state->dht_entries[state->num_dht_entries].tc = (uint8_t)tc;
-    state->dht_entries[state->num_dht_entries].th = th;
-    state->dht_entries[state->num_dht_entries].is_ac_refine = is_ac_refine;
-    state->dht_entries[state->num_dht_entries].payload = copy;
-    state->dht_entries[state->num_dht_entries].len = table_len;
-    state->num_dht_entries++;
-    p += table_len;
-    remain -= table_len;
+  if (remain != 0u) {
+    *out_why = "bytes after a DHT segment's last table were ignored";
   }
   return GIMG_OK;
 }

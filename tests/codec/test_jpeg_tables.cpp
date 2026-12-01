@@ -38,6 +38,7 @@
  * at hand reads a hierarchical one.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -677,6 +678,287 @@ TEST(JpegTables, TheWritersFilesDecodeUnderStrict) {
   // and two levels), each in both codings; 12-bit without the hierarchical.
   EXPECT_GE(files, 3u * (7u + 3u) * 2u);
   gimg_raster_destroy(rgb);
+}
+
+// ---------------------------------------------------------------------------
+// The segments themselves, wherever they stand
+// ---------------------------------------------------------------------------
+
+namespace {
+
+struct Loaded {
+  GIMG_Result result = GIMG_ERR_INTERNAL;
+  std::vector<size_t> at;
+  std::vector<std::string> said;
+};
+
+Loaded load(const Bytes & file, bool strict = false, size_t max_chunk = 0) {
+  Loaded l;
+  GIMG_Stream * s = nullptr;
+  if (gimg_stream_create_memory(file.data(), file.size(), &s) != GIMG_OK) {
+    return l;
+  }
+  GIMG_Load_Options o;
+  gimg_load_options_default(&o);
+  o.strict = strict ? 1 : 0;
+  GIMG_Limits limits;
+  gimg_limits_default(&limits);
+  if (max_chunk) {
+    limits.max_chunk_size = max_chunk;
+    o.limits = &limits;
+  }
+  GIMG_Diagnostics dd = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Doc * doc = nullptr;
+  l.result = gimg_doc_load(s, &o, &dd, &doc);
+  for (size_t i = 0; i < dd.count; i++) {
+    l.at.push_back(dd.items[i].offset);
+    l.said.push_back(dd.items[i].recommended_action
+            ? dd.items[i].recommended_action
+            : "");
+  }
+  gimg_diagnostics_destroy(&dd);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
+  return l;
+}
+
+/** @p file loads and decodes to @p want with one load warning holding
+ * @p words at offset @p at, and a strict load refuses it. */
+void warned(const Bytes & file, const Bytes & want, const char * words,
+    size_t at) {
+  const Loaded l = load(file);
+  ASSERT_EQ(l.result, GIMG_OK);
+  ASSERT_EQ(l.said.size(), 1u);
+  EXPECT_NE(l.said[0].find(words), std::string::npos) << l.said[0];
+  EXPECT_EQ(l.at[0], at);
+  EXPECT_EQ(read(file).px, want);
+  EXPECT_EQ(load(file, true).result, GIMG_ERR_CORRUPT);
+}
+
+/** Where @p part first stands in @p file. */
+size_t where(const Bytes & file, const Bytes & part) {
+  return (size_t)(std::search(file.begin(), file.end(), part.begin(),
+                      part.end()) -
+      file.begin());
+}
+
+} // namespace
+
+/**
+ * A DHT segment holding something that is not a table is refused, as a DQT
+ * one is and as djpeg refuses it: until 2026-12-01 the segment ended there
+ * without a word, and the scan was read with the table before it. Bytes
+ * after the last table, too few to start one, are said.
+ */
+TEST(JpegTables, ADhtOrDqtThatDoesNotHoldItsTablesIsNotReadPastInSilence) {
+  const Bytes want = clean(plain(kA));
+  const auto with = [](const Bytes & segment) {
+    Gray g;
+    g.front = dqt(0, kA);
+    g.tail = segment;
+    return gray(g);
+  };
+  const auto bad = [](uint8_t tcth, uint8_t count, size_t values) {
+    Bytes p(17 + values, 1);
+    std::fill(p.begin(), p.begin() + 17, (uint8_t)0);
+    p[0] = tcth;
+    p[4] = count;
+    return seg(0xC4, p);
+  };
+  EXPECT_EQ(load(with(bad(0x20, 1, 1))).result, GIMG_ERR_FORMAT) << "Tc 2";
+  EXPECT_EQ(load(with(bad(0x04, 1, 1))).result, GIMG_ERR_FORMAT) << "Th 4";
+  EXPECT_EQ(load(with(bad(0x00, 12, 2))).result, GIMG_ERR_FORMAT) << "short";
+  EXPECT_EQ(load(with(bad(0x00, 1, 1))).result, GIMG_OK) << "control";
+  for (uint8_t marker : {uint8_t(0xC4), uint8_t(0xDB)}) {
+    // A DHT of one 4-bit code, or a DQT of ones, and one byte more.
+    Bytes p(marker == 0xC4 ? 19 : 66, marker == 0xC4 ? 0 : 1);
+    p[0] = 0x01;
+    if (marker == 0xC4) {
+      p[4] = 1;
+    }
+    else {
+      p[65] = 0;
+    }
+    const Bytes s = seg(marker, p);
+    Gray g;
+    g.front = dqt(0, kA);
+    g.tail = s;
+    const Bytes f = gray(g);
+    warned(f, want, marker == 0xC4 ? "after a DHT segment" : "after a DQT segment",
+        where(f, s));
+  }
+}
+
+/**
+ * A segment between two scans is read as the same segment anywhere else is:
+ * its length is checked and the load's limits hold. Until 2026-12-01 an empty
+ * DRI there was passed over (djpeg refuses it) and max_chunk_size did not
+ * apply.
+ */
+TEST(JpegTables, ASegmentBetweenScansIsReadLikeAnyOther) {
+  Gray g;
+  g.progressive = true;
+  g.front = dqt(0, kA);
+  g.between = seg(0xDD, {0, 0});
+  EXPECT_EQ(load(gray(g)).result, GIMG_OK);
+  g.between = seg(0xDD, {});
+  EXPECT_EQ(load(gray(g)).result, GIMG_ERR_FORMAT);
+  // A DAC of no entries defines nothing (La = 2 + 2n, n = 0): the ISO
+  // reference codec writes one and djpeg reads it.
+  g.between = seg(0xCC, {});
+  EXPECT_EQ(load(gray(g), true).result, GIMG_OK);
+  Gray empty_dac = g;
+  empty_dac.between.clear();
+  empty_dac.sof_sos = seg(0xCC, {});
+  EXPECT_EQ(load(gray(empty_dac), true).result, GIMG_OK);
+  Bytes tables;
+  for (int i = 0; i < 8; i++) {
+    const Bytes one = dht(0, 1, kDcSyms);
+    tables.insert(tables.end(), one.begin() + 4, one.end());
+  }
+  g.between = seg(0xC4, tables);
+  EXPECT_EQ(load(gray(g)).result, GIMG_OK);
+  EXPECT_EQ(load(gray(g), false, 100).result, GIMG_ERR_LIMIT);
+}
+
+/**
+ * B.3.3: EXP precedes a frame header. Ahead of a scan header it would
+ * silently expand the reference for the frame after the one it stands in, and
+ * is refused; ahead of a non-differential frame, or of no frame, it does
+ * nothing and is said.
+ */
+TEST(JpegTables, ExpStandsOnlyAheadOfAFrameHeader) {
+  const Bytes exp = seg(0xDF, {0x11});
+  Gray g;
+  g.hierarchical = true;
+  g.front = dqt(0, kA);
+  const Bytes want = clean(gray(g));
+  Gray scan = g;
+  scan.sof_sos = exp;
+  EXPECT_EQ(load(gray(scan)).result, GIMG_ERR_FORMAT);
+  Gray between = g;
+  between.progressive = true;
+  between.between = exp;
+  EXPECT_EQ(load(gray(between)).result, GIMG_ERR_FORMAT);
+  Gray last = g;
+  last.tail = exp;
+  {
+    const Bytes f = gray(last);
+    warned(f, want, "no frame after it", where(f, kEoi));
+  }
+  Gray first = g;
+  first.dhp_sof = exp;
+  {
+    const Bytes f = gray(first);
+    warned(f, want, "non-differential frame",
+        where(f, frame_header(0xC0, 1, {0})));
+  }
+}
+
+/**
+ * B.2.5: DNL follows the first scan of a frame, and a hierarchical frame has
+ * the ordinary structure (B.3.1). Until 2026-12-01 any DNL in a sequence was
+ * refused as standing before the first scan.
+ */
+TEST(JpegTables, DnlBelongsToTheFrameItStandsIn) {
+  Gray g;
+  g.hierarchical = true;
+  g.front = dqt(0, kA);
+  const Bytes want = clean(gray(g));
+  Gray dnl = g;
+  dnl.tail = seg(0xDC, {0, 8});
+  EXPECT_EQ(clean(gray(dnl)), want);
+  // A frame header with no height of its own takes DNL's.
+  Bytes f = gray(dnl);
+  const size_t y = where(f, frame_header(0xC0, 1, {0})) + 6;
+  ASSERT_EQ(f[y], 8);
+  f[y] = 0;
+  EXPECT_EQ(clean(f), want);
+  f[where(f, dnl.tail) + 5] = 9; // taller than DHP declares (B.3.1)
+  EXPECT_EQ(load(f).result, GIMG_ERR_FORMAT);
+  dnl.tail = seg(0xDC, {0, 9});
+  EXPECT_EQ(load(gray(dnl)).result, GIMG_ERR_FORMAT) << "disagrees with SOF";
+}
+
+namespace {
+
+/** The segments of @p file with marker @p marker taken out, and the first of
+ * them in @p first. */
+Bytes without(const Bytes & file, uint8_t marker, Bytes * first) {
+  Bytes out(file.begin(), file.begin() + 2);
+  size_t i = 2;
+  while (i + 1 < file.size()) {
+    const uint8_t m = file[i + 1];
+    size_t end = i + 2;
+    if (file[i] == 0xFF && m != 0x00 && m != 0xFF &&
+        !(m >= 0xD0 && m <= 0xD9)) {
+      end = i + 2 + (((size_t)file[i + 2] << 8) | file[i + 3]);
+    }
+    else if (!(file[i] == 0xFF && m >= 0xD0 && m <= 0xD9)) {
+      end = i + 1; // a byte of entropy-coded data
+    }
+    if (file[i] != 0xFF || m != marker) {
+      out.insert(out.end(), file.begin() + i, file.begin() + end);
+    }
+    else if (first && first->empty()) {
+      first->assign(file.begin() + i, file.begin() + end);
+    }
+    i = end;
+  }
+  out.insert(out.end(), file.begin() + i, file.end());
+  return out;
+}
+
+Bytes inserted(Bytes file, size_t at, const Bytes & segment) {
+  file.insert(file.begin() + at, segment.begin(), segment.end());
+  return file;
+}
+
+} // namespace
+
+/**
+ * A DRI (B.2.4.4) and a DAC (B.2.4.3) serve the scans after them until
+ * replaced, across the frames of a sequence: the writer's arithmetic
+ * sequence, which states both in every frame, reads the same with each stated
+ * once ahead of DHP, behind a decoy. Without them it does not.
+ */
+TEST(JpegTables, RestartIntervalAndConditioningServeEveryLaterFrame) {
+  GIMG_Raster * gray = nullptr;
+  ASSERT_EQ(gimg_raster_create(32, 24, &GIMG_PIXEL_GRAY8, GIMG_RASTER_OWNED,
+                nullptr, 0, &gray),
+      GIMG_OK);
+  uint8_t * px = (uint8_t *)gimg_raster_pixels(gray);
+  for (size_t i = 0; i < gimg_raster_stride_bytes(gray) * 24; i++) {
+    px[i] = (uint8_t)(i * 53 + (i >> 4) * 29);
+  }
+  GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
+  so.jpeg_quality = 95;
+  so.jpeg_hierarchical_levels = 1;
+  so.jpeg_arithmetic = 1;
+  so.jpeg_restart_interval = 2;
+  so.jpeg_arith_dc_l = 3;
+  so.jpeg_arith_dc_u = 5;
+  so.jpeg_arith_ac_k = 40;
+  const Bytes f = saved(gray, so);
+  gimg_raster_destroy(gray);
+  ASSERT_FALSE(f.empty());
+  const Bytes want = clean(f);
+  const struct {
+    uint8_t marker;
+    Bytes decoy;
+  } kinds[] = {
+      {0xDD, seg(0xDD, {0, 5})},
+      {0xCC, seg(0xCC, {0x00, 0x10, 0x10, 5})},
+  };
+  for (const auto & k : kinds) {
+    SCOPED_TRACE((int)k.marker);
+    Bytes stated;
+    const Bytes bare = without(f, k.marker, &stated);
+    ASSERT_FALSE(stated.empty());
+    EXPECT_NE(read(bare).px, want) << "control: it matters";
+    EXPECT_NE(read(inserted(bare, 2, k.decoy)).px, want) << "control: decoy";
+    EXPECT_EQ(clean(inserted(bare, 2, k.decoy + stated)), want);
+  }
 }
 
 // ---------------------------------------------------------------------------

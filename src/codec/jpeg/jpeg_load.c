@@ -254,8 +254,7 @@ static bool jpeg_first_com_looks_like_text(const unsigned char * com_combined,
 }
 
 /** Free all codec-private state. Cleanup order (add new fields here to avoid
- * leaks): Huffman tables (dc/ac/refine), DHT entry payloads, scan data and
- * per-scan Huffman, APP/COM buffers, ICC chunks, then state itself. */
+ * leaks): Huffman tables (dc/ac/refine), scan data and per-scan Huffman, APP/COM buffers, ICC chunks, then state itself. */
 void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   (void)codec;
   gimg_jpeg_doc_state_t * state = (gimg_jpeg_doc_state_t *)codec_private;
@@ -272,9 +271,6 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
     gimg_free(alloc, state->huff_dc[i]);
     gimg_free(alloc, state->huff_ac[i]);
     gimg_free(alloc, state->huff_ac_refine[i]);
-  }
-  for (size_t i = 0; i < state->num_dht_entries; i++) {
-    gimg_free(alloc, state->dht_entries[i].payload);
   }
   for (unsigned i = 0; i < state->num_scans; i++) {
     gimg_jpeg_scan_t * sc = &state->scans[i];
@@ -423,6 +419,9 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
     p += entry_bytes;
     remain -= entry_bytes;
   }
+  if (remain != 0u) {
+    *out_why = "bytes after a DQT segment's last table were ignored";
+  }
   return GIMG_OK;
 }
 
@@ -448,9 +447,10 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dri(gimg_jpeg_doc_state_t * state,
 GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dac(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size, const char ** out_why) {
   *out_why = NULL;
+  // La = 2 + 2n (Table B.6): a segment of no entries defines nothing.  The
+  // ISO reference codec writes one between scans, and libjpeg reads it.
   if (!payload) {
-    *out_why = "DAC payload missing";
-    return GIMG_ERR_FORMAT;
+    return GIMG_OK;
   }
   const unsigned char * p = payload;
   size_t remain = payload_size;
@@ -489,10 +489,11 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dac(gimg_jpeg_doc_state_t * state,
   return GIMG_OK;
 }
 
-GIMG_NODISCARD static GIMG_Result jpeg_apply_dnl(gimg_jpeg_doc_state_t * state,
-    const unsigned char * payload, size_t payload_size, const char ** out_why) {
+GIMG_NODISCARD static GIMG_Result jpeg_apply_dnl(gimg_jpeg_sof_t * sof,
+    unsigned num_scans, const unsigned char * payload, size_t payload_size,
+    const char ** out_why) {
   *out_why = NULL;
-  if (state->num_scans < 1) {
+  if (num_scans < 1) {
     *out_why = "DNL before first scan";
     return GIMG_ERR_FORMAT;
   }
@@ -505,12 +506,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_apply_dnl(gimg_jpeg_doc_state_t * state,
     *out_why = "DNL number of lines out of range";
     return GIMG_ERR_FORMAT;
   }
-  if (state->sof.height != 0 && state->sof.height != dnl_lines) {
+  if (sof->height != 0 && sof->height != dnl_lines) {
     *out_why = "DNL number of lines does not match SOF height";
     return GIMG_ERR_FORMAT;
   }
-  if (state->sof.height == 0) {
-    state->sof.height = dnl_lines;
+  if (sof->height == 0) {
+    sof->height = dnl_lines;
   }
   return GIMG_OK;
 }
@@ -1313,6 +1314,11 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
     size_t skipped = 0;
     if (have_pending_marker) {
+      // The scan reader consumed the marker's two bytes: the segment starts
+      // there, as for any other.
+      if (seg_start >= 2u) {
+        seg_start -= 2u;
+      }
       marker = pending_marker;
       have_pending_marker = false;
       r = GIMG_OK;
@@ -1345,6 +1351,10 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
 
     if (marker == GIMG_JPEG_MARKER_EOI) {
+      if (pending_exp && state->num_frames > 0u) {
+        jpeg_load_warn(diagnostics, seg_start, marker,
+            "EXP with no frame after it (T.81 B.3.3); it was ignored");
+      }
       // A table defined behind the last frame's scans, for a component whose
       // scan found none (jpeg_late_quant()).
       if (cur_frame) {
@@ -1555,6 +1565,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
           gimg_jpeg_free_doc_state(codec, state);
           return r;
         }
+        // B.3.3: EXP applies to the next frame, "which shall be a
+        // differential frame"; a non-differential one replaces what it would
+        // have expanded.
+        if (pending_exp && !jpeg_sof_is_differential(marker)) {
+          jpeg_load_warn(diagnostics, seg_start, marker,
+              "EXP ahead of a non-differential frame, where T.81 B.3.3 puts "
+              "it ahead of a differential one; it was ignored");
+          pending_exp_h = 0;
+          pending_exp_v = 0;
+        }
         const char * why = NULL;
         r = jpeg_begin_hierarchical_frame(state, marker, &fsof, pending_exp_h,
             pending_exp_v, &cur_frame, &why);
@@ -1581,6 +1601,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         jpeg_load_diag(diagnostics, seg_start, marker, r, why);
         gimg_jpeg_free_doc_state(codec, state);
         return r;
+      }
+      if (why) {
+        jpeg_load_warn(diagnostics, seg_start, marker, why);
       }
       break;
     }
@@ -1612,7 +1635,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
     case GIMG_JPEG_MARKER_DNL: {
       const char * why = NULL;
-      r = jpeg_apply_dnl(state, payload_buf, payload_size, &why);
+      // The frame the scan belongs to: in a hierarchical sequence the one
+      // being read (B.3.1 gives its frames the ordinary structure).
+      r = jpeg_apply_dnl(cur_frame ? &cur_frame->sof : &state->sof,
+          cur_frame ? cur_frame->num_scans : state->num_scans, payload_buf,
+          payload_size, &why);
+      if (r == GIMG_OK && cur_frame && state->dhp.height != 0u &&
+          cur_frame->sof.height > state->dhp.height) {
+        r = GIMG_ERR_FORMAT;
+        why = "frame is taller than DHP declares (T.81 B.3.1)";
+      }
       if (payload_buf) {
         gimg_free(alloc, payload_buf);
       }
@@ -1624,14 +1656,17 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
       break;
     }
     case GIMG_JPEG_MARKER_DHT: {
-      r = jpeg_apply_dht_payload(state, payload_buf, payload_size, alloc);
-      if (r == GIMG_OK) {
-        r = jpeg_record_dht_payload(state, payload_buf, payload_size, alloc);
-      }
+      const char * why = NULL;
+      r = jpeg_apply_dht_payload(state, payload_buf, payload_size, alloc, &why);
       gimg_free(alloc, payload_buf);
       if (r != GIMG_OK) {
+        jpeg_load_diag(diagnostics, seg_start, marker, r,
+            why ? why : "out of memory keeping a Huffman table");
         gimg_jpeg_free_doc_state(codec, state);
         return r;
+      }
+      if (why) {
+        jpeg_load_warn(diagnostics, seg_start, marker, why);
       }
       break;
     }
@@ -1641,6 +1676,18 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
           gimg_free(alloc, payload_buf);
         jpeg_load_diag(
             diagnostics, seg_start, marker, GIMG_ERR_FORMAT, "SOS before SOF");
+        gimg_jpeg_free_doc_state(codec, state);
+        return GIMG_ERR_FORMAT;
+      }
+      // B.3.3: EXP precedes a frame header, "not ... a scan header".  Read
+      // past, it would expand the reference for a later frame than the one it
+      // stands in.
+      if (pending_exp) {
+        if (payload_buf)
+          gimg_free(alloc, payload_buf);
+        jpeg_load_diag(diagnostics, seg_start, marker, GIMG_ERR_FORMAT,
+            "EXP ahead of a scan header (T.81 B.3.3: it precedes a frame "
+            "header)");
         gimg_jpeg_free_doc_state(codec, state);
         return GIMG_ERR_FORMAT;
       }
@@ -2013,7 +2060,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
             return r;
           }
         }
-        state->inter_scan_dht_index_set = 0;  // Next scan data end will set index.
       }
       gimg_free(alloc, payload_buf);
       payload_buf = NULL;
@@ -2119,204 +2165,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
           gimg_jpeg_free_doc_state(codec, state);
           return r;
         }
-        // End of this scan's entropy data only at next SOS or EOI (T.81 B.2.4:
-        // marker segments such as DHT may appear between scans; 0xFF before
-        // them is the start of the marker, not entropy — do not append it).
-        // A frame header, a DHP or an EXP ends the scan just as firmly as the
-        // next SOS does, and none of the three is a table-specification
-        // segment that this loop may quietly apply and read past.  Before
-        // hierarchical mode was understood they were read and discarded here,
-        // which is how the EXP that expands a reference component - and the
-        // frame header it belongs to - went missing from a pyramid.
-        if (b == GIMG_JPEG_MARKER_SOS || b == GIMG_JPEG_MARKER_EOI ||
-            b == GIMG_JPEG_MARKER_DHP || b == GIMG_JPEG_MARKER_EXP ||
-            jpeg_marker_is_sof(b)) {
-          // T.81 B.2.4: 0xFF that starts the next marker is not scan entropy.
-          // Do not overwrite last_scan_data_end_dht_index here; it was set when
-          // we first exited this scan's data (before any inter-scan DHT).
-          pending_marker = b;
-          have_pending_marker = true;
-          break;
-        }
-        if (gimg_jpeg_marker_has_no_length(b)) {
-          // SOI or other no-length marker; hand off to main loop.
-          pending_marker = b;
-          have_pending_marker = true;
-          break;
-        }
-        // Only the four segments that change how the scan just read - or the
-        // scans after it - are decoded are applied here.  Every other one
-        // (DQT, APPn, COM, ...) is the main loop's, which handles each kind
-        // once; this branch used to read it and throw it away, so the first
-        // DQT, APP or COM after a scan's data never took effect.
-        if (b != GIMG_JPEG_MARKER_DHT && b != GIMG_JPEG_MARKER_DNL &&
-            b != GIMG_JPEG_MARKER_DRI && b != GIMG_JPEG_MARKER_DAC) {
-          pending_marker = b;
-          have_pending_marker = true;
-          break;
-        }
-        // Per T.81 B.2.2 / B.2.4 the 0xFF we just read starts the next marker
-        // (e.g. DHT); it is not entropy. Do not append it to the current scan —
-        // that would add 8 bits and decode an extra coefficient from the next
-        // scan, producing wrong non-zeros and breaking later AC refinement.
-        // Read and process the segment (e.g. apply DHT) so following scans use
-        // updated tables. Set last_scan_data_end_dht_index only the first time
-        // we exit this scan's data, so "first DHT after previous scan" is correct.
-        if (!state->inter_scan_dht_index_set) {
-          state->last_scan_data_end_dht_index = state->num_dht_entries;
-          state->inter_scan_dht_index_set = 1;
-        }
-        {
-          unsigned char len_buf[2];
-          r = gimg_stream_read_exact(stream, len_buf, 2);
-          if (r != GIMG_OK) {
-            jpeg_load_diag(diagnostics, seg_start, b, r,
-                "the file ends inside a marker segment's length field");
-            gimg_jpeg_free_doc_state(codec, state);
-            return r;
-          }
-          uint16_t seg_len = (uint16_t)((len_buf[0] << 8) | len_buf[1]);
-          if (seg_len < 2) {
-            // The length counts its own two bytes, so this is not a segment.
-            // It used to be handed back to the main loop as a pending
-            // marker, which then read a second length out of what followed.
-            jpeg_load_diag(diagnostics, seg_start, b, GIMG_ERR_FORMAT,
-                "invalid segment length");
-            gimg_jpeg_free_doc_state(codec, state);
-            return GIMG_ERR_FORMAT;
-          }
-          size_t payload_size = (size_t)(seg_len - 2);
-          if (b == GIMG_JPEG_MARKER_DHT && payload_size > 0) {
-            unsigned char * dht_buf =
-                (unsigned char *)gimg_malloc(alloc, payload_size);
-            if (!dht_buf) {
-              gimg_jpeg_free_doc_state(codec, state);
-              return GIMG_ERR_OOM;
-            }
-            r = gimg_stream_read_exact(stream, dht_buf, payload_size);
-            if (r != GIMG_OK) {
-              jpeg_load_diag(diagnostics, seg_start, b, r,
-                  "the file ends inside a DHT segment");
-              gimg_free(alloc, dht_buf);
-              gimg_jpeg_free_doc_state(codec, state);
-              return r;
-            }
-            r = jpeg_apply_dht_payload(state, dht_buf, payload_size, alloc);
-            if (r == GIMG_OK) {
-              r = jpeg_record_dht_payload(state, dht_buf, payload_size, alloc);
-            }
-            if (r != GIMG_OK) {
-              gimg_free(alloc, dht_buf);
-              gimg_jpeg_free_doc_state(codec, state);
-              return r;
-            }
-            {
-              const unsigned char * dp = dht_buf;
-              size_t dremain = payload_size;
-              while (dremain >= GIMG_JPEG_DHT_HEADER_LEN) {
-                uint8_t tc_th = dp[0];
-                uint8_t th = tc_th & 0x0Fu;
-                uint8_t tc = (tc_th >> 4) & 1;
-                size_t num_syms = 0;
-                for (int i = 1; i <= (int)GIMG_JPEG_DHT_BIT_COUNTS; i++) {
-                  num_syms += dp[i];
-                }
-                if (th >= 4 || dremain < GIMG_JPEG_DHT_HEADER_LEN + num_syms) {
-                  break;
-                }
-                if (tc && num_syms != 17) {
-                  state->ac_from_inter_scan_dht[th] = 1;
-                }
-                dp += GIMG_JPEG_DHT_HEADER_LEN + num_syms;
-                dremain -= GIMG_JPEG_DHT_HEADER_LEN + num_syms;
-              }
-            }
-            gimg_free(alloc, dht_buf);
-            // T.81 B.2.4: DHT defines conditioning for the *following*
-            // entropy-coded segments. This DHT appeared after the current
-            // scan's data, so it applies to the next scan. Do not copy state
-            // into the current scan; that would wrongly use this table for
-            // the scan we just finished (e.g. first AC-initial would get the
-            // next scan's table and desync).
-          }
-          else if (b == GIMG_JPEG_MARKER_DNL) {
-            // T.81 B.2.5: DNL follows the first scan, so this is where a legal
-            // one appears.  Reading it here rather than discarding it is what
-            // makes the height check above reachable at all.
-            unsigned char dnl_buf[2];
-            if (payload_size != 2) {
-              jpeg_load_diag(diagnostics, seg_start, b, GIMG_ERR_FORMAT,
-                  "DNL payload must be 2 bytes");
-              gimg_jpeg_free_doc_state(codec, state);
-              return GIMG_ERR_FORMAT;
-            }
-            r = gimg_stream_read_exact(stream, dnl_buf, 2);
-            if (r != GIMG_OK) {
-              gimg_jpeg_free_doc_state(codec, state);
-              return r;
-            }
-            const char * why = NULL;
-            r = jpeg_apply_dnl(state, dnl_buf, 2, &why);
-            if (r != GIMG_OK) {
-              jpeg_load_diag(diagnostics, seg_start, b, r, why);
-              gimg_jpeg_free_doc_state(codec, state);
-              return r;
-            }
-          }
-          else if (b == GIMG_JPEG_MARKER_DRI || b == GIMG_JPEG_MARKER_DAC) {
-            // B.2.4.3 and B.2.4.4: both of these may appear between scans and
-            // change what the next scan uses, and both were being discarded
-            // here.  libjpeg writes a different DRI before nearly every scan of
-            // a subsampled progressive image - an interleaved scan and a
-            // single-component scan do not have the same number of MCUs in a
-            // row - so keeping the frame's first value made every such file
-            // decode against the wrong restart positions.
-            if (payload_size > 0) {
-              unsigned char * seg =
-                  (unsigned char *)gimg_malloc(alloc, payload_size);
-              if (!seg) {
-                gimg_jpeg_free_doc_state(codec, state);
-                return GIMG_ERR_OOM;
-              }
-              r = gimg_stream_read_exact(stream, seg, payload_size);
-              if (r != GIMG_OK) {
-                jpeg_load_diag(diagnostics, seg_start, b, r,
-                    "the file ends inside the segment it declared");
-                gimg_free(alloc, seg);
-                gimg_jpeg_free_doc_state(codec, state);
-                return r;
-              }
-              const char * why = NULL;
-              r = (b == GIMG_JPEG_MARKER_DRI)
-                  ? gimg_jpeg_apply_dri(state, seg, payload_size, &why)
-                  : gimg_jpeg_apply_dac(state, seg, payload_size, &why);
-              gimg_free(alloc, seg);
-              if (r != GIMG_OK) {
-                jpeg_load_diag(diagnostics, seg_start, b, r, why);
-                gimg_jpeg_free_doc_state(codec, state);
-                return r;
-              }
-            }
-          }
-          else {
-            for (size_t k = 0; k < payload_size; k++) {
-              unsigned char discard;
-              size_t nr = 0;
-              r = gimg_stream_read(stream, &discard, 1, &nr);
-              if (r != GIMG_OK || nr == 0) {
-                jpeg_load_diag(diagnostics, seg_start, b,
-                    (r != GIMG_OK) ? r : GIMG_ERR_FORMAT,
-                    "the file ends inside a segment it declared the length "
-                    "of");
-                gimg_jpeg_free_doc_state(codec, state);
-                return (r != GIMG_OK) ? r : GIMG_ERR_FORMAT;
-              }
-            }
-          }
-        }
-        // Break so the main loop reads the next marker (e.g. SOS). Do not
-        // continue reading bytes into this scan — the next byte is the
-        // start of the next scan's data.
+        // Any other marker ends the scan's data.  Its segment is the main
+        // loop's, which handles each kind once, wherever it stands: a table or
+        // restart interval defined between scans serves the scans after it
+        // (B.2.4), since each scan takes what is in force at its own SOS.
+        pending_marker = b;
+        have_pending_marker = true;
         break;
       }
       break;
