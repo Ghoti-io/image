@@ -342,8 +342,8 @@ tests/data/png/png_apng_ct3_trns_rgba.png | gamut=no white=no named=- transfer=-
 tests/data/png/png_apng_ct4.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_apng_ct4_rgba.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_apng_frame_inside_canvas.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
-tests/data/png/png_apng_frame_outside_canvas.png | load-refused
-tests/data/png/png_apng_frame_zero_size.png | load-refused
+tests/data/png/png_apng_frame_outside_canvas.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_apng_frame_zero_size.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_bad_filter_type.png | decode-refused
 tests/data/png/png_bad_filter_type_interlaced.png | decode-refused
 tests/data/png/png_cicp_bt2020_pq.png | gamut=yes white=yes named=BT2020 transfer=PQ reference=display scale=absolute white_cdm2=10000.0 icc=0 linked=no

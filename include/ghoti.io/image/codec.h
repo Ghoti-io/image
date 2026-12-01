@@ -297,6 +297,14 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
 /** Such a chunk is read, as Pillow reads it. */
 #define GIMG_PNG_MISPLACED_CHUNK_APPLY 1
 
+/** GIMG_Load_Options.png_apng_extra_frames: an APNG with more fcTL chunks
+ * than its acTL declares frames (an error, APNG 4.1) is read as its static
+ * image, as PNG 13.1 recommends for any error in an animation. The default. */
+#define GIMG_PNG_APNG_EXTRA_FRAMES_STATIC 0
+/** The animation is read to the declared count and the frames past it are
+ * ignored, as Pillow and image-rs read such a file. */
+#define GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE 1
+
 /**
  * @brief Load options (limits, strict, etc.).
  * @see api_options
@@ -450,9 +458,24 @@ typedef struct {
    * which was refused. Any other value is refused with GIMG_ERR_INVALID
    * before anything is read, whatever the format. Ignored for non-PNG. */
   uint8_t png_misplaced_chunk;
+  /** PNG: an APNG with more fcTL chunks than its acTL declares.
+   *
+   * An error in an animation's chunks - a sequence number out of order or
+   * repeated, a frame count that does not match, a frame control or frame data
+   * chunk that cannot be what APNG defines - is damage: the load reports it
+   * and reads the file's static image, one item and no animation, as PNG 13.1
+   * recommends, and a strict load refuses with GIMG_ERR_CORRUPT. Until
+   * 2026-12-01 each refused the whole file. One of them two references read
+   * another way: ::GIMG_PNG_APNG_EXTRA_FRAMES_STATIC (0, the default) treats
+   * an fcTL past the declared count as any other error, and
+   * ::GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE plays the declared count and ignores
+   * the rest, as Pillow and image-rs do. Damage under either. Any other value
+   * is refused with GIMG_ERR_INVALID before anything is read, whatever the
+   * format. Ignored for non-PNG. */
+  uint8_t png_apng_extra_frames;
   /** Zero; room to grow. A byte other than zero is refused with
    * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
-  uint8_t _reserved[1];
+  uint8_t _reserved[8];
   /** Called when a file names an ICC profile rather than carrying one.
    *
    * BMP's PROFILE_LINKED is the case: the header holds a file path. This
@@ -520,7 +543,8 @@ GIMG_API void gimg_load_options_init(
  *   or its `limits` was not made by its initialiser (see
  *   \ref GIMG_STRUCT_HEADER_INIT) or `strict`, `bmp_rgb32_alpha`,
  *   `tiff_narrowing`, `webp_late_alph`, `jpeg_duplicate_jfif`,
- *   `jpeg_app_after_scan`, `png_duplicate_chunk` or `png_misplaced_chunk` holds a
+ *   `jpeg_app_after_scan`, `png_duplicate_chunk`, `png_misplaced_chunk` or
+ *   `png_apng_extra_frames` holds a
  *   value its field does not define, and for @p diagnostics not made by its
  *   initialiser, a NULL @p stream or @p out_doc, or an output @p stream
  *   (the NULL arguments were GIMG_ERR_INTERNAL until 2026-11);

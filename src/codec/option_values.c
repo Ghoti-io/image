@@ -60,7 +60,8 @@ bool gimg_load_options_in_range(const GIMG_Load_Options * options) {
       options->jpeg_duplicate_jfif <= GIMG_JPEG_DUPLICATE_JFIF_FIRST &&
       options->jpeg_app_after_scan <= GIMG_JPEG_APP_AFTER_SCAN_IGNORE &&
       options->png_duplicate_chunk <= GIMG_PNG_DUPLICATE_CHUNK_LAST &&
-      options->png_misplaced_chunk <= GIMG_PNG_MISPLACED_CHUNK_APPLY;
+      options->png_misplaced_chunk <= GIMG_PNG_MISPLACED_CHUNK_APPLY &&
+      options->png_apng_extra_frames <= GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE;
 }
 
 bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {

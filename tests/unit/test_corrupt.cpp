@@ -1112,6 +1112,8 @@ TEST(Corrupt, ThePngLoaderNamesTheChunkRuleItRefused) {
     cases.push_back({"an unknown critical chunk",
         "unknown critical chunk", GIMG_ERR_FORMAT, b});
   }
+  // The APNG cases below load: an error in the animation reads the static
+  // image (PNG 13.1), and the reason is a warning rather than a refusal.
   {
     // An acTL declaring more frames than the file carries fcTL chunks for.
     Bytes actl;
@@ -1124,7 +1126,7 @@ TEST(Corrupt, ThePngLoaderNamesTheChunkRuleItRefused) {
     append(b, idat);
     append(b, iend);
     cases.push_back({"an acTL promising frames the file does not have",
-        "fewer fcTL chunks than the acTL declared frames", GIMG_ERR_FORMAT,
+        "fewer fcTL chunks than the acTL declared frames", GIMG_OK,
         b});
   }
   {
@@ -1138,7 +1140,7 @@ TEST(Corrupt, ThePngLoaderNamesTheChunkRuleItRefused) {
     append(b, idat);
     append(b, iend);
     cases.push_back({"an acTL declaring no frames",
-        "acTL declares no frames", GIMG_ERR_FORMAT, b});
+        "acTL declares no frames", GIMG_OK, b});
   }
   {
     // An fdAT with no fcTL before it.
@@ -1154,7 +1156,7 @@ TEST(Corrupt, ThePngLoaderNamesTheChunkRuleItRefused) {
     append(b, png_chunk("fdAT", fdat));
     append(b, iend);
     cases.push_back({"an fdAT before any fcTL", "fdAT before any fcTL",
-        GIMG_ERR_FORMAT, b});
+        GIMG_OK, b});
   }
   {
     // An APNG whose fcTL count matches its acTL, but whose second frame has
@@ -1171,7 +1173,7 @@ TEST(Corrupt, ThePngLoaderNamesTheChunkRuleItRefused) {
     append(b, png_chunk("fcTL", png_fctl(1u)));
     append(b, iend);
     cases.push_back({"an APNG frame with no data behind it",
-        "an APNG frame carries no data", GIMG_ERR_FORMAT, b});
+        "an APNG frame carries no data", GIMG_OK, b});
   }
   {
     // An fcTL numbered out of the sequence APNG 4.2 requires.
@@ -1185,7 +1187,7 @@ TEST(Corrupt, ThePngLoaderNamesTheChunkRuleItRefused) {
     append(b, idat);
     append(b, iend);
     cases.push_back({"an fcTL numbered out of order",
-        "fcTL sequence number out of order", GIMG_ERR_FORMAT, b});
+        "fcTL sequence number out of order", GIMG_OK, b});
   }
   {
     // An unknown ancillary chunk too large for the stack buffer the chunk
@@ -1212,7 +1214,7 @@ TEST(Corrupt, ThePngLoaderNamesTheChunkRuleItRefused) {
     append(b, png_chunk("fcTL", png_fctl(1u)));
     append(b, iend);
     cases.push_back({"more fcTL chunks than the acTL declared",
-        "more fcTL chunks than the acTL declared frames", GIMG_ERR_FORMAT, b});
+        "more fcTL chunks than the acTL declared frames", GIMG_OK, b});
   }
   {
     // An IEND with a payload. Nothing is kept of it, but its CRC is still

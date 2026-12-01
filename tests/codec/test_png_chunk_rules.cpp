@@ -283,6 +283,7 @@ struct How {
   uint8_t strict = 0;
   uint8_t duplicate = GIMG_PNG_DUPLICATE_CHUNK_FIRST;
   uint8_t misplaced = GIMG_PNG_MISPLACED_CHUNK_IGNORE;
+  uint8_t extra = GIMG_PNG_APNG_EXTRA_FRAMES_STATIC;
 };
 
 Loaded load(const Bytes & file, How how = How()) {
@@ -293,6 +294,7 @@ Loaded load(const Bytes & file, How how = How()) {
   o.strict = how.strict;
   o.png_duplicate_chunk = how.duplicate;
   o.png_misplaced_chunk = how.misplaced;
+  o.png_apng_extra_frames = how.extra;
   GIMG_Diagnostics d;
   gimg_diagnostics_default(&d);
   out.result = gimg_doc_load(s, &o, &d, &out.doc);
@@ -815,6 +817,116 @@ TEST(PngChunkRules, AnAnimationOutOfOrderIsReadAsItsStaticImage) {
 }
 
 // ---------------------------------------------------------------------------
+// An error in the animation: PNG 13.1 has the static image displayed.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** An fcTL of any rectangle and operations. */
+Chunk fctl_of(uint32_t sequence, uint32_t w, uint32_t h, uint8_t dispose) {
+  Bytes d = words({sequence, w, h, 0, 0});
+  const Bytes rest = {0, 1, 0, 10, dispose, 0};
+  d.insert(d.end(), rest.begin(), rest.end());
+  return {"fcTL", d};
+}
+
+} // namespace
+
+TEST(PngChunkRules, AnErrorInTheAnimationReadsTheStaticImage) {
+  // Measured on files of these shapes: libpng, Go and ImageMagick read the
+  // static image of each; image-rs refuses the sequence and rectangle errors;
+  // Pillow shows the frames before the error and then fails.
+  const Chunk red = {"IDAT", rgb_data(255, 0, 0)};
+  const Bytes green = rgb_data(0, 255, 0);
+  struct Case {
+    const char * what;
+    const char * type;
+    Chunks chunks;
+  };
+  const std::vector<Case> cases = {
+      {"a first fcTL numbered 1, the static image a frame", "fcTL",
+          {ihdr(2), actl(2), fctl(1), red, fctl(2), fdat(3, green), kIend}},
+      {"a first fcTL numbered 1, the static image apart", "fcTL",
+          {ihdr(2), actl(1), red, fctl(1), fdat(2, green), kIend}},
+      {"a later fcTL out of sequence", "fcTL",
+          {ihdr(2), actl(2), red, fctl(0), fdat(1, green), fctl(7),
+              fdat(3, green), kIend}},
+      {"a repeated sequence number", "fcTL",
+          {ihdr(2), actl(2), red, fctl(0), fdat(1, green), fctl(1),
+              fdat(2, green), kIend}},
+      {"an fdAT out of sequence", "fdAT",
+          {ihdr(2), actl(2), fctl(0), red, fctl(1), fdat(5, green), kIend}},
+      {"fewer frames than declared", "acTL",
+          {ihdr(2), actl(3), fctl(0), red, fctl(1), fdat(2, green), kIend}},
+      {"far fewer frames than declared", "acTL",
+          {ihdr(2), actl(1000), fctl(0), red, kIend}},
+      {"more frames than declared", "fcTL",
+          {ihdr(2), actl(1), fctl(0), red, fctl(1), fdat(2, green), kIend}},
+      {"more frames than the first of two acTL declared", "fcTL",
+          {ihdr(2), actl(1), actl(2), fctl(0), red, fctl(1), fdat(2, green),
+              kIend}},
+      {"an acTL declaring no frames", "acTL",
+          {ihdr(2), actl(0), red, kIend}},
+      {"a short acTL", "acTL",
+          {ihdr(2), {"acTL", words({1})}, red, kIend}},
+      {"a short fcTL", "fcTL",
+          {ihdr(2), actl(2), fctl(0), red, {"fcTL", words({1})},
+              fdat(2, green), kIend}},
+      {"a dispose operation APNG does not define", "fcTL",
+          {ihdr(2), actl(2), fctl(0), red, fctl_of(1, 2, 2, 7),
+              fdat(2, green), kIend}},
+      {"a frame past the canvas", "fcTL",
+          {ihdr(2), actl(2), fctl(0), red, fctl_of(1, 3, 3, 0),
+              fdat(2, green), kIend}},
+      {"a first frame that does not cover the canvas", "fcTL",
+          {ihdr(2), actl(1), fctl_of(0, 1, 1, 0), red, kIend}},
+      {"an fdAT with no fcTL before it", "fdAT",
+          {ihdr(2), actl(1), red, fdat(0, green), kIend}},
+      {"an fdAT with no room for its number", "fdAT",
+          {ihdr(2), actl(2), fctl(0), red, fctl(1), {"fdAT", {0, 0}},
+              kIend}},
+      {"a frame with no data", "fcTL",
+          {ihdr(2), actl(2), fctl(0), red, fctl(1), kIend}},
+  };
+  for (const Case & c : cases) {
+    SCOPED_TRACE(c.what);
+    const Bytes f = png(c.chunks);
+    expect_damage(f, c.type);
+    const Loaded l = load(f);
+    ASSERT_EQ(l.result, GIMG_OK);
+    ASSERT_EQ(gimg_doc_item_count(l.doc), 1u);
+    EXPECT_EQ(gimg_item_role(gimg_doc_item(l.doc, 0)), GIMG_ITEM_IMAGE);
+    EXPECT_FALSE(gimg_doc_loop_count(l.doc, nullptr));
+    EXPECT_EQ(pixel(l.doc), "ff0000ff");
+    EXPECT_EQ(types(save(l.doc).chunks), "IHDR IDAT IEND");
+  }
+  // Nothing to fall back on is a refusal.
+  EXPECT_EQ(load(png({ihdr(2), actl(1), fctl(5), kIend})).result,
+      GIMG_ERR_CORRUPT);
+}
+
+TEST(PngChunkRules, FramesPastTheDeclaredCountCanBeIgnored) {
+  // Pillow and image-rs play the declared count.
+  const Chunk red = {"IDAT", rgb_data(255, 0, 0)};
+  const Bytes green = rgb_data(0, 255, 0);
+  const Bytes blue = rgb_data(0, 0, 255);
+  const Bytes f = png({ihdr(2), actl(2), fctl(0), red, fctl(1),
+      fdat(2, green), fctl(3), fdat(4, blue), kIend});
+  How how;
+  how.extra = GIMG_PNG_APNG_EXTRA_FRAMES_IGNORE;
+  expect_damage(f, "fcTL", how);
+  const Loaded l = load(f, how);
+  ASSERT_EQ(l.result, GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(l.doc), 2u);
+  EXPECT_EQ(pixel(l.doc, 0), "ff0000ff");
+  EXPECT_EQ(pixel(l.doc, 1), "00ff00ff");
+  // The default: the static image.
+  const Loaded d = load(f);
+  ASSERT_EQ(d.result, GIMG_OK);
+  EXPECT_EQ(gimg_doc_item_count(d.doc), 1u);
+}
+
+// ---------------------------------------------------------------------------
 // PNG 14.2: an unknown safe-to-copy chunk keeps its side of IDAT.
 // ---------------------------------------------------------------------------
 
@@ -1032,6 +1144,9 @@ TEST(PngChunkRules, ValuesNoFieldDefinesAreRefused) {
   EXPECT_EQ(load(f, how).result, GIMG_ERR_INVALID);
   how = How();
   how.misplaced = 2;
+  EXPECT_EQ(load(f, how).result, GIMG_ERR_INVALID);
+  how = How();
+  how.extra = 2;
   EXPECT_EQ(load(f, how).result, GIMG_ERR_INVALID);
 }
 

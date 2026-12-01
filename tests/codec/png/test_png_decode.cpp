@@ -1967,16 +1967,57 @@ GIMG_Result DecodeAllItems(const char * filename) {
   return r;
 }
 
-} // namespace
-
-TEST(PngApngBounds, AFrameReachingPastTheCanvasIsRefused) {
-  // An 8x8 frame at (4,4) on an 8x8 canvas: four pixels past each edge.
-  EXPECT_EQ(DecodeAllItems("png_apng_frame_outside_canvas.png"),
-      GIMG_ERR_FORMAT);
+/** The items a default load of @p filename holds, each decoding; -1 if the
+ * load or a decode fails. */
+int ItemsRead(const char * filename) {
+  std::vector<uint8_t> buf;
+  GIMG_Stream * s = nullptr;
+  GIMG_Doc * doc = nullptr;
+  if (!png_test::load_png_file(filename, buf) ||
+      gimg_stream_create_memory(buf.data(), buf.size(), &s) != GIMG_OK) {
+    return -1;
+  }
+  int n = -1;
+  if (gimg_doc_load(s, nullptr, nullptr, &doc) == GIMG_OK) {
+    n = DecodeAllItems(filename) == GIMG_OK
+        ? static_cast<int>(gimg_doc_item_count(doc))
+        : -1;
+  }
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
+  return n;
 }
 
-TEST(PngApngBounds, AFrameOfZeroSizeIsRefused) {
-  EXPECT_EQ(DecodeAllItems("png_apng_frame_zero_size.png"), GIMG_ERR_FORMAT);
+GIMG_Result StrictLoad(const char * filename) {
+  std::vector<uint8_t> buf;
+  GIMG_Stream * s = nullptr;
+  if (!png_test::load_png_file(filename, buf) ||
+      gimg_stream_create_memory(buf.data(), buf.size(), &s) != GIMG_OK) {
+    return GIMG_ERR_INTERNAL;
+  }
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  o.strict = 1;
+  GIMG_Doc * doc = nullptr;
+  const GIMG_Result r = gimg_doc_load(s, &o, nullptr, &doc);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
+  return r;
+}
+
+} // namespace
+
+TEST(PngApngBounds, AFrameReachingPastTheCanvasIsNeverDrawn) {
+  // An 8x8 frame at (4,4) on an 8x8 canvas: four pixels past each edge. An
+  // error in the animation, so the static image is what is read (PNG 13.1),
+  // one item, and a strict load refuses.
+  EXPECT_EQ(ItemsRead("png_apng_frame_outside_canvas.png"), 1);
+  EXPECT_EQ(StrictLoad("png_apng_frame_outside_canvas.png"),
+      GIMG_ERR_CORRUPT);
+}
+
+TEST(PngApngBounds, AFrameOfZeroSizeIsNeverDrawn) {
+  EXPECT_EQ(ItemsRead("png_apng_frame_zero_size.png"), 1);
+  EXPECT_EQ(StrictLoad("png_apng_frame_zero_size.png"), GIMG_ERR_CORRUPT);
 }
 
 TEST(PngApngBounds, AnOffsetFrameThatFitsStillDecodes) {
@@ -2883,14 +2924,6 @@ TEST(PngLoad, ARefusedFileSaysWhichRuleItBroke) {
     b.ihdr(4, 4, 8, 0).chunk("CrIt", {0x01});
     b.chunk("IDAT", GrayIdatPayload(4, 4)).chunk("IEND", {});
     EXPECT_TRUE(RefusedBecause(b.bytes(), "critical chunk"));
-  }
-
-  // --- APNG.
-  {
-    PngBuilder b;
-    b.ihdr(4, 4, 8, 0).chunk("acTL", {0, 0, 0, 1, 0, 0, 0});
-    b.chunk("IDAT", GrayIdatPayload(4, 4)).chunk("IEND", {});
-    EXPECT_TRUE(RefusedBecause(b.bytes(), "acTL is eight bytes"));
   }
 
   // --- The controls: each of these must load, and say nothing.
