@@ -26,20 +26,31 @@
  *
  * --- Internal algorithms and design ---
  *
- * Chunk order enforcement: We require the first chunk after the signature to
- * be IHDR. For palette images (color_type 3), PLTE must appear before IDAT,
- * and tRNS (if present) after PLTE and before IDAT. IDAT chunks may appear
- * multiple times; we concatenate their payloads. Any other critical chunk
- * (unknown or duplicate IHDR) is rejected. Ancillary chunks are accepted in
- * any allowed position and stored in read order so save can round-trip them
- * in the same order when metadata policy permits.
+ * Chunk order (PNG 5.6, Table 7): the first chunk after the signature must be
+ * IHDR; a second IHDR, a palette image's second or late PLTE, an unknown
+ * critical chunk and IDAT chunks that are not consecutive are refused, since
+ * the references refuse them too.  Every other chunk out of the order the
+ * table gives it, and every second copy of a chunk the table allows once, is
+ * damage the load recovers from (a warning; strict refuses):
+ *
+ * - A second copy: the first is used, or the last with
+ *   GIMG_Load_Options.png_duplicate_chunk. The other is not kept.
+ * - A chunk out of place: it is ignored and not kept, or read and kept with
+ *   GIMG_Load_Options.png_misplaced_chunk. An eXIf after IDAT is read under
+ *   both, as every reference reads it.
+ * - APNG chunks out of order (an acTL after IDAT or after an fcTL or fdAT, a
+ *   second fcTL or any fdAT before IDAT, an fcTL or fdAT with no acTL): the
+ *   file is read as its static image (PNG 13.1).
+ *
+ * Ancillary chunks that are kept are stored in read order, so that save can
+ * round-trip them in that order when metadata policy permits.
  *
  * Ancillary storage: Each ancillary chunk (tEXt, zTXt, iTXt, iCCP, sRGB, gAMA,
  * cHRM, eXIf, or unknown 4-byte type) is appended to state->ancillary with a
- * copy of its payload. Color interpretation (sRGB/iCCP/gAMA) is not applied
+ * copy of its payload (one copy of a chunk allowed once). Color interpretation (sRGB/iCCP/gAMA) is not applied
  * during load; it is applied at decode time in png_decode.c so that the
  * raster gets the correct GCOL_Color_Info. eXIf is also attached to doc
- * meta_raw for round-trip (first eXIf only).
+ * meta_raw for round-trip.
  *
  * Limits: GIMG_Load_Options.limits (e.g. max_chunk_size) is passed to
  * gimg_png_read_chunk_payload_and_crc() to reject oversized chunks (bomb
@@ -61,6 +72,7 @@
 #include <ghoti.io/image/meta.h>
 #include <ghoti.io/image/stream.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../../container/doc_internal.h"
@@ -71,6 +83,9 @@
 #include "../../core/resolution_internal.h"
 #include "png_internal.h"
 #include "../../core/result_internal.h"
+
+/** How many chunk types Table 7 allows once that the ancillary list holds. */
+#define PNG_ONCE_SLOTS 13
 
 /** Append diagnostic on load error (codec "png", offset, chunk type). */
 static void png_load_diag(GIMG_Diagnostics * d, size_t offset,
@@ -113,6 +128,68 @@ static bool gimg_png_chunk_is_critical(gimg_png_chunk_type_t type) {
   return (type & 0x20000000u) == 0;
 }
 
+/** The chunks Table 7 allows once and the ancillary list holds: a slot for
+ * each, or -1 for a chunk that may repeat. */
+static int png_chunk_slot(gimg_png_chunk_type_t type) {
+  static const gimg_png_chunk_type_t once[] = {GIMG_PNG_cHRM, GIMG_PNG_cICP,
+      GIMG_PNG_gAMA, GIMG_PNG_iCCP, GIMG_PNG_mDCV, GIMG_PNG_cLLI,
+      GIMG_PNG_sBIT, GIMG_PNG_sRGB, GIMG_PNG_bKGD, GIMG_PNG_hIST,
+      GIMG_PNG_eXIf, GIMG_PNG_pHYs, GIMG_PNG_tIME};
+  _Static_assert(sizeof once / sizeof once[0] == PNG_ONCE_SLOTS,
+      "one slot for each chunk allowed once");
+  for (int i = 0; i < PNG_ONCE_SLOTS; i++) {
+    if (once[i] == type) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Whether an ancillary chunk (or tRNS) here is outside the place PNG 5.6
+ * Table 7 gives it. */
+static bool png_chunk_misplaced(gimg_png_chunk_type_t type,
+    uint8_t color_type, bool have_plte, bool seen_idat) {
+  switch (type) {
+  case GIMG_PNG_cHRM:
+  case GIMG_PNG_cICP:
+  case GIMG_PNG_gAMA:
+  case GIMG_PNG_iCCP:
+  case GIMG_PNG_mDCV:
+  case GIMG_PNG_cLLI:
+  case GIMG_PNG_sBIT:
+  case GIMG_PNG_sRGB:
+    return have_plte || seen_idat; // Before PLTE and IDAT.
+  case GIMG_PNG_bKGD:
+  case GIMG_PNG_tRNS:
+    // After PLTE, before IDAT; only a palette image needs the PLTE (a
+    // truecolor one's suggested palette is judged where it is).
+    return seen_idat || (color_type == 3 && !have_plte);
+  case GIMG_PNG_hIST:
+    return seen_idat || !have_plte; // It counts the palette's entries.
+  case GIMG_PNG_eXIf:
+  case GIMG_PNG_pHYs:
+  case GIMG_PNG_sPLT:
+    return seen_idat; // Before IDAT.
+  default:
+    return false; // tIME and the text chunks go anywhere; unknown ones too.
+  }
+}
+
+/** What the load says of a chunk out of place, kept or not. */
+static const char * const png_msg_misplaced_ignored =
+    "a chunk out of the place PNG 5.6 gives it was ignored, and a save does "
+    "not write it (png_misplaced_chunk reads it)";
+static const char * const png_msg_misplaced_read =
+    "a chunk out of the place PNG 5.6 gives it was read; a save writes it in "
+    "its place";
+/** What the load says of a second copy, by which one it keeps. */
+static const char * const png_msg_duplicate_first =
+    "a second copy of a chunk PNG allows once; the first is used and this one "
+    "is dropped";
+static const char * const png_msg_duplicate_last =
+    "a second copy of a chunk PNG allows once; this one is used and the "
+    "earlier one is dropped";
+
 #define ANCILLARY_INITIAL_CAP 8
 
 GIMG_NODISCARD GIMG_Result gimg_png_append_ancillary(gimg_png_doc_state_t * state,
@@ -145,6 +222,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_append_ancillary(gimg_png_doc_state_t * stat
   state->ancillary[state->ancillary_count].type = type;
   state->ancillary[state->ancillary_count].payload = copy;
   state->ancillary[state->ancillary_count].payload_size = payload_size;
+  state->ancillary[state->ancillary_count].offset = 0u;
   state->ancillary_count++;
   return GIMG_OK;
 }
@@ -243,6 +321,119 @@ GIMG_NODISCARD GIMG_Result gimg_png_append_frame_data(gimg_png_doc_state_t * sta
   return GIMG_OK;
 }
 
+/** Read a chunk the load keeps nothing of: its CRC is still checked. */
+GIMG_NODISCARD static GIMG_Result png_skip_chunk(GIMG_Stream * stream,
+    uint32_t length, gimg_png_chunk_type_t type, const GIMG_Limits * limits,
+    const GIMG_Allocator * alloc, GIMG_Diagnostics * diagnostics,
+    size_t chunk_start) {
+  const GIMG_Result r = gimg_png_read_chunk_payload_and_crc(
+      stream, length, type, NULL, limits, alloc);
+  if (r != GIMG_OK) {
+    png_load_diag(diagnostics, chunk_start, type, r,
+        r == GIMG_ERR_LIMIT ? "increase max_chunk_size"
+                            : "bad CRC or truncated");
+  }
+  return r;
+}
+
+/** Forget an animation whose chunks are out of order, before any of its data
+ * was taken: every trigger is met before the first IDAT, or on an acTL that
+ * comes after it and so never began one. */
+static void png_drop_animation(gimg_png_doc_state_t * state) {
+  const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
+  if (state->frames) {
+    for (size_t i = 0; i < state->frame_count; i++) {
+      gimg_free(alloc, state->frames[i].data);
+    }
+    gimg_free(alloc, state->frames);
+  }
+  state->frames = NULL;
+  state->frame_count = 0;
+  state->is_apng = 0;
+  state->num_plays = 0;
+}
+
+/** An sPLT's palette name and place in the ancillary list. */
+typedef struct {
+  const unsigned char * name;
+  size_t length;
+  size_t index;
+} png_splt_name_t;
+
+static int png_splt_name_compare(const void * a, const void * b) {
+  const png_splt_name_t * x = (const png_splt_name_t *)a;
+  const png_splt_name_t * y = (const png_splt_name_t *)b;
+  const size_t n = x->length < y->length ? x->length : y->length;
+  const int c = n ? memcmp(x->name, y->name, n) : 0;
+  if (c != 0) {
+    return c;
+  }
+  if (x->length != y->length) {
+    return x->length < y->length ? -1 : 1;
+  }
+  return x->index < y->index ? -1 : (x->index > y->index ? 1 : 0);
+}
+
+/** Keep one sPLT of each palette name (PNG 11.3.4.4: "each shall have a
+ * different palette name"). Sorted rather than searched, so that a file of
+ * many costs no more than its sort. */
+GIMG_NODISCARD static GIMG_Result png_one_splt_a_name(
+    gimg_png_doc_state_t * state, bool last, GIMG_Diagnostics * diagnostics) {
+  size_t count = 0;
+  for (size_t i = 0; i < state->ancillary_count; i++) {
+    count += state->ancillary[i].type == GIMG_PNG_sPLT;
+  }
+  if (count < 2u) {
+    return GIMG_OK;
+  }
+  const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
+  png_splt_name_t * names =
+      (png_splt_name_t *)gimg_malloc(alloc, count * sizeof(*names));
+  if (!names) {
+    return GIMG_ERR_OOM;
+  }
+  size_t n = 0;
+  for (size_t i = 0; i < state->ancillary_count; i++) {
+    const gimg_png_ancillary_t * c = &state->ancillary[i];
+    if (c->type != GIMG_PNG_sPLT) {
+      continue;
+    }
+    size_t k = 0;
+    while (k < c->payload_size && c->payload[k] != 0u) {
+      k++;
+    }
+    names[n].name = c->payload;
+    names[n].length = k;
+    names[n].index = i;
+    n++;
+  }
+  qsort(names, n, sizeof(*names), png_splt_name_compare);
+  // Marked by type 0, which no chunk has, and compacted after: the names
+  // point into the payloads, so none is freed while they are compared.
+  for (size_t i = 1; i < n; i++) {
+    if (names[i].length != names[i - 1u].length ||
+        (names[i].length != 0u &&
+            memcmp(names[i].name, names[i - 1u].name, names[i].length) != 0)) {
+      continue;
+    }
+    png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX,
+        state->ancillary[names[i].index].offset, GIMG_PNG_sPLT,
+        last ? png_msg_duplicate_last : png_msg_duplicate_first);
+    state->ancillary[names[last ? i - 1u : i].index].type = 0u;
+  }
+  gimg_free(alloc, names);
+  size_t kept = 0;
+  for (size_t i = 0; i < state->ancillary_count; i++) {
+    if (state->ancillary[i].type == 0u) {
+      gimg_free(alloc, state->ancillary[i].payload);
+      continue;
+    }
+    state->ancillary[kept++] = state->ancillary[i];
+  }
+  state->ancillary_count = kept;
+  return GIMG_OK;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
@@ -317,6 +508,19 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       0;  // 1 if frame 0 uses IDAT (fcTL(0) before IDAT).
   uint32_t next_sequence = 0;
   size_t num_fcTL_seen = 0;
+  // Which of two copies is used, and what becomes of a chunk out of place.
+  const bool dup_last = options &&
+      options->png_duplicate_chunk == GIMG_PNG_DUPLICATE_CHUNK_LAST;
+  const bool apply_misplaced = options &&
+      options->png_misplaced_chunk == GIMG_PNG_MISPLACED_CHUNK_APPLY;
+  // The ancillary index, plus one, of each chunk allowed once; 0 for none.
+  size_t once_at[PNG_ONCE_SLOTS] = {0};
+  // A tRNS or bKGD of a truecolor image, which its suggested PLTE had to
+  // precede.
+  bool plte_barred = false;
+  size_t trns_offset = 0; // Of the tRNS kept.
+  bool apng_dropped = false; // The animation's chunks were out of order.
+  bool apng_orphan = false;  // An fcTL or fdAT that no acTL had announced.
 
   for (;;) {
     r = gimg_png_read_chunk_header(stream, &length, &type);
@@ -396,17 +600,35 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
     }
 
     if (type == GIMG_PNG_acTL) {
-      if (seen_idat) {
-        png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
-            "acTL must come before the first IDAT (APNG 4.1)");
-        gimg_png_free_doc_state(codec, state);
-        return GIMG_ERR_FORMAT;  // acTL must appear before first IDAT.
+      // A second one is dropped, the first having announced the animation;
+      // one after IDAT, or after the chunks it announces, makes no
+      // animation (PNG 4.9.1, 5.6) and the static image is what is read.
+      const char * why = NULL;
+      if (apng_dropped) {
+        why = "an acTL of an animation already out of order; ignored";
       }
-      if (actl_seen) {
-        png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
-            "a second acTL; an APNG declares its animation once (APNG 4.1)");
-        gimg_png_free_doc_state(codec, state);
-        return GIMG_ERR_FORMAT;  // Duplicate acTL.
+      else if (actl_seen) {
+        why = "a second acTL; the first is used and this one is dropped";
+      }
+      else if (seen_idat) {
+        why = "an acTL after IDAT (PNG 5.6) does not make an animation; the "
+              "static image is read";
+        apng_dropped = true;
+      }
+      else if (apng_orphan) {
+        why = "an acTL after an fcTL or fdAT (PNG 5.6); the animation is out "
+              "of order and the static image is read";
+        apng_dropped = true;
+      }
+      if (why) {
+        png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type, why);
+        r = png_skip_chunk(
+            stream, length, type, limits, alloc, diagnostics, chunk_start);
+        if (r != GIMG_OK) {
+          gimg_png_free_doc_state(codec, state);
+          return r;
+        }
+        continue;
       }
       if (length != GIMG_PNG_acTL_LEN) {
         png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
@@ -470,10 +692,53 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       continue;
     }
 
+    if (type == GIMG_PNG_fcTL || type == GIMG_PNG_fdAT) {
+      // Out of the animation's order: with no acTL before it (a reader
+      // without APNG ignores it, and so does one with it), a second fcTL
+      // before IDAT, or an fdAT before IDAT (PNG 5.6).  The static image is
+      // read (PNG 13.1).
+      const char * why = NULL;
+      bool skip = apng_dropped;
+      if (!skip && !state->is_apng) {
+        skip = true;
+        if (!apng_orphan) {
+          why = "an fcTL or fdAT with no acTL before it; ignored, and the "
+                "static image is read";
+        }
+        apng_orphan = true;
+      }
+      else if (!skip && !seen_idat &&
+          (type == GIMG_PNG_fdAT || num_fcTL_seen != 0)) {
+        skip = true;
+        why = type == GIMG_PNG_fdAT
+            ? "an fdAT before the first IDAT (PNG 5.6); the animation is out "
+              "of order and the static image is read"
+            : "a second fcTL before the first IDAT (PNG 5.6); the animation "
+              "is out of order and the static image is read";
+        png_drop_animation(state);
+        apng_dropped = true;
+        fcTL_before_first_idat = 0;
+        num_fcTL_seen = 0;
+      }
+      if (skip) {
+        if (why) {
+          png_load_warn(
+              diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type, why);
+        }
+        r = png_skip_chunk(
+            stream, length, type, limits, alloc, diagnostics, chunk_start);
+        if (r != GIMG_OK) {
+          gimg_png_free_doc_state(codec, state);
+          return r;
+        }
+        continue;
+      }
+    }
+
     if (type == GIMG_PNG_fcTL) {
-      if (!state->is_apng || length != GIMG_PNG_fcTL_LEN) {
+      if (length != GIMG_PNG_fcTL_LEN) {
         png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
-            "fcTL is twenty-six bytes and appears only in an APNG (APNG 4.2)");
+            "fcTL is twenty-six bytes (APNG 4.2)");
         gimg_png_free_doc_state(codec, state);
         return GIMG_ERR_FORMAT;
       }
@@ -550,12 +815,6 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
     }
 
     if (type == GIMG_PNG_fdAT) {
-      if (!state->is_apng) {
-        png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
-            "fdAT appears only in an APNG (APNG 4.3)");
-        gimg_png_free_doc_state(codec, state);
-        return GIMG_ERR_FORMAT;  // fdAT only in APNG.
-      }
       if (num_fcTL_seen == 0) {
         png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
             "fdAT before any fcTL (APNG 4.3)");
@@ -618,9 +877,34 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
         return GIMG_ERR_FORMAT; // PLTE shall not appear for 0 or 4.
       }
       if (state->ihdr.color_type != 3) {
+        // A suggested palette decides nothing, so a late or second one is
+        // damage to recover from rather than a refusal.
+        const bool misplaced = seen_idat || plte_barred;
+        const bool second = have_plte && (!misplaced || apply_misplaced);
+        if (misplaced) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              apply_misplaced ? png_msg_misplaced_read
+                              : png_msg_misplaced_ignored);
+        }
+        if (second) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              dup_last ? png_msg_duplicate_last : png_msg_duplicate_first);
+        }
+        if ((misplaced && !apply_misplaced) || (second && !dup_last)) {
+          r = png_skip_chunk(
+              stream, length, type, limits, alloc, diagnostics, chunk_start);
+          if (r != GIMG_OK) {
+            gimg_png_free_doc_state(codec, state);
+            return r;
+          }
+          continue;
+        }
         state->plte_is_suggested = 1;
+        gimg_free(alloc, state->plte);
+        state->plte = NULL;
+        state->plte_size = 0;
       }
-      if (seen_idat || have_plte) {
+      else if (seen_idat || have_plte) {
         png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
             "PLTE must appear once, before the first IDAT (PNG 5.6)");
         gimg_png_free_doc_state(codec, state);
@@ -654,23 +938,50 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
     }
 
     if (type == GIMG_PNG_tRNS) {
-      if (seen_idat || have_trns) {
+      if (state->ihdr.color_type == 4 || state->ihdr.color_type == 6) {
+        // 11.3.2.1: tRNS "shall not appear" for the two color types that
+        // carry an alpha channel of their own; one kept would be a second
+        // source of transparency with no rule for which wins.
         png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
-            "tRNS must appear once, before the first IDAT (PNG 5.6)");
+            "tRNS shall not appear for a colour type that already carries alpha"
+            "(PNG 11.3.2.1)");
         gimg_png_free_doc_state(codec, state);
-        return GIMG_ERR_FORMAT; // tRNS before IDAT, single tRNS.
+        return GIMG_ERR_FORMAT;
       }
-      if (state->ihdr.color_type == 3 && !have_plte) {
-        png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
-            "tRNS for a palette image must follow its PLTE (PNG 11.3.2.1)");
-        gimg_png_free_doc_state(codec, state);
-        return GIMG_ERR_FORMAT; // For palette, PLTE before tRNS.
+      {
+        const bool misplaced = png_chunk_misplaced(
+            type, state->ihdr.color_type, have_plte, seen_idat != 0);
+        const bool second = have_trns && (!misplaced || apply_misplaced);
+        if (misplaced) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              apply_misplaced ? png_msg_misplaced_read
+                              : png_msg_misplaced_ignored);
+        }
+        if (second) {
+          png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+              dup_last ? png_msg_duplicate_last : png_msg_duplicate_first);
+        }
+        if ((misplaced && !apply_misplaced) || (second && !dup_last)) {
+          r = png_skip_chunk(
+              stream, length, type, limits, alloc, diagnostics, chunk_start);
+          if (r != GIMG_OK) {
+            gimg_png_free_doc_state(codec, state);
+            return r;
+          }
+          continue;
+        }
+        if (state->ihdr.color_type == 2 && !misplaced) {
+          plte_barred = true;
+        }
+        gimg_free(alloc, state->trns);
+        state->trns = NULL;
+        state->trns_size = 0;
+        trns_offset = chunk_start;
       }
-      // PNG 11.3.2.1 fixes the length for every color type it allows, and
-      // forbids the chunk outright for the two that carry an alpha channel of
-      // their own. A tRNS of the wrong length is not a tRNS whose meaning can
-      // be guessed at: for color type 2 it is three 16-bit samples or it is
-      // nothing, and reading a shorter one as a color means reading past it.
+      // PNG 11.3.2.1 fixes the length for every color type it allows. A tRNS
+      // of the wrong length is not a tRNS whose meaning can be guessed at:
+      // for color type 2 it is three 16-bit samples or it is nothing, and
+      // reading a shorter one as a color means reading past it.
       switch (state->ihdr.color_type) {
       case 0:
         if (length != 2u) {
@@ -689,8 +1000,10 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
         }
         break;
       case 3:
-        // "shall not contain more values than there are palette entries"
-        if (length == 0 || length > state->plte_size / 3u) {
+        // "shall not contain more values than there are palette entries"; a
+        // misplaced one read before its PLTE is held to that after the load.
+        if (length == 0 || length > GIMG_PNG_PLTE_MAX_ENTRIES ||
+            (have_plte && length > state->plte_size / 3u)) {
           png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
               "tRNS shall not name more entries than the palette has (PNG 11.3.2.1)");
           gimg_png_free_doc_state(codec, state);
@@ -698,14 +1011,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
         }
         break;
       default:
-        // Color types 4 and 6 already have alpha; 11.3.2.1 says tRNS "shall
-        // not appear" for them, and a decoder that kept it would have two
-        // sources of transparency and no rule for which wins.
-        png_load_diag(diagnostics, chunk_start, type, GIMG_ERR_FORMAT,
-            "tRNS shall not appear for a colour type that already carries alpha"
-            "(PNG 11.3.2.1)");
-        gimg_png_free_doc_state(codec, state);
-        return GIMG_ERR_FORMAT;
+        break; // 4 and 6 were refused above; IHDR admits no other.
       }
       state->trns = (unsigned char *)gimg_malloc(alloc, length);
       if (!state->trns) {
@@ -795,6 +1101,38 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       return GIMG_ERR_FORMAT;
     }
 
+    // Where Table 7 puts it, and whether it is the second of a chunk allowed
+    // once.  A copy the load does not keep is not held to its length: nothing
+    // reads it and nothing writes it.
+    const bool misplaced = png_chunk_misplaced(
+        type, state->ihdr.color_type, have_plte, seen_idat != 0);
+    // Every reference reads an eXIf after IDAT, so it is read under either
+    // value of png_misplaced_chunk.
+    const bool read_misplaced = apply_misplaced || type == GIMG_PNG_eXIf;
+    const int slot = png_chunk_slot(type);
+    const bool second = slot >= 0 && once_at[slot] != 0 &&
+        (!misplaced || read_misplaced);
+    if (misplaced) {
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+          read_misplaced ? png_msg_misplaced_read : png_msg_misplaced_ignored);
+    }
+    if (second) {
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, chunk_start, type,
+          dup_last ? png_msg_duplicate_last : png_msg_duplicate_first);
+    }
+    if ((misplaced && !read_misplaced) || (second && !dup_last)) {
+      r = png_skip_chunk(
+          stream, length, type, limits, alloc, diagnostics, chunk_start);
+      if (r != GIMG_OK) {
+        gimg_png_free_doc_state(codec, state);
+        return r;
+      }
+      continue;
+    }
+    if (state->ihdr.color_type != 3 && type == GIMG_PNG_bKGD && !misplaced) {
+      plte_barred = true;
+    }
+
     // Several ancillary chunks have a fixed length, and one has a fixed set of
     // values. A chunk of the wrong length is not a chunk whose meaning can be
     // recovered - there is nothing to interpret it as - and keeping it would
@@ -842,48 +1180,62 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
 
     // Ancillary: parse and store (tEXt, zTXt, iTXt, iCCP, sRGB, gAMA, cHRM,
     // eXIf, and any unknown ancillary) in read order for round-trip.
+    unsigned char * payload_buf = NULL;
     if (length > 0) {
-      unsigned char * payload_buf =
-          (unsigned char *)gimg_malloc(alloc, (size_t)length);
+      payload_buf = (unsigned char *)gimg_malloc(alloc, (size_t)length);
       if (!payload_buf) {
         gimg_png_free_doc_state(codec, state);
         return GIMG_ERR_OOM;
       }
-      r = gimg_png_read_chunk_payload_and_crc(
-          stream, length, type, payload_buf, limits, alloc);
-      if (r != GIMG_OK) {
-        png_load_diag(diagnostics, chunk_start, type, r,
-            r == GIMG_ERR_LIMIT ? "increase max_chunk_size"
-                                : "bad CRC or truncated");
-        gimg_free(alloc, payload_buf);
-        gimg_png_free_doc_state(codec, state);
-        return r;
-      }
+    }
+    r = gimg_png_read_chunk_payload_and_crc(
+        stream, length, type, payload_buf, limits, alloc);
+    if (r != GIMG_OK) {
+      png_load_diag(diagnostics, chunk_start, type, r,
+          r == GIMG_ERR_LIMIT ? "increase max_chunk_size"
+                              : "bad CRC or truncated");
+      gimg_free(alloc, payload_buf);
+      gimg_png_free_doc_state(codec, state);
+      return r;
+    }
+    size_t at;
+    if (second) {
+      // The later copy takes the earlier one's entry, and its buffer.
+      at = once_at[slot] - 1u;
+      gimg_free(alloc, state->ancillary[at].payload);
+      state->ancillary[at].payload = payload_buf;
+      state->ancillary[at].payload_size = (size_t)length;
+    }
+    else {
       r = gimg_png_append_ancillary(state, type, payload_buf, (size_t)length);
       gimg_free(alloc, payload_buf);
       if (r != GIMG_OK) {
         gimg_png_free_doc_state(codec, state);
         return r;
       }
-      state->ancillary[state->ancillary_count - 1].offset = chunk_start;
-    }
-    else {
-      r = gimg_png_read_chunk_payload_and_crc(
-          stream, length, type, NULL, limits, alloc);
-      if (r != GIMG_OK) {
-        png_load_diag(diagnostics, chunk_start, type, r,
-            r == GIMG_ERR_LIMIT ? "increase max_chunk_size"
-                                : "bad CRC or truncated");
-        gimg_png_free_doc_state(codec, state);
-        return r;
+      at = state->ancillary_count - 1u;
+      if (slot >= 0) {
+        once_at[slot] = at + 1u;
       }
-      r = gimg_png_append_ancillary(state, type, NULL, 0);
-      if (r != GIMG_OK) {
-        gimg_png_free_doc_state(codec, state);
-        return r;
-      }
-      state->ancillary[state->ancillary_count - 1].offset = chunk_start;
     }
+    state->ancillary[at].offset = chunk_start;
+  }
+
+  // A palette image's misplaced tRNS, read before the palette whose size
+  // bounds it.
+  if (state->ihdr.color_type == 3 && state->trns &&
+      state->trns_size > state->plte_size / 3u) {
+    png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, trns_offset, GIMG_PNG_tRNS,
+        "tRNS names more entries than the palette has (PNG 11.3.2.1); it was "
+        "ignored");
+    gimg_free(alloc, state->trns);
+    state->trns = NULL;
+    state->trns_size = 0;
+  }
+  r = png_one_splt_a_name(state, dup_last, diagnostics);
+  if (r != GIMG_OK) {
+    gimg_png_free_doc_state(codec, state);
+    return r;
   }
 
   // APNG: validate we saw the right number of fcTL and each frame has data.
@@ -1008,7 +1360,7 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
           return r;
         }
       }
-      break; // First eXIf chunk only per spec.
+      break; // The load keeps one.
     }
   }
 

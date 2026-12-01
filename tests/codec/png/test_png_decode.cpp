@@ -2782,7 +2782,7 @@ std::vector<uint8_t> RawIhdr(uint32_t w, uint32_t h, uint8_t depth, uint8_t ct,
  *
  * The result code is four bits of information - GIMG_ERR_FORMAT covers an
  * IHDR with a colour type of 5, a PLTE on a grayscale image, and an fdAT
- * before any fcTL - and a caller holding a file that will not load has
+ * after IDAT with no fcTL - and a caller holding a file that will not load has
  * nothing to act on. The library's own documentation tells callers to use
  * "the result code and GIMG_Diagnostics, which load and decode do fill".
  *
@@ -2891,12 +2891,6 @@ TEST(PngLoad, ARefusedFileSaysWhichRuleItBroke) {
     b.ihdr(4, 4, 8, 0).chunk("acTL", {0, 0, 0, 1, 0, 0, 0});
     b.chunk("IDAT", GrayIdatPayload(4, 4)).chunk("IEND", {});
     EXPECT_TRUE(RefusedBecause(b.bytes(), "acTL is eight bytes"));
-  }
-  {
-    PngBuilder b;
-    b.ihdr(4, 4, 8, 0).chunk("fdAT", {0, 0, 0, 1, 0x78, 0x01});
-    b.chunk("IDAT", GrayIdatPayload(4, 4)).chunk("IEND", {});
-    EXPECT_TRUE(RefusedBecause(b.bytes(), "only in an APNG"));
   }
 
   // --- The controls: each of these must load, and say nothing.

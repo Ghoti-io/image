@@ -58,7 +58,9 @@ bool gimg_load_options_in_range(const GIMG_Load_Options * options) {
       options->tiff_narrowing <= GIMG_TIFF_NARROW_TRUNCATE &&
       options->webp_late_alph <= GIMG_WEBP_LATE_ALPH_APPLY &&
       options->jpeg_duplicate_jfif <= GIMG_JPEG_DUPLICATE_JFIF_FIRST &&
-      options->jpeg_app_after_scan <= GIMG_JPEG_APP_AFTER_SCAN_IGNORE;
+      options->jpeg_app_after_scan <= GIMG_JPEG_APP_AFTER_SCAN_IGNORE &&
+      options->png_duplicate_chunk <= GIMG_PNG_DUPLICATE_CHUNK_LAST &&
+      options->png_misplaced_chunk <= GIMG_PNG_MISPLACED_CHUNK_APPLY;
 }
 
 bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {

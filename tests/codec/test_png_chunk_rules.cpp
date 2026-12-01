@@ -1,0 +1,827 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Image.
+ *
+ * Ghoti.io Image is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License version 3 as
+ * published by the Free Software Foundation.
+ *
+ * Ghoti.io Image is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * PNG's rules about how often a chunk may appear and where (PNG 5.6, Table 7).
+ *
+ * The readings pinned here were measured on files of the same shapes with
+ * libpng 1.6.48 (through ImageMagick 7.1.1-43 and netpbm), image-rs and
+ * Pillow 11.1.0:
+ *
+ * - of two copies of a chunk allowed once, libpng and image-rs use the first
+ *   and Pillow the last;
+ * - a chunk out of its place is ignored by libpng (and, for tRNS, image-rs)
+ *   and read by Pillow, except an eXIf after IDAT, which all of them read;
+ * - for APNG chunks out of order no reference animates the file as it stands:
+ *   libpng and Go read the static image, image-rs and Pillow mostly refuse.
+ *   PNG 13.1 has a decoder display the static image.
+ *
+ * pngcheck 3.0.3 refuses each of these files (it does not know APNG's order).
+ * Every file here is built by hand with the library's own chunk writer.
+ */
+
+#include <cstdint>
+#include <cstring>
+#include <ghoti.io/image/codec.h>
+#include <ghoti.io/image/core.h>
+#include <ghoti.io/image/doc.h>
+#include <ghoti.io/image/meta.h>
+#include <ghoti.io/image/raster.h>
+#include <ghoti.io/image/stream.h>
+#include <gtest/gtest.h>
+#include <string>
+#include <vector>
+
+#include "../../src/codec/png/png_internal.h"
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+struct Chunk {
+  std::string type;
+  Bytes data;
+  bool operator==(const Chunk & o) const {
+    return type == o.type && data == o.data;
+  }
+};
+using Chunks = std::vector<Chunk>;
+
+uint32_t type_id(const std::string & t) {
+  return ((uint32_t)(uint8_t)t[0] << 24) | ((uint32_t)(uint8_t)t[1] << 16) |
+      ((uint32_t)(uint8_t)t[2] << 8) | (uint32_t)(uint8_t)t[3];
+}
+
+void be32(Bytes & b, uint32_t v) {
+  b.push_back((uint8_t)(v >> 24));
+  b.push_back((uint8_t)(v >> 16));
+  b.push_back((uint8_t)(v >> 8));
+  b.push_back((uint8_t)v);
+}
+
+void be16(Bytes & b, uint16_t v) {
+  b.push_back((uint8_t)(v >> 8));
+  b.push_back((uint8_t)v);
+}
+
+Bytes words(std::initializer_list<uint32_t> v) {
+  Bytes b;
+  for (uint32_t w : v) {
+    be32(b, w);
+  }
+  return b;
+}
+
+Bytes halves(std::initializer_list<uint16_t> v) {
+  Bytes b;
+  for (uint16_t w : v) {
+    be16(b, w);
+  }
+  return b;
+}
+
+Bytes text(const char * s, size_t n) {
+  return Bytes((const uint8_t *)s, (const uint8_t *)s + n);
+}
+
+Bytes png(const Chunks & chunks) {
+  Bytes out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  for (const Chunk & c : chunks) {
+    GIMG_Stream * s = nullptr;
+    EXPECT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
+    EXPECT_EQ(gimg_png_write_chunk(s, type_id(c.type),
+                  c.data.empty() ? nullptr : c.data.data(), c.data.size()),
+        GIMG_OK);
+    const void * p = nullptr;
+    size_t n = 0;
+    EXPECT_EQ(gimg_stream_output_buffer(s, &p, &n), GIMG_OK);
+    out.insert(out.end(), (const uint8_t *)p, (const uint8_t *)p + n);
+    gimg_stream_destroy(s);
+  }
+  return out;
+}
+
+Chunks chunks_of(const Bytes & file) {
+  Chunks out;
+  for (size_t i = 8; i + 12 <= file.size();) {
+    const size_t n = ((size_t)file[i] << 24) | ((size_t)file[i + 1] << 16) |
+        ((size_t)file[i + 2] << 8) | file[i + 3];
+    out.push_back({std::string((const char *)&file[i + 4], 4),
+        Bytes(file.begin() + (long)i + 8, file.begin() + (long)(i + 8 + n))});
+    i += 12 + n;
+  }
+  return out;
+}
+
+std::string types(const Chunks & chunks) {
+  std::string s;
+  for (const Chunk & c : chunks) {
+    s += (s.empty() ? "" : " ") + c.type;
+  }
+  return s;
+}
+
+std::vector<Bytes> all_of(const Chunks & chunks, const std::string & type) {
+  std::vector<Bytes> out;
+  for (const Chunk & c : chunks) {
+    if (c.type == type) {
+      out.push_back(c.data);
+    }
+  }
+  return out;
+}
+
+/** A zlib stream of one stored block, which is all a 2 x 2 image needs. */
+Bytes zlib_stored(const Bytes & raw) {
+  Bytes z = {0x78, 0x01, 0x01};
+  z.push_back((uint8_t)raw.size());
+  z.push_back((uint8_t)(raw.size() >> 8));
+  z.push_back((uint8_t)~raw.size());
+  z.push_back((uint8_t)(~raw.size() >> 8));
+  z.insert(z.end(), raw.begin(), raw.end());
+  uint32_t a = 1, b = 0;
+  for (uint8_t v : raw) {
+    a = (a + v) % 65521u;
+    b = (b + a) % 65521u;
+  }
+  be32(z, (b << 16) | a);
+  return z;
+}
+
+Chunk ihdr(uint8_t color_type) {
+  Bytes d = words({2, 2});
+  const Bytes rest = {8, color_type, 0, 0, 0};
+  d.insert(d.end(), rest.begin(), rest.end());
+  return {"IHDR", d};
+}
+
+/** 2 x 2 truecolor, every pixel (64, 128, 192). */
+Bytes rgb_data(uint8_t r = 64, uint8_t g = 128, uint8_t b = 192) {
+  Bytes raw;
+  for (int y = 0; y < 2; y++) {
+    raw.push_back(0);
+    for (int x = 0; x < 2; x++) {
+      raw.insert(raw.end(), {r, g, b});
+    }
+  }
+  return zlib_stored(raw);
+}
+
+const Chunk kRgbIdat = {"IDAT", rgb_data()};
+const Chunk kPalIdat = {"IDAT", zlib_stored({0, 0, 1, 0, 2, 0})};
+const Chunk kPlte = {"PLTE", {200, 0, 0, 0, 200, 0, 0, 0, 200}};
+const Chunk kIend = {"IEND", {}};
+
+Bytes exif_orientation(uint16_t o) {
+  Bytes b = {'M', 'M', 0, 42};
+  be32(b, 8);
+  be16(b, 1);
+  be16(b, 0x0112);
+  be16(b, 3);
+  be32(b, 1);
+  be16(b, o);
+  be16(b, 0);
+  be32(b, 0);
+  return b;
+}
+
+/** An Exif block whose one tag is ImageWidth. */
+Bytes exif_width(uint16_t w) {
+  Bytes b = exif_orientation(w);
+  b[10] = 0x01;
+  b[11] = 0x00;
+  return b;
+}
+
+Chunk cicp(uint8_t primaries, uint8_t transfer) {
+  return {"cICP", {primaries, transfer, 0, 1}};
+}
+
+Chunk mdcv(uint32_t max_luminance) {
+  Bytes d = halves({35400, 14600, 8500, 39850, 6550, 2300, 15635, 16450});
+  be32(d, max_luminance);
+  be32(d, 5);
+  return {"mDCV", d};
+}
+
+Chunk clli(uint32_t max_cll) {
+  return {"cLLI", words({max_cll, max_cll / 4})};
+}
+
+Chunk iccp(char name) {
+  Bytes d = {(uint8_t)name, 0, 0};
+  const Bytes z = zlib_stored({1, 2, 3, 4});
+  d.insert(d.end(), z.begin(), z.end());
+  return {"iCCP", d};
+}
+
+Chunk splt(char name, uint8_t red) {
+  return {"sPLT", {(uint8_t)name, 0, 8, red, 0, 0, 255, 0, 1}};
+}
+
+Chunk phys(uint32_t per_metre) {
+  Bytes d = words({per_metre, per_metre});
+  d.push_back(1);
+  return {"pHYs", d};
+}
+
+Chunk actl(uint32_t frames) {
+  return {"acTL", words({frames, 0})};
+}
+
+Chunk fctl(uint32_t sequence) {
+  Bytes d = words({sequence, 2, 2, 0, 0});
+  const Bytes rest = {0, 1, 0, 10, 0, 0};
+  d.insert(d.end(), rest.begin(), rest.end());
+  return {"fcTL", d};
+}
+
+Chunk fdat(uint32_t sequence, const Bytes & data) {
+  Bytes d = words({sequence});
+  d.insert(d.end(), data.begin(), data.end());
+  return {"fdAT", d};
+}
+
+struct Loaded {
+  GIMG_Result result = GIMG_ERR_INTERNAL;
+  GIMG_Doc * doc = nullptr;
+  std::vector<GIMG_Diagnostic> said;
+  Loaded() = default;
+  Loaded(const Loaded &) = delete;
+  Loaded(Loaded && o) noexcept
+      : result(o.result), doc(o.doc), said(std::move(o.said)) {
+    o.doc = nullptr;
+  }
+  ~Loaded() {
+    gimg_doc_destroy(doc);
+  }
+};
+
+struct How {
+  uint8_t strict = 0;
+  uint8_t duplicate = GIMG_PNG_DUPLICATE_CHUNK_FIRST;
+  uint8_t misplaced = GIMG_PNG_MISPLACED_CHUNK_IGNORE;
+};
+
+Loaded load(const Bytes & file, How how = How()) {
+  Loaded out;
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory(file.data(), file.size(), &s), GIMG_OK);
+  GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+  o.strict = how.strict;
+  o.png_duplicate_chunk = how.duplicate;
+  o.png_misplaced_chunk = how.misplaced;
+  GIMG_Diagnostics d;
+  gimg_diagnostics_default(&d);
+  out.result = gimg_doc_load(s, &o, &d, &out.doc);
+  out.said.assign(d.items, d.items + d.count);
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+struct Saved {
+  GIMG_Result result = GIMG_ERR_INTERNAL;
+  Chunks chunks;
+  std::vector<std::string> said;
+};
+
+Saved save(const GIMG_Doc * doc, GIMG_Meta_Policy policy = GIMG_META_PRESERVE_ALL) {
+  Saved out;
+  GIMG_Stream * s = nullptr;
+  EXPECT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
+  GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+  o.metadata_policy = policy;
+  GIMG_Save_Report report;
+  gimg_save_report_default(&report);
+  GIMG_Diagnostics d;
+  gimg_diagnostics_default(&d);
+  report.diagnostics = &d;
+  out.result = gimg_doc_save(doc, s, "png", &o, &report);
+  if (out.result == GIMG_OK) {
+    const void * p = nullptr;
+    size_t n = 0;
+    EXPECT_EQ(gimg_stream_output_buffer(s, &p, &n), GIMG_OK);
+    out.chunks =
+        chunks_of(Bytes((const uint8_t *)p, (const uint8_t *)p + n));
+  }
+  for (size_t i = 0; i < d.count; i++) {
+    out.said.push_back(d.items[i].recommended_action);
+  }
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+/** The first pixel of item @p index, as RRGGBBAA. */
+std::string pixel(const GIMG_Doc * doc, size_t index = 0) {
+  GIMG_Raster * r = nullptr;
+  if (gimg_item_decode(gimg_doc_item((GIMG_Doc *)doc, index), nullptr, &r) !=
+      GIMG_OK) {
+    return "no decode";
+  }
+  const uint8_t * p = (const uint8_t *)gimg_raster_pixels_const(r);
+  char s[9];
+  snprintf(s, sizeof s, "%02x%02x%02x%02x", p[0], p[1], p[2], p[3]);
+  gimg_raster_destroy(r);
+  return s;
+}
+
+/** The decoded raster's colour description. */
+GCOL_Color_Info color_of(const GIMG_Doc * doc) {
+  GCOL_Color_Info info;
+  gcol_color_info_default(&info);
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_item_decode(gimg_doc_item((GIMG_Doc *)doc, 0), nullptr, &r),
+      GIMG_OK);
+  if (r) {
+    info = *gimg_raster_color_info_const(r);
+    info.icc_bytes = nullptr;
+    info.icc_linked_path = nullptr;
+    gimg_raster_destroy(r);
+  }
+  return info;
+}
+
+/** Every diagnostic of a default load of damage is a warning caused by damage,
+ * naming @p type; a strict load refuses the file as corrupt. */
+void expect_damage(const Bytes & file, const std::string & type,
+    How how = How()) {
+  const Loaded lenient = load(file, how);
+  ASSERT_EQ(lenient.result, GIMG_OK);
+  ASSERT_FALSE(lenient.said.empty());
+  bool named = false;
+  for (const GIMG_Diagnostic & d : lenient.said) {
+    EXPECT_EQ(d.severity, GIMG_DIAG_WARNING);
+    EXPECT_EQ(d.cause, GIMG_DIAG_CAUSE_DAMAGE);
+    named = named || d.chunk_or_tag_id == type_id(type);
+  }
+  EXPECT_TRUE(named) << "no diagnostic names " << type;
+  how.strict = 1;
+  const Loaded strict = load(file, how);
+  EXPECT_EQ(strict.result, GIMG_ERR_CORRUPT);
+  EXPECT_EQ(strict.doc, nullptr);
+}
+
+void expect_clean(const Bytes & file) {
+  How how;
+  how.strict = 1;
+  const Loaded l = load(file, how);
+  EXPECT_EQ(l.result, GIMG_OK);
+  EXPECT_TRUE(l.said.empty())
+      << (l.said.empty() ? "" : l.said[0].recommended_action);
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// A chunk PNG allows once, twice.
+// ---------------------------------------------------------------------------
+
+struct Twice {
+  const char * name;
+  uint8_t color_type;
+  Chunks before; ///< Between IHDR and the pair.
+  Chunk first, second;
+};
+
+std::vector<Twice> twice_cases() {
+  const uint32_t srgb[8] = {31270, 32900, 64000, 33000, 30000, 60000, 15000,
+      6000};
+  Bytes chrm_a, chrm_b;
+  for (int i = 0; i < 8; i++) {
+    be32(chrm_a, srgb[i]);
+    be32(chrm_b, i == 4 ? 21000 : i == 5 ? 71000 : srgb[i]);
+  }
+  return {
+      {"cHRM", 2, {}, {"cHRM", chrm_a}, {"cHRM", chrm_b}},
+      {"cICP", 2, {}, cicp(9, 16), cicp(1, 13)},
+      {"gAMA", 2, {}, {"gAMA", words({45455})}, {"gAMA", words({100000})}},
+      {"iCCP", 2, {}, iccp('a'), iccp('b')},
+      {"mDCV", 2, {cicp(9, 16)}, mdcv(40000000), mdcv(10000000)},
+      {"cLLI", 2, {}, clli(10000000), clli(5000000)},
+      {"sBIT", 2, {}, {"sBIT", {5, 5, 5}}, {"sBIT", {3, 3, 3}}},
+      {"sRGB", 2, {}, {"sRGB", {0}}, {"sRGB", {3}}},
+      {"bKGD", 2, {}, {"bKGD", halves({255, 0, 0})},
+          {"bKGD", halves({0, 0, 255})}},
+      {"hIST", 3, {kPlte}, {"hIST", halves({1, 2, 3})},
+          {"hIST", halves({7, 8, 9})}},
+      // Two blocks told apart by a width; both upright, so that a save's
+      // normalization leaves each as it is.
+      {"eXIf", 2, {}, {"eXIf", exif_width(1)}, {"eXIf", exif_width(2)}},
+      {"pHYs", 2, {}, phys(3780), phys(11811)},
+      {"tIME", 2, {}, {"tIME", {7, 209, 1, 2, 3, 4, 5}},
+          {"tIME", {7, 219, 6, 7, 8, 9, 10}}},
+      {"sPLT", 2, {}, splt('p', 10), splt('p', 20)},
+      {"tRNS", 2, {}, {"tRNS", halves({64, 128, 192})},
+          {"tRNS", halves({1, 1, 1})}},
+      {"PLTE", 2, {}, {"PLTE", {1, 2, 3}}, {"PLTE", {4, 5, 6}}},
+  };
+}
+
+Bytes twice_file(const Twice & t, bool with_first, bool with_second) {
+  Chunks c = {ihdr(t.color_type)};
+  c.insert(c.end(), t.before.begin(), t.before.end());
+  if (with_first) {
+    c.push_back(t.first);
+  }
+  if (with_second) {
+    c.push_back(t.second);
+  }
+  c.push_back(t.color_type == 3 ? kPalIdat : kRgbIdat);
+  c.push_back(kIend);
+  return png(c);
+}
+
+TEST(PngChunkRules, ASecondCopyIsDamageAndOneIsWritten) {
+  for (const Twice & t : twice_cases()) {
+    SCOPED_TRACE(t.name);
+    // The controls: each copy alone loads strict and is written as it came.
+    for (int which = 0; which < 2; which++) {
+      const Bytes one = twice_file(t, which == 0, which == 1);
+      expect_clean(one);
+      const Loaded l = load(one);
+      ASSERT_EQ(l.result, GIMG_OK);
+      const Saved s = save(l.doc);
+      ASSERT_EQ(s.result, GIMG_OK);
+      const std::vector<Bytes> w = all_of(s.chunks, t.name);
+      if (std::string(t.name) == "tRNS" && which == 1) {
+        // The writer states transparency from the pixels, and none has the
+        // second copy's color.
+        EXPECT_TRUE(w.empty());
+        continue;
+      }
+      ASSERT_EQ(w.size(), 1u);
+      EXPECT_EQ(w[0], which == 0 ? t.first.data : t.second.data);
+    }
+    const Bytes both = twice_file(t, true, true);
+    for (uint8_t last = 0; last < 2; last++) {
+      SCOPED_TRACE(last ? "the last" : "the first");
+      How how;
+      how.duplicate = last;
+      expect_damage(both, t.name, how);
+      const Loaded l = load(both, how);
+      ASSERT_EQ(l.result, GIMG_OK);
+      const Saved s = save(l.doc);
+      ASSERT_EQ(s.result, GIMG_OK);
+      const std::vector<Bytes> w = all_of(s.chunks, t.name);
+      if (std::string(t.name) == "tRNS" && last) {
+        EXPECT_TRUE(w.empty()) << types(s.chunks);
+        continue;
+      }
+      ASSERT_EQ(w.size(), 1u) << types(s.chunks);
+      EXPECT_EQ(w[0], last ? t.second.data : t.first.data);
+    }
+  }
+}
+
+TEST(PngChunkRules, TheCopyUsedIsTheOneRead) {
+  How first, last;
+  last.duplicate = GIMG_PNG_DUPLICATE_CHUNK_LAST;
+  const Bytes gamma = png({ihdr(2), {"gAMA", words({45455})},
+      {"gAMA", words({100000})}, kRgbIdat, kIend});
+  EXPECT_NEAR(color_of(load(gamma, first).doc).gamma_value, 2.2, 0.001);
+  EXPECT_NEAR(color_of(load(gamma, last).doc).gamma_value, 1.0, 0.001);
+
+  const Bytes orient = png({ihdr(2), {"eXIf", exif_orientation(6)},
+      {"eXIf", exif_orientation(3)}, kRgbIdat, kIend});
+  EXPECT_EQ(gimg_meta_common_orientation(
+                gimg_doc_meta_common(load(orient, first).doc)),
+      GIMG_ORIENTATION_ROTATE_90_CW);
+  EXPECT_EQ(gimg_meta_common_orientation(
+                gimg_doc_meta_common(load(orient, last).doc)),
+      GIMG_ORIENTATION_ROTATE_180);
+
+  // libpng and image-rs make the first tRNS's color transparent, Pillow the
+  // last's.
+  const Bytes trns = png({ihdr(2), {"tRNS", halves({64, 128, 192})},
+      {"tRNS", halves({1, 1, 1})}, kRgbIdat, kIend});
+  EXPECT_EQ(pixel(load(trns, first).doc), "4080c000");
+  EXPECT_EQ(pixel(load(trns, last).doc), "4080c0ff");
+}
+
+TEST(PngChunkRules, PalettesOfDifferentNamesAreBothKept) {
+  const Bytes f = png({ihdr(2), splt('p', 10), splt('q', 20), splt('p', 30),
+      kRgbIdat, kIend});
+  const Loaded l = load(f);
+  const Saved s = save(l.doc);
+  const std::vector<Bytes> w = all_of(s.chunks, "sPLT");
+  ASSERT_EQ(w.size(), 2u);
+  EXPECT_EQ(w[0], splt('p', 10).data);
+  EXPECT_EQ(w[1], splt('q', 20).data);
+  expect_clean(png({ihdr(2), splt('p', 10), splt('q', 20), kRgbIdat, kIend}));
+}
+
+TEST(PngChunkRules, ASecondAcTlIsDroppedAndTheFirstUsed) {
+  const Bytes f = png({ihdr(2), actl(2), actl(2), fctl(0), kRgbIdat, fctl(1),
+      fdat(2, rgb_data(0, 255, 0)), kIend});
+  for (uint8_t last = 0; last < 2; last++) {
+    How how;
+    how.duplicate = last;
+    expect_damage(f, "acTL", how);
+    const Loaded l = load(f, how);
+    ASSERT_EQ(gimg_doc_item_count(l.doc), 2u);
+    EXPECT_EQ(all_of(save(l.doc).chunks, "acTL").size(), 1u);
+  }
+}
+
+// The critical duplicates the references refuse stay refused, under either.
+TEST(PngChunkRules, ASecondIhdrOrIndexPaletteIsRefused) {
+  for (uint8_t last = 0; last < 2; last++) {
+    How how;
+    how.duplicate = last;
+    EXPECT_EQ(load(png({ihdr(2), ihdr(2), kRgbIdat, kIend}), how).result,
+        GIMG_ERR_FORMAT);
+    EXPECT_EQ(load(png({ihdr(3), kPlte, kPlte, kPalIdat, kIend}), how).result,
+        GIMG_ERR_FORMAT);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// A chunk out of its place.
+// ---------------------------------------------------------------------------
+
+struct Placed {
+  const char * name;  ///< The case.
+  const char * type;  ///< The chunk out of place.
+  Chunks file;        ///< Misplaced.
+  Chunks in_place;    ///< The same chunk where it belongs: the control.
+  const char * order; ///< What APPLY writes.
+};
+
+std::vector<Placed> placed_cases() {
+  std::vector<Placed> out;
+  struct Before {
+    const char * type;
+    Chunk chunk;
+    Chunks with;
+  };
+  const Bytes chrm = words(
+      {31270, 32900, 64000, 33000, 21000, 71000, 15000, 6000});
+  const std::vector<Before> before = {
+      {"cHRM", {"cHRM", chrm}, {}},
+      {"cICP", cicp(9, 16), {}},
+      {"gAMA", {"gAMA", words({100000})}, {}},
+      {"iCCP", iccp('a'), {}},
+      {"mDCV", mdcv(40000000), {cicp(9, 16)}},
+      {"cLLI", clli(10000000), {}},
+      {"sBIT", {"sBIT", {5, 5, 5}}, {}},
+      {"sRGB", {"sRGB", {3}}, {}},
+  };
+  for (const Before & b : before) {
+    for (int where = 0; where < 2; where++) {
+      Placed p;
+      p.name = where == 0 ? "after PLTE" : "after IDAT";
+      p.type = b.type;
+      Chunks head = {ihdr(3)};
+      head.insert(head.end(), b.with.begin(), b.with.end());
+      p.in_place = head;
+      p.in_place.insert(
+          p.in_place.end(), {b.chunk, kPlte, kPalIdat, kIend});
+      p.file = head;
+      if (where == 0) {
+        p.file.insert(p.file.end(), {kPlte, b.chunk, kPalIdat, kIend});
+      }
+      else {
+        p.file.insert(p.file.end(), {kPlte, kPalIdat, b.chunk, kIend});
+      }
+      p.order = b.with.empty() ? "" : "cICP ";
+      out.push_back(p);
+    }
+  }
+  const Chunk bkgd = {"bKGD", {2}};
+  const Chunk hist = {"hIST", halves({1, 2, 3})};
+  out.push_back({"bKGD before PLTE", "bKGD",
+      {ihdr(3), bkgd, kPlte, kPalIdat, kIend},
+      {ihdr(3), kPlte, bkgd, kPalIdat, kIend}, "PLTE "});
+  out.push_back({"bKGD after IDAT", "bKGD",
+      {ihdr(3), kPlte, kPalIdat, bkgd, kIend},
+      {ihdr(3), kPlte, bkgd, kPalIdat, kIend}, "PLTE "});
+  out.push_back({"hIST before PLTE", "hIST",
+      {ihdr(3), hist, kPlte, kPalIdat, kIend},
+      {ihdr(3), kPlte, hist, kPalIdat, kIend}, "PLTE "});
+  out.push_back({"hIST after IDAT", "hIST",
+      {ihdr(3), kPlte, kPalIdat, hist, kIend},
+      {ihdr(3), kPlte, hist, kPalIdat, kIend}, "PLTE "});
+  out.push_back({"pHYs after IDAT", "pHYs",
+      {ihdr(2), kRgbIdat, phys(3780), kIend},
+      {ihdr(2), phys(3780), kRgbIdat, kIend}, ""});
+  out.push_back({"sPLT after IDAT", "sPLT",
+      {ihdr(2), kRgbIdat, splt('p', 1), kIend},
+      {ihdr(2), splt('p', 1), kRgbIdat, kIend}, ""});
+  return out;
+}
+
+TEST(PngChunkRules, AChunkOutOfPlaceIsDamage) {
+  for (const Placed & p : placed_cases()) {
+    SCOPED_TRACE(std::string(p.type) + " " + p.name);
+    expect_clean(png(p.in_place));
+    const Bytes f = png(p.file);
+    for (uint8_t apply = 0; apply < 2; apply++) {
+      SCOPED_TRACE(apply ? "applied" : "ignored");
+      How how;
+      how.misplaced = apply;
+      expect_damage(f, p.type, how);
+      const Loaded l = load(f, how);
+      ASSERT_EQ(l.result, GIMG_OK);
+      const Saved s = save(l.doc);
+      ASSERT_EQ(s.result, GIMG_OK);
+      if (!apply) {
+        EXPECT_TRUE(all_of(s.chunks, p.type).empty()) << types(s.chunks);
+        continue;
+      }
+      // Read, and written back where the table puts it.
+      const std::vector<Bytes> w = all_of(s.chunks, p.type);
+      ASSERT_EQ(w.size(), 1u) << types(s.chunks);
+      const std::string order = types(s.chunks);
+      const size_t at = order.find(p.type);
+      EXPECT_LT(at, order.find("IDAT")) << order;
+      if (std::string(p.type) == "bKGD" || std::string(p.type) == "hIST") {
+        EXPECT_GT(at, order.find("PLTE")) << order;
+      }
+      else if (order.find("PLTE") != std::string::npos) {
+        EXPECT_LT(at, order.find("PLTE")) << order;
+      }
+    }
+  }
+}
+
+TEST(PngChunkRules, AChunkWhereTheTableAllowsItIsNotDamage) {
+  expect_clean(png({ihdr(3), kPlte, phys(3780), kPalIdat, kIend}));
+  expect_clean(png({ihdr(3), kPlte, splt('p', 1), kPalIdat, kIend}));
+  expect_clean(png({ihdr(3), kPlte, {"eXIf", exif_orientation(3)}, kPalIdat,
+      kIend}));
+  expect_clean(
+      png({ihdr(2), kRgbIdat, {"tIME", {7, 209, 1, 2, 3, 4, 5}}, kIend}));
+  expect_clean(png({ihdr(2), kRgbIdat, {"tEXt", text("k\0v", 3)}, kIend}));
+}
+
+// Every reference reads an eXIf after IDAT, so it is read under either.
+TEST(PngChunkRules, AnExifAfterIdatIsReadUnderEither) {
+  const Bytes f =
+      png({ihdr(2), kRgbIdat, {"eXIf", exif_orientation(3)}, kIend});
+  for (uint8_t apply = 0; apply < 2; apply++) {
+    How how;
+    how.misplaced = apply;
+    expect_damage(f, "eXIf", how);
+    const Loaded l = load(f, how);
+    EXPECT_EQ(
+        gimg_meta_common_orientation(gimg_doc_meta_common(l.doc)),
+        GIMG_ORIENTATION_ROTATE_180);
+    EXPECT_EQ(types(save(l.doc).chunks), "IHDR eXIf IDAT IEND");
+  }
+}
+
+TEST(PngChunkRules, WhatAMisplacedChunkSaysIsReadOnlyWhenApplied) {
+  How ignore, apply;
+  apply.misplaced = GIMG_PNG_MISPLACED_CHUNK_APPLY;
+  const Bytes gamma =
+      png({ihdr(3), kPlte, {"gAMA", words({100000})}, kPalIdat, kIend});
+  EXPECT_NE(color_of(load(gamma, ignore).doc).transfer, GCOL_TRANSFER_GAMMA);
+  EXPECT_EQ(color_of(load(gamma, apply).doc).transfer, GCOL_TRANSFER_GAMMA);
+
+  const Bytes late =
+      png({ihdr(2), kRgbIdat, {"tRNS", halves({64, 128, 192})}, kIend});
+  expect_damage(late, "tRNS");
+  expect_damage(late, "tRNS", apply);
+  EXPECT_EQ(pixel(load(late, ignore).doc), "4080c0ff");
+  EXPECT_EQ(pixel(load(late, apply).doc), "4080c000");
+
+  const Bytes early = png({ihdr(3), {"tRNS", {0x10}}, kPlte, kPalIdat, kIend});
+  expect_damage(early, "tRNS");
+  EXPECT_EQ(pixel(load(early, ignore).doc), "c80000ff");
+  EXPECT_EQ(pixel(load(early, apply).doc), "c8000010");
+
+  // A tRNS read before its palette is still held to its size.
+  const Bytes over =
+      png({ihdr(3), {"tRNS", {1, 2, 3, 4}}, kPlte, kPalIdat, kIend});
+  expect_damage(over, "tRNS", apply);
+  EXPECT_EQ(pixel(load(over, apply).doc), "c80000ff");
+  // Both of its warnings name where the chunk is: after the 8-byte signature
+  // and IHDR's 25.
+  for (const GIMG_Diagnostic & d : load(over, apply).said) {
+    EXPECT_EQ(d.offset, 33u) << d.recommended_action;
+  }
+}
+
+// libpng takes the first copy that is in its place.
+TEST(PngChunkRules, AMisplacedCopyDoesNotStandForTheOneInPlace) {
+  const Bytes f = png({ihdr(3), {"bKGD", {0}}, kPlte, {"bKGD", {2}}, kPalIdat,
+      kIend});
+  expect_damage(f, "bKGD");
+  const Loaded l = load(f);
+  uint8_t rgba[4] = {0};
+  ASSERT_TRUE(gimg_doc_background_color(l.doc, rgba));
+  EXPECT_EQ(rgba[2], 200);
+  EXPECT_EQ(rgba[0], 0);
+}
+
+// A truecolor image's suggested palette decides no pixel: a late one is
+// damage to recover from, where it used to be refused or read without a word.
+TEST(PngChunkRules, ALateSuggestedPaletteIsDamage) {
+  const Chunk suggested = {"PLTE", {1, 2, 3}};
+  const Chunk trns = {"tRNS", halves({64, 128, 192})};
+  const Chunk bkgd = {"bKGD", halves({255, 0, 0})};
+  for (const Chunks & c : {Chunks{ihdr(2), trns, suggested, kRgbIdat, kIend},
+           Chunks{ihdr(2), bkgd, suggested, kRgbIdat, kIend},
+           Chunks{ihdr(2), kRgbIdat, suggested, kIend}}) {
+    SCOPED_TRACE(types(c));
+    const Bytes f = png(c);
+    expect_damage(f, "PLTE");
+    EXPECT_TRUE(all_of(save(load(f).doc).chunks, "PLTE").empty());
+    How apply;
+    apply.misplaced = GIMG_PNG_MISPLACED_CHUNK_APPLY;
+    const Saved s = save(load(f, apply).doc);
+    ASSERT_EQ(all_of(s.chunks, "PLTE").size(), 1u);
+    EXPECT_LT(types(s.chunks).find("PLTE"), types(s.chunks).find("IDAT"));
+  }
+  expect_clean(png({ihdr(2), suggested, trns, kRgbIdat, kIend}));
+}
+
+// ---------------------------------------------------------------------------
+// APNG chunks out of order.
+// ---------------------------------------------------------------------------
+
+TEST(PngChunkRules, AnAnimationOutOfOrderIsReadAsItsStaticImage) {
+  const Chunk red = {"IDAT", rgb_data(255, 0, 0)};
+  const Bytes green = rgb_data(0, 255, 0);
+  struct Case {
+    const char * what;
+    const char * type;
+    Chunks chunks;
+  };
+  const std::vector<Case> cases = {
+      {"an fdAT before IDAT", "fdAT",
+          {ihdr(2), actl(1), fctl(0), fdat(1, green), red, kIend}},
+      {"a whole second frame before IDAT", "fcTL",
+          {ihdr(2), actl(2), fctl(0), fctl(1), fdat(2, green), red, kIend}},
+      {"a second fcTL before IDAT", "fcTL",
+          {ihdr(2), actl(2), fctl(0), fctl(1), red, fdat(2, green), kIend}},
+      {"an fdAT before IDAT and before any fcTL", "fdAT",
+          {ihdr(2), actl(1), fdat(0, green), red, fctl(1), kIend}},
+      {"an acTL after IDAT", "acTL",
+          {ihdr(2), fctl(0), red, actl(2), fctl(1), fdat(2, green), kIend}},
+      {"an acTL after IDAT and nothing else", "acTL",
+          {ihdr(2), red, actl(1), kIend}},
+      {"an acTL after its fcTL", "acTL",
+          {ihdr(2), fctl(0), actl(1), red, kIend}},
+      {"an fcTL with no acTL", "fcTL",
+          {ihdr(2), fctl(0), red, fctl(1), fdat(2, green), kIend}},
+      {"an fdAT with no acTL", "fdAT",
+          {ihdr(2), red, fdat(0, green), kIend}},
+  };
+  for (const Case & c : cases) {
+    SCOPED_TRACE(c.what);
+    const Bytes f = png(c.chunks);
+    expect_damage(f, c.type);
+    How apply;
+    apply.misplaced = GIMG_PNG_MISPLACED_CHUNK_APPLY;
+    for (const How & how : {How(), apply}) {
+      const Loaded l = load(f, how);
+      ASSERT_EQ(l.result, GIMG_OK);
+      ASSERT_EQ(gimg_doc_item_count(l.doc), 1u);
+      EXPECT_FALSE(gimg_doc_loop_count(l.doc, nullptr));
+      EXPECT_EQ(pixel(l.doc), "ff0000ff");
+      EXPECT_EQ(types(save(l.doc).chunks), "IHDR IDAT IEND");
+    }
+  }
+  // The controls: an animation in order, with the static image as its first
+  // frame and without.
+  expect_clean(png({ihdr(2), actl(2), fctl(0), red, fctl(1), fdat(2, green),
+      kIend}));
+  expect_clean(png({ihdr(2), actl(1), red, fctl(0), fdat(1, green), kIend}));
+}
+
+TEST(PngChunkRules, ValuesNoFieldDefinesAreRefused) {
+  const Bytes f = png({ihdr(2), kRgbIdat, kIend});
+  How how;
+  how.duplicate = 2;
+  EXPECT_EQ(load(f, how).result, GIMG_ERR_INVALID);
+  how = How();
+  how.misplaced = 2;
+  EXPECT_EQ(load(f, how).result, GIMG_ERR_INVALID);
+}
+
+int main(int argc, char ** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

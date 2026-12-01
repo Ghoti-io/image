@@ -1092,18 +1092,6 @@ TEST(Corrupt, ThePngLoaderNamesTheChunkRuleItRefused) {
         b});
   }
   {
-    // A tRNS after the image data it is supposed to precede.
-    Bytes b = png_signature();
-    append(b, png_ihdr(1u, 1u, 8u, 0u));
-    append(b, idat);
-    Bytes trns;
-    u16be(trns, 0u);
-    append(b, png_chunk("tRNS", trns));
-    append(b, iend);
-    cases.push_back({"a tRNS after the first IDAT",
-        "tRNS must appear once, before the first IDAT", GIMG_ERR_FORMAT, b});
-  }
-  {
     // A PLTE on a grayscale image.
     Bytes b = png_signature();
     append(b, png_ihdr(1u, 1u, 8u, 0u));

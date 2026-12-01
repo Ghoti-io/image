@@ -283,6 +283,20 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
  * out the JFIF one and reads the Exif one). */
 #define GIMG_JPEG_APP_AFTER_SCAN_IGNORE 1
 
+/** GIMG_Load_Options.png_duplicate_chunk: of two copies of a chunk PNG allows
+ * once (damage), the first is used, as libpng and image-rs read it. The
+ * default. */
+#define GIMG_PNG_DUPLICATE_CHUNK_FIRST 0
+/** The last is used, as Pillow reads it. */
+#define GIMG_PNG_DUPLICATE_CHUNK_LAST 1
+
+/** GIMG_Load_Options.png_misplaced_chunk: a chunk outside the place PNG 5.6
+ * gives it (damage) is ignored, as libpng and image-rs ignore it. The
+ * default. */
+#define GIMG_PNG_MISPLACED_CHUNK_IGNORE 0
+/** Such a chunk is read, as Pillow reads it. */
+#define GIMG_PNG_MISPLACED_CHUNK_APPLY 1
+
 /**
  * @brief Load options (limits, strict, etc.).
  * @see api_options
@@ -405,9 +419,40 @@ typedef struct {
    * value is refused with GIMG_ERR_INVALID before anything is read, whatever
    * the format. Ignored for non-JPEG. */
   uint8_t jpeg_app_after_scan;
+  /** PNG: which of two copies of a chunk PNG allows once is the document's.
+   *
+   * PNG 5.6 allows one each of PLTE, acTL, tRNS, cHRM, cICP, gAMA, iCCP,
+   * mDCV, cLLI, sBIT, sRGB, bKGD, hIST, eXIf, pHYs and tIME, and one sPLT of
+   * each palette name, so a second is damage under either value: a warning,
+   * and a strict load refuses. The other copy is not kept, and a save writes
+   * one. ::GIMG_PNG_DUPLICATE_CHUNK_FIRST (0, the default) takes the first,
+   * as libpng (so ImageMagick and netpbm) and image-rs do;
+   * ::GIMG_PNG_DUPLICATE_CHUNK_LAST takes the last, as Pillow does. A second
+   * acTL is dropped under both. A second IHDR, and a palette image's second
+   * PLTE, are refused under both. Until 2026-11-30 both copies of most of
+   * these chunks were written back, and a second tRNS, acTL or PLTE was
+   * refused. Any other value is refused with GIMG_ERR_INVALID before anything
+   * is read, whatever the format. Ignored for non-PNG. */
+  uint8_t png_duplicate_chunk;
+  /** PNG: what becomes of a chunk outside the place PNG 5.6 gives it.
+   *
+   * cHRM, cICP, gAMA, iCCP, mDCV, cLLI, sBIT and sRGB after PLTE or IDAT;
+   * tRNS, bKGD, hIST, pHYs and sPLT after IDAT; a palette image's tRNS or
+   * bKGD before its PLTE, and a hIST before any; and a truecolor image's
+   * suggested PLTE after its tRNS or bKGD, or after IDAT. Damage under either
+   * value. ::GIMG_PNG_MISPLACED_CHUNK_IGNORE (0, the default) ignores the
+   * chunk, and a save does not write it: libpng's reading, and image-rs's for
+   * tRNS. ::GIMG_PNG_MISPLACED_CHUNK_APPLY reads it, as Pillow does, and a
+   * save writes it in its place. An eXIf after IDAT is read under both, as
+   * every reference reads it. APNG chunks out of order are not covered: such
+   * a file is read as its static image under both (PNG 13.1). Until
+   * 2026-11-30 a misplaced chunk was read without a word, except a tRNS,
+   * which was refused. Any other value is refused with GIMG_ERR_INVALID
+   * before anything is read, whatever the format. Ignored for non-PNG. */
+  uint8_t png_misplaced_chunk;
   /** Zero; room to grow. A byte other than zero is refused with
    * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
-  uint8_t _reserved[3];
+  uint8_t _reserved[1];
   /** Called when a file names an ICC profile rather than carrying one.
    *
    * BMP's PROFILE_LINKED is the case: the header holds a file path. This
@@ -474,8 +519,8 @@ GIMG_API void gimg_load_options_init(
  * @return GIMG_OK; GIMG_ERR_INVALID, before anything is read, when @p options
  *   or its `limits` was not made by its initialiser (see
  *   \ref GIMG_STRUCT_HEADER_INIT) or `strict`, `bmp_rgb32_alpha`,
- *   `tiff_narrowing`, `webp_late_alph`, `jpeg_duplicate_jfif` or
- *   `jpeg_app_after_scan` holds a
+ *   `tiff_narrowing`, `webp_late_alph`, `jpeg_duplicate_jfif`,
+ *   `jpeg_app_after_scan`, `png_duplicate_chunk` or `png_misplaced_chunk` holds a
  *   value its field does not define, and for @p diagnostics not made by its
  *   initialiser, a NULL @p stream or @p out_doc, or an output @p stream
  *   (the NULL arguments were GIMG_ERR_INTERNAL until 2026-11);
