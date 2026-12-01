@@ -3618,11 +3618,11 @@ TEST(PngEncode, TheWholeOfSrgbIsWrittenWithTable17sGamaAndChrm) {
     }
   }
 
-  GCOL_Color_Info near = whole_srgb(1);
-  near.gamut.red.x += 0.0005;
-  near.gamut.white.y -= 0.0005;
+  GCOL_Color_Info nearly = whole_srgb(1);
+  nearly.gamut.red.x += 0.0005;
+  nearly.gamut.white.y -= 0.0005;
   std::vector<uint8_t> png;
-  ASSERT_EQ(save_png(raster_with_color(near), GIMG_META_PRESERVE_ALL, png),
+  ASSERT_EQ(save_png(raster_with_color(nearly), GIMG_META_PRESERVE_ALL, png),
       GIMG_OK);
   EXPECT_EQ(color_chunk_bytes(png), srgb_chunks(1))
       << "Table 17's values, not the raster's coordinates";
