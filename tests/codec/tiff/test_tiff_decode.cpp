@@ -1202,6 +1202,10 @@ TEST(TiffDecode, WhitePointAndPrimaryChromaticitiesBecomeTheGamut) {
   EXPECT_NEAR(ci->gamut.white.y, 0.3290, 1e-9);
   EXPECT_NEAR(ci->gamut.green.x, 0.2100, 1e-9);
   EXPECT_NEAR(ci->gamut.green.y, 0.7100, 1e-9);
+  // No TransferFunction: section 20's default, "the NTSC standard gamma value
+  // of 2.2" (since 2026-11-30; the page used to state no curve).
+  EXPECT_EQ(ci->transfer, GCOL_TRANSFER_GAMMA);
+  EXPECT_DOUBLE_EQ(ci->gamma_value, 2.2);
   gimg_raster_destroy(raster);
 }
 

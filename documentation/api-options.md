@@ -1127,7 +1127,7 @@ offers something different to say them with.
 | WebP | `ICCP` (not under `GIMG_META_KEEP_COMMON_ONLY`) | `ICCP` carrying a synthesized profile, as JPEG's APP2 does; a warning when none can be built |
 | ICO | a PNG entry's `iCCP` (`GIMG_ICO_PAYLOAD_AUTO` writes an entry stating colour as PNG) | the PNG entry's chunks, as PNG; a DIB entry has no colour fields and is reported |
 | GIF | an ICCRGBG1 Application Extension (ICC.1:2010 Annex B.5) | the same extension carrying a synthesized profile; a warning when none can be built |
-| TIFF | ICCProfile (34675) | a synthesized profile on an RGB page; else WhitePoint, PrimaryChromaticities and a TransferFunction table (the pair only beside a table, whose default is gamma 2.2), or what of those applies; and a warning for the rest |
+| TIFF | ICCProfile (34675) | a synthesized profile on an RGB page; else WhitePoint, PrimaryChromaticities and a TransferFunction table (either of the first two only beside a table, whose default is gamma 2.2), or what of those applies; and a warning for the rest |
 
 A writer manufactures a profile rather than repeating one only where its
 format has nowhere else to say what the raster states: JPEG, WebP and GIF always

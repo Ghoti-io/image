@@ -940,18 +940,30 @@ TEST(ColorOnSave, TiffWritesAProfileOrTheColorimetryTags) {
 }
 
 /**
- * Section 20: "an image has a colorimetric interpretation if and only if
- * both" WhitePoint and PrimaryChromaticities are present, and its
- * TransferFunction then defaults to a gamma of 2.2. So a gamut with no curve
- * cannot be written as the pair - the file would state a curve the raster did
- * not - and goes out as its white point alone, the primaries reported. On a
- * separated page no tag applies and the whole description is reported.
+ * Section 20 gives a page with WhitePoint or PrimaryChromaticities and no
+ * TransferFunction a default curve, a gamma of 2.2, which the reader applies.
+ * So a gamut with no curve cannot be written as either tag - the file would
+ * state a curve the raster did not - and goes out as none of the three, the
+ * description reported; until 2026-11-30 its white point was written alone,
+ * on the reasoning that only the pair implies the curve. On a separated page
+ * no tag applies and the whole description is reported.
  */
-TEST(ColorOnSave, TiffWritesNoColorimetricPairThatWouldImplyACurve) {
+TEST(ColorOnSave, TiffWritesNoColorimetricTagThatWouldImplyACurve) {
   GCOL_Color_Info ci = describe(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_UNKNOWN);
   const Saved s = save(raster_stating(ci, &GIMG_PIXEL_RGBA8), "tiff");
-  EXPECT_EQ(tiff_color_tags(s.file), "318");
+  EXPECT_EQ(tiff_color_tags(s.file), "");
   EXPECT_EQ(color_warnings(s), 1u);
+  const ReadBack b = read_back(s.file);
+  EXPECT_EQ(b.info.transfer, GCOL_TRANSFER_UNKNOWN) << "no curve read back";
+  // A white alone and primaries alone go the same way on a gray page.
+  GCOL_Color_Info white;
+  gcol_color_info_default(&white);
+  white.gamut.white = {0.3127, 0.3290};
+  white.white_stated = true;
+  const Saved w = save(raster_stating(white, &GIMG_PIXEL_GRAY8), "tiff");
+  ASSERT_EQ(w.result, GIMG_OK);
+  EXPECT_EQ(tiff_color_tags(w.file), "");
+  EXPECT_EQ(color_warnings(w), 1u);
 
   GCOL_Color_Info ink = describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA, 2.2);
   ink.cmyk_polarity = GCOL_CMYK_POLARITY_REFLECTION;

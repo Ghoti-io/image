@@ -154,23 +154,26 @@ constexpr uint32_t fourcc(const char (&s)[5]) {
       ((uint32_t)(uint8_t)s[2] << 8) | (uint32_t)(uint8_t)s[3];
 }
 
-// TIFF states no transfer, so its chromaticities alone are no space the
-// transform reads (UNSUPPORTED either way); the profile control is one.
+// What is left of a TIFF's chromaticities is no space the transform reads
+// (UNSUPPORTED either way); the profile control is one. A page left with a
+// white or primaries and no TransferFunction states section 20's default
+// curve, a gamma of 2.2 (since 2026-11-30); the control's profile states its
+// own, so it takes no default.
 const Case kCases[] = {
     {"tiff_white_y0.tif", "tiff_control.tif", "tiff", 318u,
-        {false, true, false, false}, {true, true, false, true},
+        {false, true, true, false}, {true, true, false, true},
         GIMG_ERR_UNSUPPORTED, GIMG_OK},
     {"tiff_primaries_y0.tif", "tiff_control.tif", "tiff", 319u,
-        {true, false, false, false}, {true, true, false, true},
+        {true, false, true, false}, {true, true, false, true},
         GIMG_ERR_UNSUPPORTED, GIMG_OK},
     {"tiff_primaries_y0_no_white.tif", "tiff_control.tif", "tiff", 319u,
         {false, false, false, false}, {true, true, false, true},
         GIMG_ERR_UNSUPPORTED, GIMG_OK},
     {"tiff_primaries_on_a_line.tif", "tiff_control.tif", "tiff", 319u,
-        {true, false, false, false}, {true, true, false, true},
+        {true, false, true, false}, {true, true, false, true},
         GIMG_ERR_UNSUPPORTED, GIMG_OK},
     {"tiff_white_on_an_edge.tif", "tiff_control.tif", "tiff", 319u,
-        {true, false, false, false}, {true, true, false, true},
+        {true, false, true, false}, {true, true, false, true},
         GIMG_ERR_UNSUPPORTED, GIMG_OK},
     {"tiff_icc_not_a_profile.tif", "tiff_control.tif", "tiff", 34675u,
         {false, false, false, false}, {true, true, false, true},

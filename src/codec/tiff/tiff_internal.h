@@ -115,6 +115,9 @@ extern const unsigned char gimg_tiff_magic_be_big[GIMG_TIFF_SIGNATURE_LEN];
 extern const uint16_t gimg_tiff_info_tags[GIMG_TIFF_INFO_COUNT];
 #define GIMG_TIFF_TAG_XMP 700
 #define GIMG_TIFF_TAG_TRANSFER_FUNCTION 301
+/** TIFF 6.0 section 20: the TransferFunction a page without one has, "the
+ * NTSC standard gamma value of 2.2" (the decoding exponent). */
+#define GIMG_TIFF_DEFAULT_GAMMA 2.2
 #define GIMG_TIFF_TAG_WHITE_POINT 318
 #define GIMG_TIFF_TAG_PRIMARY_CHROMATICITIES 319
 #define GIMG_TIFF_TAG_ICC_PROFILE 34675
@@ -342,6 +345,10 @@ typedef struct {
    * default description. */
   GCOL_Color_Info transfer;
   bool has_transfer;
+  /** Whether the directory has a TransferFunction entry at all, read or
+   * not: section 20's default (gamma 2.2) is for a page without one, and a
+   * table that is there but cannot be used is reported, not replaced by it. */
+  bool transfer_present;
   /** JPEGTables (347), owned: the table-specification stream every strip of
    * a compression-7 file is read with. See tiff_jpeg.c. */
   unsigned char * jpeg_tables;

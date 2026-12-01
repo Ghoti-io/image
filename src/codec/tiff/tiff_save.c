@@ -660,7 +660,7 @@ static void tiff_add_info(tiff_page_t * page, size_t slot) {
   "Color description dropped: a TIFF page states color as an ICC profile "    \
   "(built only for an RGB page), or as WhitePoint, PrimaryChromaticities and " \
   "a TransferFunction table (not on a separated page, and the primaries "     \
-  "with a white only beside a table, which is otherwise gamma 2.2), and none " \
+  "or the white only beside a table, which is otherwise gamma 2.2), and none " \
   "of these could state all the raster says"
 
 /** Whether a RATIONAL over a million holds @p c. */
@@ -679,12 +679,12 @@ static bool tiff_rational_holds(GCOL_Chromaticity c) {
  *
  * - TransferFunction (301) for a curve gimg_tiff_transfer_tabulable() names,
  *   on a gray or RGB page (section 20 does not use it for separated pages).
- * - PrimaryChromaticities (319) with WhitePoint (318) only beside a
- *   TransferFunction: "an image has a colorimetric interpretation if and only
- *   if both" are present, and then a missing TransferFunction defaults to a
- *   gamma of 2.2, which would be a statement the raster did not make.
- * - Either alone where there is no such interpretation to imply a curve:
- *   primaries with no white point, or a white point with no primaries.
+ * - PrimaryChromaticities (319) and WhitePoint (318), together or either
+ *   alone, only beside a TransferFunction: a page with either and no table
+ *   has section 20's default curve, a gamma of 2.2 (which the reader
+ *   applies), and that would be a statement the raster did not make. Until
+ *   2026-11-30 primaries with no white, or a white alone, were written with
+ *   no table, on the reasoning that only both make a page colorimetric.
  *
  * Whatever is left over is reported once, under the ICC profile row.
  */
@@ -716,10 +716,11 @@ GIMG_NODISCARD static GIMG_Result tiff_plan_color(const GIMG_Allocator * alloc,
       tiff_rational_holds(info->gamut.red) &&
       tiff_rational_holds(info->gamut.green) &&
       tiff_rational_holds(info->gamut.blue);
-  if (!(rgb || gray)) {
-    // A separated page: no tag here describes its inks.
+  if (!(rgb || gray) || !table) {
+    // A separated page: no tag here describes its inks. Or no curve the
+    // table can state: 318 or 319 alone would say gamma 2.2.
   }
-  else if (prims_fit && named && table && tiff_rational_holds(gamut.white)) {
+  else if (prims_fit && named && tiff_rational_holds(gamut.white)) {
     page->has_primaries = true;
     page->has_white = true;
     page->white = gamut.white;

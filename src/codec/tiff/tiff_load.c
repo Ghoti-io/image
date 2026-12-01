@@ -754,6 +754,10 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
         break;
       default:
         tiff_warn(diag, page, entry_at, e.tag, tiff_msg_unreadable);
+        if (e.tag == GIMG_TIFF_TAG_TRANSFER_FUNCTION) {
+          // Damaged, and reported as damaged: there, so not defaulted.
+          ifd->transfer_present = true;
+        }
         break;
       }
       continue;
@@ -1031,6 +1035,7 @@ GIMG_NODISCARD static GIMG_Result tiff_read_ifd(gimg_tiff_doc_state_t * st, uint
       // interpretation it depends on are known whatever order the file put
       // its entries in.
       transfer_entry = e;
+      ifd->transfer_present = true;
       break;
     case GIMG_TIFF_TAG_WHITE_POINT:
       // Two RATIONALs: x then y.  A zero denominator is a division this will
@@ -2292,6 +2297,29 @@ GIMG_NODISCARD static GIMG_Result tiff_check_color(
       ifd->icc = NULL;
       ifd->icc_size = 0;
     }
+  }
+  // Section 20: "Default is a single table corresponding to the NTSC
+  // standard gamma value of 2.2", for a page that has WhitePoint or
+  // PrimaryChromaticities and no TransferFunction, of a kind the function
+  // applies to (RGB, Palette, YCbCr, WhiteIsZero, BlackIsZero), at any
+  // depth: the default is the curve, whatever size of table would hold it.
+  // Until 2026-11-30 such a page stated a gamut
+  // and no curve. A table that is there and cannot be used is not replaced
+  // by the default, which is for a page without one; an ICC profile states
+  // the curve itself, so a page with one keeps no default. The curve is the
+  // light's, so a WhiteIsZero page, whose samples the decode inverts, reads
+  // as gamma 2.2 too.
+  if (!lab && !ifd->transfer_present && !ifd->has_transfer && !ifd->icc &&
+      (ifd->has_white_point || ifd->has_primaries) &&
+      (ifd->photometric == GIMG_TIFF_PHOTOMETRIC_WHITE_IS_ZERO ||
+          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_BLACK_IS_ZERO ||
+          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_RGB ||
+          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_PALETTE ||
+          ifd->photometric == GIMG_TIFF_PHOTOMETRIC_YCBCR)) {
+    gcol_color_info_default(&ifd->transfer);
+    ifd->transfer.transfer = GCOL_TRANSFER_GAMMA;
+    ifd->transfer.gamma_value = GIMG_TIFF_DEFAULT_GAMMA;
+    ifd->has_transfer = true;
   }
   return GIMG_OK;
 }
