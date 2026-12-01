@@ -587,21 +587,6 @@ GIMG_NODISCARD static GIMG_Result webp_profile_from_raster(
   return GIMG_OK;
 }
 
-/** A profile, or a colour model, @p raster carries and a policy that writes
- * no ICCP left out: noted, and filtered by the policy (DROP_ALL asked for it;
- * KEEP_COMMON_ONLY keeps colour, and this writer writes none under it). */
-static void webp_note_profile_left_out(const GIMG_Raster * raster) {
-  const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
-  if (ci && ci->icc_bytes && ci->icc_size > 0u) {
-    gimg_save_loss_note(GIMG_LOSS_ICC);
-  }
-  else if (gimg_color_states_model(ci)) {
-    gimg_save_loss_note_reason(GIMG_LOSS_ICC,
-        "Color description dropped: the WebP writer writes no ICCP profile "
-        "under GIMG_META_KEEP_COMMON_ONLY");
-  }
-}
-
 GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const GIMG_Save_Options * options,
     GIMG_Save_Report * report) {
@@ -849,11 +834,15 @@ GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const 
       }
     }
   }
-  else if (first) {
-    // DROP_ALL and KEEP_COMMON_ONLY read neither the raw blocks nor the
-    // raster's profile.  The save report names a profile left out under the
-    // second, which keeps colour.
-    webp_note_profile_left_out(first);
+  else if (first && meta_policy == GIMG_META_KEEP_COMMON_ONLY) {
+    // The color is common metadata, which this policy keeps as every other
+    // writer keeps it (api-options: "resolution, description and the profile
+    // are kept"): the raster's profile, or one built for its model, and no
+    // raw block. Until 2026-11-30 this writer alone wrote no ICCP here.
+    r = webp_profile_from_raster(alloc, first, &iccp, &iccp_size);
+    if (r != GIMG_OK) {
+      goto Done;
+    }
   }
 
   if (any_alpha) {
@@ -1131,11 +1120,6 @@ GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * d
   }
   if (meta_policy == GIMG_META_DROP_ALL ||
       meta_policy == GIMG_META_KEEP_COMMON_ONLY) {
-    {
-      // A profile the raster holds and this policy leaves out; under
-      // KEEP_COMMON_ONLY the colour is not what the caller asked to drop.
-      webp_note_profile_left_out(raster);
-    }
     gimg_free(alloc, iccp);
     gimg_free(alloc, exif);
     gimg_free(alloc, xmp);
@@ -1145,6 +1129,16 @@ GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * d
     exif_size = 0;
     xmp = NULL;
     xmp_size = 0;
+  }
+  if (meta_policy == GIMG_META_KEEP_COMMON_ONLY) {
+    // The color is common metadata, which this policy keeps as every other
+    // writer keeps it (api-options: "resolution, description and the profile
+    // are kept"): the raster's profile, or one built for its model, and no
+    // raw block. Until 2026-11-30 this writer alone wrote no ICCP here.
+    r = webp_profile_from_raster(alloc, raster, &iccp, &iccp_size);
+    if (r != GIMG_OK) {
+      goto Done;
+    }
   }
 
   if (iccp_size > 0u) {

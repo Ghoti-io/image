@@ -433,8 +433,10 @@ static const message_t messages[GIMG_LOSS_COUNT][W_COUNT] = {
         [W_JPEG] = {WEBP_PROFILE("JPEG"), NULL},
         [W_PNG] = {WEBP_PROFILE("PNG"), NULL},
         [W_TIFF] = {WEBP_PROFILE("TIFF"), NULL},
-        [W_WEBP] = {NULL,
-            NOT_UNDER_COMMON("ICC profile", "profile", "WebP")},
+        // Under GIMG_META_KEEP_COMMON_ONLY the WebP writer reads the profile
+        // from the raster, as every writer does (it wrote none there until
+        // 2026-11-30); a profile only in the ICCP chunk is lost there.
+        [W_WEBP] = {WEBP_PROFILE("WebP"), NULL},
         [W_BMP] = {WEBP_PROFILE("BMP"), NULL},
         [W_GIF] = {WEBP_PROFILE("GIF"), NULL},
         [W_ICO] = {WEBP_PROFILE("ICO"), NULL},

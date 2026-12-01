@@ -974,10 +974,12 @@ TEST(MetaLossReport, WhatThePolicyRemovedIsNotReportedAndWhatItKeptIs) {
   EXPECT_EQ(save(doc, "png", GIMG_META_KEEP_COMMON_ONLY, true).warnings,
       std::vector<std::string>{"Description dropped: the PNG writer writes "
                                "no description under GIMG_META_KEEP_COMMON_ONLY"});
+  // The WebP writer keeps the raster's profile under it, as every writer
+  // does (until 2026-11-30 it wrote none, and the first warning here was
+  // "ICC profile dropped: the WebP writer writes no profile under
+  // GIMG_META_KEEP_COMMON_ONLY").
   EXPECT_EQ(save(doc, "webp", GIMG_META_KEEP_COMMON_ONLY, true).warnings,
       (std::vector<std::string>{
-          "ICC profile dropped: the WebP writer writes no profile under "
-          "GIMG_META_KEEP_COMMON_ONLY",
           "Resolution dropped: the WebP format has no resolution",
           "Description dropped: the WebP format has no description"}));
   EXPECT_TRUE(save(doc, "tiff", GIMG_META_KEEP_COMMON_ONLY, true).warnings.empty());

@@ -295,7 +295,7 @@ Controls which ancillary metadata is written on save. Defined in `ghoti.io/image
 | **GIMG_META_STRIP_GPS**    | Like PRESERVE_ALL except eXIf is parsed, GPS IFD (and tag 0x8825) are removed, and the remaining Exif is re-serialized and written as eXIf; text chunks with GPS-related keywords are omitted. |
 | **GIMG_META_NORMALIZE_EXIF** | Pass through ancillary; Exif normalization (orientation, duplicates) may be applied when Exif parsing exists. |
 | **GIMG_META_KEEP_RAW_ONLY**  | Emit only ancillary chunks that are *not* known semantic (no iCCP, sRGB, gAMA, cHRM, eXIf, tEXt, zTXt, iTXt). |
-| **GIMG_META_KEEP_COMMON_ONLY** | Emit only metadata that maps to common metadata (e.g. one color chunk from raster color info; no eXIf or text). |
+| **GIMG_META_KEEP_COMMON_ONLY** | Emit only metadata that maps to common metadata (e.g. one color chunk from raster color info; no eXIf or text). Every writer keeps the raster's color under it (a PNG's color chunk, a JPEG's APP2, a WebP's `ICCP`, a TIFF's or BMP's profile or colorimetry, a GIF's ICCRGBG1 extension), and reports what its format cannot state, as under `GIMG_META_PRESERVE_ALL`; the WebP writer wrote no `ICCP` under it until 2026-11-30. |
 
 Format-specific behavior is described on the format's own page: \ref format_png "PNG and APNG" (save metadata policies), \ref format_jpeg "JPEG" (APP segment handling), \ref format_bmp "BMP" (the resolution and an embedded profile are all it has to write, and the policies that drop common metadata drop them).
 
@@ -1124,7 +1124,7 @@ offers something different to say them with.
 | BMP | `BITMAPV5HEADER` with `PROFILE_EMBEDDED` | `LCS_sRGB` only for the whole of sRGB; else a V4 calibrated header (endpoints, which carry no white, and a power-curve gamma) when that states it all; else a synthesized profile, embedded; else what the calibrated fields can say, and a warning |
 | PNG | `iCCP` | `sRGB` only for the whole of sRGB (its primaries, white and curve); else `cHRM` for a gamut and `gAMA` for a power curve when those state it all; else `cICP` for a gamut and curve H.273 names (Display P3 or BT.2020 with the sRGB curve, PQ, HLG), with `cHRM` and, for the sRGB curve, `gAMA` 45455 beside it; else a synthesized `iCCP` for an RGB image; else what `cHRM` and `gAMA` can say, and a warning. Coordinates are written as stored, so a space this library cannot name round-trips too |
 | JPEG | APP2 `ICC_PROFILE`, split across segments when needed | APP2 carrying an ICC profile **synthesized** to say it |
-| WebP | `ICCP` (not under `GIMG_META_KEEP_COMMON_ONLY`) | `ICCP` carrying a synthesized profile, as JPEG's APP2 does; a warning when none can be built |
+| WebP | `ICCP` | `ICCP` carrying a synthesized profile, as JPEG's APP2 does; a warning when none can be built |
 | ICO | a PNG entry's `iCCP` (`GIMG_ICO_PAYLOAD_AUTO` writes an entry stating colour as PNG) | the PNG entry's chunks, as PNG; a DIB entry has no colour fields and is reported |
 | GIF | an ICCRGBG1 Application Extension (ICC.1:2010 Annex B.5) | the same extension carrying a synthesized profile; a warning when none can be built |
 | TIFF | ICCProfile (34675) | a synthesized profile on an RGB page; else WhitePoint, PrimaryChromaticities and a TransferFunction table (either of the first two only beside a table, whose default is gamma 2.2), or what of those applies; and a warning for the rest |

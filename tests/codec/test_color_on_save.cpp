@@ -1118,20 +1118,66 @@ TEST(ColorOnSave, WebpCarriesAModelAsABuiltProfileAndReportsWhatItCannot) {
     EXPECT_EQ(color_warnings(p3), 1u);
   }
 
-  // KEEP_COMMON_ONLY: this writer writes no ICCP under it, and says so for a
-  // model as it does for a profile.
+  // KEEP_COMMON_ONLY keeps color, as it does in every writer (the policy
+  // removes Exif, XMP, comments, text and other blocks, and keeps the
+  // profile): the ICCP is written, built for a model as for PRESERVE_ALL.
+  // Until 2026-11-30 this writer alone wrote none under it, and reported it.
   const Saved common = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
                                                GCOL_TRANSFER_SRGB),
                                 &GIMG_PIXEL_RGBA8),
       "webp", GIMG_META_KEEP_COMMON_ONLY);
-  EXPECT_EQ(webp_chunks(common.file).find("ICCP"), std::string::npos);
-  EXPECT_EQ(color_warnings(common), 1u);
+  ASSERT_EQ(common.result, GIMG_OK);
+  EXPECT_EQ(webp_chunks(common.file).rfind("VP8X ICCP", 0), 0u)
+      << webp_chunks(common.file);
+  EXPECT_EQ(color_warnings(common), 0u);
+  const ReadBack cb = read_back(common.file);
+  EXPECT_TRUE(cb.had_profile);
+  EXPECT_EQ(cb.info.transfer, GCOL_TRANSFER_SRGB);
   // DROP_ALL asked for it: nothing reported.
   const Saved drop = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
                                              GCOL_TRANSFER_SRGB),
                               &GIMG_PIXEL_RGBA8),
       "webp", GIMG_META_DROP_ALL);
   EXPECT_EQ(color_warnings(drop), 0u);
+}
+
+/**
+ * A metadata policy means the same in every writer. GIMG_META_KEEP_COMMON_ONLY
+ * removes Exif, XMP, comments, text and other blocks, background color and
+ * pixel aspect ratio, and keeps the resolution, the description and the
+ * color (api-options.md, "What a policy asks to remove"); so a raster's
+ * color reads back the same under it as under PRESERVE_ALL, from every
+ * writer, with nothing reported. The WebP writer alone wrote no ICCP under it
+ * until 2026-11-30 - a still image and an animation alike.
+ */
+TEST(ColorOnSave, EveryWriterKeepsColorUnderKeepCommonOnly) {
+  const GCOL_Color_Info adobe =
+      describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_SRGB);
+  for (const char * format : {"png", "jpeg", "bmp", "tiff", "webp", "gif", "ico"}) {
+    SCOPED_TRACE(format);
+    const Saved all = save(raster_stating(adobe, &GIMG_PIXEL_RGBA8), format);
+    const Saved common = save(raster_stating(adobe, &GIMG_PIXEL_RGBA8), format,
+        GIMG_META_KEEP_COMMON_ONLY);
+    ASSERT_EQ(all.result, GIMG_OK);
+    ASSERT_EQ(common.result, GIMG_OK);
+    EXPECT_EQ(color_warnings(common), color_warnings(all));
+    EXPECT_EQ(color_warnings(common), 0u);
+    const ReadBack a = read_back(all.file);
+    const ReadBack c = read_back(common.file);
+    ASSERT_TRUE(a.ok && c.ok);
+    EXPECT_EQ(c.had_profile, a.had_profile);
+    EXPECT_EQ(gcol_gamut_identify(&c.info.gamut, GCOL_GAMUT_TOLERANCE_DEFAULT),
+        GCOL_PRIMARIES_ADOBE_RGB);
+    EXPECT_EQ(c.info.transfer, GCOL_TRANSFER_SRGB);
+  }
+  // An animated WebP writes its ICCP under the policy too.
+  const Saved anim = save_frames({raster_stating(adobe, &GIMG_PIXEL_RGBA8),
+                                     raster_stating(adobe, &GIMG_PIXEL_RGBA8)},
+      "webp", GIMG_META_KEEP_COMMON_ONLY);
+  ASSERT_EQ(anim.result, GIMG_OK);
+  EXPECT_NE(webp_chunks(anim.file).find("ICCP"), std::string::npos)
+      << webp_chunks(anim.file);
+  EXPECT_EQ(color_warnings(anim), 0u);
 }
 
 // ---------------------------------------------------------------------------
