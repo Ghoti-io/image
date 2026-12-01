@@ -216,26 +216,19 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_baseline_extended(
   gimg_jpeg_huff_table_t ac_tables[4];
   memset(dc_tables, 0, sizeof(dc_tables));
   memset(ac_tables, 0, sizeof(ac_tables));
-  for (uint8_t c = 0; c < scan0->comp_count; c++) {
-    if (state->is_arithmetic) {
-      // An arithmetic frame (SOF9 or SOF10) carries no DHT segments at all.
-      // Its "tables" are the adaptive statistics of T.81 F.1.4, built as it
-      // decodes, and the scan header's Td and Ta select conditioning (B.2.4.3)
-      // rather than Huffman tables.  Asking for Huffman tables here would
-      // reject every such frame.
-      break;
-    }
-    uint8_t dc_id = scan0->dc_tbl[c];
-    uint8_t ac_id = scan0->ac_tbl[c];
-    if (dc_id >= 4 || !state->huff_dc[dc_id] ||
-        jpeg_build_huff_table(state->huff_dc[dc_id], state->huff_dc_len[dc_id],
-            &dc_tables[dc_id]) != 0) {
-      return GIMG_ERR_CORRUPT;
-    }
-    if (ac_id >= 4 || !state->huff_ac[ac_id] ||
-        jpeg_build_huff_table(state->huff_ac[ac_id], state->huff_ac_len[ac_id],
-            &ac_tables[ac_id]) != 0) {
-      return GIMG_ERR_CORRUPT;
+  // An arithmetic frame (SOF9 or SOF10) carries no DHT segments at all.  Its
+  // "tables" are the adaptive statistics of T.81 F.1.4, built as it decodes,
+  // and the scan header's Td and Ta select conditioning (B.2.4.3) rather than
+  // Huffman tables.  Asking for Huffman tables here would reject every such
+  // frame.  A Huffman one takes each table by the one rule every walk and the
+  // table supplier share (gimg_jpeg_huff_source()): installed before the scan,
+  // else defined after it, else Annex K's by class and number, each but the
+  // first reported as damage.
+  if (!state->is_arithmetic) {
+    const GIMG_Result hr = gimg_jpeg_scan_huff_tables(
+        state, options, scan0, false, true, dc_tables, ac_tables);
+    if (hr != GIMG_OK) {
+      return hr;
     }
   }
 
@@ -894,26 +887,19 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t
   gimg_jpeg_huff_table_t ac_tables[4];
   memset(dc_tables, 0, sizeof(dc_tables));
   memset(ac_tables, 0, sizeof(ac_tables));
-  for (uint8_t c = 0; c < scan0->comp_count; c++) {
-    if (state->is_arithmetic) {
-      // An arithmetic frame (SOF9 or SOF10) carries no DHT segments at all.
-      // Its "tables" are the adaptive statistics of T.81 F.1.4, built as it
-      // decodes, and the scan header's Td and Ta select conditioning (B.2.4.3)
-      // rather than Huffman tables.  Asking for Huffman tables here would
-      // reject every such frame.
-      break;
-    }
-    uint8_t dc_id = scan0->dc_tbl[c];
-    uint8_t ac_id = scan0->ac_tbl[c];
-    if (dc_id >= 4 || !state->huff_dc[dc_id] ||
-        jpeg_build_huff_table(state->huff_dc[dc_id], state->huff_dc_len[dc_id],
-            &dc_tables[dc_id]) != 0) {
-      return GIMG_ERR_CORRUPT;
-    }
-    if (ac_id >= 4 || !state->huff_ac[ac_id] ||
-        jpeg_build_huff_table(state->huff_ac[ac_id], state->huff_ac_len[ac_id],
-            &ac_tables[ac_id]) != 0) {
-      return GIMG_ERR_CORRUPT;
+  // An arithmetic frame (SOF9 or SOF10) carries no DHT segments at all.  Its
+  // "tables" are the adaptive statistics of T.81 F.1.4, built as it decodes,
+  // and the scan header's Td and Ta select conditioning (B.2.4.3) rather than
+  // Huffman tables.  Asking for Huffman tables here would reject every such
+  // frame.  A Huffman one takes each table by the one rule every walk and the
+  // table supplier share (gimg_jpeg_huff_source()): installed before the scan,
+  // else defined after it, else Annex K's by class and number, each but the
+  // first reported as damage.
+  if (!state->is_arithmetic) {
+    const GIMG_Result hr = gimg_jpeg_scan_huff_tables(
+        state, options, scan0, false, true, dc_tables, ac_tables);
+    if (hr != GIMG_OK) {
+      return hr;
     }
   }
 
@@ -1340,50 +1326,19 @@ GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_sta
     memset(dc_tables, 0, sizeof(dc_tables));
     memset(ac_tables, 0, sizeof(ac_tables));
     memset(ac_refine_tables, 0, sizeof(ac_refine_tables));
-    int ac_defaulted = 0;
-    for (uint8_t c = 0; c < scan->comp_count; c++) {
-      if (is_arithmetic) {
-        // SOF10 carries no DHT segments; see the sequential path.
-        break;
-      }
-      uint8_t dc_id = scan->dc_tbl[c];
-      uint8_t ac_id = scan->ac_tbl[c];
-      const unsigned char * dc_src =
-          (scan->huff_dc[dc_id] && scan->huff_dc_len[dc_id] > 0)
-          ? scan->huff_dc[dc_id]
-          : state->huff_dc[dc_id];
-      size_t dc_len = (scan->huff_dc[dc_id] && scan->huff_dc_len[dc_id] > 0)
-          ? scan->huff_dc_len[dc_id]
-          : state->huff_dc_len[dc_id];
-      // T.81 B.2.4: the table for this scan is the one most recently defined
-      // before its entropy-coded segment, which is exactly what the SOS
-      // snapshot holds.  Fall back to the Annex K.4 default only when the file
-      // never defined one.  Refinement scans take the same table; there is no
-      // second kind.
-      const unsigned char * ac_src =
-          (scan->huff_ac[ac_id] && scan->huff_ac_len[ac_id] > 0)
-          ? scan->huff_ac[ac_id]
-          : state->huff_ac[ac_id];
-      size_t ac_len = (scan->huff_ac[ac_id] && scan->huff_ac_len[ac_id] > 0)
-          ? scan->huff_ac_len[ac_id]
-          : state->huff_ac_len[ac_id];
-      if (!ac_src || ac_len == 0) {
-        // A scan that codes AC coefficients and names a table no DHT defined.
-        // The Annex K table stands in for it - motion-JPEG frames are written
-        // that way - and that is a recovery.  A DC-only scan never reads its
-        // AC table, so naming an undefined one there is not.
-        ac_src = jpeg_default_ac_dht_payload(&ac_len);
-        if (sequential || scan->se > 0) {
-          ac_defaulted = 1;
-        }
-      }
-      if (dc_id >= 4 || !dc_src || dc_len == 0 ||
-          jpeg_build_huff_table(dc_src, dc_len, &dc_tables[dc_id]) != 0) {
-        return GIMG_ERR_CORRUPT;
-      }
-      if (ac_id >= 4 || !ac_src || ac_len == 0 ||
-          jpeg_build_huff_table(ac_src, ac_len, &ac_tables[ac_id]) != 0) {
-        return GIMG_ERR_CORRUPT;
+    // SOF10 carries no DHT segments; see the sequential path.  A Huffman
+    // scan takes each table it reads by the one rule (gimg_jpeg_huff_source()):
+    // installed before it, else defined after it, else Annex K's by class and
+    // number - motion-JPEG frames are written that way, and djpeg reads a
+    // sequential one so; a progressive one it refuses, which is no reading -
+    // each but the first reported as damage.  A DC-only scan never reads its
+    // AC table, nor an AC scan or a DC refinement its DC table, so naming an
+    // undefined one there is neither refused nor a recovery.
+    if (!is_arithmetic) {
+      const GIMG_Result hr = gimg_jpeg_scan_huff_tables(state, options, scan,
+          !sequential, true, dc_tables, ac_tables);
+      if (hr != GIMG_OK) {
+        return hr;
       }
     }
     // T.81 B.2.2: segment ends at next marker; padding bit value unspecified.
@@ -1402,15 +1357,6 @@ GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_sta
     // exception.  Walking the image MCU grid for those scans decoded blocks in
     // the wrong order and in the wrong quantity, which is why progressive
     // decode failed or returned wrong pixels on anything past a single MCU row.
-    if (ac_defaulted) {
-      GIMG_Result rep = gimg_decode_recovered(options, "jpeg", 0u,
-          scan->file_index, scan->file_offset, 0xC4u,
-          "a scan names an AC Huffman table no DHT defined; the Annex K "
-          "table was used in its place");
-      if (rep != GIMG_OK) {
-        return rep;
-      }
-    }
     int scan_interleaved = (scan->comp_count > 1);
     uint8_t solo_comp = 0;
     if (!scan_interleaved) {

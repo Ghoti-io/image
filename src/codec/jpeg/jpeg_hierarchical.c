@@ -255,24 +255,6 @@ static void hier_sampling_max(
   }
 }
 
-/** The Huffman table a scan selected, preferring the snapshot the loader took
- * at that scan's SOS over whatever the document last saw (T.81 B.2.4). */
-static const unsigned char * hier_scan_huff(const gimg_jpeg_doc_state_t * state,
-    const gimg_jpeg_scan_t * scan, int is_ac, uint8_t id, size_t * out_len) {
-  if (id >= 4u) {
-    *out_len = 0;
-    return NULL;
-  }
-  const unsigned char * p = is_ac ? scan->huff_ac[id] : scan->huff_dc[id];
-  size_t len = is_ac ? scan->huff_ac_len[id] : scan->huff_dc_len[id];
-  if (!p || len == 0) {
-    p = is_ac ? state->huff_ac[id] : state->huff_dc[id];
-    len = is_ac ? state->huff_ac_len[id] : state->huff_dc_len[id];
-  }
-  *out_len = len;
-  return p;
-}
-
 /**
  * Decode one DCT-based frame of the sequence into signed component planes
  * (T.81 Annex F for the non-differential case, J.1.3.1/J.2.3.1 for the
@@ -336,17 +318,11 @@ GIMG_NODISCARD static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_stat
   memset(dc_tables, 0, sizeof(dc_tables));
   memset(ac_tables, 0, sizeof(ac_tables));
   if (!f->is_arithmetic) {
-    for (uint8_t c = 0; c < scan->comp_count; c++) {
-      size_t len = 0;
-      const unsigned char * p =
-          hier_scan_huff(state, scan, 0, scan->dc_tbl[c], &len);
-      if (!p || jpeg_build_huff_table(p, len, &dc_tables[scan->dc_tbl[c]]) != 0) {
-        return GIMG_ERR_CORRUPT;
-      }
-      p = hier_scan_huff(state, scan, 1, scan->ac_tbl[c], &len);
-      if (!p || jpeg_build_huff_table(p, len, &ac_tables[scan->ac_tbl[c]]) != 0) {
-        return GIMG_ERR_CORRUPT;
-      }
+    // The one rule of every DCT walk (gimg_jpeg_huff_source()).
+    const GIMG_Result hr = gimg_jpeg_scan_huff_tables(
+        state, options, scan, false, true, dc_tables, ac_tables);
+    if (hr != GIMG_OK) {
+      return hr;
     }
   }
 
@@ -629,15 +605,12 @@ GIMG_NODISCARD static GIMG_Result hier_decode_lossless_frame(
     gimg_jpeg_huff_table_t dc_tables[4];
     memset(dc_tables, 0, sizeof(dc_tables));
     if (!f->is_arithmetic) {
-      for (uint8_t c = 0; c < scan->comp_count; c++) {
-        size_t len = 0;
-        const unsigned char * p =
-            hier_scan_huff(state, scan, 0, scan->dc_tbl[c], &len);
-        if (!p ||
-            jpeg_build_huff_table(p, len, &dc_tables[scan->dc_tbl[c]]) != 0) {
-          r = GIMG_ERR_CORRUPT;
-          goto fail;
-        }
+      // The one rule, without Annex K's tables: they are for DCT
+      // coefficients, and a lossless difference reaches category 16.
+      r = gimg_jpeg_scan_huff_tables(
+          state, options, scan, false, false, dc_tables, NULL);
+      if (r != GIMG_OK) {
+        goto fail;
       }
     }
 

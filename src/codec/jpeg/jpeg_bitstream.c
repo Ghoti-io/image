@@ -339,9 +339,150 @@ int jpeg_build_huff_table(
   return 0;
 }
 
-const unsigned char * jpeg_default_ac_dht_payload(size_t * out_len) {
-  *out_len = sizeof(gimg_jpeg_default_ac_lum_dht_payload);
-  return gimg_jpeg_default_ac_lum_dht_payload;
+const unsigned char * gimg_jpeg_annex_k_table(
+    unsigned tc, unsigned th, size_t * len) {
+  static const struct {
+    const unsigned char * table;
+    size_t len;
+  } k[2][2] = {
+      {{gimg_jpeg_annex_k3, sizeof(gimg_jpeg_annex_k3)},
+          {gimg_jpeg_annex_k4, sizeof(gimg_jpeg_annex_k4)}},
+      {{gimg_jpeg_annex_k5, sizeof(gimg_jpeg_annex_k5)},
+          {gimg_jpeg_annex_k6, sizeof(gimg_jpeg_annex_k6)}},
+  };
+  if (tc > 1u || th > 1u) {
+    *len = 0;
+    return NULL;
+  }
+  *len = k[tc][th].len;
+  return k[tc][th].table;
+}
+
+const char * gimg_jpeg_huff_recovery_text(
+    gimg_jpeg_huff_source_t source, unsigned tc, unsigned th) {
+  if (source == GIMG_JPEG_HUFF_LATER) {
+    return tc == 0u
+        ? "a scan reads a DC Huffman table that no DHT defined before it "
+          "(T.81 B.2.3 has it installed by then); the definition after it "
+          "was used"
+        : "a scan reads an AC Huffman table that no DHT defined before it "
+          "(T.81 B.2.3 has it installed by then); the definition after it "
+          "was used";
+  }
+  if (source != GIMG_JPEG_HUFF_ANNEX_K || tc > 1u || th > 1u) {
+    return NULL;
+  }
+  static const char * const text[2][2] = {
+      {"a scan reads DC Huffman table 0 and no DHT defined one; T.81 Annex "
+       "K's Table K.3 (luminance DC), which motion-JPEG streams leave to the "
+       "reader, was used in its place",
+          "a scan reads DC Huffman table 1 and no DHT defined one; T.81 Annex "
+          "K's Table K.4 (chrominance DC), which motion-JPEG streams leave to "
+          "the reader, was used in its place"},
+      {"a scan reads AC Huffman table 0 and no DHT defined one; T.81 Annex "
+       "K's Table K.5 (luminance AC), which motion-JPEG streams leave to the "
+       "reader, was used in its place",
+          "a scan reads AC Huffman table 1 and no DHT defined one; T.81 Annex "
+          "K's Table K.6 (chrominance AC), which motion-JPEG streams leave to "
+          "the reader, was used in its place"},
+  };
+  return text[tc][th];
+}
+
+void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
+    const gimg_jpeg_scan_t * scan, unsigned tc, unsigned th, bool annex_k,
+    const unsigned char ** table, size_t * len,
+    gimg_jpeg_huff_source_t * source) {
+  *table = NULL;
+  *len = 0;
+  *source = GIMG_JPEG_HUFF_NONE;
+  if (th > 3u || tc > 1u) {
+    return;
+  }
+  // The snapshot the loader took at the scan's SOS (T.81 B.2.4: the table
+  // most recently defined before it), and the last definition in the stream.
+  const unsigned char * at = tc ? scan->huff_ac[th] : scan->huff_dc[th];
+  const size_t at_len = tc ? scan->huff_ac_len[th] : scan->huff_dc_len[th];
+  const unsigned char * last = tc ? state->huff_ac[th] : state->huff_dc[th];
+  const size_t last_len = tc ? state->huff_ac_len[th] : state->huff_dc_len[th];
+  *source = gimg_jpeg_huff_source(at && at_len > 0u, last && last_len > 0u,
+      annex_k, tc, th);
+  switch (*source) {
+  case GIMG_JPEG_HUFF_IN_FORCE:
+    *table = at;
+    *len = at_len;
+    break;
+  case GIMG_JPEG_HUFF_LATER:
+    *table = last;
+    *len = last_len;
+    break;
+  case GIMG_JPEG_HUFF_ANNEX_K:
+    *table = gimg_jpeg_annex_k_table(tc, th, len);
+    break;
+  case GIMG_JPEG_HUFF_NONE:
+  default:
+    break;
+  }
+}
+
+GIMG_NODISCARD GIMG_Result gimg_jpeg_scan_huff_tables(
+    const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
+    const gimg_jpeg_scan_t * scan, bool progressive, bool annex_k,
+    gimg_jpeg_huff_table_t dc[4], gimg_jpeg_huff_table_t ac[4]) {
+  bool reads[2] = {false, false};
+  gimg_jpeg_scan_reads_huffman(
+      progressive, scan->ss, scan->se, scan->ah, &reads[0], &reads[1]);
+  gimg_jpeg_huff_table_t * const out[2] = {dc, ac};
+  // Each table once, however many components of the scan share it.
+  bool done[2][4] = {{false}};
+  for (uint8_t c = 0; c < scan->comp_count; c++) {
+    const unsigned ids[2] = {scan->dc_tbl[c], scan->ac_tbl[c]};
+    for (unsigned k = 0; k < 2u; k++) {
+      if (!out[k]) {
+        continue;
+      }
+      const unsigned id = ids[k];
+      if (id > 3u) {
+        // B.2.3: Td and Ta select one of four destinations.
+        if (reads[k]) {
+          return GIMG_ERR_CORRUPT;
+        }
+        continue;
+      }
+      if (done[k][id]) {
+        continue;
+      }
+      done[k][id] = true;
+      const unsigned char * t = NULL;
+      size_t n = 0;
+      gimg_jpeg_huff_source_t from = GIMG_JPEG_HUFF_NONE;
+      // A table the scan does not read takes no default and is no recovery.
+      gimg_jpeg_scan_huff(state, scan, k, id, annex_k && reads[k], &t, &n, &from);
+      if (!t) {
+        if (reads[k]) {
+          return GIMG_ERR_CORRUPT;
+        }
+        continue;
+      }
+      if (jpeg_build_huff_table(t, n, &out[k][id]) != 0) {
+        if (reads[k]) {
+          return GIMG_ERR_CORRUPT;
+        }
+        memset(&out[k][id], 0, sizeof(out[k][id]));
+        continue;
+      }
+      const char * what = reads[k] ? gimg_jpeg_huff_recovery_text(from, k, id)
+                                   : NULL;
+      if (what) {
+        const GIMG_Result r = gimg_decode_recovered(options, "jpeg", 0u,
+            scan->file_index, scan->file_offset, 0xC4u, what);
+        if (r != GIMG_OK) {
+          return r;
+        }
+      }
+    }
+  }
+  return GIMG_OK;
 }
 
 /**

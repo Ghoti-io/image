@@ -1401,6 +1401,56 @@ TEST(JpegThumbnailSave, ATechNote2ThumbnailOnDefaultTablesGetsThemNotAReencode) 
 }
 
 /**
+ * A baseline TechNote 2 thumbnail with no DHT at all - the motion-JPEG form,
+ * leaning on Annex K's tables by class and number - is read (until
+ * 2026-11-30 the single-scan walk refused it, so the thumbnail was dropped
+ * as damage) and written back as Exif's JPEG with those tables supplied:
+ * relabelled, not re-encoded, not dropped. Gray (tables 0) and color
+ * (tables 0 for luminance, 1 for chrominance: K.4 and K.6).
+ */
+TEST(JpegThumbnailSave, ABaselineTechNote2ThumbnailWithNoTablesIsRelabelledNotDropped) {
+  GIMG_Raster * g = raster_of(8, 8, &GIMG_PIXEL_GRAY8, 5);
+  GIMG_Raster * c = smooth_of(16, 16, 9);
+  const Bytes jpegs[2] = {jpeg_of(g), jpeg_of(c)};
+  gimg_raster_destroy(g);
+  gimg_raster_destroy(c);
+  for (const Bytes & coded : jpegs) {
+    const Bytes strip = without_dht(coded);
+    ASSERT_EQ(count_marker(strip, 0xC4), 0u);
+    ASSERT_EQ(count_marker(strip, 0xDA), 1u) << "one scan: the single-scan walk";
+    Loaded in;
+    try_load(tn2_file({}, {strip}), false, &in);
+    ASSERT_EQ(in.result, GIMG_OK);
+    ASSERT_EQ(gimg_doc_item_count(in.doc), 2u) << "read, not dropped";
+    EXPECT_TRUE(in.says("Table K.3")) << "a recovery";
+    const std::vector<uint32_t> thumb = item_rgb(in.doc, 1);
+    {
+      Loaded whole;
+      try_load(coded, true, &whole);
+      ASSERT_EQ(whole.result, GIMG_OK);
+      EXPECT_EQ(item_rgb(whole.doc, 0), thumb) << "the picture it was coded from";
+    }
+    std::vector<std::string> said;
+    const Bytes out = saved(in.doc, nullptr, &said);
+    EXPECT_TRUE(any_says(said, kRelabelled));
+    EXPECT_TRUE(any_says(said, kSupplied));
+    EXPECT_FALSE(any_says(said, kReencoded));
+    EXPECT_FALSE(any_says(said, "Items dropped"));
+    Loaded back;
+    try_load(out, true, &back);
+    ASSERT_EQ(back.result, GIMG_OK) << (back.said.empty() ? "" : back.said[0]);
+    EXPECT_FALSE(back.says("no DHT defined")) << "nothing left to a default";
+    const std::vector<Bytes> ex = blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF);
+    ASSERT_EQ(ex.size(), 1u);
+    EXPECT_EQ(ifd1_compression(ex[0]), 6u);
+    const Bytes written = ifd1_jpeg(ex[0]);
+    EXPECT_TRUE(gimg_jpeg_is_interchange_stream(written.data(), written.size(), nullptr));
+    EXPECT_EQ(without_dht(written), strip) << "the strip's own bytes but for the tables";
+    EXPECT_EQ(item_rgb(back.doc, 1), thumb) << "no pixel changed";
+  }
+}
+
+/**
  * gimg_jpeg_supply_tables() writes into a stream the Huffman tables the
  * decoder read each scan with, where the stream does not define them before
  * the scan, by the decoder's own rule for its frame:
@@ -1411,9 +1461,11 @@ TEST(JpegThumbnailSave, ATechNote2ThumbnailOnDefaultTablesGetsThemNotAReencode) 
  *    nothing for a DC-only scan; the result reads as the original did, and
  *    with no recovery;
  *  - a single-scan frame whose DHT stands after its scan (the decoder takes
- *    the last definition of a table) gets that table before the scan;
- *  - a single-scan frame with no AC table at all, which the decoder refuses
- *    (it has no default there), is refused: there is nothing it read.
+ *    that later definition, and reports it) gets that table before the scan;
+ *  - a single-scan frame with no AC table at all (the decoder reads Annex
+ *    K's by class and number since 2026-11-30; it used to refuse it) gets
+ *    Table K.5 numbered 0, and reads as it did, with no recovery.
+ * (test_jpeg_default_tables.cpp holds the rule's every case.)
  */
 TEST(JpegThumbnailSave, TheTablesAScanWasReadWithAreSupplied) {
   GIMG_Raster * g = raster_of(16, 16, &GIMG_PIXEL_GRAY8, 6);
@@ -1510,7 +1562,9 @@ TEST(JpegThumbnailSave, TheTablesAScanWasReadWithAreSupplied) {
     ASSERT_FALSE(gimg_jpeg_is_interchange_stream(late.data(), late.size(), nullptr));
     bool rec = false;
     const std::vector<uint32_t> want = pixels(base, &rec);
-    EXPECT_EQ(pixels(late, &rec), want) << "the decoder takes the last definition";
+    EXPECT_FALSE(rec);
+    EXPECT_EQ(pixels(late, &rec), want) << "the decoder takes the later definition";
+    EXPECT_TRUE(rec) << "and says so: B.2.3 wants it before the scan";
     const auto r = supply(late, &out);
     ASSERT_EQ(r.first, GIMG_OK);
     EXPECT_TRUE(r.second);
@@ -1520,9 +1574,18 @@ TEST(JpegThumbnailSave, TheTablesAScanWasReadWithAreSupplied) {
   {
     const Bytes no_ac = without_ac_tables(base);
     bool rec = false;
-    EXPECT_TRUE(pixels(no_ac, &rec).empty()) << "the decoder refuses it";
+    const std::vector<uint32_t> a = pixels(no_ac, &rec);
+    EXPECT_FALSE(a.empty()) << "the decoder reads it with Table K.5";
+    EXPECT_TRUE(rec);
     const auto r = supply(no_ac, &out);
-    EXPECT_EQ(r.first, GIMG_ERR_CORRUPT) << "so nothing is supplied";
+    ASSERT_EQ(r.first, GIMG_OK);
+    EXPECT_TRUE(r.second);
+    EXPECT_TRUE(gimg_jpeg_is_interchange_stream(out.data(), out.size(), nullptr));
+    const Bytes k5 = {0x10, 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125,
+        0x01, 0x02, 0x03, 0x00, 0x04, 0x11};
+    EXPECT_TRUE(has(out, k5)) << "Table K.5, numbered 0";
+    EXPECT_EQ(pixels(out, &rec), a);
+    EXPECT_FALSE(rec) << "nothing left to a reader";
   }
 }
 
@@ -2231,6 +2294,29 @@ TEST(JpegThumbnailSave, DjpegReadsAJoinedTechNote2ThumbnailAsItsStrips) {
   ASSERT_EQ(st, 0) << "djpeg reads it with the tables supplied";
   EXPECT_FALSE(theirs.empty());
   EXPECT_EQ(ours, theirs) << "to the samples it was coded from";
+
+  // A baseline thumbnail with no DHT: djpeg reads the stream as it came and
+  // as relabelled with Annex K's tables to the samples it was coded from.
+  GIMG_Raster * col = smooth_of(16, 16, 9);
+  const Bytes bcoded = jpeg_of(col);
+  gimg_raster_destroy(col);
+  const Bytes bare = without_dht(bcoded);
+  Loaded bin;
+  try_load(tn2_file({}, {bare}), false, &bin);
+  ASSERT_EQ(bin.result, GIMG_OK);
+  Loaded bback;
+  try_load(saved(bin.doc, nullptr), true, &bback);
+  ASSERT_EQ(bback.result, GIMG_OK);
+  const Bytes relabelled =
+      ifd1_jpeg(blocks(bback.doc, GIMG_JPEG_RAW_APP1_EXIF)[0]);
+  const Bytes bwant = djpeg(bcoded, "baseline_coded", {}, &st);
+  ASSERT_EQ(st, 0);
+  EXPECT_EQ(djpeg(bare, "baseline_bare", {}, &st), bwant)
+      << "djpeg reads the bare stream by Annex K's tables";
+  EXPECT_EQ(st, 0);
+  EXPECT_EQ(djpeg(relabelled, "baseline_relabelled", {}, &st), bwant)
+      << "and the relabelled one to the same samples";
+  EXPECT_EQ(st, 0);
 }
 
 int main(int argc, char ** argv) {

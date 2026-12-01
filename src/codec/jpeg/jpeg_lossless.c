@@ -295,22 +295,18 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_lossless(const gimg_jpeg_doc_state_t
     gimg_jpeg_huff_table_t dc_tables[4];
     memset(dc_tables, 0, sizeof(dc_tables));
     if (!is_arith) {
-      for (uint8_t c = 0; c < scan->comp_count; c++) {
-        uint8_t id = scan->dc_tbl[c];
-        // B.2.4: the table in force is the one most recently defined before
-        // this scan's entropy data, which is what the SOS snapshot holds.  A
-        // frame written as several scans normally redefines it between them.
-        const unsigned char * src =
-            (id < 4 && scan->huff_dc[id] && scan->huff_dc_len[id] > 0)
-            ? scan->huff_dc[id]
-            : (id < 4 ? state->huff_dc[id] : NULL);
-        size_t len = (id < 4 && scan->huff_dc[id] && scan->huff_dc_len[id] > 0)
-            ? scan->huff_dc_len[id]
-            : (id < 4 ? state->huff_dc_len[id] : 0);
-        if (!src || jpeg_build_huff_table(src, len, &dc_tables[id]) != 0) {
-          r = GIMG_ERR_CORRUPT;
-          goto fail;
-        }
+      // B.2.4: the table in force is the one most recently defined before
+      // this scan's entropy data, which is what the SOS snapshot holds.  A
+      // frame written as several scans normally redefines it between them.
+      // Taken by the one rule of every walk (gimg_jpeg_huff_source()), but
+      // never Annex K's: they are tables for DCT coefficients, which stop at
+      // category 11 where a lossless difference reaches 16, and djpeg makes
+      // no such recovery here either.  A table defined only after the scan
+      // is read, and reported as damage.
+      r = gimg_jpeg_scan_huff_tables(
+          state, options, scan, false, false, dc_tables, NULL);
+      if (r != GIMG_OK) {
+        goto fail;
       }
     }
 

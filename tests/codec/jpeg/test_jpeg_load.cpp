@@ -6150,15 +6150,15 @@ TEST(JpegLoad, AFrameNamingAnUndefinedQuantTableIsRefused) {
  * A progressive scan naming an AC table the file never defined still decodes.
  *
  * T.81 B.2.4 has a scan use the table most recently defined before its
- * entropy-coded segment. When the file defined none, the decoder falls back to
- * the Annex K.4 default rather than refusing - the table is built for every
- * component of every scan, DC scans included, so a file that carries only a DC
- * scan needs an AC table it will never read from.
+ * entropy-coded segment. A DC scan never reads its AC table, so naming one the
+ * file never defined is neither refused nor a recovery (where a scan does read
+ * one, Annex K's by class and number stands in: test_jpeg_default_tables.cpp).
  *
  * The control is the same file with the AC table present: it must decode too,
  * or this would only be showing that the builder emits something readable.
- * Watched to fail: making the fallback return NULL turns the first case into
- * GIMG_ERR_CORRUPT while the control keeps decoding.
+ * Watched to fail: refusing a scan for a table it names and does not read
+ * turns the first case into GIMG_ERR_CORRUPT while the control keeps
+ * decoding.
  */
 TEST(JpegLoad, AProgressiveScanWithNoAcTableUsesTheBuiltInOne) {
   EXPECT_EQ(decode_size(make_progressive_dc_only_jpeg(true), nullptr, nullptr),
@@ -6166,7 +6166,7 @@ TEST(JpegLoad, AProgressiveScanWithNoAcTableUsesTheBuiltInOne) {
       << "control: the same file with an AC table must decode";
   EXPECT_EQ(decode_size(make_progressive_dc_only_jpeg(false), nullptr, nullptr),
       GIMG_OK)
-      << "a scan that never defined an AC table falls back to Annex K.4";
+      << "a DC scan reads no AC table";
 }
 
 /**

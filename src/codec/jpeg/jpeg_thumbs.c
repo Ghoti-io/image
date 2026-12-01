@@ -266,6 +266,7 @@ bool gimg_jpeg_is_interchange_stream(
         return false;
       }
       const unsigned ss = seg[1u + 2u * ns];
+      const unsigned se = seg[2u + 2u * ns];
       const unsigned ah = seg[3u + 2u * ns] >> 4;
       const bool lossless = frame == 3 || frame == 11;
       const bool huffman = frame < 8;
@@ -283,21 +284,12 @@ bool gimg_jpeg_is_interchange_stream(
         if (!huffman) {
           continue;
         }
+        // What the decoder reads (a DC refinement scan reads no table; a
+        // lossless one no AC table).
         bool need_dc = false;
         bool need_ac = false;
-        if (lossless) {
-          need_dc = true;
-        }
-        else if (!progressive) {
-          need_dc = true;
-          need_ac = true;
-        }
-        else if (ss == 0u) {
-          need_dc = ah == 0u; // a DC refinement scan reads no table
-        }
-        else {
-          need_ac = true;
-        }
+        gimg_jpeg_scan_reads_huffman(progressive, ss, se, ah, &need_dc, &need_ac);
+        need_ac = need_ac && !lossless;
         if ((need_dc && (td > 3u || !(dc_defined & (1u << td)))) ||
             (need_ac && (ta > 3u || !(ac_defined & (1u << ta))))) {
           return false;
@@ -447,19 +439,6 @@ static bool jpeg_dht_read(const unsigned char * seg, size_t n,
   return true;
 }
 
-/** Which tables a scan header's component @p i decodes with: whether it
- * reads its DC table and its AC table, by the frame's process. */
-static void jpeg_scan_reads(bool progressive, unsigned ss, unsigned se,
-    unsigned ah, bool * dc, bool * ac) {
-  if (!progressive) {
-    *dc = true;
-    *ac = true;
-    return;
-  }
-  *dc = ss == 0u && ah == 0u;
-  *ac = se > 0u;
-}
-
 GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
     const GIMG_Allocator * alloc, const unsigned char * data, size_t size,
     unsigned char ** out, size_t * out_size, bool * supplied) {
@@ -478,10 +457,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
   jpeg_huff_def_t last[2][4];
   memset(last, 0, sizeof(last));
   int kind = -1;
-  unsigned h0 = 1u;
-  unsigned v0 = 1u;
   unsigned scans = 0;
-  unsigned scan0_comps = 0;
   size_t end = 0;
   for (size_t p = 2u;;) {
     jpeg_seg_t sg;
@@ -504,23 +480,21 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
         return GIMG_ERR_CORRUPT;
       }
       kind = sg.marker & 0x0F;
-      h0 = pay[7] >> 4;
-      v0 = pay[7] & 0x0Fu;
     }
     else if (sg.marker == 0xDAu) {
       if (kind < 0 || sg.pay_len < 1u) {
         return GIMG_ERR_CORRUPT;
       }
-      if (scans++ == 0u) {
-        scan0_comps = pay[0];
-      }
+      scans++;
     }
     p = sg.next;
   }
   if (kind < 0 || scans == 0u) {
     return GIMG_ERR_CORRUPT;
   }
-  const bool huffman_dct = kind == 0 || kind == 1 || kind == 2;
+  // Huffman coded: SOF0-3. A lossless frame (SOF3) reads DC tables only and
+  // takes no default for them.
+  const bool huffman = kind >= 0 && kind <= 3;
   // Room for the stream and, before each scan, a DHT of up to eight tables.
   size_t room = 0;
   if (!gcu_safe_mul_size((size_t)scans, 4u + 8u * 273u, &room) ||
@@ -532,17 +506,16 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
     return GIMG_ERR_OOM;
   }
   size_t on = 0;
-  if (!huffman_dct) {
-    // Arithmetic conditioning has defaults; a lossless frame's tables are
-    // what is defined, as the interchange test reads them.
+  if (!huffman) {
+    // Arithmetic conditioning has defaults T.81 itself gives (F.1.4.4.1.4,
+    // F.1.4.4.2.1), so nothing is left to a reader.
     memcpy(o, data, end);
     *out = o;
     *out_size = end;
     return GIMG_OK;
   }
-  const bool coef_walk = kind == 2 ||
-      gimg_jpeg_sequential_walks_coefficients(scans, scan0_comps, h0, v0);
   const bool progressive = kind == 2;
+  const bool lossless = kind == 3;
   jpeg_huff_def_t cur[2][4];
   memset(cur, 0, sizeof(cur));
   o[on++] = 0xFFu;
@@ -573,7 +546,8 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
       const unsigned ah = pay[3u + 2u * ns] >> 4;
       bool reads_dc = false;
       bool reads_ac = false;
-      jpeg_scan_reads(progressive, ss, se, ah, &reads_dc, &reads_ac);
+      gimg_jpeg_scan_reads_huffman(progressive, ss, se, ah, &reads_dc, &reads_ac);
+      reads_ac = reads_ac && !lossless; // Ta is zero there (B.2.3)
       // The DHT this scan needs, built in place after its marker and length.
       const size_t dht_at = on;
       size_t dn = 4u;
@@ -589,22 +563,27 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
             gimg_free(alloc, o);
             return GIMG_ERR_CORRUPT;
           }
-          jpeg_huff_def_t used = coef_walk ? cur[c][id] : last[c][id];
-          if (!used.def && coef_walk) {
+          // The decoder's one rule: installed before the scan, else the
+          // stream's later definition, else Annex K's by class and number.
+          jpeg_huff_def_t used = {NULL, 0};
+          switch (gimg_jpeg_huff_source(cur[c][id].def != NULL,
+              last[c][id].def != NULL, !lossless, c, id)) {
+          case GIMG_JPEG_HUFF_IN_FORCE:
+            continue;
+          case GIMG_JPEG_HUFF_LATER:
             used = last[c][id];
+            break;
+          case GIMG_JPEG_HUFF_ANNEX_K: {
+            size_t n = 0;
+            const unsigned char * k = gimg_jpeg_annex_k_table(c, id, &n);
+            used.def = k + 1u; // past Tc/Th, as jpeg_dht_read() holds one
+            used.len = n - 1u;
+            break;
           }
-          if (!used.def && coef_walk && c == 1u) {
-            // The decoder's recovery: Table K.5 in place of an AC table no
-            // DHT defined.
-            used.def = gimg_jpeg_default_ac_lum_dht_payload + 1u;
-            used.len = sizeof(gimg_jpeg_default_ac_lum_dht_payload) - 1u;
-          }
-          if (!used.def) {
+          case GIMG_JPEG_HUFF_NONE:
+          default:
             gimg_free(alloc, o); // the decoder refuses this scan
             return GIMG_ERR_CORRUPT;
-          }
-          if (jpeg_huff_def_eq(used, cur[c][id])) {
-            continue;
           }
           o[dht_at + dn++] = (unsigned char)((c << 4) | id);
           memcpy(o + dht_at + dn, used.def, used.len);
