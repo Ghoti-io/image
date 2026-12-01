@@ -1181,6 +1181,45 @@ TEST(PngStaticImage, AnIconAndABmpWrapperShowIt) {
 }
 
 // ---------------------------------------------------------------------------
+// After IEND, and chunks that need another.
+// ---------------------------------------------------------------------------
+
+TEST(PngChunkRules, DataAfterIendIsDamage) {
+  // libpng, ImageMagick, Pillow, image-rs and Go read past it.
+  const Bytes good = png({ihdr(2), kRgbIdat, kIend});
+  expect_clean(good);
+  for (const Bytes & tail :
+      {Bytes{0}, Bytes{'j', 'u', 'n', 'k'},
+          Bytes(good.begin() + 8, good.end())}) {
+    Bytes f = good;
+    f.insert(f.end(), tail.begin(), tail.end());
+    expect_damage(f, "IEND");
+    const Loaded l = load(f);
+    ASSERT_EQ(l.result, GIMG_OK);
+    EXPECT_EQ(pixel(l.doc), "4080c0ff");
+    EXPECT_EQ(types(save(l.doc).chunks), "IHDR IDAT IEND");
+  }
+}
+
+TEST(PngChunkRules, AnMdcvWithoutItsCicpIsDamageAndIsNotWritten) {
+  const Bytes f = png({ihdr(2), mdcv(40000000), kRgbIdat, kIend});
+  expect_damage(f, "mDCV");
+  expect_clean(png({ihdr(2), cicp(9, 16), mdcv(40000000), kRgbIdat, kIend}));
+  const Loaded l = load(f);
+  ASSERT_EQ(l.result, GIMG_OK);
+  for (GIMG_Meta_Policy policy :
+      {GIMG_META_PRESERVE_ALL, GIMG_META_KEEP_RAW_ONLY}) {
+    const Saved s = save(l.doc, policy);
+    ASSERT_EQ(s.result, GIMG_OK);
+    EXPECT_TRUE(all_of(s.chunks, "mDCV").empty()) << types(s.chunks);
+    EXPECT_TRUE(mentions(s.said, "mDCV"));
+  }
+  // iCCP beside sRGB is a "should not" (11.3.2.3, Table 7), not damage: the
+  // higher-ranked iCCP speaks and both are kept.
+  expect_clean(png({ihdr(2), iccp('a'), {"sRGB", {0}}, kRgbIdat, kIend}));
+}
+
+// ---------------------------------------------------------------------------
 // PNG 14.2: an unknown safe-to-copy chunk keeps its side of IDAT.
 // ---------------------------------------------------------------------------
 

@@ -1283,6 +1283,39 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
     state->ancillary[at].after_idat = seen_idat != 0;
   }
 
+  // IEND "marks the end of the PNG datastream" (11.2.4), and nothing follows
+  // it (15.3).  Every reference reads past it without a word; here it is
+  // damage, ignored.  Asked only of a stream that knows its length: reading
+  // on to find out could block for ever on one that does not, whose next
+  // bytes may be the next message of a connection.
+  {
+    const size_t size = gimg_stream_size(stream);
+    if (size != GIMG_STREAM_SIZE_UNKNOWN && gimg_stream_tell(stream) < size) {
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, gimg_stream_tell(stream),
+          GIMG_PNG_IEND,
+          "data after IEND, which ends the datastream (PNG 11.2.4); ignored");
+    }
+  }
+  // "A cICP chunk must accompany the use of mDCV" (11.3.2.7).  The chunk is
+  // kept in the document and no save writes it without one.
+  {
+    size_t mdcv_at = 0;
+    bool mdcv = false;
+    bool cicp = false;
+    for (size_t i = 0; i < state->ancillary_count; i++) {
+      if (state->ancillary[i].type == GIMG_PNG_mDCV) {
+        mdcv = true;
+        mdcv_at = state->ancillary[i].offset;
+      }
+      cicp = cicp || state->ancillary[i].type == GIMG_PNG_cICP;
+    }
+    if (mdcv && !cicp) {
+      png_load_warn(diagnostics, GIMG_DIAG_NO_INDEX, mdcv_at, GIMG_PNG_mDCV,
+          "mDCV without the cICP that PNG 11.3.2.7 requires beside it; a save "
+          "leaves it out");
+    }
+  }
+
   // A palette image's misplaced tRNS, read before the palette whose size
   // bounds it.
   if (state->ihdr.color_type == 3 && state->trns &&

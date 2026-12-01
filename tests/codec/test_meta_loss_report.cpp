@@ -1104,6 +1104,10 @@ TEST(MetaLossReport, APngsHdrChunksAndSuggestedPaletteAreFormatSpecific) {
     Bytes png = save(doc, "png", GIMG_META_DROP_ALL, false).bytes;
     gimg_doc_destroy(doc);
     insert_chunk(png, c.type, c.payload);
+    if (std::string(c.type) == "mDCV") {
+      // The cICP an mDCV must have beside it (11.3.2.7).
+      insert_chunk(png, "cICP", Bytes{1, 13, 0, 1});
+    }
     Loaded loaded;
     ASSERT_EQ(loaded.load(png), GIMG_OK);
     const Saved jpeg = save(loaded.doc, "jpeg", GIMG_META_PRESERVE_ALL, true);

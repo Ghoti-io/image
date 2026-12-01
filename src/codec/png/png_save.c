@@ -1034,6 +1034,22 @@ static const char * const png_msg_clli_stale =
     "pixels the file arrived with, and the pixels or their color description "
     "have been changed or may have been";
 
+/** The first chunk of @p type in @p state's list, or NULL. */
+static const gimg_png_ancillary_t * png_chunk_of(
+    const gimg_png_doc_state_t * state, gimg_png_chunk_type_t type) {
+  for (size_t i = 0; state && i < state->ancillary_count; i++) {
+    if (state->ancillary[i].type == type) {
+      return &state->ancillary[i];
+    }
+  }
+  return NULL;
+}
+
+/** The save report's sentence for an mDCV with no cICP to go beside. */
+static const char * const png_msg_mdcv_alone =
+    "Format-specific metadata dropped: mDCV is not written without the cICP "
+    "that PNG requires beside it";
+
 static bool gimg_png_chunk_is_known_semantic(gimg_png_chunk_type_t t) {
   return t == GIMG_PNG_iCCP || t == GIMG_PNG_sRGB || t == GIMG_PNG_gAMA ||
       t == GIMG_PNG_cHRM || t == GIMG_PNG_eXIf || t == GIMG_PNG_tEXt ||
@@ -2813,6 +2829,8 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   GIMG_Meta_Policy policy =
       options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
   const bool pixels_as_loaded = state && png_pixels_as_loaded(doc, state);
+  // mDCV goes only beside a cICP (11.3.2.7).
+  const bool keep_mdcv = png_chunk_of(state, GIMG_PNG_cICP) != NULL;
 
   if (policy == GIMG_META_KEEP_COMMON_ONLY) {
     // A resolution is common metadata, so this policy keeps it (11.3.4.3).
@@ -2861,6 +2879,10 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
         }
         if (!png_chunk_may_be_copied(t) ||
             png_chunk_stays_after_idat(&state->ancillary[i])) {
+          continue;
+        }
+        if (t == GIMG_PNG_mDCV && !keep_mdcv) {
+          gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, png_msg_mdcv_alone);
           continue;
         }
         // cLLI is measured from the pixels (11.3.2.8), so one an edit has
@@ -3239,6 +3261,10 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       }
       if (gimg_png_chunk_is_known_semantic(t) || !png_chunk_may_be_copied(t) ||
           png_chunk_stays_after_idat(&state->ancillary[i])) {
+        continue;
+      }
+      if (t == GIMG_PNG_mDCV && !keep_mdcv) {
+        gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, png_msg_mdcv_alone);
         continue;
       }
       if (t == GIMG_PNG_cLLI && !pixels_as_loaded) {
