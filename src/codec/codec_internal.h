@@ -190,7 +190,8 @@ void gimg_codec_discard(GIMG_Codec * codec);
 
 /** GIMG_Load_Options: `strict`, `bmp_rgb32_alpha`, `tiff_narrowing`,
  * `webp_late_alph`, `jpeg_duplicate_jfif`, `jpeg_app_after_scan`,
- * `png_duplicate_chunk`, `png_misplaced_chunk`, `png_apng_errors`, `png_bad_data`, and
+ * `png_duplicate_chunk`, `png_misplaced_chunk`, `png_apng_errors`, `png_bad_data`,
+ * `ico_png_orientation`, and
  * `_reserved` all zero. */
 bool gimg_load_options_in_range(const GIMG_Load_Options * options);
 

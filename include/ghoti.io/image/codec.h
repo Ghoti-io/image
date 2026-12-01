@@ -328,6 +328,14 @@ typedef GIMG_Result (*GIMG_ICC_Resolver_Fn)(void * user, const char * path,
  * Pillow and ffmpeg read data that stops short). */
 #define GIMG_PNG_BAD_DATA_READ 2
 
+/** GIMG_Load_Options.ico_png_orientation: an icon's PNG entry is decoded as
+ * its samples are stored, whatever orientation its eXIf states, as Pillow and
+ * Chrome show it. The default. */
+#define GIMG_ICO_PNG_ORIENTATION_IGNORE 0
+/** The eXIf orientation is applied to the decoded raster, as a PNG file's is
+ * and as ImageMagick (-auto-orient) and Firefox read such an entry. */
+#define GIMG_ICO_PNG_ORIENTATION_APPLY 1
+
 /**
  * @brief Load options (limits, strict, etc.).
  * @see api_options
@@ -518,9 +526,23 @@ typedef struct {
    * is not this: every reference reads such an image, and so does this under
    * every value, the decode reporting it (a strict decode refuses). */
   uint8_t png_bad_data;
+  /** ICO and CUR: whether the orientation a PNG entry's eXIf chunk states is
+   * applied.
+   *
+   * No specification says: an icon's directory states each entry's size, and
+   * has no orientation. The readers differ, so both are offered.
+   * ::GIMG_ICO_PNG_ORIENTATION_IGNORE (0, default) decodes the entry as
+   * stored (Pillow, Chrome); ::GIMG_ICO_PNG_ORIENTATION_APPLY turns it as the
+   * orientation says, which for a quarter turn swaps the decoded width and
+   * height (ImageMagick with -auto-orient; Firefox for a half turn). A DIB
+   * entry has no orientation, and a PNG file's own is applied as ever,
+   * whatever this says. Any other value is refused with GIMG_ERR_INVALID
+   * before anything is read, whatever the format. Ignored for other
+   * formats. */
+  uint8_t ico_png_orientation;
   /** Zero; room to grow. A byte other than zero is refused with
    * GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
-  uint8_t _reserved[7];
+  uint8_t _reserved[6];
   /** Called when a file names an ICC profile rather than carrying one.
    *
    * BMP's PROFILE_LINKED is the case: the header holds a file path. This
@@ -592,7 +614,8 @@ GIMG_API void gimg_load_options_init(
  *   \ref GIMG_STRUCT_HEADER_INIT) or `strict`, `bmp_rgb32_alpha`,
  *   `tiff_narrowing`, `webp_late_alph`, `jpeg_duplicate_jfif`,
  *   `jpeg_app_after_scan`, `png_duplicate_chunk`, `png_misplaced_chunk` or
- *   `png_apng_errors` or `png_bad_data` holds a
+ *   `png_apng_errors`, `png_bad_data` or
+ *   `ico_png_orientation` holds a
  *   value its field does not define, and for @p diagnostics not made by its
  *   initialiser, a NULL @p stream or @p out_doc, or an output @p stream
  *   (the NULL arguments were GIMG_ERR_INTERNAL until 2026-11);

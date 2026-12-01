@@ -100,6 +100,15 @@ with the result its own `cause` names.
 | `GIMG_ICO_PAYLOAD_DIB` | every entry as a 32-bpp DIB with AND mask; a raster that is not 8-bit interleaved gray, RGB or RGBA (planar, float, CMYK) is `GIMG_ERR_UNSUPPORTED`; a raster's colour is reported dropped, since the DIB's `BITMAPINFOHEADER` has no colour fields |
 | `GIMG_ICO_PAYLOAD_PNG` | every entry as a PNG |
 
+**A PNG entry's eXIf orientation** is not applied unless
+`GIMG_Load_Options.ico_png_orientation` is `GIMG_ICO_PNG_ORIENTATION_APPLY`.
+Measured as black boxes on a 16 x 8 entry: Pillow 11.1.0 and Chrome 156 show
+the stored samples; ImageMagick 7.1.1 reads the orientation and
+`-auto-orient` turns the picture; Firefox 158 turns it by a half turn and
+fails to decode the icon whose quarter turn no longer fits its directory. The
+same PNG as a file of its own is turned by every one of them but Pillow's
+plain load, and by this library.
+
 **The load options reach the payloads.** An entry is loaded, when it is
 decoded, with the options the icon was loaded with (`png_duplicate_chunk`,
 `png_misplaced_chunk`, `png_apng_errors`, `png_bad_data` and the rest) under the

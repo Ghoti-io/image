@@ -26,6 +26,8 @@
  */
 
 #include <ghoti.io/image/macros.h>
+#include <ghoti.io/image/meta.h>
+#include <ghoti.io/image/ops.h>
 #include <string.h>
 
 #include "../../container/doc_internal.h"
@@ -135,6 +137,18 @@ GIMG_NODISCARD static GIMG_Result ico_decode_png(const unsigned char * bytes, si
   // An APNG in an icon is the picture a reader without APNG shows.
   r = png->decode_cb(
       png, gimg_doc_item(doc, gimg_doc_static_item(doc)), options, out_raster);
+  // The codec's decode does not turn the picture; gimg_item_decode() does,
+  // from the item's own metadata, and an icon's item has none.
+  if (r == GIMG_OK &&
+      loaded_with->ico_png_orientation == GIMG_ICO_PNG_ORIENTATION_APPLY) {
+    GIMG_Meta_Common * meta = gimg_doc_meta_common(doc);
+    const GIMG_Orientation orient = meta ? gimg_meta_common_orientation(meta)
+                                         : GIMG_ORIENTATION_UNKNOWN;
+    if (orient != GIMG_ORIENTATION_UNKNOWN &&
+        orient != GIMG_ORIENTATION_NORMAL) {
+      r = gimg_ops_apply_orientation(*out_raster, orient);
+    }
+  }
   gimg_doc_destroy(doc);
   gimg_diag_rebase(diag, mark, at, index);
   if (r != GIMG_OK && *out_raster) {

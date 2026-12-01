@@ -62,7 +62,8 @@ bool gimg_load_options_in_range(const GIMG_Load_Options * options) {
       options->png_duplicate_chunk <= GIMG_PNG_DUPLICATE_CHUNK_LAST &&
       options->png_misplaced_chunk <= GIMG_PNG_MISPLACED_CHUNK_APPLY &&
       options->png_apng_errors <= GIMG_PNG_APNG_ERRORS_PLAY &&
-      options->png_bad_data <= GIMG_PNG_BAD_DATA_READ;
+      options->png_bad_data <= GIMG_PNG_BAD_DATA_READ &&
+      options->ico_png_orientation <= GIMG_ICO_PNG_ORIENTATION_APPLY;
 }
 
 bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {

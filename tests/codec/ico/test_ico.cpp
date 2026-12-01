@@ -784,6 +784,68 @@ TEST(IcoNested, TheResolverIsAskedAtTheLoadForADibsLinkedProfile) {
   EXPECT_EQ(st.calls, 1);
 }
 
+// A PNG entry's eXIf orientation: Pillow and Chrome show the stored samples,
+// ImageMagick and Firefox turn them, so the option offers both.
+TEST(IcoNested, APngEntrysOrientationIsAppliedWhenAsked) {
+  // 2 x 1, red then blue, with eXIf Orientation 6 (rotate 90 clockwise) and 3.
+  for (const uint8_t orientation : {(uint8_t)3, (uint8_t)6}) {
+    SCOPED_TRACE((int)orientation);
+    GIMG_Doc * doc = doc_from_solid(2, 1, 200, 0, 0, 255);
+    GIMG_Raster * r = gimg_item_raster(gimg_doc_item(doc, 0));
+    uint8_t * px = (uint8_t *)gimg_raster_pixels(r);
+    px[4] = 0;
+    px[6] = 200;
+    GIMG_Stream * s = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&s), GIMG_OK);
+    GIMG_Save_Options so = GIMG_SAVE_OPTIONS_INIT;
+    so.metadata_policy = GIMG_META_DROP_ALL;
+    ASSERT_EQ(gimg_doc_save(doc, s, "png", &so, nullptr), GIMG_OK);
+    const void * p = nullptr;
+    size_t n = 0;
+    ASSERT_EQ(gimg_stream_output_buffer(s, &p, &n), GIMG_OK);
+    Bytes png((const uint8_t *)p, (const uint8_t *)p + n);
+    gimg_stream_destroy(s);
+    gimg_doc_destroy(doc);
+    const Bytes exif = png_chunk("eXIf",
+        {'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0,
+            orientation, 0, 0, 0, 0, 0, 0});
+    png.insert(png.begin() + 33, exif.begin(), exif.end());
+    Bytes icon = icon_of(png, 2, 32);
+    icon[7] = 1; // 2 x 1
+
+    // "WxH first-pixel-red".
+    auto decoded = [](const Bytes & file, uint8_t option) {
+      GIMG_Stream * in = nullptr;
+      GIMG_Doc * d = nullptr;
+      GIMG_Raster * out = nullptr;
+      EXPECT_EQ(
+          gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
+      GIMG_Load_Options o = GIMG_LOAD_OPTIONS_INIT;
+      o.ico_png_orientation = option;
+      std::string said = "no load";
+      if (gimg_doc_load(in, &o, nullptr, &d) == GIMG_OK &&
+          gimg_item_decode(gimg_doc_item(d, 0), nullptr, &out) == GIMG_OK) {
+        said = std::to_string(gimg_raster_width(out)) + "x" +
+            std::to_string(gimg_raster_height(out)) + " " +
+            std::to_string(
+                ((const uint8_t *)gimg_raster_pixels_const(out))[0]);
+      }
+      gimg_raster_destroy(out);
+      gimg_doc_destroy(d);
+      gimg_stream_destroy(in);
+      return said;
+    };
+    EXPECT_EQ(decoded(icon, GIMG_ICO_PNG_ORIENTATION_IGNORE), "2x1 200");
+    EXPECT_EQ(decoded(icon, GIMG_ICO_PNG_ORIENTATION_APPLY),
+        orientation == 3 ? "2x1 0" : "1x2 200");
+    // The PNG as a file of its own is turned whatever the option says.
+    const std::string alone = orientation == 3 ? "2x1 0" : "1x2 200";
+    EXPECT_EQ(decoded(png, GIMG_ICO_PNG_ORIENTATION_IGNORE), alone);
+    EXPECT_EQ(decoded(png, GIMG_ICO_PNG_ORIENTATION_APPLY), alone);
+    EXPECT_EQ(decoded(icon, GIMG_ICO_PNG_ORIENTATION_APPLY + 1), "no load");
+  }
+}
+
 int main(int argc, char ** argv) {
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
