@@ -3399,7 +3399,329 @@ TEST(PngEncode, SrgbTransferOnTheRasterIsWrittenAsSrgb) {
 
   std::vector<uint8_t> png;
   ASSERT_EQ(save_png(raster, GIMG_META_PRESERVE_ALL, png), GIMG_OK);
-  EXPECT_EQ(color_chunks_of(png), "sRGB");
+  // With the gAMA and cHRM 11.3.2.5 recommends beside it
+  // (TheWholeOfSrgbIsWrittenWithTable17sGamaAndChrm).
+  EXPECT_EQ(color_chunks_of(png), "sRGB gAMA cHRM");
+}
+
+namespace {
+
+/** Every color chunk of @p png whole - length, type, payload and CRC - one
+ * after another in file order. */
+std::vector<uint8_t> color_chunk_bytes(const std::vector<uint8_t> & png) {
+  std::vector<uint8_t> found;
+  for (size_t at = 8; at + 12 <= png.size();) {
+    const uint32_t length = ((uint32_t)png[at] << 24) |
+        ((uint32_t)png[at + 1] << 16) | ((uint32_t)png[at + 2] << 8) |
+        (uint32_t)png[at + 3];
+    const std::string type((const char *)&png[at + 4], 4);
+    if (length > png.size() - at - 12) {
+      break;
+    }
+    if (type == "iCCP" || type == "sRGB" || type == "gAMA" || type == "cHRM" ||
+        type == "cICP") {
+      found.insert(found.end(), png.begin() + (std::ptrdiff_t)at,
+          png.begin() + (std::ptrdiff_t)(at + 12 + length));
+    }
+    at += 12 + length;
+    if (type == "IEND") {
+      break;
+    }
+  }
+  return found;
+}
+
+/** @p png with every gAMA and cHRM chunk taken out, whole. */
+std::vector<uint8_t> without_gama_and_chrm(const std::vector<uint8_t> & png) {
+  std::vector<uint8_t> out(png.begin(), png.begin() + 8);
+  for (size_t at = 8; at + 12 <= png.size();) {
+    const uint32_t length = ((uint32_t)png[at] << 24) |
+        ((uint32_t)png[at + 1] << 16) | ((uint32_t)png[at + 2] << 8) |
+        (uint32_t)png[at + 3];
+    const std::string type((const char *)&png[at + 4], 4);
+    if (length > png.size() - at - 12) {
+      break;
+    }
+    if (type != "gAMA" && type != "cHRM") {
+      out.insert(out.end(), png.begin() + (std::ptrdiff_t)at,
+          png.begin() + (std::ptrdiff_t)(at + 12 + length));
+    }
+    at += 12 + length;
+  }
+  return out;
+}
+
+/**
+ * The color chunks PNG Third Edition 11.3.2.5 has an encoder write for the
+ * whole of sRGB, as this writer writes them, CRCs included: the sRGB chunk
+ * with @p intent, then the gAMA and the cHRM that "Only the following values
+ * shall be used" fixes (Table 17) - gAMA 45455 (0x0000B18F), cHRM 31270
+ * 32900 64000 33000 30000 60000 15000 6000. Every CRC was computed apart from
+ * this library (Python's zlib.crc32 over type and payload), and pngcheck
+ * 3.0.3 reads these bytes without an error.
+ */
+std::vector<uint8_t> srgb_chunks(uint8_t intent) {
+  static const uint8_t srgb[4][13] = {
+      {0x00, 0x00, 0x00, 0x01, 's', 'R', 'G', 'B', 0x00, 0xAE, 0xCE, 0x1C, 0xE9},
+      {0x00, 0x00, 0x00, 0x01, 's', 'R', 'G', 'B', 0x01, 0xD9, 0xC9, 0x2C, 0x7F},
+      {0x00, 0x00, 0x00, 0x01, 's', 'R', 'G', 'B', 0x02, 0x40, 0xC0, 0x7D, 0xC5},
+      {0x00, 0x00, 0x00, 0x01, 's', 'R', 'G', 'B', 0x03, 0x37, 0xC7, 0x4D, 0x53},
+  };
+  static const uint8_t gama_chrm[] = {
+      0x00, 0x00, 0x00, 0x04, 'g', 'A', 'M', 'A', 0x00, 0x00, 0xB1, 0x8F,
+      0x0B, 0xFC, 0x61, 0x05,
+      0x00, 0x00, 0x00, 0x20, 'c', 'H', 'R', 'M',
+      0x00, 0x00, 0x7A, 0x26, 0x00, 0x00, 0x80, 0x84,  // white 31270 32900
+      0x00, 0x00, 0xFA, 0x00, 0x00, 0x00, 0x80, 0xE8,  // red   64000 33000
+      0x00, 0x00, 0x75, 0x30, 0x00, 0x00, 0xEA, 0x60,  // green 30000 60000
+      0x00, 0x00, 0x3A, 0x98, 0x00, 0x00, 0x17, 0x70,  // blue  15000  6000
+      0x9C, 0xBA, 0x51, 0x3C,
+  };
+  std::vector<uint8_t> out(srgb[intent & 3u], srgb[intent & 3u] + 13);
+  out.insert(out.end(), gama_chrm, gama_chrm + sizeof(gama_chrm));
+  return out;
+}
+
+/** A 2x2 raster of @p format carrying @p color: raster_with_color() for a
+ * format other than RGBA8. */
+GIMG_Raster * raster_of_format_with_color(
+    const GIMG_Pixel_Format * format, const GCOL_Color_Info & color) {
+  GIMG_Raster * raster = nullptr;
+  if (gimg_raster_create(2, 2, format, GIMG_RASTER_OWNED, nullptr, 0,
+          &raster) != GIMG_OK) {
+    return nullptr;
+  }
+  std::memset(gimg_raster_pixels(raster), 0x60,
+      gimg_raster_stride_bytes(raster) * 2u);
+  if (gimg_raster_set_color_info(raster, &color) != GIMG_OK) {
+    gimg_raster_destroy(raster);
+    return nullptr;
+  }
+  return raster;
+}
+
+/** The whole of sRGB with @p intent. */
+GCOL_Color_Info whole_srgb(uint8_t intent) {
+  GCOL_Color_Info color;
+  gcol_color_info_default(&color);
+  (void)gcol_color_info_set_gamut(&color, GCOL_PRIMARIES_SRGB);
+  color.transfer = GCOL_TRANSFER_SRGB;
+  (void)gcol_transfer_conventions(color.transfer, &color.reference,
+      &color.sample_scale, &color.white_luminance);
+  color.intent = (GCOL_Rendering_Intent)intent;
+  return color;
+}
+
+/** What one decode of @p png read as its color, and what it reported. */
+struct ColorRead {
+  GIMG_Result result = GIMG_ERR_INTERNAL;
+  GCOL_Color_Info info{};
+  size_t diagnostics = 0;
+};
+
+ColorRead read_color(const std::vector<uint8_t> & png, uint8_t srgb_chrm_gama) {
+  ColorRead out;
+  GIMG_Stream * s = nullptr;
+  if (gimg_stream_create_memory(png.data(), png.size(), &s) != GIMG_OK) {
+    return out;
+  }
+  GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Doc * doc = nullptr;
+  out.result = gimg_doc_load(s, nullptr, &d, &doc);
+  if (out.result == GIMG_OK) {
+    GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+    o.png_srgb_chrm_gama = srgb_chrm_gama;
+    o.diagnostics = &d;
+    GIMG_Raster * r = nullptr;
+    out.result = gimg_item_decode(gimg_doc_item(doc, 0), &o, &r);
+    if (r) {
+      out.info = *gimg_raster_color_info_const(r);
+      out.info.icc_bytes = nullptr;
+      gimg_raster_destroy(r);
+    }
+    gimg_doc_destroy(doc);
+  }
+  out.diagnostics = d.count;
+  gimg_diagnostics_destroy(&d);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+/** Load @p png, decode it, and save it again as PNG under @p policy. */
+std::vector<uint8_t> resave(
+    const std::vector<uint8_t> & png, GIMG_Meta_Policy policy) {
+  std::vector<uint8_t> out;
+  GIMG_Stream * s = nullptr;
+  if (gimg_stream_create_memory(png.data(), png.size(), &s) != GIMG_OK) {
+    return out;
+  }
+  GIMG_Doc * doc = nullptr;
+  GIMG_Stream * w = nullptr;
+  if (gimg_doc_load(s, nullptr, nullptr, &doc) == GIMG_OK &&
+      gimg_item_ensure_decoded(gimg_doc_item(doc, 0), nullptr) == GIMG_OK &&
+      gimg_stream_create_memory_output(&w) == GIMG_OK) {
+    GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+    opts.metadata_policy = policy;
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+    const void * buffer = nullptr;
+    size_t size = 0;
+    if (gimg_doc_save(doc, w, "png", &opts, &report) == GIMG_OK &&
+        gimg_stream_output_buffer(w, &buffer, &size) == GIMG_OK) {
+      out.assign(static_cast<const uint8_t *>(buffer),
+          static_cast<const uint8_t *>(buffer) + size);
+    }
+  }
+  gimg_stream_destroy(w);
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(s);
+  return out;
+}
+
+} // namespace
+
+/**
+ * PNG Third Edition 11.3.2.5: "It is recommended that a PNG encoder that
+ * writes the sRGB chunk also write a gAMA chunk (and optionally a cHRM chunk)
+ * for compatibility with decoders that do not use the sRGB chunk. Only the
+ * following values shall be used" - Table 17's. Until 2026-11-30 the sRGB
+ * chunk was written alone, so a reader that knows only gAMA and cHRM was told
+ * nothing. Now the three come in that order, byte for byte, for every
+ * rendering intent, for gray as for color (the recommendation names no color
+ * type; pngcheck reads both without an error), and with Table 17's constants
+ * rather than the raster's own coordinates, which gimg_color_is_srgb() lets
+ * differ from sRGB's by up to 0.001: a raster 0.0005 off still gets 64000
+ * and 32900 exactly.
+ */
+TEST(PngEncode, TheWholeOfSrgbIsWrittenWithTable17sGamaAndChrm) {
+  for (uint8_t intent = 0; intent < 4; intent++) {
+    SCOPED_TRACE((int)intent);
+    std::vector<uint8_t> png;
+    ASSERT_EQ(save_png(raster_with_color(whole_srgb(intent)),
+                  GIMG_META_PRESERVE_ALL, png),
+        GIMG_OK);
+    EXPECT_EQ(color_chunks_of(png), "sRGB gAMA cHRM");
+    EXPECT_EQ(color_chunk_bytes(png), srgb_chunks(intent));
+
+    std::vector<uint8_t> common;
+    ASSERT_EQ(save_png(raster_with_color(whole_srgb(intent)),
+                  GIMG_META_KEEP_COMMON_ONLY, common),
+        GIMG_OK);
+    EXPECT_EQ(color_chunk_bytes(common), srgb_chunks(intent))
+        << "KEEP_COMMON_ONLY writes the same three";
+
+    for (const GIMG_Pixel_Format * gray : {&GIMG_PIXEL_GRAY8, &GIMG_PIXEL_GRAY16}) {
+      std::vector<uint8_t> g;
+      ASSERT_EQ(save_png(raster_of_format_with_color(gray, whole_srgb(intent)),
+                    GIMG_META_PRESERVE_ALL, g),
+          GIMG_OK);
+      EXPECT_EQ(color_chunk_bytes(g), srgb_chunks(intent)) << "gray";
+    }
+  }
+
+  GCOL_Color_Info near = whole_srgb(1);
+  near.gamut.red.x += 0.0005;
+  near.gamut.white.y -= 0.0005;
+  std::vector<uint8_t> png;
+  ASSERT_EQ(save_png(raster_with_color(near), GIMG_META_PRESERVE_ALL, png),
+      GIMG_OK);
+  EXPECT_EQ(color_chunk_bytes(png), srgb_chunks(1))
+      << "Table 17's values, not the raster's coordinates";
+
+  // The controls: what is not the whole of sRGB gets no sRGB chunk, and so
+  // none of its companions.
+  GCOL_Color_Info gamma = whole_srgb(0);
+  gamma.transfer = GCOL_TRANSFER_GAMMA;
+  gamma.gamma_value = 2.2;
+  ASSERT_EQ(save_png(raster_with_color(gamma), GIMG_META_PRESERVE_ALL, png),
+      GIMG_OK);
+  EXPECT_EQ(color_chunks_of(png), "cHRM gAMA");
+  GCOL_Color_Info none;
+  gcol_color_info_default(&none);
+  ASSERT_EQ(save_png(raster_with_color(none), GIMG_META_PRESERVE_ALL, png),
+      GIMG_OK);
+  EXPECT_EQ(color_chunks_of(png), "");
+}
+
+/**
+ * What the companions change for this library's own reader: nothing. Under
+ * GIMG_PNG_SRGB_CHRM_GAMA_IGNORE (Table 1: sRGB outranks both) they are not
+ * consulted; under GIMG_PNG_SRGB_CHRM_GAMA_APPLY (ImageMagick's reading) a
+ * cHRM naming sRGB's primaries and white and a gAMA of 45455 agree with the
+ * sRGB chunk and leave it whole. So under both the file reads as the sRGB
+ * chunk alone reads - the same file with the two taken out, the control -
+ * field for field: sRGB's gamut, its curve, and the rendering intent the
+ * raster stated, with nothing reported.
+ */
+TEST(PngEncode, TheSrgbChunksCompanionsReadAsTheSrgbChunkAlone) {
+  for (uint8_t intent = 0; intent < 4; intent++) {
+    std::vector<uint8_t> png;
+    ASSERT_EQ(save_png(raster_with_color(whole_srgb(intent)),
+                  GIMG_META_PRESERVE_ALL, png),
+        GIMG_OK);
+    const std::vector<uint8_t> alone = without_gama_and_chrm(png);
+    ASSERT_EQ(color_chunks_of(alone), "sRGB");
+    for (uint8_t mode :
+        {(uint8_t)GIMG_PNG_SRGB_CHRM_GAMA_IGNORE, (uint8_t)GIMG_PNG_SRGB_CHRM_GAMA_APPLY}) {
+      SCOPED_TRACE(::testing::Message() << "intent " << (int)intent
+                                        << ", png_srgb_chrm_gama " << (int)mode);
+      const ColorRead with = read_color(png, mode);
+      const ColorRead without = read_color(alone, mode);
+      ASSERT_EQ(with.result, GIMG_OK);
+      ASSERT_EQ(without.result, GIMG_OK);
+      EXPECT_EQ(with.diagnostics, 0u);
+      EXPECT_TRUE(with.info.primaries_stated);
+      EXPECT_TRUE(with.info.white_stated);
+      EXPECT_EQ(gcol_gamut_identify(&with.info.gamut, 0), GCOL_PRIMARIES_SRGB);
+      EXPECT_EQ(with.info.transfer, GCOL_TRANSFER_SRGB);
+      EXPECT_EQ((int)with.info.intent, (int)intent);
+      EXPECT_EQ(with.info.icc_size, 0u);
+      // Field for field with the sRGB chunk alone.
+      EXPECT_EQ(with.info.primaries_stated, without.info.primaries_stated);
+      EXPECT_EQ(with.info.white_stated, without.info.white_stated);
+      const double a[8] = {with.info.gamut.white.x, with.info.gamut.white.y,
+          with.info.gamut.red.x, with.info.gamut.red.y, with.info.gamut.green.x,
+          with.info.gamut.green.y, with.info.gamut.blue.x, with.info.gamut.blue.y};
+      const double b[8] = {without.info.gamut.white.x,
+          without.info.gamut.white.y, without.info.gamut.red.x,
+          without.info.gamut.red.y, without.info.gamut.green.x,
+          without.info.gamut.green.y, without.info.gamut.blue.x,
+          without.info.gamut.blue.y};
+      for (int i = 0; i < 8; i++) {
+        EXPECT_EQ(a[i], b[i]) << "coordinate " << i;
+      }
+      EXPECT_EQ(with.info.transfer, without.info.transfer);
+      EXPECT_EQ(with.info.gamma_value, without.info.gamma_value);
+      EXPECT_EQ(with.info.intent, without.info.intent);
+      EXPECT_EQ(with.info.reference, without.info.reference);
+      EXPECT_EQ(with.info.sample_scale, without.info.sample_scale);
+      EXPECT_EQ(with.info.white_luminance, without.info.white_luminance);
+      EXPECT_EQ(with.info.cmyk_polarity, without.info.cmyk_polarity);
+    }
+  }
+}
+
+/**
+ * The three come back in the order they were written. A PNG loaded and saved
+ * again keeps the chunks the file came with, verbatim and in file order (the
+ * chunk the file came with wins), so a re-save is the same sRGB, gAMA and
+ * cHRM bytes; a re-save under KEEP_COMMON_ONLY, which writes from the
+ * raster's description, writes them the same way.
+ */
+TEST(PngEncode, TheSrgbChunkAndItsCompanionsComeBackInTheirOrder) {
+  for (uint8_t intent = 0; intent < 4; intent++) {
+    SCOPED_TRACE((int)intent);
+    std::vector<uint8_t> png;
+    ASSERT_EQ(save_png(raster_with_color(whole_srgb(intent)),
+                  GIMG_META_PRESERVE_ALL, png),
+        GIMG_OK);
+    for (GIMG_Meta_Policy policy :
+        {GIMG_META_PRESERVE_ALL, GIMG_META_KEEP_COMMON_ONLY}) {
+      const std::vector<uint8_t> again = resave(png, policy);
+      ASSERT_FALSE(again.empty()) << (int)policy;
+      EXPECT_EQ(color_chunks_of(again), "sRGB gAMA cHRM") << (int)policy;
+      EXPECT_EQ(color_chunk_bytes(again), srgb_chunks(intent)) << (int)policy;
+    }
+  }
 }
 
 TEST(PngEncode, SrgbPrimariesWithAGammaAreWrittenAsGamaNotSrgb) {

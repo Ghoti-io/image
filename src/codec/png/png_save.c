@@ -1712,6 +1712,58 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_gama(GIMG_Stream * stream,
   return gimg_png_color_chunk(stream, GIMG_PNG_gAMA, gama, 4, report);
 }
 
+/** gAMA's value for an sRGB image, PNG 11.3.2.5 Table 17 (1/2.2 x 100000). */
+#define GIMG_PNG_SRGB_GAMA_VALUE 45455u
+
+/** cHRM's values for an sRGB image, PNG 11.3.2.5 Table 17, in the chunk's
+ * order: white x, y, then red, green and blue, each x and y times 100000. */
+static const uint32_t gimg_png_srgb_chrm_values[8] = {
+    31270u, 32900u, 64000u, 33000u, 30000u, 60000u, 15000u, 6000u};
+
+/**
+ * The sRGB chunk with @p intent, then the gAMA and the cHRM that PNG Third
+ * Edition 11.3.2.5 recommends beside it "for compatibility with decoders that
+ * do not use the sRGB chunk", holding exactly the values of its Table 17
+ * ("Only the following values shall be used"): gAMA 45455, cHRM 31270 32900
+ * 64000 33000 30000 60000 15000 6000. They are the constants, not the
+ * raster's own coordinates, which gimg_color_is_srgb() lets differ from
+ * sRGB's by up to 0.001.
+ *
+ * A decoder that reads sRGB ignores both (11.3.2, Table 1), and one that
+ * lets them speak over the chunk (ImageMagick; this library's
+ * GIMG_PNG_SRGB_CHRM_GAMA_APPLY) finds them agreeing with it, so every
+ * reader reaches the whole of sRGB. Until 2026-11-30 the sRGB chunk was
+ * written alone, and a reader that does not use it - one that knows only
+ * gAMA and cHRM - was told nothing about the image's color.
+ */
+GIMG_NODISCARD static GIMG_Result gimg_png_write_srgb(GIMG_Stream * stream,
+    unsigned int intent, GIMG_Save_Report * report) {
+  const unsigned char srgb_byte = (unsigned char)(intent & 3u);
+  GIMG_Result r =
+      gimg_png_color_chunk(stream, GIMG_PNG_sRGB, &srgb_byte, 1, report);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  const unsigned char gama[4] = {
+      (unsigned char)(GIMG_PNG_SRGB_GAMA_VALUE >> 24),
+      (unsigned char)(GIMG_PNG_SRGB_GAMA_VALUE >> 16),
+      (unsigned char)(GIMG_PNG_SRGB_GAMA_VALUE >> 8),
+      (unsigned char)(GIMG_PNG_SRGB_GAMA_VALUE & 0xFFu)};
+  r = gimg_png_color_chunk(stream, GIMG_PNG_gAMA, gama, sizeof(gama), report);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  unsigned char chrm[32];
+  for (unsigned int i = 0; i < 8; i++) {
+    const uint32_t v = gimg_png_srgb_chrm_values[i];
+    chrm[i * 4] = (unsigned char)(v >> 24);
+    chrm[(i * 4) + 1] = (unsigned char)(v >> 16);
+    chrm[(i * 4) + 2] = (unsigned char)(v >> 8);
+    chrm[(i * 4) + 3] = (unsigned char)(v & 0xFFu);
+  }
+  return gimg_png_color_chunk(stream, GIMG_PNG_cHRM, chrm, sizeof(chrm), report);
+}
+
 /** iCCP for @p icc_size bytes of profile at @p icc_bytes. */
 GIMG_NODISCARD static GIMG_Result gimg_png_write_iccp(GIMG_Stream * stream,
     const void * icc_bytes, size_t icc_size, const GIMG_Allocator * alloc,
@@ -1794,7 +1846,8 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_iccp(GIMG_Stream * stream,
  *   asserts IEC 61966-2-1's primaries, white and curve (11.3.2.5). It used to
  *   be written for any raster whose transfer was sRGB's, so a Display P3 or
  *   BT.2020 raster - Display P3's own transfer is the sRGB curve - was saved
- *   as sRGB and read back as sRGB, without a word.
+ *   as sRGB and read back as sRGB, without a word. Beside it go the gAMA and
+ *   cHRM 11.3.2.5 recommends, with Table 17's values (gimg_png_write_srgb()).
  * - **iCCP** for a profile the raster carries: the profile is the statement.
  * - **cHRM and gAMA** when together they state everything (12.2: an encoder
  *   that knows the primaries is "strongly encouraged" to write cHRM, so it is
@@ -1829,8 +1882,7 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(
     GIMG_Stream * stream, const GCOL_Color_Info * info, uint8_t color_type,
     const GIMG_Allocator * alloc, GIMG_Save_Report * report) {
   if (gimg_color_is_srgb(info)) {
-    unsigned char srgb_byte = (unsigned char)(info->intent & 3u);
-    return gimg_png_color_chunk(stream, GIMG_PNG_sRGB, &srgb_byte, 1, report);
+    return gimg_png_write_srgb(stream, (unsigned int)info->intent, report);
   }
   if (info->icc_bytes && info->icc_size > 0) {
     return gimg_png_write_iccp(

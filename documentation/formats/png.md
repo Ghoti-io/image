@@ -65,7 +65,8 @@ reading, `GIMG_PNG_SRGB_CHRM_GAMA_APPLY` ImageMagick's - a cHRM other than
 sRGB's own primaries and white replaces the gamut, and a gAMA other than the
 45455 11.3.2.5 Table 17 pairs with sRGB replaces the curve, the sRGB chunk
 stating the rest. A cHRM and gAMA that agree with the sRGB chunk leave it
-whole under either, and an iCCP or cICP the decoder understands outranks all
+whole under either (they are what this library writes beside it; see *Color
+on save*), and an iCCP or cICP the decoder understands outranks all
 three under either. The fixtures `png_prec_*` in tests/data/png hold each
 disagreement, and tests/codec/test_color_on_read.cpp pins both readings and
 ImageMagick's and Pillow's answers.
@@ -93,13 +94,44 @@ applies is written:
 
 | Raster's `GCOL_Color_Info` | Written |
 |---|---|
-| The whole of sRGB: primaries and white that `gcol_gamut_identify()` names sRGB (within 0.001), and the sRGB transfer | `sRGB`, with the rendering intent |
+| The whole of sRGB: primaries and white that `gcol_gamut_identify()` names sRGB (within 0.001), and the sRGB transfer | `sRGB`, with the rendering intent, then the `gAMA` and `cHRM` 11.3.2.5 recommends beside it, holding exactly Table 17's values (below) |
 | An ICC profile is attached | `iCCP`, deflated, keyword "ICC Profile" |
 | A gamut (primaries and a white) and a power curve, either alone, or both | `cHRM` for the gamut, `gAMA` for the curve; linear is a gamma of 1 |
 | A gamut and a curve that H.273 names: primaries 1 (sRGB), 9 (BT.2020) or 12 (Display P3), or none; the sRGB curve (13), BT.709's (1), linear (8), gamma 2.2 or 2.8 (4, 5), PQ (16), HLG (18), or none | `cICP` (matrix 0, full range), with `cHRM` for the gamut and, for the sRGB curve, the `gAMA` 45455 of 11.3.2.5 Table 17 beside it for a reader that does not act on `cICP` |
 | An RGB image (colour type 2, 3 or 6) whose model libs/color builds a profile for (`gimg_color_icc_synthesize()`: read back and used only when it states the raster's model) | `iCCP` holding that profile: Adobe RGB with the sRGB curve, say |
 | Anything else that states something | what `cHRM` and `gAMA` can say of it, and one warning in the save report |
 | Nothing stated | nothing |
+
+**The sRGB chunk comes with Table 17's `gAMA` and `cHRM`.** 11.3.2.5
+recommends that an encoder writing `sRGB` "also write a gAMA chunk (and
+optionally a cHRM chunk) for compatibility with decoders that do not use the
+sRGB chunk", and says "Only the following values shall be used". So the whole
+of sRGB is written as three chunks, in this order and byte for byte (CRCs
+included, the same for every color type):
+
+| Chunk | Payload |
+|---|---|
+| `sRGB` | the rendering intent, 0 to 3 |
+| `gAMA` | 45455 (`00 00 B1 8F`) |
+| `cHRM` | white 31270 32900, red 64000 33000, green 30000 60000, blue 15000 6000 |
+
+They are Table 17's constants, not the raster's coordinates (which may differ
+from sRGB's by up to 0.001 and still be sRGB). A reader that ranks the chunks
+by Table 1 ignores the two; one that lets them speak over `sRGB` - ImageMagick,
+or this library's `GIMG_PNG_SRGB_CHRM_GAMA_APPLY` - finds them agreeing with
+it. So the file reads as the whole of sRGB with its intent everywhere: here
+under either `png_srgb_chrm_gama` value; to pngcheck 3.0.3 (no errors); to
+ExifTool 13.25 (`SRGBRendering` as before, now with `Gamma` 2.2 and the
+chromaticities); to Pillow 11.1.0 (`srgb` as before, now with `chromaticity`
+and `gamma` 0.45455); and to ImageMagick 7.1.1-43 ("Colorspace: sRGB" or
+"Gray", `png:sRGB` with the intent, the same pixels converted to linear RGB,
+Lab and XYZ). What ImageMagick shows differently is metadata, not color: its
+reported gamma is 0.45455, the value the `gAMA` holds, where the `sRGB` chunk
+alone gave 1/2.2 as 0.454545, and a gray file now shows the `cHRM`'s
+chromaticities, where the chunk alone showed none.
+Until 2026-11-30 `sRGB` was written alone. A document loaded from a PNG keeps
+the color chunks it came with, so a file holding `sRGB` alone is written back
+the same way; a re-save of one of these three keeps all three, in order.
 
 **A Display P3 or BT.2020 raster with the sRGB curve is not sRGB.** Display
 P3's own transfer is the sRGB curve, so this is the common case, and until

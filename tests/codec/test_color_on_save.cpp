@@ -635,7 +635,9 @@ TEST(ColorOnSave, PngWritesAWideGamutWithTheSrgbCurveAsCicpNotSrgb) {
                                              GCOL_TRANSFER_SRGB),
                               &GIMG_PIXEL_RGBA8),
       "png");
-  EXPECT_EQ(png_color_chunks(srgb.file), "sRGB") << "the control";
+  // The control: the sRGB chunk, with the gAMA and cHRM of 11.3.2.5 Table 17
+  // beside it (they were not written before 2026-11-30), and no cICP.
+  EXPECT_EQ(png_color_chunks(srgb.file), "sRGB gAMA cHRM") << "the control";
 }
 
 /**
@@ -1579,7 +1581,225 @@ TEST(ColorOnSave, PngReadersReadEachFileAsTheRasterDescribedIt) {
       << pil;
   EXPECT_TRUE(has(pil, "srgb_curve.png False None 0.45455 0")) << pil;
   EXPECT_TRUE(has(pil, "adobe_srgb.png False None None 988")) << pil;
-  EXPECT_TRUE(has(pil, "srgb.png True None None 0")) << pil << "the control";
+  // The control. Since 2026-11-30 the sRGB chunk has Table 17's gAMA and
+  // cHRM beside it (PngReadersReadTheSrgbChunkWithItsCompanionsAsAlone),
+  // which Pillow reports too; before, "srgb.png True None None 0".
+  EXPECT_TRUE(has(pil, "srgb.png True (0.3127, 0.329, 0.64, 0.33, 0.3, 0.6, "
+                       "0.15, 0.06) 0.45455 0"))
+      << pil << "the control";
+}
+
+namespace {
+
+/** @p png with every gAMA and cHRM chunk taken out, whole. */
+Bytes without_gama_and_chrm(const Bytes & png) {
+  Bytes out(png.begin(), png.begin() + 8);
+  for (size_t at = 8; at + 12 <= png.size();) {
+    const uint32_t len = be32(&png[at]);
+    if (at + 12u + len > png.size()) {
+      break;
+    }
+    if (std::memcmp(&png[at + 4], "gAMA", 4) != 0 &&
+        std::memcmp(&png[at + 4], "cHRM", 4) != 0) {
+      out.insert(out.end(), png.begin() + (long)at,
+          png.begin() + (long)(at + 12u + len));
+    }
+    at += 12u + len;
+  }
+  return out;
+}
+
+/** The line of @p text that begins (after its indent) with @p key, or
+ * "<absent>". */
+std::string line_of(const std::string & text, const std::string & key) {
+  std::istringstream in(text);
+  std::string line;
+  while (std::getline(in, line)) {
+    const size_t from = line.find_first_not_of(' ');
+    if (from != std::string::npos && line.compare(from, key.size(), key) == 0) {
+      return line.substr(from);
+    }
+  }
+  return "<absent>";
+}
+
+/** The segment of @p text, split at ';' (the oracle's argv may not carry a
+ * newline), that begins with @p key, or "<absent>". */
+std::string segment_of(const std::string & text, const std::string & key) {
+  std::istringstream in(text);
+  std::string seg;
+  while (std::getline(in, seg, ';')) {
+    if (seg.compare(0, key.size(), key) == 0) {
+      return seg;
+    }
+  }
+  return "<absent>";
+}
+
+} // namespace
+
+/**
+ * The gAMA and cHRM written beside an sRGB chunk (PNG 11.3.2.5, Table 17's
+ * values) as the readers read them, each file beside the same file with the
+ * two taken out - the sRGB chunk alone, as written until 2026-11-30. Every
+ * rendering intent in color, and gray. Measured with the pinned references
+ * (and pngcheck 3.0.3, outside the image: no errors in either):
+ *
+ * - exiftool 13.25: the same SRGBRendering, and now Gamma 2.2 and the
+ *   chromaticities as well.
+ * - ImageMagick 7.1.1-43 (libpng): the same colorspace, the same png:sRGB
+ *   intent, no warning from libpng, and the same pixel converted to linear
+ *   RGB and to Lab, and for a color file the same chromaticities (sRGB's,
+ *   from the chunk alone). What it shows differently: "Gamma: 0.45455", the
+ *   value the gAMA holds, where the sRGB chunk alone gives 1/2.2 as
+ *   "0.454545"; and for a gray file the cHRM's chromaticities, where the
+ *   chunk alone shows none.
+ *   (Its "Rendering intent:" line says Perceptual for every intent, with the
+ *   chunk alone too; the png:sRGB line carries the chunk's.)
+ * - Pillow 11.1.0: the same `srgb` intent, and now `chromaticity` and
+ *   `gamma` as well.
+ */
+TEST(ColorOnSave, PngReadersReadTheSrgbChunkWithItsCompanionsAsAlone) {
+  for (const char * ref : {"exiftool", "imagemagick", "pillow"}) {
+    if (!oracle_gate::reachable(ref)) {
+      GTEST_SKIP() << "the sentinel for " << ref << " has failed the run";
+    }
+  }
+  struct F {
+    std::string name;
+    const GIMG_Pixel_Format * format;
+    uint8_t intent;
+  };
+  const F files[] = {{"srgb_i0", &GIMG_PIXEL_RGBA8, 0},
+      {"srgb_i1", &GIMG_PIXEL_RGBA8, 1}, {"srgb_i2", &GIMG_PIXEL_RGBA8, 2},
+      {"srgb_i3", &GIMG_PIXEL_RGBA8, 3}, {"srgb_gray", &GIMG_PIXEL_GRAY8, 0}};
+  static const char * const exif_intent[4] = {"Perceptual",
+      "Relative Colorimetric", "Saturation", "Absolute Colorimetric"};
+  static const char * const im_intent[4] = {"intent=0 (Perceptual Intent)",
+      "intent=1 (Relative Intent)", "intent=2 (Saturation Intent)",
+      "intent=3 (Absolute Intent)"};
+  std::vector<std::string> paths;
+  for (const F & f : files) {
+    GCOL_Color_Info ci = describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB);
+    ci.intent = (GCOL_Rendering_Intent)f.intent;
+    GIMG_Raster * r = raster_stating(ci, f.format);
+    ASSERT_NE(r, nullptr);
+    if (f.format == &GIMG_PIXEL_RGBA8) {
+      // A color, so a reading of the curve or the gamut that differed would
+      // move the converted pixel.
+      uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(r));
+      for (size_t i = 0; i < gimg_raster_stride_bytes(r) * 16u; i += 4) {
+        px[i] = 200;
+        px[i + 1] = 40;
+        px[i + 2] = 40;
+      }
+    }
+    const Saved s = save(r, "png");
+    ASSERT_EQ(s.result, GIMG_OK) << f.name;
+    ASSERT_EQ(png_color_chunks(s.file), "sRGB gAMA cHRM") << f.name;
+    paths.push_back(put(f.name + ".png", s.file));
+    const Bytes alone = without_gama_and_chrm(s.file);
+    ASSERT_EQ(png_color_chunks(alone), "sRGB") << f.name;
+    paths.push_back(put(f.name + "_alone.png", alone));
+  }
+
+  std::vector<std::string> ex = {"exiftool", "-a", "-G1", "-s"};
+  ex.insert(ex.end(), paths.begin(), paths.end());
+  const auto et = sections(ask("exiftool", ex, paths, "srgbpair"), "======== ");
+  ASSERT_EQ(et.size(), 10u) << "exiftool read every file";
+  for (const F & f : files) {
+    SCOPED_TRACE(f.name);
+    const std::string & with = et.at(f.name + ".png");
+    const std::string & alone = et.at(f.name + "_alone.png");
+    EXPECT_EQ(exif_tag(with, "PNG", "SRGBRendering"), exif_intent[f.intent]);
+    EXPECT_EQ(exif_tag(alone, "PNG", "SRGBRendering"), exif_intent[f.intent]);
+    EXPECT_EQ(exif_tag(with, "PNG", "Gamma"), "2.2");
+    EXPECT_EQ(exif_tag(alone, "PNG", "Gamma"), "<absent>");
+    EXPECT_EQ(exif_tag(with, "PNG", "WhitePointX"), "0.3127");
+    EXPECT_EQ(exif_tag(with, "PNG", "WhitePointY"), "0.329");
+    EXPECT_EQ(exif_tag(with, "PNG", "RedX"), "0.64");
+    EXPECT_EQ(exif_tag(with, "PNG", "GreenY"), "0.6");
+    EXPECT_EQ(exif_tag(with, "PNG", "BlueY"), "0.06");
+    EXPECT_EQ(exif_tag(alone, "PNG", "RedX"), "<absent>");
+    EXPECT_EQ(exif_tag(with, "ExifTool", "Warning"), "<absent>");
+  }
+
+  std::vector<std::string> im = {"magick", "identify", "-verbose"};
+  im.insert(im.end(), paths.begin(), paths.end());
+  const auto ims = sections(ask("imagemagick", im, paths, "srgbpair"), "  Filename: ");
+  ASSERT_EQ(ims.size(), 10u) << "ImageMagick read every file";
+  std::vector<std::string> cv = {"magick"};
+  cv.insert(cv.end(), paths.begin(), paths.end());
+  for (const char * a : {"-colorspace", "RGB", "-format",
+           "%f RGB %[pixel:p{0,0}];", "info:"}) {
+    cv.push_back(a);
+  }
+  const std::string linear = ask("imagemagick", cv, paths, "srgbpair-rgb");
+  cv[cv.size() - 4] = "Lab";
+  cv[cv.size() - 2] = "%f Lab %[pixel:p{0,0}];";
+  const std::string lab = ask("imagemagick", cv, paths, "srgbpair-lab");
+  for (const F & f : files) {
+    SCOPED_TRACE(f.name);
+    const std::string & with = ims.at(f.name + ".png");
+    const std::string & alone = ims.at(f.name + "_alone.png");
+    EXPECT_FALSE(has(with, "arning")) << "libpng said nothing about the file";
+    EXPECT_EQ(line_of(with, "Colorspace:"), line_of(alone, "Colorspace:"));
+    EXPECT_EQ(line_of(with, "Colorspace:"),
+        f.format == &GIMG_PIXEL_GRAY8 ? "Colorspace: Gray" : "Colorspace: sRGB");
+    EXPECT_EQ(line_of(with, "png:sRGB:"),
+        std::string("png:sRGB: ") + im_intent[f.intent]);
+    EXPECT_EQ(line_of(with, "png:sRGB:"), line_of(alone, "png:sRGB:"));
+    EXPECT_EQ(line_of(with, "Rendering intent:"),
+        line_of(alone, "Rendering intent:"));
+    if (f.format == &GIMG_PIXEL_GRAY8) {
+      // A gray file's chromaticities are shown only when a cHRM says them.
+      EXPECT_EQ(line_of(with, "red primary:"), "red primary: (0.64,0.33,0)");
+      EXPECT_EQ(line_of(with, "white point:"), "white point: (0.3127,0.329,0)");
+      EXPECT_EQ(line_of(alone, "red primary:"), "<absent>");
+      EXPECT_EQ(line_of(alone, "white point:"), "<absent>");
+    }
+    else {
+      EXPECT_EQ(line_of(with, "red primary:"), "red primary: (0.64,0.33,0.03)");
+      EXPECT_EQ(line_of(with, "red primary:"), line_of(alone, "red primary:"));
+      EXPECT_EQ(line_of(with, "white point:"), line_of(alone, "white point:"));
+    }
+    // The difference: the gAMA's own value, where the chunk alone is 1/2.2.
+    EXPECT_EQ(line_of(with, "Gamma:"), "Gamma: 0.45455");
+    EXPECT_EQ(line_of(alone, "Gamma:"), "Gamma: 0.454545");
+    EXPECT_TRUE(has(with, "png:gAMA: gamma=0.45455"));
+    EXPECT_TRUE(has(with, "png:cHRM: chunk was found"));
+    for (const std::string * conv : {&linear, &lab}) {
+      const std::string tag = conv == &linear ? " RGB " : " Lab ";
+      const std::string a = segment_of(*conv, f.name + ".png" + tag);
+      const std::string b = segment_of(*conv, f.name + "_alone.png" + tag);
+      ASSERT_NE(a, "<absent>") << *conv;
+      ASSERT_NE(b, "<absent>") << *conv;
+      EXPECT_EQ(a.substr(a.find(tag)), b.substr(b.find(tag)))
+          << "the same pixel, converted";
+    }
+  }
+
+  const std::string py =
+      "import sys\nfrom PIL import Image\nfor p in sys.argv[1:]:\n"
+      "  im = Image.open(p); im.load()\n"
+      "  i = im.info\n"
+      "  print(p.split('/')[-1], i.get('srgb'), i.get('chromaticity'),"
+      " i.get('gamma'))\n";
+  const std::string script =
+      put("pillow_srgbpair.py", Bytes(py.begin(), py.end()));
+  std::vector<std::string> pa = {"python3", script};
+  pa.insert(pa.end(), paths.begin(), paths.end());
+  std::vector<std::string> pin = paths;
+  pin.push_back(script);
+  const std::string pil = ask("pillow", pa, pin, "srgbpair");
+  for (const F & f : files) {
+    SCOPED_TRACE(f.name);
+    const std::string i = std::to_string((int)f.intent);
+    EXPECT_TRUE(has(pil, f.name + ".png " + i +
+                    " (0.3127, 0.329, 0.64, 0.33, 0.3, 0.6, 0.15, 0.06) 0.45455\n"))
+        << pil;
+    EXPECT_TRUE(has(pil, f.name + "_alone.png " + i + " None None\n")) << pil;
+  }
 }
 
 /**
