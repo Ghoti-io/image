@@ -595,8 +595,11 @@ TEST(TiffWideCounts, BlocksAreCountedWithoutAWrappedSum) {
   // dimensions: a page one pixel wide and 2^32 - 1 tall in one strip counted
   // no strips, and a page 2^32 - 16 wide in two tiles of 2^31 counted no
   // tiles, so each was refused there as naming the wrong number of blocks
-  // and loaded on a 64-bit host. Both load everywhere now; neither is
-  // decoded (the raster would be 4 GiB).
+  // and loaded on a 64-bit host. The strips and the one-row tiles load
+  // everywhere now; nothing here is decoded (the raster would be 4 GiB).
+  // Tiles of 16 rows, the least section 15 allows, are 2^35 pixels each,
+  // more than a 32-bit size_t counts: that host refuses them as it refuses a
+  // page whose pixel count it cannot count, with every limit lifted.
   GIMG_Limits lim;
   gimg_limits_default(&lim);
   lim.max_decoded_pixels = GIMG_LIMIT_NONE;
@@ -610,8 +613,11 @@ TEST(TiffWideCounts, BlocksAreCountedWithoutAWrappedSum) {
     EXPECT_EQ(l.r, GIMG_OK) << diag_text(l.diags);
     EXPECT_TRUE(l.diags.empty()) << diag_text(l.diags);
   }
-  {
+  // One row is not a multiple of 16, so that page carries section 15's
+  // warning; it is the one whose tiles a 32-bit host counts.
+  for (const uint32_t tile_length : {1u, 16u}) {
     SCOPED_TRACE("two tiles of 2^31 across 2^32 - 16");
+    SCOPED_TRACE(tile_length);
     Bytes b = {'I', 'I', 42, 0};
     put32(b, 8);
     const uint32_t pool = 8u + 2u + (8u * 12u) + 4u;
@@ -634,8 +640,7 @@ TEST(TiffWideCounts, BlocksAreCountedWithoutAWrappedSum) {
     entry(258, 3, 1, 8);
     entry(262, 3, 1, 1);
     entry(322, 4, 1, 0x80000000u);
-    // 16 rows, the least section 15 allows, of which the page uses one.
-    entry(323, 4, 1, 16);
+    entry(323, 4, 1, tile_length); // the page uses one row of it
     entry(324, 4, 2, pool);
     entry(325, 4, 2, pool + 8u);
     put32(b, 0);
@@ -648,8 +653,21 @@ TEST(TiffWideCounts, BlocksAreCountedWithoutAWrappedSum) {
     b.push_back(0);
     Loaded l;
     load_bytes(b, &lim, l);
-    EXPECT_EQ(l.r, GIMG_OK) << diag_text(l.diags);
-    EXPECT_TRUE(l.diags.empty()) << diag_text(l.diags);
+    if (tile_length == 1u) {
+      EXPECT_EQ(l.r, GIMG_OK) << diag_text(l.diags);
+      EXPECT_EQ(l.diags.size(), 1u) << diag_text(l.diags);
+      EXPECT_TRUE(says(l.diags, "not a multiple of 16"))
+          << diag_text(l.diags);
+    }
+    else if (kWideSize) {
+      EXPECT_EQ(l.r, GIMG_OK) << diag_text(l.diags);
+      EXPECT_TRUE(l.diags.empty()) << diag_text(l.diags);
+    }
+    else {
+      EXPECT_EQ(l.r, GIMG_ERR_LIMIT) << diag_text(l.diags);
+      EXPECT_TRUE(says(l.diags, "a tile is larger than the pixel limit"))
+          << diag_text(l.diags);
+    }
   }
 }
 
