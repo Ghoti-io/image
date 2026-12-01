@@ -1997,6 +1997,14 @@ const char * gimg_jpeg_huff_recovery_text(
  * document @p state holds reads, by gimg_jpeg_huff_source(): *@p table and
  * *@p len (the Tc/Th byte, counts, values; NULL and 0 for none) and
  * *@p source.  A number above 3 is none.
+ *
+ * "A definition after the scan" is one within the scan's frame.  A table
+ * segment ahead of a frame header is that frame's (T.81 B.2.1), and a
+ * definition serves the scans after it (B.2.4.2), so in a hierarchical
+ * sequence (B.3.1) no table of a later frame is one of an earlier frame's:
+ * for a frame that another follows, it is what the frame's last scan found
+ * installed.  For the last frame, or the only one, it is the last definition
+ * in the stream, a DHT before EOI included.
  */
 void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
     const gimg_jpeg_scan_t * scan, unsigned tc, unsigned th,

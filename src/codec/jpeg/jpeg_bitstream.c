@@ -389,6 +389,30 @@ const char * gimg_jpeg_huff_recovery_text(
   return text[tc][th];
 }
 
+/**
+ * The definition of a table destination that follows @p scan in its frame
+ * (see gimg_jpeg_scan_huff()), or NULL and 0.
+ */
+static void jpeg_huff_later(const gimg_jpeg_doc_state_t * state,
+    const gimg_jpeg_scan_t * scan, unsigned tc, unsigned th,
+    const unsigned char ** def, size_t * len) {
+  // A frame that another follows ends where that one's table segments begin.
+  for (unsigned f = 0; f + 1u < state->num_frames; f++) {
+    const gimg_jpeg_frame_t * frame = state->frames[f];
+    for (unsigned i = 0; i < frame->num_scans; i++) {
+      if (&frame->scans[i] != scan) {
+        continue;
+      }
+      const gimg_jpeg_scan_t * last = &frame->scans[frame->num_scans - 1u];
+      *def = tc ? last->huff_ac[th] : last->huff_dc[th];
+      *len = tc ? last->huff_ac_len[th] : last->huff_dc_len[th];
+      return;
+    }
+  }
+  *def = tc ? state->huff_ac[th] : state->huff_dc[th];
+  *len = tc ? state->huff_ac_len[th] : state->huff_dc_len[th];
+}
+
 void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
     const gimg_jpeg_scan_t * scan, unsigned tc, unsigned th,
     const unsigned char ** table, size_t * len,
@@ -400,11 +424,12 @@ void gimg_jpeg_scan_huff(const gimg_jpeg_doc_state_t * state,
     return;
   }
   // The snapshot the loader took at the scan's SOS (T.81 B.2.4: the table
-  // most recently defined before it), and the last definition in the stream.
+  // most recently defined before it), and the one defined after it.
   const unsigned char * at = tc ? scan->huff_ac[th] : scan->huff_dc[th];
   const size_t at_len = tc ? scan->huff_ac_len[th] : scan->huff_dc_len[th];
-  const unsigned char * later = tc ? state->huff_ac[th] : state->huff_dc[th];
-  const size_t later_len = tc ? state->huff_ac_len[th] : state->huff_dc_len[th];
+  const unsigned char * later = NULL;
+  size_t later_len = 0;
+  jpeg_huff_later(state, scan, tc, th, &later, &later_len);
   *source = gimg_jpeg_huff_source(
       at && at_len > 0u, later && later_len > 0u, tc, th);
   switch (*source) {

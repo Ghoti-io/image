@@ -39,7 +39,7 @@
  * scan takes Annex K's, as djpeg reads a sequential one and libavcodec any
  * (none of the decoders compared with uses the later definition). Numbers 2
  * and 3 have no convention, and none of them reads one: refused where never
- * defined, read with the later definition where there is one.
+ * defined, read with the later definition where the scan's frame has one.
  *
  * Every fixture is built here byte by byte - frame, scans and entropy-coded
  * data, coded with the tables T.81 Annex K lists (transcribed below from the
@@ -277,8 +277,9 @@ void segment(Bytes & b, uint8_t marker, const Bytes & payload) {
 }
 
 /** Where a table's DHT stands: before the scans, behind the last one, both
- * (the late one a decoy), or behind the first scan only. */
-enum Where { kNone = 0, kFront, kLate, kFrontAndLate, kBetween };
+ * (the late one a decoy), behind the first scan only, or in front of a second
+ * frame's header. */
+enum Where { kNone = 0, kFront, kLate, kFrontAndLate, kBetween, kNextFrame };
 enum Process { kOneScan = 0, kScanPerComponent, kProgressive };
 
 /** How to build a frame by hand. */
@@ -287,6 +288,9 @@ struct Spec {
   unsigned comps = 3;          ///< 1 or 3
   Process process = kOneScan;
   bool hierarchical = false;   ///< A one-frame hierarchical sequence (DHP).
+  /** With hierarchical: a differential frame of zeros (SOF5) follows, its
+   * scan reading tables 0, so it changes no sample. */
+  bool second_frame = false;
   /** What a DHT behind a scan holds in place of @c coded, when set. */
   const Bytes * late_table[2][4] = {};
   /** The table numbers component c reads: td[c] for DC, ta[c] for AC. */
@@ -463,6 +467,21 @@ Built build(const Spec & s) {
       }
       scan(all, 0, 0, 1, 0, t, w.done());
     }
+  }
+  if (s.second_frame) {
+    // J.2.3.1: a differential frame's DC is coded directly; every difference
+    // is zero, so each block is a zero DC and an EOB.
+    emit(kNextFrame);
+    segment(b, 0xC5, sof);
+    BitWriter w;
+    for (unsigned k = 0; k < 2; k++) {
+      for (unsigned c = 0; c < s.comps; c++) {
+        put_dc(w, dc[0], 0);
+        w.sym(ac[0], 0x00);
+      }
+    }
+    std::vector<std::pair<unsigned, unsigned>> t(s.comps, {0u, 0u});
+    scan(all, 0, 63, 0, 0, t, w.done());
   }
   emit(kLate);
   for (unsigned c = 0; c < 2; c++) {
@@ -849,10 +868,10 @@ TEST(JpegDefaultTables, ATableZeroOrOneDefinedOnlyAfterItsScanReadsAsAnnexKs) {
 
 /**
  * Numbers 2 and 3, which no convention gives a table: one defined only after
- * its scan is read with that definition and reported - behind the only scan,
- * or between a frame's scans.
+ * its scan, in the scan's frame, is read with that definition and reported -
+ * behind the only scan, or between a frame's scans.
  */
-TEST(JpegDefaultTables, ATableTwoOrThreeDefinedAfterItsScanIsRead) {
+TEST(JpegDefaultTables, ATableTwoOrThreeDefinedAfterItsScanInItsFrameIsRead) {
   for (unsigned n : {2u, 3u}) {
     for (bool hierarchical : {false, true}) {
       SCOPED_TRACE(std::string("table ") + std::to_string(n) +
@@ -879,6 +898,48 @@ TEST(JpegDefaultTables, ATableTwoOrThreeDefinedAfterItsScanIsRead) {
       between.where[0][n] = kBetween;
       expect_read_as(build(between).file, whole.px, 1u, "between the scans");
     }
+  }
+}
+
+/**
+ * In a hierarchical sequence a table segment ahead of a later frame's header
+ * is that frame's (T.81 B.2.1, B.3.1), and a definition serves the scans
+ * after it (B.2.4.2): it is none of an earlier frame's. The first frame's
+ * scan, left with a table only the second's segments define, is refused;
+ * until 2026-11-30 it read with that later frame's table. What the first
+ * frame defines between its own scans it still reads, and the last frame
+ * reads a definition behind its scan.
+ */
+TEST(JpegDefaultTables, ALaterFramesTableIsNoneOfAnEarlierFrames) {
+  Spec s;
+  s.hierarchical = true;
+  s.second_frame = true;
+  s.td[0] = 2;
+  s.where[0][2] = kFront;
+  const Read whole = read(build(s).file);
+  ASSERT_EQ(whole.decode, GIMG_OK);
+  ASSERT_TRUE(whole.diags.empty());
+  Spec one = s;
+  one.second_frame = false;
+  EXPECT_EQ(read(build(one).file).px, whole.px)
+      << "control: the second frame's differences are zero";
+
+  for (Where at : {kNextFrame, kLate}) {
+    SCOPED_TRACE(at == kNextFrame ? "ahead of the second frame's header"
+                                  : "behind the second frame's scan");
+    Spec later = s;
+    later.where[0][2] = at;
+    const Read r = read(build(later).file);
+    EXPECT_EQ(r.load, GIMG_OK);
+    EXPECT_EQ(r.decode, GIMG_ERR_CORRUPT);
+    EXPECT_TRUE(r.diags.empty()) << "a refusal is not a recovery";
+  }
+  {
+    Spec between = s;
+    between.process = kScanPerComponent;
+    between.where[0][2] = kBetween;
+    expect_read_as(build(between).file, whole.px, 1u,
+        "between the first frame's scans");
   }
 }
 
