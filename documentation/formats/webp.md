@@ -75,7 +75,9 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   (under `GIMG_META_KEEP_RAW_ONLY` too; a raster that states nothing writes no
   `ICCP` and is reported), and a later frame of an animation whose raster was
   given another description is reported. Until 2026-12-01 the old profile was
-  written whatever the raster said. An `ICCP` payload
+  written whatever the raster said. A ColorSpace tag in the `EXIF` chunk is
+  restated with it, 1 for sRGB and 0xFFFF otherwise, as a JPEG save does
+  (@ref format_jpeg "JPEG", *Color on save*). An `ICCP` payload
   that is not a usable profile is put on no raster (see the recovery table)
   and still stays in the raw block, as the file held it: the raw block is the
   chunk, and does not say its bytes are a profile.

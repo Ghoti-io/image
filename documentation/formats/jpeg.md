@@ -265,6 +265,16 @@ of which has CMYK - use `gimg_ops_convert_pixel_format`; see
 
 ## Color on save
 
+**Exif's ColorSpace follows a changed description.** When the raster's
+description has been changed from what the file's APP2 profile means (with no
+profile: states something), a ColorSpace tag (0xA001) the document's Exif holds
+is set to 1 for the whole of sRGB and 0xFFFF ("uncalibrated", Exif 2.32 4.6.6)
+for anything else, in place; nothing else in the block changes and no tag is
+added. An unchanged description writes the block as it was, whatever its tag
+says. A block that cannot be read is written as it was and reported ("Exif
+ColorSpace not updated"). A built document's raster that states nothing leaves
+the tag alone. Until 2026-12-01 the tag was never touched.
+
 A JPEG has one place to state a color space: APP2 segments introduced by
 `ICC_PROFILE\0` (ICC.1:2010 Annex B.4). There is no equivalent of PNG's
 `gAMA` or `cHRM`, so a color model that arrived without a profile has nowhere

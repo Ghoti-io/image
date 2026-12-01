@@ -435,7 +435,7 @@ no PNG chunk states (a white point alone; an unnamed gamut with a curve that is
 neither a power curve nor named by H.273, when no profile can be built; see
 \ref format_png "PNG"'s *Color on save*), and of what no BMP header states
 (see \ref format_bmp "BMP"'s *Color on save*) or no TIFF tag states (see
-\ref format_tiff "TIFF"), and the model a WebP or a GIF gets no profile for; a damaged JPEG's second
+\ref format_tiff "TIFF"), and the model a WebP or a GIF gets no profile for; an Exif block whose ColorSpace could not be restated for a changed description; a damaged JPEG's second
 JFIF APP0 or Exif APP1, kept among the raw blocks, is left out (a JPEG has one
 of each, and the writer writes the document's), reported as format-specific
 metadata and as Exif; a JPEG thumbnail item changed to one no form of its

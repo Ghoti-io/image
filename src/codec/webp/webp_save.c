@@ -616,6 +616,31 @@ GIMG_NODISCARD static GIMG_Result webp_drop_stale_iccp(
   return r;
 }
 
+/**
+ * Restate the ColorSpace of @p exif, a buffer of the save's own, when the
+ * description of @p item's raster, @p raster, was changed from what the
+ * file's profile, @p iccp (or none), means.  Asked before a stale profile is
+ * dropped.
+ */
+GIMG_NODISCARD static GIMG_Result webp_restate_exif_color(
+    const GIMG_Allocator * alloc, const GIMG_Item * item,
+    const GIMG_Raster * raster, const unsigned char * iccp, size_t iccp_size,
+    unsigned char * exif, size_t exif_size) {
+  if (!exif || exif_size == 0u || !raster) {
+    return GIMG_OK;
+  }
+  const GCOL_Color_Info * info = gimg_raster_color_info_const(raster);
+  bool changed = false;
+  const GIMG_Result r = gimg_color_profile_stale(
+      alloc, item, iccp, iccp ? iccp_size : 0u, info, &changed);
+  if (r == GIMG_OK && changed &&
+      gimg_exif_color_space(
+          exif, exif_size, gimg_color_is_srgb(info), true) < 0) {
+    gimg_save_loss_note_reason(GIMG_LOSS_EXIF, GIMG_EXIF_COLOR_SPACE_UNREAD);
+  }
+  return r;
+}
+
 GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const GIMG_Save_Options * options,
     GIMG_Save_Report * report) {
@@ -863,6 +888,11 @@ GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const 
     }
     r = webp_apply_exif_policy(
         alloc, meta_policy, &exif, &exif_size, &xmp, &xmp_size);
+    if (r != GIMG_OK) {
+      goto Done;
+    }
+    r = webp_restate_exif_color(alloc, gimg_doc_item((GIMG_Doc *)doc, 0),
+        first, iccp, iccp_size, exif, exif_size);
     if (r != GIMG_OK) {
       goto Done;
     }
@@ -1154,6 +1184,11 @@ GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * d
     }
     r = webp_apply_exif_policy(
         alloc, meta_policy, &exif, &exif_size, &xmp, &xmp_size);
+    if (r != GIMG_OK) {
+      goto Done;
+    }
+    r = webp_restate_exif_color(
+        alloc, item, raster, iccp, iccp_size, exif, exif_size);
     if (r != GIMG_OK) {
       goto Done;
     }

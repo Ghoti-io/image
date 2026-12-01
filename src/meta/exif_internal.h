@@ -50,6 +50,11 @@ extern "C" {
 #define GIMG_EXIF_TAG_EXIF_IFD UINT16_C(0x8769)
 /** Interoperability IFD pointer (Exif sub-IFD). Type LONG, count 1. */
 #define GIMG_EXIF_TAG_INTEROP_IFD UINT16_C(0xA005)
+/** ColorSpace, in the Exif IFD (Exif 2.32 4.6.6): 1 is sRGB and 0xFFFF
+ * "uncalibrated"; no other value is defined. */
+#define GIMG_EXIF_TAG_COLOR_SPACE UINT16_C(0xA001)
+#define GIMG_EXIF_COLOR_SPACE_SRGB 1u
+#define GIMG_EXIF_COLOR_SPACE_UNCALIBRATED 0xFFFFu
 
 /** Compression (IFD1 thumbnail). Type SHORT; 1 = none, 6 = JPEG, 7 = TIFF
  * TechNote 2 JPEG. */
@@ -432,6 +437,27 @@ GIMG_NODISCARD GIMG_Result gimg_exif_without_ifd1(
 GIMG_NODISCARD GIMG_Result gimg_exif_with_thumbnail_of(
     const GIMG_Allocator * allocator, const void * base, size_t base_size,
     const void * built, size_t built_size, void ** out, size_t * out_size);
+
+/**
+ * @brief The Exif IFD's ColorSpace tag, restated for a colour description the
+ * caller changed: 1 when the description is sRGB, 0xFFFF otherwise.
+ *
+ * @param exif A TIFF block, with or without the "Exif\0\0" identifier.
+ * @param write false to ask only; true to write the value into @p exif, whose
+ *   size does not change.
+ * @return How many ColorSpace entries said otherwise (0 for a block with none,
+ *   or one that already says it); -1 when the block or its Exif IFD cannot be
+ *   read, or a ColorSpace entry is not one SHORT or LONG.
+ */
+int gimg_exif_color_space(
+    void * exif, size_t size, bool srgb, bool write);
+
+/** The save report's sentence for an Exif block whose ColorSpace could not be
+ * restated. */
+#define GIMG_EXIF_COLOR_SPACE_UNREAD                                           \
+  "Exif ColorSpace not updated: the raster's colour description was changed " \
+  "and the Exif block could not be read, so what it says of the colour is "   \
+  "written as it was"
 
 #ifdef __cplusplus
 } // extern "C"

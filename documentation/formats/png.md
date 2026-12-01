@@ -141,6 +141,19 @@ decoder left out of the raster's color description (an iCCP that is not a
 profile, a cHRM or gAMA it cannot use; see the recovery table): the chunk is
 the file's, and the raster never reports it as the image's color.
 
+**Exif's ColorSpace follows a changed description.** Exif's own statement of
+the colour is the ColorSpace tag (0xA001) of the Exif IFD: 1 for sRGB, 0xFFFF
+for "uncalibrated" (Exif 2.32 4.6.6). When the first frame's description is
+not what the file's colour chunks mean (as below), or, with no chunks, states
+something the file did not, a tag the eXIf block holds is set to 1 for the
+whole of sRGB and to 0xFFFF for anything else, a description that states
+nothing included; nothing else in the block changes, and a block with no tag
+gains none. An unchanged description writes the block as it was, whatever its
+tag says. A block that cannot be read is written as it was and the save report
+says "Exif ColorSpace not updated". A built document's raster that states a
+description is held to it; one that states nothing leaves the tag alone.
+Until 2026-12-01 the tag was never touched.
+
 **A description changed after the load takes their place.** The first frame's
 description is compared with the file's when its raster may not be the load's:
 `gimg_raster_set_color_info()` (or an operation that sets it) has been called

@@ -3897,6 +3897,55 @@ static void jpeg_note_tn2(jpeg_tn2_t how, const gimg_jpeg_tn2_how_t * made,
   }
 }
 
+/**
+ * Whether @p item's description, @p info, was changed from what the file's
+ * APP2 profile means (or from stating nothing, where it has none).
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_color_changed(
+    const GIMG_Allocator * alloc, const GIMG_Meta_Raw * meta_raw,
+    const GIMG_Item * item, const GCOL_Color_Info * info, bool * out_changed) {
+  *out_changed = false;
+  size_t size = 0;
+  unsigned char * raw = NULL;
+  if (meta_raw &&
+      gimg_meta_raw_get(
+          meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC, NULL, &size) == GIMG_OK &&
+      size > 0) {
+    raw = (unsigned char *)gimg_malloc(alloc, size);
+    if (!raw) {
+      return GIMG_ERR_OOM;
+    }
+  }
+  GIMG_Result r = raw ? gimg_meta_raw_get(
+                            meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC, raw, &size)
+                      : GIMG_OK;
+  if (r == GIMG_OK) {
+    // A profile from several segments is stored bare; a single segment's with
+    // its 14-byte header still in front of it.
+    size_t chunks = 0;
+    const bool split = raw &&
+        gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC_CHUNKS,
+            NULL, &chunks) == GIMG_OK &&
+        chunks >= 2;
+    const size_t skip = split ? 0u : 14u;
+    r = gimg_color_profile_stale(alloc, item,
+        raw && size > skip ? raw + skip : NULL,
+        raw && size > skip ? size - skip : 0u, info, out_changed);
+  }
+  gimg_free(alloc, raw);
+  return r;
+}
+
+/** Restate the ColorSpace of @p exif, a buffer of the save's own, when the
+ * colour description was changed. */
+static void jpeg_restate_exif_color(unsigned char * exif, size_t size,
+    bool changed, const GCOL_Color_Info * info) {
+  if (changed &&
+      gimg_exif_color_space(exif, size, gimg_color_is_srgb(info), true) < 0) {
+    gimg_save_loss_note_reason(GIMG_LOSS_EXIF, GIMG_EXIF_COLOR_SPACE_UNREAD);
+  }
+}
+
 GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const char * format_name,
     const GIMG_Save_Options * options, GIMG_Save_Report * report,
@@ -4728,6 +4777,13 @@ have_scan:;
 
     // APP1 EXIF / XMP and APP2 ICC only when policy preserves metadata
     if (policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_COMMON_ONLY) {
+      // A description changed from what the file's data means: the APP2 is
+      // stale and Exif's ColorSpace is restated.
+      bool color_changed = false;
+      r = jpeg_color_changed(alloc, meta_raw, item, out_color, &color_changed);
+      if (r != GIMG_OK) {
+        goto done;
+      }
       // APP1 Exif, and its thumbnail in IFD1: gimg_jpeg_exif_thumb_item()'s
       // item - the one that came from IFD1, or a hand-built document's second
       // item. Exif's own thumbnail, unchanged (gimg_item_holds_raw_raster())
@@ -4999,10 +5055,17 @@ have_scan:;
               "the Exif thumbnail writer does not take) was left out");
         }
         if (r == GIMG_OK && write_prefixless) {
+          jpeg_restate_exif_color(
+              exif_buf, raw_exif_size, color_changed, out_color);
           r = jpeg_write_app_segment(stream, GIMG_JPEG_MARKER_APP1, exif_buf,
               raw_exif_size, &report->bytes_written);
         }
         else if (r == GIMG_OK && to_write) {
+          // A block built here for a thumbnail alone has no ColorSpace.
+          if (have_exif_raw) {
+            jpeg_restate_exif_color(
+                to_write, to_write_size, color_changed, out_color);
+          }
           const size_t n = sizeof(exif_prefix) + to_write_size;
           unsigned char * payload = (unsigned char *)gimg_malloc(alloc, n);
           if (!payload) {
@@ -5111,41 +5174,13 @@ have_scan:;
       // description is still what their profile means. Once it has been
       // changed they are stale, and the raster's own is written instead.
       bool wrote_icc_from_raw = false;
-      bool icc_stale = false;
       size_t raw_icc_size = 0;
-      size_t chunks_size = 0;
-      const bool split = meta_raw &&
-          gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC_CHUNKS,
-              NULL, &chunks_size) == GIMG_OK &&
-          chunks_size >= 2;
-      if (meta_raw &&
+      const bool icc_stale = color_changed && meta_raw &&
           gimg_meta_raw_get(meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC, NULL,
               &raw_icc_size) == GIMG_OK &&
-          raw_icc_size > 0) {
-        unsigned char * raw_icc =
-            (unsigned char *)gimg_malloc(alloc, raw_icc_size);
-        if (!raw_icc) {
-          r = GIMG_ERR_OOM;
-          goto done;
-        }
-        r = gimg_meta_raw_get(
-            meta_raw, "jpeg", GIMG_JPEG_RAW_APP2_ICC, raw_icc, &raw_icc_size);
-        if (r == GIMG_OK) {
-          // A profile from several segments is stored bare; a single
-          // segment's with its 14-byte header still in front of it.
-          const size_t skip = split ? 0u : 14u;
-          r = gimg_color_profile_stale(alloc, item,
-              raw_icc_size > skip ? raw_icc + skip : NULL,
-              raw_icc_size > skip ? raw_icc_size - skip : 0u, out_color,
-              &icc_stale);
-        }
-        gimg_free(alloc, raw_icc);
-        if (r != GIMG_OK) {
-          goto done;
-        }
-        if (icc_stale && !gimg_color_states_anything(out_color)) {
-          gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_COLOR_STALE_DROPPED);
-        }
+          raw_icc_size > 0;
+      if (icc_stale && !gimg_color_states_anything(out_color)) {
+        gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_COLOR_STALE_DROPPED);
       }
       size_t icc_chunks_size = 0;
       if (!icc_stale && meta_raw &&

@@ -2912,6 +2912,30 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
     }
     color_stale = !same;
   }
+  // Exif says what the colour is too (ColorSpace), so a description changed
+  // from what the file's data means restates it, whether or not the file had
+  // colour chunks.  A document no PNG was loaded into is judged as a JPEG's
+  // with no profile is.
+  bool exif_color_changed = false;
+  if (color_edited) {
+    if (state) {
+      bool same = false;
+      r = gimg_png_color_chunks_say(state,
+          gimg_alloc_or_default(codec->allocator),
+          doc->has_load_limits ? &doc->load_limits : NULL,
+          &color_info_for_save, &same);
+      exif_color_changed = !same;
+    }
+    else {
+      r = gimg_color_profile_stale(gimg_alloc_or_default(codec->allocator),
+          item, NULL, 0u, &color_info_for_save, &exif_color_changed);
+    }
+    if (r != GIMG_OK) {
+      gimg_free(gimg_alloc_or_default(codec->allocator), zlib_buf);
+      return r;
+    }
+  }
+  const bool exif_srgb = gimg_color_is_srgb(&color_info_for_save);
   // mDCV goes only beside a cICP (11.3.2.7), and describes the content that
   // cICP does: it stays while the file's cICP is what is written.
   const gimg_png_ancillary_t * cicp_in = png_chunk_of(state, GIMG_PNG_cICP);
@@ -3104,6 +3128,24 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
             chunk_payload = modified;
             chunk_size = modified_size;
           }
+          if (exif_color_changed) {
+            // Asked of a copy only when there is something to write.
+            if (!modified) {
+              modified = gimg_malloc(alloc, chunk_size);
+              if (!modified) {
+                gimg_free(alloc, zlib_buf);
+                return GIMG_ERR_OOM;
+              }
+              memcpy(modified, chunk_payload, chunk_size);
+              modified_size = chunk_size;
+              chunk_payload = modified;
+            }
+            if (gimg_exif_color_space(modified, chunk_size, exif_srgb, true) <
+                0) {
+              gimg_save_loss_note_reason(
+                  GIMG_LOSS_EXIF, GIMG_EXIF_COLOR_SPACE_UNREAD);
+            }
+          }
         }
         // Only hIST reaches this in this loop: bKGD was continued above,
         // because here the document owns the background and the chunk is
@@ -3291,6 +3333,13 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
                 if (modified) {
                   to_write = modified;
                   to_write_size = modified_size;
+                }
+                // Both buffers are this save's own.
+                if (exif_color_changed &&
+                    gimg_exif_color_space(
+                        to_write, to_write_size, exif_srgb, true) < 0) {
+                  gimg_save_loss_note_reason(
+                      GIMG_LOSS_EXIF, GIMG_EXIF_COLOR_SPACE_UNREAD);
                 }
                 r = gimg_png_write_chunk(
                     stream, GIMG_PNG_eXIf, to_write, to_write_size);

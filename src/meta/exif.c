@@ -338,6 +338,73 @@ static uint64_t exif_relocate_strips(const unsigned char * buf, size_t size,
   return bytes;
 }
 
+int gimg_exif_color_space(void * exif, size_t size, bool srgb, bool write) {
+  unsigned char * buf = (unsigned char *)exif;
+  if (buf && size > 6u && memcmp(buf, "Exif\0\0", 6u) == 0) {
+    buf += 6u;
+    size -= 6u;
+  }
+  int le = 0;
+  if (!buf || size < GIMG_EXIF_MIN_SIZE || !exif_read_header(buf, &le)) {
+    return -1;
+  }
+  const uint32_t ifd0 = read_u32(buf + 4, le);
+  if (!exif_region_fits(ifd0, 2u, size)) {
+    return -1;
+  }
+  const uint16_t n0 = read_u16(buf + ifd0, le);
+  if (!exif_region_fits(ifd0, 2u + (uint64_t)n0 * 12u, size)) {
+    return -1;
+  }
+  const uint32_t want =
+      srgb ? GIMG_EXIF_COLOR_SPACE_SRGB : GIMG_EXIF_COLOR_SPACE_UNCALIBRATED;
+  int wrong = 0;
+  for (uint16_t i = 0; i < n0; i++) {
+    const size_t at = ifd0 + 2u + (size_t)i * 12u;
+    if (read_u16(buf + at, le) != GIMG_EXIF_TAG_EXIF_IFD) {
+      continue;
+    }
+    // The pointer is LONG, or TIFF's IFD type (13), or a SHORT.
+    const uint16_t type = read_u16(buf + at + 2, le);
+    const uint32_t sub = type == GIMG_EXIF_TYPE_SHORT
+        ? read_u16(buf + at + 8, le)
+        : read_u32(buf + at + 8, le);
+    if (!exif_region_fits(sub, 2u, size)) {
+      return -1;
+    }
+    const uint16_t n = read_u16(buf + sub, le);
+    if (!exif_region_fits(sub, 2u + (uint64_t)n * 12u, size)) {
+      return -1;
+    }
+    for (uint16_t k = 0; k < n; k++) {
+      unsigned char * e = buf + sub + 2u + (size_t)k * 12u;
+      if (read_u16(e, le) != GIMG_EXIF_TAG_COLOR_SPACE) {
+        continue;
+      }
+      const uint16_t t = read_u16(e + 2, le);
+      if (read_u32(e + 4, le) != 1u ||
+          (t != GIMG_EXIF_TYPE_SHORT && t != GIMG_EXIF_TYPE_LONG)) {
+        return -1;
+      }
+      const uint32_t is = t == GIMG_EXIF_TYPE_SHORT ? read_u16(e + 8, le)
+                                                    : read_u32(e + 8, le);
+      if (is == want) {
+        continue;
+      }
+      wrong++;
+      if (write) {
+        if (t == GIMG_EXIF_TYPE_SHORT) {
+          write_u16(e + 8, (uint16_t)want, le);
+        }
+        else {
+          write_u32(e + 8, want, le);
+        }
+      }
+    }
+  }
+  return wrong;
+}
+
 GIMG_NODISCARD GIMG_Result gimg_exif_strip_gps(const GIMG_Allocator * allocator,
     const void * exif, size_t size, void ** out, size_t * out_size) {
   if (!exif || !out || !out_size) {
