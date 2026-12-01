@@ -69,6 +69,14 @@ struct GIMG_Raster {
    * none. Atomic: readers on several threads may each ask for the writable
    * pointer, and a plain count would be a data race. */
   GCU_Atomic_Size generation;
+  /** The document and item whose coded data a decode made this raster from,
+   * and the generation it had then; `decoded_from` is that load's serial,
+   * or 0 for a raster no decode of a loaded document made. A copy does not
+   * take them. A writer that must know whether a document's pixels are still
+   * the file's (a PNG's cLLI) asks gimg_item_holds_decode(). */
+  size_t decoded_from;
+  size_t decoded_item;
+  size_t decoded_generation;
 };
 
 /** The raster's generation (see GIMG_Raster.generation); 0 for NULL. */

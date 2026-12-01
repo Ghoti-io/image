@@ -22,7 +22,8 @@
  * @file
  *
  * PNG's rules about how often a chunk may appear and where (PNG 5.6, Table 7),
- * and where a PNG editor puts what it copies (14.2).
+ * where a PNG editor puts what it copies (14.2), and what an edit makes of
+ * cLLI.
  *
  * The readings pinned here were measured on files of the same shapes with
  * libpng 1.6.48 (through ImageMagick 7.1.1-43 and netpbm), image-rs and
@@ -46,6 +47,7 @@
 #include <ghoti.io/image/core.h>
 #include <ghoti.io/image/doc.h>
 #include <ghoti.io/image/meta.h>
+#include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/raster.h>
 #include <ghoti.io/image/stream.h>
 #include <gtest/gtest.h>
@@ -854,6 +856,173 @@ TEST(PngChunkRules, AnUnknownChunkStaysAfterIdatInAnAnimation) {
   const Loaded l = load(f);
   const std::string order = types(save(l.doc).chunks);
   EXPECT_EQ(order, "IHDR prVt acTL fcTL IDAT fcTL fdAT miDd poSt IEND");
+}
+
+// ---------------------------------------------------------------------------
+// cLLI states what the pixels are (11.3.2.8); mDCV what they were made on.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+const Chunk kCicp = cicp(9, 16);
+
+Bytes hdr_still() {
+  return png({ihdr(2), kCicp, mdcv(40000000), clli(10000000), kRgbIdat,
+      kIend});
+}
+
+Bytes hdr_animation() {
+  return png({ihdr(2), kCicp, mdcv(40000000), clli(10000000), actl(2),
+      fctl(0), kRgbIdat, fctl(1), fdat(2, rgb_data(0, 255, 0)), kIend});
+}
+
+void expect_kept(const GIMG_Doc * doc) {
+  for (GIMG_Meta_Policy policy :
+      {GIMG_META_PRESERVE_ALL, GIMG_META_KEEP_RAW_ONLY}) {
+    const Saved s = save(doc, policy);
+    ASSERT_EQ(s.result, GIMG_OK);
+    EXPECT_EQ(all_of(s.chunks, "cLLI"),
+        std::vector<Bytes>{clli(10000000).data});
+    EXPECT_EQ(
+        all_of(s.chunks, "mDCV"), std::vector<Bytes>{mdcv(40000000).data});
+    for (const std::string & said : s.said) {
+      EXPECT_EQ(said.find("cLLI"), std::string::npos) << said;
+    }
+  }
+}
+
+void expect_dropped(const GIMG_Doc * doc) {
+  for (GIMG_Meta_Policy policy : {GIMG_META_PRESERVE_ALL,
+           GIMG_META_STRIP_GPS, GIMG_META_NORMALIZE_EXIF,
+           GIMG_META_KEEP_RAW_ONLY}) {
+    SCOPED_TRACE((int)policy);
+    const Saved s = save(doc, policy);
+    ASSERT_EQ(s.result, GIMG_OK);
+    EXPECT_TRUE(all_of(s.chunks, "cLLI").empty()) << types(s.chunks);
+    EXPECT_EQ(
+        all_of(s.chunks, "mDCV"), std::vector<Bytes>{mdcv(40000000).data});
+    size_t reported = 0;
+    for (const std::string & said : s.said) {
+      reported += said.find("Format-specific metadata dropped: cLLI") == 0;
+    }
+    EXPECT_EQ(reported, 1u);
+  }
+}
+
+GIMG_Raster * decoded(GIMG_Doc * doc, size_t i) {
+  GIMG_Raster * r = nullptr;
+  EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, i), nullptr, &r), GIMG_OK);
+  return r;
+}
+
+void attach(GIMG_Doc * doc, size_t i, GIMG_Raster * r) {
+  EXPECT_EQ(gimg_item_set_raster(gimg_doc_item(doc, i), r), GIMG_OK);
+}
+
+} // namespace
+
+TEST(PngContentLight, UnchangedPixelsKeepIt) {
+  expect_kept(load(hdr_still()).doc);
+  expect_kept(load(hdr_animation()).doc);
+  {
+    const Loaded l = load(hdr_still());
+    ASSERT_EQ(gimg_item_ensure_decoded(gimg_doc_item(l.doc, 0), nullptr),
+        GIMG_OK);
+    // Reading the pixels changes nothing, and neither does saving.
+    ASSERT_NE(gimg_raster_pixels_const(
+                  gimg_item_raster(gimg_doc_item(l.doc, 0))),
+        nullptr);
+    expect_kept(l.doc);
+    expect_kept(l.doc);
+  }
+  {
+    const Loaded l = load(hdr_animation());
+    for (size_t i = 0; i < 2; i++) {
+      attach(l.doc, i, decoded(l.doc, i));
+    }
+    expect_kept(l.doc);
+  }
+}
+
+TEST(PngContentLight, ChangedPixelsDropIt) {
+  {
+    SCOPED_TRACE("written through the raster the item holds");
+    const Loaded l = load(hdr_still());
+    ASSERT_EQ(gimg_item_ensure_decoded(gimg_doc_item(l.doc, 0), nullptr),
+        GIMG_OK);
+    *(uint8_t *)gimg_raster_pixels(
+        gimg_item_raster(gimg_doc_item(l.doc, 0))) = 1;
+    expect_dropped(l.doc);
+  }
+  {
+    SCOPED_TRACE("edited between the decode and the attach");
+    const Loaded l = load(hdr_still());
+    GIMG_Raster * r = decoded(l.doc, 0);
+    *(uint8_t *)gimg_raster_pixels(r) = 1;
+    attach(l.doc, 0, r);
+    expect_dropped(l.doc);
+  }
+  {
+    SCOPED_TRACE("another color description over the same samples");
+    const Loaded l = load(hdr_still());
+    GIMG_Raster * r = decoded(l.doc, 0);
+    GCOL_Color_Info info = *gimg_raster_color_info_const(r);
+    info.transfer = GCOL_TRANSFER_SRGB;
+    ASSERT_EQ(gimg_raster_set_color_info(r, &info), GIMG_OK);
+    attach(l.doc, 0, r);
+    expect_dropped(l.doc);
+  }
+  {
+    SCOPED_TRACE("a raster of the caller's own");
+    const Loaded l = load(hdr_still());
+    GIMG_Raster * from = decoded(l.doc, 0);
+    GIMG_Raster * mine = nullptr;
+    ASSERT_EQ(gimg_raster_copy(from, &mine), GIMG_OK);
+    gimg_raster_destroy(from);
+    attach(l.doc, 0, mine);
+    expect_dropped(l.doc);
+  }
+  {
+    SCOPED_TRACE("another document's decode");
+    const Loaded other = load(hdr_still());
+    const Loaded l = load(hdr_still());
+    attach(l.doc, 0, decoded(other.doc, 0));
+    expect_dropped(l.doc);
+  }
+  {
+    SCOPED_TRACE("one frame of two changed");
+    const Loaded l = load(hdr_animation());
+    GIMG_Raster * r = decoded(l.doc, 1);
+    *(uint8_t *)gimg_raster_pixels(r) = 1;
+    attach(l.doc, 1, r);
+    expect_dropped(l.doc);
+  }
+  {
+    SCOPED_TRACE("a frame showing another frame");
+    const Loaded l = load(hdr_animation());
+    attach(l.doc, 0, decoded(l.doc, 1));
+    expect_dropped(l.doc);
+  }
+  {
+    SCOPED_TRACE("a frame removed");
+    const Loaded l = load(hdr_animation());
+    ASSERT_EQ(gimg_doc_set_item_count(l.doc, 1), GIMG_OK);
+    expect_dropped(l.doc);
+  }
+  {
+    SCOPED_TRACE("premultiplied");
+    const Bytes f = png({ihdr(6), kCicp, mdcv(40000000), clli(10000000),
+        {"IDAT", zlib_stored({0, 9, 9, 9, 128, 9, 9, 9, 128, 0, 9, 9, 9, 128,
+                     9, 9, 9, 128})},
+        kIend});
+    const Loaded l = load(f);
+    ASSERT_EQ(gimg_item_ensure_decoded(gimg_doc_item(l.doc, 0), nullptr),
+        GIMG_OK);
+    ASSERT_EQ(gimg_alpha_premultiply(
+                  gimg_item_raster(gimg_doc_item(l.doc, 0))),
+        GIMG_OK);
+    expect_dropped(l.doc);
+  }
 }
 
 TEST(PngChunkRules, ValuesNoFieldDefinesAreRefused) {

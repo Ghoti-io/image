@@ -390,8 +390,11 @@ GIMG_API GIMG_Raster_Ownership gimg_raster_ownership(
  * see what it is used for, so the call counts as a change to the raster: a
  * loaded JPEG's thumbnail item whose raster it was called on is written from
  * the raster by a JPEG save, not as the file's own bytes (see the JPEG
- * format page, "Saving thumbnails"). To read pixels, use
- * gimg_raster_pixels_const(), which changes nothing.
+ * format page, "Saving thumbnails"). Likewise a PNG save leaves out cLLI,
+ * which states the light levels of the pixels the file arrived with, once a
+ * frame's raster has been changed (see the PNG format page, "cLLI after an
+ * edit"). To read pixels, use gimg_raster_pixels_const(), which changes
+ * nothing.
  */
 GIMG_API void * gimg_raster_pixels(GIMG_Raster * raster);
 GIMG_API const void * gimg_raster_pixels_const(const GIMG_Raster * raster);

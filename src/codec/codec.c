@@ -31,6 +31,7 @@
 #include <ghoti.io/image/meta.h>
 #include <ghoti.io/image/ops.h>
 #include <ghoti.io/image/stream.h>
+#include <ghoti.io/cutil/atomic.h>
 #include <string.h>
 
 #include "../container/doc_internal.h"
@@ -316,6 +317,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_probe(
   return GIMG_OK;
 }
 
+/** Loads made so far, for GIMG_Doc.load_serial.  Zero-initialized storage is
+ * the initial count. */
+static GCU_Atomic_Size gimg_loads;
+
 GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     const GIMG_Load_Options * options, GIMG_Diagnostics * diagnostics,
     GIMG_Doc ** out_doc) {
@@ -447,6 +452,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_load(GIMG_Stream * stream,
     // Every item the codec made holds coded data it can decode; one the
     // caller adds afterwards does not (see gimg_item_decode()).
     (*out_doc)->coded_item_count = (*out_doc)->item_count;
+    // Never 0 again after the first: 0 means no load.
+    (*out_doc)->load_serial = gcu_atomic_size_fetch_add(&gimg_loads, 1u) + 1u;
   }
   return r;
 }
@@ -1057,6 +1064,7 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_item_decode(const GIMG_Item * item,
     }
     return r;
   }
+  gimg_raster_note_decode(*out_raster, item);
   return GIMG_OK;
 }
 

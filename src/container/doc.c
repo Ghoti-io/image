@@ -495,6 +495,29 @@ void gimg_item_adopt_raster(GIMG_Item * item, GIMG_Raster * raster) {
   }
 }
 
+void gimg_raster_note_decode(GIMG_Raster * raster, const GIMG_Item * item) {
+  if (!raster || !item || !item->doc) {
+    return;
+  }
+  raster->decoded_from = item->doc->load_serial;
+  raster->decoded_item = item->index;
+  raster->decoded_generation = gimg_raster_generation(raster);
+}
+
+bool gimg_item_holds_decode(const GIMG_Item * item) {
+  if (!item || !item->doc) {
+    return false;
+  }
+  const GIMG_Doc * doc = item->doc;
+  const GIMG_Raster * raster = item->raster;
+  if (!raster) {
+    return doc->coded_item_count == 0u || item->index < doc->coded_item_count;
+  }
+  return doc->load_serial != 0u && raster->decoded_from == doc->load_serial &&
+      raster->decoded_item == item->index &&
+      gimg_raster_generation(raster) == raster->decoded_generation;
+}
+
 void gimg_item_mark_raw_raster(GIMG_Item * item) {
   if (!item) {
     return;

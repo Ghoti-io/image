@@ -1005,6 +1005,32 @@ static bool png_chunk_stays_after_idat(const gimg_png_ancillary_t * chunk) {
       png_chunk_may_be_copied(chunk->type);
 }
 
+/**
+ * Whether the document's pixels are still those of the file it was loaded
+ * from: the frames it had, each with no raster or with a decode of itself that
+ * nothing has changed since.
+ */
+static bool png_pixels_as_loaded(
+    const GIMG_Doc * doc, const gimg_png_doc_state_t * state) {
+  const size_t loaded = state->is_apng ? state->frame_count : 1u;
+  const size_t count = gimg_doc_item_count(doc);
+  if (count != loaded) {
+    return false;
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (!gimg_item_holds_decode(gimg_doc_item((GIMG_Doc *)doc, i))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The save report's sentence for a cLLI not copied. */
+static const char * const png_msg_clli_stale =
+    "Format-specific metadata dropped: cLLI states the light levels of the "
+    "pixels the file arrived with, and the pixels or their color description "
+    "have been changed or may have been";
+
 static bool gimg_png_chunk_is_known_semantic(gimg_png_chunk_type_t t) {
   return t == GIMG_PNG_iCCP || t == GIMG_PNG_sRGB || t == GIMG_PNG_gAMA ||
       t == GIMG_PNG_cHRM || t == GIMG_PNG_eXIf || t == GIMG_PNG_tEXt ||
@@ -2635,6 +2661,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
 
   GIMG_Meta_Policy policy =
       options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
+  const bool pixels_as_loaded = state && png_pixels_as_loaded(doc, state);
 
   if (policy == GIMG_META_KEEP_COMMON_ONLY) {
     // A resolution is common metadata, so this policy keeps it (11.3.4.3).
@@ -2683,6 +2710,13 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
         }
         if (!png_chunk_may_be_copied(t) ||
             png_chunk_stays_after_idat(&state->ancillary[i])) {
+          continue;
+        }
+        // cLLI is measured from the pixels (11.3.2.8), so one an edit has
+        // outrun would state levels the image does not have. mDCV describes
+        // the mastering display, which no edit changes.
+        if (t == GIMG_PNG_cLLI && !pixels_as_loaded) {
+          gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, png_msg_clli_stale);
           continue;
         }
         if (policy == GIMG_META_STRIP_GPS &&
@@ -3054,6 +3088,10 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       }
       if (gimg_png_chunk_is_known_semantic(t) || !png_chunk_may_be_copied(t) ||
           png_chunk_stays_after_idat(&state->ancillary[i])) {
+        continue;
+      }
+      if (t == GIMG_PNG_cLLI && !pixels_as_loaded) {
+        gimg_save_loss_note_reason(GIMG_LOSS_NATIVE, png_msg_clli_stale);
         continue;
       }
       // Same color-type dependence as above: these three reach this policy

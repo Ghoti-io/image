@@ -474,6 +474,9 @@ GIMG_NODISCARD static GIMG_Result raster_build(const GIMG_Allocator * allocator,
   r->color_icc_linked_path_owned = NULL;
   r->attached = false;
   gcu_atomic_size_init(&r->generation, 0u);
+  r->decoded_from = 0u;
+  r->decoded_item = 0u;
+  r->decoded_generation = 0u;
 
   if (plan->ownership == GIMG_RASTER_OWNED) {
     if (plan->buffer) {

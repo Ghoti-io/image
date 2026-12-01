@@ -79,6 +79,16 @@ struct GIMG_Item {
   size_t raw_generation;
 };
 
+/** Stamp a raster gimg_item_decode() has just made as @p item's decode, as
+ * it stands (GIMG_Raster.decoded_from). */
+void gimg_raster_note_decode(GIMG_Raster * raster, const GIMG_Item * item);
+
+/** Whether @p item's pixels are still those of its coded data: it holds no
+ * raster, or the raster is a decode of this item, unchanged since. False for
+ * a raster made any other way, for one changed or even asked for its writable
+ * pointer since, and for an item with nothing coded behind it and no raster. */
+bool gimg_item_holds_decode(const GIMG_Item * item);
+
 /** Note that the item's raster is, as it stands, what the file's bytes for
  * it hold (GIMG_Item.raw_raster). */
 void gimg_item_mark_raw_raster(GIMG_Item * item);
@@ -135,6 +145,11 @@ struct GIMG_Doc {
    * stream, a thumbnail), which only ever decodes what it made. A count is
    * never zero once recorded, since a document always has an item. */
   size_t coded_item_count;
+  /** A number no other load of this process was given, set by
+   * gimg_doc_load(); 0 for a document built, copied, or loaded by a codec for
+   * its own use. It is how a decoded raster names its document without
+   * holding a pointer that could be reused. */
+  size_t load_serial;
   void * codec_private; ///< Format-specific state; owned and freed by codec.
   GIMG_Meta_Raw *
       meta_raw; ///< Optional raw metadata (eXIf, etc.); owned by doc.
