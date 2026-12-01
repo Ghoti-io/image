@@ -62,7 +62,8 @@ allocator, and a refusal there was `GIMG_ERR_CORRUPT`; the encoder's was
 - **Graphic Control Extension** (89a 23): delay, disposal method, and the
   transparency flag with its colour index.
 - **Application Extension** (89a 26): the NETSCAPE2.0 and ANIMEXTS1.0 loop
-  counts, reported through `gimg_doc_loop_count()`.
+  counts, reported through `gimg_doc_loop_count()`, and an ICCRGBG1 ICC
+  profile (ICC.1:2010 Annex B.5; see "Colour" below).
 - **Comment Extension** (89a 24): every one a file carries, kept rather than
   walked past. See "Comments" below.
 - **Plain Text** (89a 25) is walked past by its sub-block chain rather than
@@ -131,7 +132,26 @@ copes with. A reader that assumes ASCII will see the encoded bytes. This is
 stated on `gimg_meta_common_set_description()` too, so a caller meets it
 before writing rather than after.
 
-**What a GIF cannot carry.** The comment extensions are the only metadata a GIF holds, written from the raw block under the format id `"gif"` (every comment) or from the description. Exif, XMP, the ICC profile, the resolution, text fields and the other formats' blocks have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). The loop count and the frame delays are written for any document. A thumbnail, level or alternate item is written as a frame, which is reported as its role being dropped. The background color and the pixel aspect ratio are written under every policy; a background the Global Color Table has no room for (or no table to hold), and a ratio outside the byte's 16/64 to 270/64, are reported. The writer chooses each frame's disposal for the rectangles it writes, so an item whose own disposal is not the one written is reported, and GIF has no blend operation.
+**Colour.** GIF89a states no colour space. ICC.1:2010 Annex B.5 (informative)
+gives one: an Application Extension whose identifier is "ICCRGBG1" and
+authentication code "012", holding the whole profile as its data in sub-blocks
+of at most 255 bytes. ImageMagick 7.1.1-43 writes exactly that and reads it,
+ExifTool 13.25 reads it, and Pillow 11.1.0 keeps it as an extension it does not
+interpret (its pixels are the same). The reader takes the first such extension
+whose data is a profile a transform could use and puts it on every decoded
+frame; one that is not is left out with a load warning, as a damaged profile is
+in every other codec. The writer writes the first frame's profile there before
+any image block, or, for a colour model the raster states without one, a
+profile built for it (`gimg_color_icc_synthesize()`, read back and used only
+when it states the raster's model), under every policy but
+`GIMG_META_DROP_ALL` and `GIMG_META_KEEP_RAW_ONLY`. A model no profile can be
+built for (Display P3 as of 2026-11-30, BT.709's curve, PQ, half a model) is
+reported once, *"Color description dropped: a GIF states color only as an ICC
+profile in an ICCRGBG1 extension ..."*. Until 2026-11-30 a profile was reported
+dropped and a model left out in silence. One profile describes the file, so a
+later frame stating another colour model is written under the first frame's.
+
+**What a GIF cannot carry.** The comment extensions are the only metadata a GIF holds, written from the raw block under the format id `"gif"` (every comment) or from the description. Exif, XMP, the resolution, text fields and the other formats' blocks have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). The loop count and the frame delays are written for any document. A thumbnail, level or alternate item is written as a frame, which is reported as its role being dropped. The background color and the pixel aspect ratio are written under every policy; a background the Global Color Table has no room for (or no table to hold), and a ratio outside the byte's 16/64 to 270/64, are reported. The writer chooses each frame's disposal for the rectangles it writes, so an item whose own disposal is not the one written is reported, and GIF has no blend operation.
 
 ### How many times to play
 
@@ -515,7 +535,7 @@ no table of their own.
 | Interlace | Four-pass, decoded and written | — |
 | Image geometry | Any position and size within a 65535 canvas | Zero width or height &rarr; `GIMG_ERR_CORRUPT` |
 | Graphic Control Extension | Delay, disposal 0–3, transparent index | A block length other than 4, or an unterminated one &rarr; `GIMG_ERR_CORRUPT` |
-| Application Extension | NETSCAPE2.0 and ANIMEXTS1.0 loop counts | Others walked past |
+| Application Extension | NETSCAPE2.0 and ANIMEXTS1.0 loop counts; ICCRGBG1 "012", an ICC profile (ICC.1:2010 Annex B.5), read onto every frame and written | Others walked past; an ICCRGBG1 extension holding no usable profile is left out with a warning |
 | Comment Extension | All of them read and written; the first normalized into the common description | Text that is not 7-bit ASCII is kept raw but not normalized |
 | Plain Text | Walked past | Never rendered — see below |
 | Trailer | Read; a file that ends without one keeps the frames already read | — |

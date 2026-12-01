@@ -808,10 +808,11 @@ TEST(MetaLossReport, ADocumentOfOnlyWhatTheFormatKeepsWarnsOfNothing) {
   gif.gif = true;
   doc = make_doc(gif);
   const Saved g = save(doc, "gif", GIMG_META_PRESERVE_ALL, true);
-  // The profile and the resolution are all a GIF has no place for here.
+  // The resolution is all a GIF has no place for here: the profile goes in
+  // an ICCRGBG1 extension (ICC.1:2010 Annex B.5), which it used to report
+  // dropped.
   EXPECT_EQ(g.warnings,
       (std::vector<std::string>{
-          "ICC profile dropped: the GIF format has no ICC profile",
           "Resolution dropped: the GIF format has no resolution"}));
   gimg_doc_destroy(doc);
 }
@@ -866,7 +867,6 @@ TEST(MetaLossReport, WhatEveryWriterSaysOfADocumentThatCarriesEverything) {
       {
           "Exif dropped: the GIF format has no Exif",
           "XMP dropped: the GIF format has no XMP",
-          "ICC profile dropped: the GIF format has no ICC profile",
           "Resolution dropped: the GIF format has no resolution",
           "Additional comments dropped: the GIF writer carries only comments that arrived in GIF form",
           "Text fields dropped: the GIF writer does not write it",

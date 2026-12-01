@@ -77,6 +77,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_save_internal.h"
 #include "../../core/safe_math_internal.h"
 #include "../codec_internal.h"
 #include "../shared/gcomp_alloc_internal.h"
@@ -919,6 +920,73 @@ GIMG_NODISCARD static GIMG_Result gif_write_comment(
   return gif_write_sub_blocks(stream, text, len);
 }
 
+/** The sentence for a colour model no profile could be built for. */
+#define GIMG_GIF_MODEL_NO_PROFILE                                             \
+  "Color description dropped: a GIF states color only as an ICC profile in " \
+  "an ICCRGBG1 extension, and none could be built from what the raster "    \
+  "states of its gamut and transfer function"
+
+/**
+ * Write the first frame's ICC profile as an ICCRGBG1 Application Extension
+ * (ICC.1:2010 Annex B.5: identifier "ICCRGBG1", authentication code "012",
+ * the whole profile as the extension's data, in sub-blocks of at most 255
+ * bytes), or one built for the colour model it states without one
+ * (gimg_color_icc_synthesize(), read back and used only when it states the
+ * raster's model). A model no profile can be built for is reported.
+ *
+ * GIF89a itself has no colour statement, and this writer used to report every
+ * profile dropped and every model left out in silence; ImageMagick writes and
+ * reads this extension and ExifTool reads it, so it is the GIF's form for one.
+ * Written under the policies that keep colour, as the other writers do:
+ * GIMG_META_DROP_ALL and GIMG_META_KEEP_RAW_ONLY leave it out.
+ */
+GIMG_NODISCARD static GIMG_Result gif_write_profile(GIMG_Stream * stream,
+    const GIMG_Allocator * alloc, const GIMG_Raster * raster,
+    const GIMG_Save_Options * options) {
+  const GIMG_Meta_Policy policy =
+      options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
+  if (!ci || policy == GIMG_META_DROP_ALL ||
+      policy == GIMG_META_KEEP_RAW_ONLY) {
+    return GIMG_OK;
+  }
+  const unsigned char * profile = (const unsigned char *)ci->icc_bytes;
+  size_t size = ci->icc_size;
+  void * built = NULL;
+  if (!profile || size == 0u) {
+    if (!gimg_color_states_model(ci)) {
+      return GIMG_OK;
+    }
+    const GIMG_Result br = gimg_color_icc_synthesize(alloc, ci, &built, &size);
+    if (br != GIMG_OK) {
+      return br;
+    }
+    if (!built) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_GIF_MODEL_NO_PROFILE);
+      return GIMG_OK;
+    }
+    profile = (const unsigned char *)built;
+  }
+  static const unsigned char head[14] = {0x21u, 0xFFu, 0x0Bu, 'I', 'C', 'C',
+      'R', 'G', 'B', 'G', '1', '0', '1', '2'};
+  GIMG_Result r = gif_write(stream, head, sizeof(head));
+  for (size_t at = 0; r == GIMG_OK && at < size;) {
+    const size_t take = size - at < 255u ? size - at : 255u;
+    const unsigned char len = (unsigned char)take;
+    r = gif_write(stream, &len, 1u);
+    if (r == GIMG_OK) {
+      r = gif_write(stream, profile + at, take);
+    }
+    at += take;
+  }
+  if (r == GIMG_OK) {
+    const unsigned char end = 0u;
+    r = gif_write(stream, &end, 1u);
+  }
+  gimg_free(alloc, built);
+  return r;
+}
+
 /**
  * Write the document's comments, before the first image (89a 24 places no
  * constraint; every writer puts them here and a reader looking for a
@@ -1486,11 +1554,13 @@ GIMG_NODISCARD static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_D
         }
       }
       if (i == 0u) {
-        // GIF has no place for a profile, so the first frame's is a loss the
-        // save report names (the policies that ask to drop it filter it out).
-        const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
-        if (ci && ci->icc_bytes && ci->icc_size > 0u) {
-          gimg_save_loss_note(GIMG_LOSS_ICC);
+        // The first frame's colour, before any image block is written.
+        r = gif_write_profile(stream, alloc, raster, options);
+        if (r != GIMG_OK) {
+          if (owned) {
+            gimg_raster_destroy(raster);
+          }
+          goto done;
         }
       }
 

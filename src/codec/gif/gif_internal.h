@@ -87,6 +87,9 @@ extern const unsigned char gimg_gif_signature[GIMG_GIF_SIGNATURE_LEN];
 #define GIMG_GIF_EXT_GRAPHIC_CONTROL 0xF9u ///< Graphic Control Extension.
 #define GIMG_GIF_EXT_COMMENT 0xFEu      ///< Comment Extension.
 #define GIMG_GIF_EXT_APPLICATION 0xFFu  ///< Application Extension.
+/** The Application Identifier and Authentication Code of the extension that
+ * carries an ICC profile (ICC.1:2010 Annex B.5). */
+#define GIMG_GIF_ICC_APPLICATION "ICCRGBG1012"
 /** @} */
 
 /**
@@ -202,6 +205,12 @@ typedef struct {
 
   bool has_loop;      ///< A NETSCAPE2.0 Application Extension was seen.
   uint16_t loop_count; ///< Its repeat count; 0 means forever.
+
+  /** The ICC profile an ICCRGBG1 Application Extension carried (ICC.1:2010
+   * Annex B.5), owned, or NULL: the first such extension holding a usable
+   * profile. It describes every frame, and every decoded raster carries it. */
+  unsigned char * icc;
+  size_t icc_size; ///< Length of `icc`.
 
   gimg_gif_frame_t * frames; ///< One per image block, in stream order.
   size_t frame_count;        ///< Length of `frames`.

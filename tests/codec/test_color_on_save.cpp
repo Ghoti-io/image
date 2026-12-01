@@ -154,7 +154,9 @@ std::vector<Desc> every_description() {
   return out;
 }
 
-/** A 16x16 raster of @p format stating @p ci, or null if the setter refused. */
+/** A 16x16 raster of @p format stating @p ci, or null if the setter refused.
+ * Mid-grey and, for RGBA8, opaque: every writer here takes it (a GIF has no
+ * partial alpha). */
 GIMG_Raster * raster_stating(
     const GCOL_Color_Info & ci, const GIMG_Pixel_Format * format) {
   GIMG_Raster * raster = nullptr;
@@ -164,6 +166,12 @@ GIMG_Raster * raster_stating(
   }
   std::memset(gimg_raster_pixels(raster), 0x60,
       gimg_raster_stride_bytes(raster) * 16u);
+  if (format == &GIMG_PIXEL_RGBA8) {
+    uint8_t * px = static_cast<uint8_t *>(gimg_raster_pixels(raster));
+    for (size_t i = 3; i < gimg_raster_stride_bytes(raster) * 16u; i += 4) {
+      px[i] = 0xFF;
+    }
+  }
   if (gimg_raster_set_color_info(raster, &ci) != GIMG_OK) {
     gimg_raster_destroy(raster);
     return nullptr;
@@ -507,6 +515,10 @@ TEST(ColorOnSave, ASixteenBitTiffSaysNothingFalseEither) {
 
 TEST(ColorOnSave, WebpSaysNothingFalseAndReportsWhatItCannotSay) {
   sweep("webp", &GIMG_PIXEL_RGBA8);
+}
+
+TEST(ColorOnSave, GifSaysNothingFalseAndReportsWhatItCannotSay) {
+  sweep("gif", &GIMG_PIXEL_RGBA8);
 }
 
 // ---------------------------------------------------------------------------
@@ -1036,6 +1048,80 @@ TEST(ColorOnSave, WebpCarriesAModelAsABuiltProfileAndReportsWhatItCannot) {
 }
 
 // ---------------------------------------------------------------------------
+// GIF
+// ---------------------------------------------------------------------------
+
+/**
+ * GIF89a has no colour statement of its own; ICC.1:2010 Annex B.5 gives one,
+ * an Application Extension "ICCRGBG1" "012" holding the profile, which
+ * ImageMagick writes and reads. The writer used to report a raster's profile
+ * dropped and leave a model out in silence. It now writes the extension - the
+ * raster's profile, or one built for its model - and the reader puts the
+ * profile on every frame. A model no profile can be built for is reported.
+ */
+TEST(ColorOnSave, GifCarriesAProfileInAnIccrgbg1Extension) {
+  const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "gif");
+  ASSERT_EQ(s.result, GIMG_OK);
+  const std::string text(s.file.begin(), s.file.end());
+  const size_t at = text.find("\x21\xff\x0bICCRGBG1012");
+  ASSERT_NE(at, std::string::npos);
+  EXPECT_LT(at, text.find('\x2c')) << "before the first image";
+  const ReadBack rb = read_back(s.file);
+  EXPECT_TRUE(rb.had_profile);
+  EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_SRGB);
+  EXPECT_EQ(color_warnings(s), 0u);
+
+  const Saved drop = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                             GCOL_TRANSFER_SRGB),
+                              &GIMG_PIXEL_RGBA8),
+      "gif", GIMG_META_DROP_ALL);
+  EXPECT_EQ(std::string(drop.file.begin(), drop.file.end()).find("ICCRGBG1"),
+      std::string::npos);
+  EXPECT_EQ(color_warnings(drop), 0u);
+
+  const Saved p3 = save(raster_stating(describe(GCOL_PRIMARIES_DISPLAY_P3,
+                                           GCOL_TRANSFER_SRGB),
+                            &GIMG_PIXEL_RGBA8),
+      "gif");
+  if (!read_back(p3.file).had_profile) {
+    EXPECT_EQ(color_warnings(p3), 1u);
+  }
+}
+
+/**
+ * An extension whose data is not a profile is left out with a load warning,
+ * as a damaged profile is in every other codec, and the image still loads.
+ */
+TEST(ColorOnSave, GifLeavesOutAnIccrgbg1ExtensionThatIsNotAProfile) {
+  const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "gif");
+  Bytes bent = s.file;
+  const std::string text(bent.begin(), bent.end());
+  const size_t at = text.find("ICCRGBG1012");
+  ASSERT_NE(at, std::string::npos);
+  bent[at + 11 + 1 + 36] ^= 0xFF; // 'acsp' at profile offset 36.
+  GIMG_Stream * in = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(bent.data(), bent.size(), &in), GIMG_OK);
+  GIMG_Diagnostics diags = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Load_Options lo = GIMG_LOAD_OPTIONS_INIT;
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_load(in, &lo, &diags, &doc), GIMG_OK);
+  GIMG_Raster * r = nullptr;
+  ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &r), GIMG_OK);
+  EXPECT_EQ(gimg_raster_color_info_const(r)->icc_size, 0u);
+  EXPECT_GE(diags.count, 1u);
+  gimg_raster_destroy(r);
+  gimg_doc_destroy(doc);
+  gimg_diagnostics_destroy(&diags);
+  gimg_stream_destroy(in);
+}
+
+// ---------------------------------------------------------------------------
 // What other readers make of the files
 // ---------------------------------------------------------------------------
 
@@ -1464,6 +1550,44 @@ TEST(ColorOnSave, WebpReadersReadTheBuiltProfile) {
   const std::string pil = ask("pillow", pa, pin, "webp");
   EXPECT_TRUE(has(pil, "srgb.webp 976")) << pil;
   EXPECT_TRUE(has(pil, "adobe_g22.webp 492")) << pil;
+}
+
+/**
+ * What ImageMagick, exiftool and Pillow read the GIF's ICCRGBG1 extension as.
+ * ImageMagick, which writes the same extension itself (identifier, code and
+ * 255-byte sub-blocks byte for byte, measured), and exiftool read the built
+ * sRGB profile; Pillow 11.1.0 keeps it as an Application Extension it does not
+ * interpret, and decodes the picture the same.
+ */
+TEST(ColorOnSave, GifReadersReadTheIccrgbg1Profile) {
+  for (const char * ref : {"exiftool", "imagemagick", "pillow"}) {
+    if (!oracle_gate::reachable(ref)) {
+      GTEST_SKIP() << "the sentinel for " << ref << " has failed the run";
+    }
+  }
+  const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "gif");
+  ASSERT_EQ(s.result, GIMG_OK);
+  const std::string path = put("srgb.gif", s.file);
+  // One file: exiftool prints no "========" header to split on.
+  const std::string one =
+      ask("exiftool", {"exiftool", "-a", "-G1", "-s", path}, {path}, "gif");
+  EXPECT_EQ(exif_tag(one, "ICC_Profile", "ProfileDescription"), "sRGB") << one;
+  const std::string im =
+      ask("imagemagick", {"magick", "identify", "-verbose", path}, {path}, "gif");
+  EXPECT_TRUE(has(im, "icc:description: sRGB")) << im;
+  EXPECT_FALSE(has(im, "arning"));
+  const std::string py =
+      "import sys\nfrom PIL import Image\nim = Image.open(sys.argv[1]); im.load()\n"
+      "e = im.info.get('extension')\n"
+      "print(len(im.info.get('icc_profile', b'')), bool(e) and e[0][:11] == b'ICCRGBG1012',"
+      " im.convert('RGB').getpixel((0, 0)))\n";
+  const std::string script = put("pillow_gif.py", Bytes(py.begin(), py.end()));
+  const std::string pil =
+      ask("pillow", {"python3", script, path}, {path, script}, "gif");
+  EXPECT_TRUE(has(pil, "0 True (96, 96, 96)")) << pil;
 }
 
 int main(int argc, char ** argv) {

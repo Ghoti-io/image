@@ -43,6 +43,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_desc_internal.h"
 #include "../../core/diagnostics_internal.h"
 #include "../../core/limits_internal.h"
 #include "../../core/safe_math_internal.h"
@@ -395,12 +396,20 @@ GIMG_NODISCARD static GIMG_Result gif_read_graphic_control(GIMG_Stream * stream,
 }
 
 /**
- * Read an Application Extension (89a 26), keeping only the NETSCAPE2.0 loop
- * count that everything uses to make a GIF repeat.
+ * Read an Application Extension (89a 26), keeping the NETSCAPE2.0 loop count
+ * that everything uses to make a GIF repeat, and the ICC profile an ICCRGBG1
+ * extension carries (ICC.1:2010 Annex B.5: identifier "ICCRGBG1",
+ * authentication code "012", the profile as the extension's data). The
+ * profile is kept only when it is one a transform could use
+ * (gimg_color_profile_check()), as every other codec keeps one; otherwise the
+ * load goes on without it, with a warning. ImageMagick writes and reads this
+ * extension and ExifTool reads it; Pillow 11.1.0 keeps it as an extension it
+ * does not interpret.
  */
 GIMG_NODISCARD static GIMG_Result gif_read_application(GIMG_Stream * stream,
     GIMG_Diagnostics * diagnostics, const GIMG_Allocator * alloc,
     const GIMG_Limits * limits, gimg_gif_doc_state_t * state) {
+  const size_t ext_at = gimg_stream_tell(stream);
   unsigned char len = 0;
   GIMG_Result r = gimg_stream_read_exact(stream, &len, 1u);
   if (r != GIMG_OK) {
@@ -411,6 +420,7 @@ GIMG_NODISCARD static GIMG_Result gif_read_application(GIMG_Stream * stream,
   // sub-block chain like any other, so skipping is well defined.
   unsigned char ident[11];
   bool netscape = false;
+  bool icc = false;
   if (len == sizeof(ident)) {
     r = gimg_stream_read_exact(stream, ident, sizeof(ident));
     if (r != GIMG_OK) {
@@ -420,6 +430,7 @@ GIMG_NODISCARD static GIMG_Result gif_read_application(GIMG_Stream * stream,
     }
     netscape = memcmp(ident, "NETSCAPE2.0", sizeof(ident)) == 0 ||
         memcmp(ident, "ANIMEXTS1.0", sizeof(ident)) == 0;
+    icc = memcmp(ident, GIMG_GIF_ICC_APPLICATION, sizeof(ident)) == 0;
   }
   else {
     size_t skipped = 0;
@@ -442,6 +453,28 @@ GIMG_NODISCARD static GIMG_Result gif_read_application(GIMG_Stream * stream,
   if (netscape && body_size >= 3u && body[0] == 0x01u) {
     state->has_loop = true;
     state->loop_count = gif_read_u16(body + 1);
+  }
+  if (icc && !state->icc) {
+    const char * why = NULL;
+    const GIMG_Result pr = body_size > 0u
+        ? gimg_color_profile_check(alloc, body, body_size, &why)
+        : GIMG_OK;
+    if (pr != GIMG_OK) {
+      gimg_free(alloc, body);
+      return pr;
+    }
+    if (body_size == 0u || why) {
+      gif_load_warn_as(diagnostics, GIMG_DIAG_NO_INDEX, ext_at,
+          0x21FFu, why ? gimg_color_msg_cause(why) : GIMG_DIAG_CAUSE_DAMAGE,
+          why ? why
+              : "the ICCRGBG1 extension holds no profile; the image is left "
+                "without a colour description");
+    }
+    else {
+      state->icc = body; // Kept: the decode puts it on every raster.
+      state->icc_size = body_size;
+      body = NULL;
+    }
   }
   gimg_free(alloc, body);
   return GIMG_OK;
@@ -549,6 +582,7 @@ void gimg_gif_free_doc_state(GIMG_Codec * codec, void * codec_private) {
   }
   gimg_free(alloc, state->frames);
   gimg_free(alloc, state->comments);
+  gimg_free(alloc, state->icc);
   gimg_anim_cache_free(&state->cache);
   gimg_free(alloc, state);
 }

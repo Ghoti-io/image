@@ -47,6 +47,7 @@
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
 #include "../../core/safe_math_internal.h"
+#include "../../raster/raster_internal.h"
 #include "../codec_internal.h"
 #include "../shared/gcomp_alloc_internal.h"
 #include "gif_internal.h"
@@ -616,6 +617,14 @@ GIMG_NODISCARD GIMG_Result gimg_gif_decode(GIMG_Codec * codec, const GIMG_Item *
   gimg_free(alloc, saved);
   gimg_diagnostics_destroy(&local);
 
+  if (r == GIMG_OK && state->icc) {
+    // The file's ICC profile describes every frame (ICC.1:2010 Annex B.5).
+    GCOL_Color_Info info;
+    gcol_color_info_default(&info);
+    info.icc_bytes = state->icc;
+    info.icc_size = state->icc_size;
+    r = gimg_raster_set_color_info_own(raster, &info);
+  }
   if (r != GIMG_OK) {
     gimg_raster_destroy(raster);
     return r;
