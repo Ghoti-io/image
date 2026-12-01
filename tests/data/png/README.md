@@ -53,7 +53,7 @@ Tests in `tests/codec/png/test_png_decode.cpp` load these files when built with 
 | `png_cicp_srgb.png` | cICP naming the sRGB pair beside a gAMA that disagrees, so the Third Edition's precedence is testable. |
 | `png_cicp_bt2020_pq.png` | cICP naming BT.2020 primaries with the PQ transfer. It was beyond what `GCOL_Color_Info` could describe and is now translated in full, PQ's absolute 10000 cd/m² included; the gAMA still rides along so that cICP's precedence over it stays an assertion. |
 | `png_prec_*.png` | Color chunks that disagree, for PNG Third Edition 4.3 Table 1 (cICP, iCCP, sRGB, then cHRM and gAMA). One RGB pixel (200, 40, 40) each. `srgb_iccp` and `iccp_srgb`: an sRGB chunk and swap_rg.icc in both orders (the iCCP speaks); `srgb_iccp_chrm_gama` adds a Display P3 cHRM and a gAMA of 1.0; `cicp_srgb_iccp`: cICP (BT.2020, PQ) after both (cICP speaks); `iccp_chrm_gama`: Adobe RGB iCCP beside cHRM and gAMA; `chrm_gama_srgb` and `srgb_chrm`: sRGB beside a P3 cHRM and a gAMA of 1.0, and beside the cHRM alone (sRGB speaks; ImageMagick reads the cHRM and gAMA, `png_srgb_chrm_gama`); `srgb_agreeing`: sRGB with the cHRM and gAMA 45455 that agree with it; `badiccp_srgb`, `noinflate_srgb`, `badcicp_srgb`: an iCCP of compression method 1, an iCCP that does not inflate, a cICP with matrix 1, each beside sRGB and a gAMA of 1.0 (not understood, so sRGB speaks, with a warning). |
-| `png_mdcv_clli.png` | The HDR mastering chunks, which are preserved and not interpreted. |
+| `png_mdcv_clli.png` | The HDR chunks mDCV and cLLI, with the cICP mDCV requires; preserved and not interpreted. |
 
 Every one of these was checked against Pillow and libpng before any test was
 written on it: a fixture this library alone agrees with proves nothing.

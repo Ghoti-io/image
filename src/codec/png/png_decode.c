@@ -351,18 +351,28 @@ static bool gimg_png_fill_color_info_from_ancillary(
       unsigned int transfer = p[1];
       unsigned int matrix = p[2];
       unsigned int full_range = p[3];
-      // PNG 3rd ed. requires matrix 0 (identity) and full range of an RGB
-      // image; anything else describes a file this decoder is not reading,
-      // so the chunk is not understood and the next one down speaks (11.3.2:
-      // each is "ignored unless it is the highest-precedence color chunk
-      // understood by the decoder"). Until 2026-11-30 it left the image
-      // without a description whatever else the file carried.
+      // PNG 3rd ed. requires matrix 0 (identity) of an RGB image, and its
+      // full-range flag is 0 or 1 (11.3.2.6).  A narrow range is valid, but
+      // this decoder does not rescale it, so that chunk and a damaged one are
+      // both not understood and the next one down speaks (11.3.2: each is
+      // "ignored unless it is the highest-precedence color chunk understood
+      // by the decoder"); they differ in what a strict decode calls them.
+      // Until 2026-11-30 it left the image without a description whatever
+      // else the file carried, and then called a narrow range damage.
       if (matrix != 0u || full_range != 1u) {
+        const bool damaged = matrix != 0u || full_range > 1u;
         if (!png_color_recovered(options, item_index,
-                &state->ancillary[first_cicp], GIMG_DIAG_CAUSE_DAMAGE,
-                "cICP names a matrix other than identity or a narrow range, "
-                "which PNG does not allow; it was ignored, and the color "
-                "chunks below it in precedence speak instead",
+                &state->ancillary[first_cicp],
+                damaged ? GIMG_DIAG_CAUSE_DAMAGE
+                        : GIMG_DIAG_CAUSE_UNREPRESENTABLE,
+                damaged
+                    ? "cICP names a matrix other than identity or a range "
+                      "flag past 1, which PNG does not allow; it was ignored, "
+                      "and the color chunks below it in precedence speak "
+                      "instead"
+                    : "cICP states a narrow range, which this library does "
+                      "not decode; it was ignored, and the color chunks "
+                      "below it in precedence speak instead",
                 fail)) {
           return false;
         }

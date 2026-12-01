@@ -1125,7 +1125,7 @@ def _write_filter_fixtures() -> None:
 
 
 # ---------------------------------------------------------------------------
-# PNG Third Edition color chunks: cICP, mDCv, cLLi.
+# PNG Third Edition color chunks: cICP, mDCV, cLLI.
 #
 # cICP carries coding-independent code points (ITU-T H.273): color primaries,
 # transfer function, matrix coefficients, and a full-range flag. The Third
@@ -1163,12 +1163,15 @@ def _write_third_edition_fixtures() -> None:
         + idat + iend)
 
     # The HDR mastering chunks, which are preserved and not interpreted.
+    # Display P3 primaries and D65 (11.3.2.7's divisor of 0.00002), 1000 and
+    # 0.0001 cd/m^2; MaxCLL 1000 and MaxFALL 100. mDCV needs a cICP beside it.
     mdcv = struct.pack(">8H", 34000, 16000, 13250, 34500, 7500, 3000,
         15635, 16450) + struct.pack(">II", 10000000, 1)
     write_png("png_mdcv_clli.png",
         signature + ihdr
-        + png_chunk(b"mDCv", mdcv)
-        + png_chunk(b"cLLi", struct.pack(">II", 10000000, 1000000))
+        + png_chunk(b"cICP", bytes([9, 16, 0, 1]))
+        + png_chunk(b"mDCV", mdcv)
+        + png_chunk(b"cLLI", struct.pack(">II", 10000000, 1000000))
         + idat + iend)
 
 

@@ -194,7 +194,8 @@ GIMG_API int gimg_doc_loop_count(const GIMG_Doc * doc, uint32_t * out_count);
  * and an APNG in acTL's `num_plays`, whatever format it arrived as. GIF's
  * field is two bytes wide where APNG's is four, so a count above 65535 is
  * written as 65535 rather than truncated - truncation would land on 0, the one
- * value that means something else entirely.
+ * value that means something else entirely. APNG's field is a PNG integer, so a count above
+ * 2147483647 is written to one as 2147483647.
  *
  * ::GIMG_Save_Options::gif_loop_count overrides this when it is non-zero. Its
  * zero already means "repeat forever" and so cannot also mean "not set", which

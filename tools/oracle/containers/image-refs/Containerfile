@@ -369,8 +369,8 @@ RUN set -eu; \
 # inflate), so before this the only structural check of what the PNG writer
 # wrote was this library's own reading of it. It does not know APNG's
 # chunks, so it checks an APNG's CRCs, order and default image but not its
-# fdAT data; it predates the PNG Third Edition, so it calls cICP, mDCv and
-# cLLi unknown public chunks. tests/data/png/verify_png_pngcheck.py says how
+# fdAT data; it predates the PNG Third Edition, so it calls cICP, mDCV and
+# cLLI unknown public chunks. tests/data/png/verify_png_pngcheck.py says how
 # the gate handles both.
 #
 # Pinned as exiftool is: Debian's package at the snapshot, its digest in

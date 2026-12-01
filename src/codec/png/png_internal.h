@@ -177,8 +177,21 @@ typedef uint32_t gimg_png_chunk_type_t;
 
 /** PNG Third Edition color chunks (W3C PNG 3rd ed., 2025). */
 #define GIMG_PNG_cICP UINT32_C(0x63494350) // 'cICP' coding-independent points
-#define GIMG_PNG_mDCv UINT32_C(0x6D444376) // 'mDCv' mastering display volume
-#define GIMG_PNG_cLLi UINT32_C(0x634C4C69) // 'cLLi' content light level
+#define GIMG_PNG_mDCV UINT32_C(0x6D444356) // 'mDCV' mastering display volume
+#define GIMG_PNG_cLLI UINT32_C(0x634C4C49) // 'cLLI' content light level
+
+/** Suggested palette (PNG 11.3.4.4). */
+#define GIMG_PNG_sPLT UINT32_C(0x73504C54) // 'sPLT'
+
+/** mDCV payload (Table 19): R, G, B and white x,y as two bytes each (units of
+ *  0.00002), then maximum and minimum luminance as four bytes each (0.0001
+ *  cd/m^2).  cLLI payload (Table 20): MaxCLL and MaxFALL as four bytes each
+ *  (0.0001 cd/m^2).  Neither is interpreted; only the length is checked. */
+#define GIMG_PNG_mDCV_LEN 24
+#define GIMG_PNG_cLLI_LEN 8
+
+/** The largest PNG four-byte unsigned integer (PNG 7.1). */
+#define GIMG_PNG_UINT31_MAX UINT32_C(0x7FFFFFFF)
 
 /** cICP payload: color primaries, transfer function, matrix, range flag. */
 #define GIMG_PNG_cICP_LEN 4

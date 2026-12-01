@@ -375,7 +375,7 @@ tests/data/png/png_icc_adobergb.png | gamut=no white=no named=- transfer=- refer
 tests/data/png/png_icc_sampled_trc.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=6668 linked=no
 tests/data/png/png_icc_swap_rg.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=532 linked=no
 tests/data/png/png_iccp.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
-tests/data/png/png_mdcv_clli.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
+tests/data/png/png_mdcv_clli.png | gamut=yes white=yes named=BT2020 transfer=PQ reference=display scale=absolute white_cdm2=10000.0 icc=0 linked=no
 tests/data/png/png_pal1_32x8.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_pal1_32x8_interlaced.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no
 tests/data/png/png_pal1_33x9.png | gamut=no white=no named=- transfer=- reference=- scale=- icc=0 linked=no

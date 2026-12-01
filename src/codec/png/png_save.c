@@ -135,8 +135,9 @@ static bool png_chunk_is_known(gimg_png_chunk_type_t t) {
   case GIMG_PNG_pHYs:
   case GIMG_PNG_tIME:
   case GIMG_PNG_cICP:
-  case GIMG_PNG_mDCv:
-  case GIMG_PNG_cLLi:
+  case GIMG_PNG_mDCV:
+  case GIMG_PNG_cLLI:
+  case GIMG_PNG_sPLT:
   case GIMG_PNG_acTL:
   case GIMG_PNG_fcTL:
   case GIMG_PNG_fdAT:
@@ -144,6 +145,17 @@ static bool png_chunk_is_known(gimg_png_chunk_type_t t) {
   default:
     return false;
   }
+}
+
+/**
+ * Whether a chunk preserved from a loaded PNG may go into a re-encoded one.
+ * PNG 14.2: an unrecognized chunk that is unsafe to copy (bit 5 of its fourth
+ * byte clear) depends on the image data and shall not be copied once a
+ * critical chunk has changed, which this writer, re-encoding, always does.  A
+ * recognized chunk and a safe-to-copy one may be.
+ */
+static bool png_chunk_may_be_copied(gimg_png_chunk_type_t t) {
+  return png_chunk_is_known(t) || (t & 0x20u) != 0u;
 }
 
 static bool gimg_png_gray_fits_depth(
@@ -2580,7 +2592,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
   // against a palette it has not seen yet - so the chunk is lost.
   //
   // Every other ancillary type this writer emits is allowed before PLTE:
-  // cHRM, gAMA, iCCP, sBIT, sRGB, cICP, mDCv and cLLi must be, pHYs, sPLT and
+  // cHRM, gAMA, iCCP, sBIT, sRGB, cICP, mDCV and cLLI must be, pHYs, sPLT and
   // eXIf only have to precede IDAT, and the text and time chunks may appear
   // anywhere.
   //
@@ -2660,10 +2672,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
         if (t == GIMG_PNG_IHDR || t == GIMG_PNG_IDAT || t == GIMG_PNG_IEND) {
           continue;
         }
-        // PNG 14.2: a chunk this library does not know, whose fourth letter is
-        // upper case, depends on the image data and may be copied only if no
-        // critical chunk changed.  The writer re-encodes, so none is.
-        if (!png_chunk_is_known(t) && (t & 0x20u) == 0u) {
+        if (!png_chunk_may_be_copied(t)) {
           continue;
         }
         if (policy == GIMG_META_STRIP_GPS &&
@@ -3033,7 +3042,7 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
       if (t == GIMG_PNG_IHDR || t == GIMG_PNG_IDAT || t == GIMG_PNG_IEND) {
         continue;
       }
-      if (gimg_png_chunk_is_known_semantic(t)) {
+      if (gimg_png_chunk_is_known_semantic(t) || !png_chunk_may_be_copied(t)) {
         continue;
       }
       // Same color-type dependence as above: these three reach this policy
@@ -3241,6 +3250,12 @@ GIMG_NODISCARD static GIMG_Result png_save_body(GIMG_Codec * codec, const GIMG_D
     // number would make gimg_doc_clear_loop_count() a no-op.
     uint32_t num_plays = 0u;
     (void)gimg_doc_loop_count(doc, &num_plays);
+    // num_plays is a PNG four-byte unsigned integer (11.3.6.1), so at most
+    // 2^31-1.  A larger count is written as that, as the GIF writer clamps to
+    // its field: either is past any player's patience, and neither is 0.
+    if (num_plays > GIMG_PNG_UINT31_MAX) {
+      num_plays = GIMG_PNG_UINT31_MAX;
+    }
     unsigned char actl[GIMG_PNG_acTL_LEN];
     gimg_png_build_actl(actl, (uint32_t)num_items, num_plays);
     r = gimg_png_write_chunk(stream, GIMG_PNG_acTL, actl, sizeof(actl));
@@ -3622,7 +3637,7 @@ uint32_t gimg_png_doc_loss_kinds(const GIMG_Doc * doc) {
       kinds |= UINT32_C(1) << GIMG_LOSS_EXIF;
       break;
     default:
-      if (png_chunk_is_known(t) || (t & 0x20u) != 0u) {
+      if (png_chunk_may_be_copied(t)) {
         kinds |= UINT32_C(1) << GIMG_LOSS_NATIVE;
       }
       break;

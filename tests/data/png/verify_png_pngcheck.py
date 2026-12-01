@@ -30,8 +30,9 @@ this about each:
            out as a PNG of its own - the file's IHDR with the frame's width
            and height, its PLTE and tRNS, the fdAT data (less each sequence
            number) as IDAT - and that PNG must pass too.
-  PNG 3    pngcheck refuses cICP, mDCv and cLLi (and the mDCV and cLLI
-           spellings) as "unknown, public" chunks. When that is the only thing
+  PNG 3    pngcheck refuses cICP, mDCV and cLLI (and the draft spellings
+           mDCv and cLLi, which a save preserves from a file that has them)
+           as "unknown, public" chunks. When that is the only thing
            it says about a file, the file is checked again with those chunks
            cut out, and their own CRCs are checked here with zlib.crc32. That
            CRC check is the one judgement in this script that is not
@@ -70,7 +71,7 @@ inside_or_reexec("pngcheck")
 SIG = b"\x89PNG\r\n\x1a\n"
 
 # Chunks the PNG Third Edition defines and pngcheck 3.0.3 does not know.
-PNG3_CHUNKS = (b"cICP", b"mDCv", b"cLLi", b"mDCV", b"cLLI")
+PNG3_CHUNKS = (b"cICP", b"mDCV", b"cLLI", b"mDCv", b"cLLi")
 PNG3_REFUSAL = "illegal (unless recently approved) unknown, public chunk "
 
 # What Debian's build prints to stderr on every run: built against zlib

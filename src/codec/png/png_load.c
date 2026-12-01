@@ -823,6 +823,12 @@ GIMG_NODISCARD GIMG_Result gimg_png_load(GIMG_Codec * codec, GIMG_Stream * strea
       case GIMG_PNG_cICP:
         want = GIMG_PNG_cICP_LEN; // four code points
         break;
+      case GIMG_PNG_mDCV:
+        want = GIMG_PNG_mDCV_LEN; // 11.3.2.7, Table 19
+        break;
+      case GIMG_PNG_cLLI:
+        want = GIMG_PNG_cLLI_LEN; // 11.3.2.8, Table 20
+        break;
       default:
         break;
       }

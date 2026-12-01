@@ -1084,3 +1084,36 @@ int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+// A PNG's mDCV, cLLI and sPLT are unsafe to copy by their names (PNG 5.4), and
+// were counted - and written - as unknown chunks would be, so a conversion
+// lost them without a word.
+TEST(MetaLossReport, APngsHdrChunksAndSuggestedPaletteAreFormatSpecific) {
+  Spec plain;
+  plain.common = false;
+  const struct {
+    const char * type;
+    Bytes payload;
+    bool reported;
+  } cases[] = {{"mDCV", Bytes(24, 1), true}, {"cLLI", Bytes(8, 1), true},
+      {"sPLT", Bytes{'p', 0, 8, 1, 2, 3, 255, 0, 1}, true},
+      {"mDCv", Bytes(24, 1), true}, {"prVT", Bytes{1}, false}};
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.type);
+    GIMG_Doc * doc = make_doc(plain);
+    Bytes png = save(doc, "png", GIMG_META_DROP_ALL, false).bytes;
+    gimg_doc_destroy(doc);
+    insert_chunk(png, c.type, c.payload);
+    Loaded loaded;
+    ASSERT_EQ(loaded.load(png), GIMG_OK);
+    const Saved jpeg = save(loaded.doc, "jpeg", GIMG_META_PRESERVE_ALL, true);
+    ASSERT_EQ(jpeg.result, GIMG_OK);
+    bool native = false;
+    for (const std::string & w : jpeg.warnings) {
+      native = native || kind_of(w) == NATIVE;
+    }
+    EXPECT_EQ(native, c.reported);
+    EXPECT_TRUE(
+        save(loaded.doc, "png", GIMG_META_PRESERVE_ALL, true).warnings.empty());
+  }
+}

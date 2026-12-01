@@ -46,10 +46,10 @@ PNG_SIG = b'\x89PNG\r\n\x1a\n'
 # 5.6 Table 5.3: what must precede IDAT, and what must sit either side of PLTE.
 PNG_BEFORE_IDAT = {b'cHRM', b'gAMA', b'iCCP', b'sBIT', b'sRGB', b'PLTE',
                    b'bKGD', b'hIST', b'tRNS', b'pHYs', b'sPLT', b'eXIf',
-                   b'cICP', b'mDCv', b'cLLi', b'acTL'}
+                   b'cICP', b'mDCV', b'cLLI', b'acTL'}
 PNG_AFTER_PLTE = {b'bKGD', b'hIST', b'tRNS'}
 PNG_BEFORE_PLTE = {b'cHRM', b'gAMA', b'iCCP', b'sBIT', b'sRGB', b'cICP',
-                   b'mDCv', b'cLLi'}
+                   b'mDCV', b'cLLI'}
 
 
 def check_png(d):

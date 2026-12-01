@@ -1588,19 +1588,19 @@ TEST(PngDecode, ACicpNamingBt2020AndPqIsTranslated) {
 }
 
 TEST(PngDecode, ThirdEditionChunksSurviveARoundTrip) {
-  // cICP, mDCv and cLLi are content the file came with. Whether or not this
+  // cICP, mDCV and cLLI are content the file came with. Whether or not this
   // library can act on them, saving must not drop them.
   struct Case {
     const char * filename;
     std::vector<uint32_t> expect_types;
   };
   const uint32_t kCicp = 0x63494350u;
-  const uint32_t kMdcv = 0x6D444376u;
-  const uint32_t kClli = 0x634C4C69u;
+  const uint32_t kMdcv = 0x6D444356u; // 'mDCV'
+  const uint32_t kClli = 0x634C4C49u; // 'cLLI'
   const Case cases[] = {
       {"png_cicp_srgb.png", {kCicp}},
       {"png_cicp_bt2020_pq.png", {kCicp}},
-      {"png_mdcv_clli.png", {kMdcv, kClli}},
+      {"png_mdcv_clli.png", {kCicp, kMdcv, kClli}},
   };
   for (const Case & c : cases) {
     std::vector<uint8_t> buf;
@@ -3438,4 +3438,83 @@ TEST(PngDecode, AnUnreadableIccProfileLosesTheProfileAndNotThePicture) {
       << "a profile that did not decompress must not be handed on as if it "
          "had";
   EXPECT_EQ(bad.icc_bytes, nullptr);
+}
+
+// PNG Third Edition Table 19 and Table 20: mDCV is 24 bytes and cLLI 8.  The
+// drafts' spellings are other chunk types, which this library does not know,
+// so nothing is held against their length.
+TEST(PngDecode, TheHdrChunksHaveTheLengthTheirTablesGiveThem) {
+  const struct {
+    const char * type;
+    size_t size;
+    GIMG_Result load;
+  } cases[] = {{"mDCV", 24, GIMG_OK}, {"mDCV", 23, GIMG_ERR_FORMAT},
+      {"mDCV", 25, GIMG_ERR_FORMAT}, {"mDCV", 0, GIMG_ERR_FORMAT},
+      {"cLLI", 8, GIMG_OK}, {"cLLI", 7, GIMG_ERR_FORMAT},
+      {"cLLI", 9, GIMG_ERR_FORMAT}, {"mDCv", 23, GIMG_OK},
+      {"cLLi", 9, GIMG_OK}};
+  for (const auto & c : cases) {
+    SCOPED_TRACE(std::string(c.type) + " of " + std::to_string(c.size));
+    PngBuilder b;
+    b.ihdr(1, 1, 8, 2)
+        .chunk("cICP", {9, 16, 0, 1})
+        .chunk(c.type, std::vector<uint8_t>(c.size, 1))
+        // Stored zlib of one filter byte and three samples.
+        .chunk("IDAT",
+            {0x78, 0x01, 0x01, 0x04, 0x00, 0xFB, 0xFF, 0x00, 0x40, 0x80, 0xC0,
+                0x02, 0x84, 0x01, 0x81})
+        .chunk("IEND", {});
+    GIMG_Stream * s = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(
+                  b.bytes().data(), b.bytes().size(), &s),
+        GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    EXPECT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), c.load);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(s);
+  }
+}
+
+// PNG 11.3.2.6: the matrix shall be 0, and the full-range flag is 0 (narrow
+// range, valid) or 1.  This decoder applies only full range, so a narrow one
+// is left to the chunks below it either way; a strict decode must not call a
+// valid file damaged.
+TEST(PngDecode, ANarrowRangeCicpIsUnrepresentableAndNotDamage) {
+  const struct {
+    const char * what;
+    uint8_t matrix;
+    uint8_t range;
+    GIMG_Result strict;
+  } cases[] = {{"full range", 0, 1, GIMG_OK},
+      {"narrow range", 0, 0, GIMG_ERR_UNSUPPORTED},
+      {"range flag 2", 0, 2, GIMG_ERR_CORRUPT},
+      {"matrix 1", 1, 1, GIMG_ERR_CORRUPT},
+      {"matrix 1, narrow", 1, 0, GIMG_ERR_CORRUPT}};
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.what);
+    PngBuilder b;
+    b.ihdr(1, 1, 8, 2)
+        .chunk("cICP", {1, 13, c.matrix, c.range})
+        .chunk("IDAT",
+            {0x78, 0x01, 0x01, 0x04, 0x00, 0xFB, 0xFF, 0x00, 0x40, 0x80, 0xC0,
+                0x02, 0x84, 0x01, 0x81})
+        .chunk("IEND", {});
+    GIMG_Stream * s = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(
+                  b.bytes().data(), b.bytes().size(), &s),
+        GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(s, nullptr, nullptr, &doc), GIMG_OK);
+    for (int strict = 0; strict <= 1; strict++) {
+      GIMG_Decode_Options opts = GIMG_DECODE_OPTIONS_INIT;
+      opts.strict = (uint8_t)strict;
+      GIMG_Raster * raster = nullptr;
+      EXPECT_EQ(gimg_item_decode(gimg_doc_item(doc, 0), &opts, &raster),
+          strict ? c.strict : GIMG_OK)
+          << "strict " << strict;
+      gimg_raster_destroy(raster);
+    }
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(s);
+  }
 }

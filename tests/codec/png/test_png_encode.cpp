@@ -5875,3 +5875,117 @@ TEST(PngEncode, AGrayAlphaFrameThatGainedColourIsWrittenInColour) {
   GrayDoc back(out);
   EXPECT_EQ(frames_of(back.doc), want) << "the colour came back";
 }
+
+// PNG Third Edition 11.3.2.7 and 11.3.2.8 name the HDR chunks mDCV and cLLI.
+// Their fourth letters are upper case, which makes them unsafe to copy (5.4,
+// Table 6) to an editor that does not know them; the drafts' mDCv and cLLi,
+// which this library used to know instead, are other chunk types, and safe to
+// copy.  So a conforming file's two were dropped by a re-encode in silence.
+// sPLT, unsafe to copy too, was missing from the same list.  And
+// KEEP_RAW_ONLY copied unknown unsafe chunks, which 14.2 forbids.
+TEST(PngEncode, EveryPolicyCopiesTheChunksItKnowsAndOnlySafeUnknownOnes) {
+  std::vector<uint8_t> png;
+  ASSERT_TRUE(png_test::load_png_file("png_mdcv_clli.png", png))
+      << "Run tests/data/png/generate.py";
+  struct Extra {
+    const char * type;
+    std::vector<uint8_t> payload;
+    bool copied; ///< By the policies that keep what a file came with.
+  };
+  const Extra extras[] = {
+      // The draft spellings: unknown, safe to copy, so kept under their own
+      // names, at any length, beside the Third Edition's.
+      {"mDCv", std::vector<uint8_t>(24, 0x11), true},
+      {"cLLi", std::vector<uint8_t>(3, 0x22), true},
+      // A one-entry suggested palette: name, depth 8, RGBA and frequency.
+      {"sPLT", {'p', 0, 8, 1, 2, 3, 255, 0, 1}, true},
+      {"prVt", {1, 2, 3}, true},  // Unknown, safe to copy.
+      {"prVT", {4, 5, 6}, false}, // Unknown, unsafe to copy.
+  };
+  for (const Extra & e : extras) {
+    png = with_chunk_after_ihdr(png, e.type, e.payload);
+  }
+  const std::vector<uint8_t> mdcv = chunk_payload(png, "mDCV");
+  const std::vector<uint8_t> clli = chunk_payload(png, "cLLI");
+  ASSERT_EQ(mdcv.size(), 24u);
+  ASSERT_EQ(clli.size(), 8u);
+
+  const struct {
+    GIMG_Meta_Policy policy;
+    const char * name;
+    bool keeps;
+  } policies[] = {{GIMG_META_PRESERVE_ALL, "PRESERVE_ALL", true},
+      {GIMG_META_DROP_ALL, "DROP_ALL", false},
+      {GIMG_META_STRIP_GPS, "STRIP_GPS", true},
+      {GIMG_META_NORMALIZE_EXIF, "NORMALIZE_EXIF", true},
+      {GIMG_META_KEEP_RAW_ONLY, "KEEP_RAW_ONLY", true},
+      {GIMG_META_KEEP_COMMON_ONLY, "KEEP_COMMON_ONLY", false}};
+  static_assert(sizeof(policies) / sizeof(policies[0]) ==
+          (size_t)GIMG_META_POLICY_COUNT,
+      "a policy was added and this sweep did not notice");
+
+  for (const auto & p : policies) {
+    SCOPED_TRACE(p.name);
+    std::vector<uint8_t> out;
+    ASSERT_TRUE(resave_recolored_to(png, nullptr, p.policy, out));
+    EXPECT_EQ(chunk_payload(out, "mDCV"),
+        p.keeps ? mdcv : std::vector<uint8_t>());
+    EXPECT_EQ(chunk_payload(out, "cLLI"),
+        p.keeps ? clli : std::vector<uint8_t>());
+    for (const Extra & e : extras) {
+      SCOPED_TRACE(e.type);
+      const bool expected = p.keeps && e.copied;
+      EXPECT_EQ(has_chunk(out, e.type), expected);
+      if (expected) {
+        EXPECT_EQ(chunk_payload(out, e.type), e.payload);
+      }
+    }
+    if (p.keeps) {
+      // 11.3.2.7: a cICP accompanies mDCV; 5.6: all three precede IDAT.
+      const std::vector<std::string> ts = chunk_types(out);
+      const auto idat = std::find(ts.begin(), ts.end(), std::string("IDAT"));
+      for (const char * before : {"cICP", "mDCV", "cLLI", "sPLT"}) {
+        EXPECT_LT(std::find(ts.begin(), ts.end(), std::string(before)), idat)
+            << before;
+      }
+    }
+  }
+}
+
+// 11.3.6.1: num_plays is a PNG four-byte unsigned integer, at most 2^31-1
+// (7.1).  The document's count is 32 bits.
+TEST(PngEncode, ALoopCountPastAPngIntegerIsWrittenAsTheLargestOne) {
+  std::vector<uint8_t> file;
+  ASSERT_TRUE(png_test::load_png_file("png_apng_2frame.png", file));
+  const struct {
+    uint32_t set;
+    uint32_t written;
+  } cases[] = {{0u, 0u}, {5u, 5u}, {0x7FFFFFFFu, 0x7FFFFFFFu},
+      {0x80000000u, 0x7FFFFFFFu}, {0xFFFFFFFFu, 0x7FFFFFFFu}};
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.set);
+    GIMG_Stream * in = nullptr;
+    ASSERT_EQ(
+        gimg_stream_create_memory(file.data(), file.size(), &in), GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    ASSERT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
+    ASSERT_EQ(gimg_doc_set_loop_count(doc, c.set), GIMG_OK);
+    GIMG_Stream * out_s = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory_output(&out_s), GIMG_OK);
+    GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+    ASSERT_EQ(gimg_doc_save(doc, out_s, "png", nullptr, &report), GIMG_OK);
+    const void * p = nullptr;
+    size_t n = 0;
+    ASSERT_EQ(gimg_stream_output_buffer(out_s, &p, &n), GIMG_OK);
+    const std::vector<uint8_t> out(static_cast<const uint8_t *>(p),
+        static_cast<const uint8_t *>(p) + n);
+    const std::vector<uint8_t> actl = chunk_payload(out, "acTL");
+    ASSERT_EQ(actl.size(), 8u);
+    EXPECT_EQ(((uint32_t)actl[4] << 24) | ((uint32_t)actl[5] << 16) |
+            ((uint32_t)actl[6] << 8) | (uint32_t)actl[7],
+        c.written);
+    gimg_stream_destroy(out_s);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(in);
+  }
+}
