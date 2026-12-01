@@ -1670,7 +1670,9 @@ typedef struct {
    * last scan, which is stb_image's, Go image/jpeg's and image-rs
    * jpeg-decoder's. ::GIMG_JPEG_REQUANTIZED_PER_SCAN is libavcodec's (ffmpeg):
    * each scan's part of a coefficient - its first bits, or a refinement's one
-   * - is dequantized by the table in force at that scan.
+   * - is dequantized by the table in force at that scan. libavcodec reads
+   * neither arithmetic coding nor a hierarchical sequence's differential
+   * frames; the same rule is applied to those.
    *
    * A table changed between the scans of different components, or after a
    * component's last scan, is legal and read the same under either value:
