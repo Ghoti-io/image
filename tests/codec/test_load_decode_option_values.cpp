@@ -168,6 +168,24 @@ TEST(LoadOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                     o->jpeg_app_after_scan = static_cast<uint8_t>(v);
                   }),
         (Values{GIMG_JPEG_APP_AFTER_SCAN_READ, GIMG_JPEG_APP_AFTER_SCAN_IGNORE}));
+    EXPECT_EQ(sweep_load(file,
+                  [](GIMG_Load_Options * o, unsigned v) {
+                    o->png_apng_errors = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_PNG_APNG_ERRORS_STATIC,
+            GIMG_PNG_APNG_ERRORS_IGNORE_EXTRA, GIMG_PNG_APNG_ERRORS_PLAY}));
+    EXPECT_EQ(sweep_load(file,
+                  [](GIMG_Load_Options * o, unsigned v) {
+                    o->png_bad_data = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_PNG_BAD_DATA_STATIC, GIMG_PNG_BAD_DATA_SKIP,
+            GIMG_PNG_BAD_DATA_READ}));
+    EXPECT_EQ(sweep_load(file,
+                  [](GIMG_Load_Options * o, unsigned v) {
+                    o->ico_png_orientation = static_cast<uint8_t>(v);
+                  }),
+        (Values{GIMG_ICO_PNG_ORIENTATION_IGNORE,
+            GIMG_ICO_PNG_ORIENTATION_APPLY}));
     files++;
   }
   EXPECT_EQ(files, 6u);
@@ -238,7 +256,8 @@ TEST(DecodeOptionValues, EachFieldAcceptsItsValuesAndRefusesTheRest) {
                   [](GIMG_Decode_Options * o, unsigned v) {
                     o->jpeg_requantized = static_cast<uint8_t>(v);
                   }),
-        (Values{GIMG_JPEG_REQUANTIZED_FIRST, GIMG_JPEG_REQUANTIZED_LAST}));
+        (Values{GIMG_JPEG_REQUANTIZED_FIRST, GIMG_JPEG_REQUANTIZED_LAST,
+            GIMG_JPEG_REQUANTIZED_PER_SCAN}));
     EXPECT_EQ(sweep_decode(file,
                   [](GIMG_Decode_Options * o, unsigned v) {
                     o->jpeg_chroma_upsampling = static_cast<uint8_t>(v);

@@ -879,6 +879,8 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
 
   int16_t * coef[GIMG_JPEG_MAX_COMPONENTS];
   memset(coef, 0, sizeof(coef));
+  int32_t * dequantized[GIMG_JPEG_MAX_COMPONENTS];
+  memset(dequantized, 0, sizeof(dequantized));
   GIMG_Result r = GIMG_OK;
   for (uint8_t i = 0; i < num_comp; i++) {
     size_t n = 0;
@@ -902,7 +904,8 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
   r = jpeg_decode_progressive_scans(state, options, sof, f->scans,
       f->num_scans,
       f->is_arithmetic, f->is_differential, sequential,
-      mcu_per_row, mcu_per_col, blk_w, blk_h, grid_w, coef);
+      mcu_per_row, mcu_per_col, blk_w, blk_h, grid_w, coef, f->comp_quant,
+      grid_h, dequantized);
   if (r != GIMG_OK) {
     goto fail;
   }
@@ -913,7 +916,6 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
     const int32_t top = ((int32_t)1 << precision) - 1;
     const int clamp = hier_clamps(options, f);
     const int pass1_bits = (precision == 12) ? 1 : 2;
-    int16_t block_rz[64];
     int32_t block_q[64], block_idct[64];
     for (uint8_t ci = 0; ci < num_comp; ci++) {
       const uint16_t * quant = quants[ci];
@@ -923,10 +925,9 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
       }
       for (uint32_t by = 0; by < blk_h[ci]; by++) {
         for (uint32_t bx = 0; bx < blk_w[ci]; bx++) {
-          const int16_t * block =
-              coef[ci] + ((size_t)by * grid_w[ci] + bx) * 64u;
-          jpeg_dezigzag(block, block_rz);
-          jpeg_dequantize_32(block_rz, quant, block_q);
+          const size_t at = ((size_t)by * grid_w[ci] + bx) * 64u;
+          jpeg_block_dequantized(coef[ci] + at,
+              dequantized[ci] ? dequantized[ci] + at : NULL, quant, block_q);
           jpeg_idct_8x8_islow(block_q, block_idct, pass1_bits);
           for (int dy = 0; dy < 8; dy++) {
             uint32_t y = by * 8u + (uint32_t)dy;
@@ -950,12 +951,14 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
   }
   for (uint8_t i = 0; i < num_comp; i++) {
     gimg_free(alloc, coef[i]);
+    gimg_free(alloc, dequantized[i]);
   }
   return GIMG_OK;
 
 fail:
   for (uint8_t i = 0; i < num_comp; i++) {
     gimg_free(alloc, coef[i]);
+    gimg_free(alloc, dequantized[i]);
     hier_plane_free(alloc, &out[i]);
   }
   return r;

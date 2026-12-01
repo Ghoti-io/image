@@ -1294,36 +1294,66 @@ fail_comp:
 }
 
 /** Progressive decode for 8- or 12-bit precision. Grayscale and YCbCr only. */
-/**
- * Decode every scan of a progressive frame into its coefficient buffers
- * (T.81 Annex G).
- *
- * Shared by the single-frame progressive decoders and the hierarchical one,
- * because the scans of a differential progressive frame (SOF6, SOF14) are read
- * exactly as an ordinary frame's are.  J.2.3.1 changes two things about such a
- * frame, and only one of them happens here: "the DC coefficient of the DCT is
- * decoded directly - without prediction", which @p differential asks for by
- * clearing the predictor before each first-pass DC block.  The other - the IDCT
- * taken without the level shift - belongs to whoever turns these coefficients
- * back into samples.
- *
- * The caller owns @p coef_blocks and frees them whatever this returns.  The
- * geometry arguments are the caller's, because it has already had to work them
- * out to size those buffers.
- */
-GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
-    const GIMG_Decode_Options * options,
+/** One component's state under GIMG_JPEG_REQUANTIZED_PER_SCAN. */
+typedef struct {
+  const gimg_jpeg_comp_quant_t * bound; ///< NULL: its table never changed.
+  const uint16_t * table; ///< What the scans so far since the change used.
+  int16_t * before;       ///< The coefficients when it took effect.
+  size_t count;           ///< Coefficients of the component.
+  size_t next;            ///< The next change to take effect.
+} jpeg_per_scan_t;
+
+/** Multiply out what the scans since the last change added, by the table that
+ * was in force for them. */
+static void jpeg_per_scan_take(
+    jpeg_per_scan_t * per, const int16_t * coef, int32_t * dequantized) {
+  for (size_t k = 0; k < per->count; k++) {
+    const int64_t v = dequantized[k] +
+        ((int64_t)coef[k] - per->before[k]) * per->table[k % 64u];
+    // A file can ask for more than 32 bits hold; the transform clamps long
+    // before that.
+    dequantized[k] = v > INT32_MAX ? INT32_MAX
+        : v < INT32_MIN            ? INT32_MIN
+                                   : (int32_t)v;
+    per->before[k] = coef[k];
+  }
+}
+
+void jpeg_block_dequantized(const int16_t * coef, const int32_t * dequantized,
+    const uint16_t * quant, int32_t out[64]) {
+  if (dequantized) {
+    for (int i = 0; i < 64; i++) {
+      out[i] = dequantized[gimg_jpeg_inv_zigzag[i]];
+    }
+    return;
+  }
+  int16_t natural[64];
+  jpeg_dezigzag(coef, natural);
+  jpeg_dequantize_32(natural, quant, out);
+}
+
+GIMG_NODISCARD static GIMG_Result jpeg_progressive_walk(
+    const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
     unsigned num_scans, int is_arithmetic, int differential, int sequential,
     uint32_t mcu_per_row,
     uint32_t mcu_per_col, const uint32_t * blk_w, const uint32_t * blk_h,
-    const uint32_t * grid_w, int16_t * const * coef_blocks) {
+    const uint32_t * grid_w, int16_t * const * coef_blocks,
+    jpeg_per_scan_t * per, int32_t ** dequantized) {
   const uint8_t num_comp = sof->num_components;
   int16_t dc_pred[GIMG_JPEG_MAX_COMPONENTS];
   memset(dc_pred, 0, sizeof(dc_pred));
 
   for (unsigned scan_idx = 0; scan_idx < num_scans; scan_idx++) {
     const gimg_jpeg_scan_t * scan = &scans[scan_idx];
+    for (uint8_t i = 0; i < num_comp; i++) {
+      while (per[i].bound && per[i].next < per[i].bound->change_count &&
+          per[i].bound->changes[per[i].next].scan_index <= scan->file_index) {
+        jpeg_per_scan_take(&per[i], coef_blocks[i], dequantized[i]);
+        per[i].table = per[i].bound->changes[per[i].next].table;
+        per[i].next++;
+      }
+    }
     // An arithmetic scan may legitimately be empty (T.81 D.2.9); see the
     // sequential path for why.
     if (is_arithmetic ? (scan->data_size != 0 && !scan->data)
@@ -1627,6 +1657,80 @@ GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_sta
   return GIMG_OK;
 }
 
+/**
+ * Decode every scan of a progressive frame into its coefficient buffers
+ * (T.81 Annex G).
+ *
+ * Shared by the single-frame progressive decoders and the hierarchical one,
+ * because the scans of a differential progressive frame (SOF6, SOF14) are read
+ * exactly as an ordinary frame's are.  J.2.3.1 changes two things about such a
+ * frame, and only one of them happens here: "the DC coefficient of the DCT is
+ * decoded directly - without prediction", which @p differential asks for by
+ * clearing the predictor before each first-pass DC block.  The other - the IDCT
+ * taken without the level shift - belongs to whoever turns these coefficients
+ * back into samples.
+ *
+ * The caller owns @p coef_blocks and frees them whatever this returns.  The
+ * geometry arguments are the caller's, because it has already had to work them
+ * out to size those buffers.
+ */
+GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_state_t * state,
+    const GIMG_Decode_Options * options,
+    const gimg_jpeg_sof_t * sof, const gimg_jpeg_scan_t * scans,
+    unsigned num_scans, int is_arithmetic, int differential, int sequential,
+    uint32_t mcu_per_row,
+    uint32_t mcu_per_col, const uint32_t * blk_w, const uint32_t * blk_h,
+    const uint32_t * grid_w, int16_t * const * coef_blocks,
+    const gimg_jpeg_comp_quant_t * bound, const uint32_t * grid_h,
+    int32_t ** dequantized) {
+  const uint8_t num_comp = sof->num_components;
+  // GIMG_JPEG_REQUANTIZED_PER_SCAN: for each component whose table changed
+  // between its scans, the coefficients are also kept multiplied out, each
+  // scan's part of one by the table in force at that scan.
+  jpeg_per_scan_t per[GIMG_JPEG_MAX_COMPONENTS];
+  memset(per, 0, sizeof(per));
+  const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
+  GIMG_Result r = GIMG_OK;
+  const bool wanted = options && bound &&
+      options->jpeg_requantized == GIMG_JPEG_REQUANTIZED_PER_SCAN;
+  for (uint8_t i = 0; r == GIMG_OK && wanted && i < num_comp; i++) {
+    if (bound[i].change_count == 0) {
+      continue;
+    }
+    size_t n = 0;
+    size_t wide = 0;
+    if (!gcu_safe_mul_size((size_t)grid_w[i], (size_t)grid_h[i], &n) ||
+        !gcu_safe_mul_size(n, 64u, &n) ||
+        !gcu_safe_mul_size(n, sizeof(int32_t), &wide)) {
+      r = GIMG_ERR_LIMIT;
+      break;
+    }
+    per[i].count = n;
+    per[i].bound = &bound[i];
+    per[i].table = bound[i].first;
+    per[i].before = (int16_t *)gimg_malloc(alloc, n * sizeof(int16_t));
+    dequantized[i] = (int32_t *)gimg_malloc(alloc, wide);
+    if (!per[i].before || !dequantized[i]) {
+      r = GIMG_ERR_OOM;
+      break;
+    }
+    memset(per[i].before, 0, n * sizeof(int16_t));
+    memset(dequantized[i], 0, wide);
+  }
+  if (r == GIMG_OK) {
+    r = jpeg_progressive_walk(state, options, sof, scans, num_scans,
+        is_arithmetic, differential, sequential, mcu_per_row, mcu_per_col,
+        blk_w, blk_h, grid_w, coef_blocks, per, dequantized);
+  }
+  for (uint8_t i = 0; i < num_comp; i++) {
+    if (r == GIMG_OK && per[i].bound) {
+      jpeg_per_scan_take(&per[i], coef_blocks[i], dequantized[i]);
+    }
+    gimg_free(alloc, per[i].before);
+  }
+  return r;
+}
+
 GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
     const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
     GIMG_Raster ** out_raster) {
@@ -1759,13 +1863,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
   // not have; both used to arrive at the same `return GIMG_ERR_CORRUPT`, so
   // an out-of-memory decode was reported as a statement about the file.
   GIMG_Result fail_code = GIMG_ERR_CORRUPT;
+  // Filled for a component whose coefficients the walk multiplied out.
+  int32_t * dequantized[GIMG_JPEG_MAX_COMPONENTS];
+  memset(dequantized, 0, sizeof(dequantized));
 
   {
     GIMG_Result rr = jpeg_decode_progressive_scans(state, options, sof,
         state->scans,
         state->num_scans, state->is_arithmetic, 0,
         !state->is_progressive, mcu_per_row, mcu_per_col, blk_w, blk_h, grid_w,
-        coef_blocks);
+        coef_blocks, state->comp_quant, grid_h, dequantized);
     if (rr != GIMG_OK) {
       fail_code = rr;
       goto prog_ext_fail;
@@ -1808,7 +1915,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
     memset(comp_buf[i], 0, comp_size[i]);
   }
 
-  int16_t block_rz[64];
   int32_t block_q[64];
   int32_t block_idct[64];
   for (uint8_t comp_idx = 0; comp_idx < num_comp; comp_idx++) {
@@ -1827,13 +1933,15 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
       for (uint32_t bx = 0; bx < blocks_w; bx++) {
         size_t block_idx = (size_t)by * (size_t)row_stride + (size_t)bx;
         const int16_t * block_zig = coef_blocks[comp_idx] + block_idx * 64;
-        jpeg_dezigzag(block_zig, block_rz);
+        jpeg_block_dequantized(block_zig,
+            dequantized[comp_idx] ? dequantized[comp_idx] + block_idx * 64
+                                  : NULL,
+            quant, block_q);
         uint32_t dst_x = bx * 8;
         uint32_t dst_y = by * 8;
         if (precision == 8) {
-          // Same pipeline as baseline 8-bit: dequant (int16_t) + islow IDCT.
+          // Same pipeline as baseline 8-bit: dequantized, then the islow IDCT.
           // Chroma may underflow/overflow (TBD: match baseline or use 32-bit).
-          jpeg_dequantize_32(block_rz, quant, block_q);
           // pass1_bits 2: the 8-bit setting (libjpeg jidctint.c).
           jpeg_idct_8x8_islow(block_q, block_idct, 2);
           for (int dy = 0; dy < 8; dy++) {
@@ -1855,7 +1963,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
           }
         }
         else {
-          jpeg_dequantize_32(block_rz, quant, block_q);
           // pass1_bits 1 at P=12: one fewer fractional bit between passes,
           // for the headroom the wider samples need (libjpeg jidctint.c).
           jpeg_idct_8x8_islow(block_q, block_idct, 1);
@@ -1890,6 +1997,8 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
   for (uint8_t i = 0; i < num_comp; i++) {
     gimg_free(alloc, coef_blocks[i]);
     coef_blocks[i] = NULL;
+    gimg_free(alloc, dequantized[i]);
+    dequantized[i] = NULL;
   }
 
   // For 8-bit precision we used islow IDCT and stored 0..255 in comp_buf;
@@ -2148,6 +2257,7 @@ prog_ext_fail_buf:
 prog_ext_fail:
   for (uint8_t i = 0; i < num_comp; i++) {
     gimg_free(alloc, coef_blocks[i]);
+    gimg_free(alloc, dequantized[i]);
   }
   return fail_code;
 }

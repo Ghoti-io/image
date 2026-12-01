@@ -1496,6 +1496,9 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
 #define GIMG_JPEG_REQUANTIZED_FIRST 0u
 /** GIMG_Decode_Options.jpeg_requantized: it takes the one of its last. */
 #define GIMG_JPEG_REQUANTIZED_LAST 1u
+/** GIMG_Decode_Options.jpeg_requantized: what each scan codes of its
+ * coefficients is dequantized by the table in force at that scan. */
+#define GIMG_JPEG_REQUANTIZED_PER_SCAN 2u
 
 /** @name The canvas of a grayscale APNG (GIMG_Decode_Options.png_gray_canvas)
  * @{ */
@@ -1658,15 +1661,15 @@ typedef struct {
    * component's first scan, which is libjpeg's reading (djpeg, and what is
    * built on it). ::GIMG_JPEG_REQUANTIZED_LAST takes the one in force at its
    * last scan, which is stb_image's, Go image/jpeg's and image-rs
-   * jpeg-decoder's. libavcodec reads such a file a third way, dequantizing
-   * each scan's coefficients by the table then in force; that reading is not
-   * offered.
+   * jpeg-decoder's. ::GIMG_JPEG_REQUANTIZED_PER_SCAN is libavcodec's (ffmpeg):
+   * each scan's part of a coefficient - its first bits, or a refinement's one
+   * - is dequantized by the table in force at that scan.
    *
    * A table changed between the scans of different components, or after a
    * component's last scan, is legal and read the same under either value:
    * each component takes the table in force at its own scans, in a
-   * hierarchical sequence's frames as in any other. Any value other than 0
-   * or 1 is refused with GIMG_ERR_INVALID before anything is decoded,
+   * hierarchical sequence's frames as in any other. Any value other than 0,
+   * 1 or 2 is refused with GIMG_ERR_INVALID before anything is decoded,
    * whatever the format. Ignored for non-JPEG. */
   uint8_t jpeg_requantized;
   /** GIF, APNG, animated WebP: the most the canvases a document keeps between

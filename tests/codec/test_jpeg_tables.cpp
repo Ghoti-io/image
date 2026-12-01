@@ -1050,6 +1050,144 @@ TEST(JpegTables, DjpegBindsTheSameTables) {
   EXPECT_NE(status, 0);
 }
 
+/**
+ * jpeg_requantized PER_SCAN, libavcodec's reading (measured as a black box,
+ * ffmpeg 7.1.5, on these shapes: equal sample for sample): what each scan
+ * codes of a coefficient is multiplied by the table in force at that scan,
+ * successive approximation included. The expected pictures are files with a
+ * table of ones whose coefficients are those products.
+ */
+TEST(JpegTables, EachScansPartCanBeDequantizedByItsOwnTable) {
+  // DC 5 as 4 (first, Al = 1) then 1; coefficient 1, 3 as 2 then 1;
+  // coefficient 2, -2 as -2 then 0; coefficient 3, 1 from the refinement.
+  auto scans = [](const std::vector<Q> & q) {
+    Bits first_dc;
+    first_dc.dc(2);
+    Bits refine_dc;
+    refine_dc.put(1, 1);
+    Bits first_ac;
+    first_ac.ac(1, -1);
+    Bits refine_ac;
+    refine_ac.code(kAcSyms, 0x01);
+    refine_ac.put(1, 1); // the sign of coefficient 3
+    refine_ac.put(1, 1); // coefficient 1's correction
+    refine_ac.put(0, 1); // coefficient 2's
+    refine_ac.code(kAcSyms, 0x00);
+    const Bytes s[4] = {sos(1, 0, 0, 0x01) + first_dc.done(),
+        sos(1, 0, 0, 0x10) + refine_dc.done(),
+        sos(1, 1, 63, 0x01) + first_ac.done(),
+        sos(1, 1, 63, 0x10) + refine_ac.done()};
+    Bytes f = kSoi + dqt(0, q[0]) + frame_header(0xC2, 1, {0}) + kHuff;
+    for (int i = 0; i < 4; i++) {
+      if (i != 0) {
+        f = f + dqt(0, q[i]);
+      }
+      f = f + s[i];
+    }
+    return f + kEoi;
+  };
+  // The same coefficients already multiplied out, over a table of ones.
+  auto flat_file = [](int dc, int one, int two, int three) {
+    const Bytes syms = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    Bits b;
+    b.dc(dc);
+    for (int v : {one, two, three}) {
+      b.code(syms, (uint8_t)Bits::category(v));
+      b.value(v);
+    }
+    b.code(syms, 0);
+    return kSoi + dqt(0, {1, 1}) + frame_header(0xC0, 1, {0}) +
+        dht(0, 0, kDcSyms) + dht(1, 0, syms) + sos(1) + b.done() + kEoi;
+  };
+  const std::vector<std::vector<Q>> cases = {
+      {kA, kB, kC, kA}, {kA, kA, kB, kB}, {kA, kB, kB, kB}, {kA, kA, kA, kB}};
+  for (const std::vector<Q> & q : cases) {
+    SCOPED_TRACE(std::to_string(q[1].dc) + " " + std::to_string(q[2].ac) +
+        " " + std::to_string(q[3].ac));
+    const Bytes file = scans(q);
+    const Bytes want = clean(flat_file(4 * q[0].dc + q[1].dc,
+        2 * q[2].ac + q[3].ac, -2 * q[2].ac, q[3].ac));
+    damaged(file, want, "by the one in force at it",
+        GIMG_JPEG_REQUANTIZED_PER_SCAN);
+    // The other two readings are the whole coefficients by one table.
+    EXPECT_EQ(read(file).px,
+        clean(flat_file(5 * q[0].dc, 3 * q[0].ac, -2 * q[0].ac, q[0].ac)));
+    EXPECT_EQ(read(file, false, GIMG_JPEG_REQUANTIZED_LAST).px,
+        clean(flat_file(5 * q[3].dc, 3 * q[3].ac, -2 * q[3].ac, q[3].ac)));
+  }
+  // A table that never changes reads the same under all three.
+  const Bytes same = scans({kA, kA, kA, kA});
+  EXPECT_EQ(read(same, true, GIMG_JPEG_REQUANTIZED_PER_SCAN).px, clean(same));
+  EXPECT_EQ(clean(same), clean(flat_file(5 * kA.dc, 3 * kA.ac, -2 * kA.ac,
+                             kA.ac)));
+  // A value no field defines.
+  EXPECT_EQ(read(same, false, GIMG_JPEG_REQUANTIZED_PER_SCAN + 1).decode,
+      GIMG_ERR_INVALID);
+}
+
+/** PER_SCAN in the frame of a hierarchical sequence, and over two scans of a
+ * progressive frame with no refinement. */
+TEST(JpegTables, PerScanReadsEveryProgressiveFrame) {
+  for (bool hierarchical : {false, true}) {
+    SCOPED_TRACE(hierarchical);
+    Gray g;
+    g.progressive = true;
+    g.hierarchical = hierarchical;
+    g.front = dqt(0, kA);
+    g.between = dqt(0, kB);
+    // DC from the first table, the other coefficients from the second.
+    Gray mixed;
+    mixed.progressive = true;
+    mixed.front = dqt(0, {kA.dc, kB.ac});
+    damaged(gray(g), clean(gray(mixed)), "by the one in force at it",
+        GIMG_JPEG_REQUANTIZED_PER_SCAN);
+  }
+}
+
+/**
+ * A DQT with no table in it, which djpeg reads past: ignored and reported,
+ * and strict refuses. Until 2026-12-01 the load refused it.
+ */
+TEST(JpegTables, AnEmptyDqtIsDamageAndIgnored) {
+  const Bytes empty = seg(0xDB, Bytes());
+  const Bytes want = clean(plain(kA));
+  for (int place = 0; place < 3; place++) {
+    SCOPED_TRACE(place);
+    Gray g;
+    g.front = dqt(0, kA);
+    (place == 0 ? g.front : place == 1 ? g.sof_sos : g.tail) =
+        place == 0 ? empty + dqt(0, kA) : empty;
+    const Bytes f = gray(g);
+    GIMG_Stream * s = nullptr;
+    ASSERT_EQ(gimg_stream_create_memory(f.data(), f.size(), &s), GIMG_OK);
+    GIMG_Doc * doc = nullptr;
+    GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+    ASSERT_EQ(gimg_doc_load(s, nullptr, &d, &doc), GIMG_OK);
+    ASSERT_EQ(d.count, 1u);
+    EXPECT_EQ(d.items[0].severity, GIMG_DIAG_WARNING);
+    EXPECT_EQ(d.items[0].cause, (uint8_t)GIMG_DIAG_CAUSE_DAMAGE);
+    EXPECT_EQ(d.items[0].chunk_or_tag_id, 0xDBu);
+    gimg_diagnostics_destroy(&d);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(s);
+    EXPECT_EQ(read(f).px, want);
+    ASSERT_EQ(gimg_stream_create_memory(f.data(), f.size(), &s), GIMG_OK);
+    GIMG_Load_Options strict = GIMG_LOAD_OPTIONS_INIT;
+    strict.strict = 1;
+    doc = nullptr;
+    EXPECT_EQ(
+        gimg_doc_load(s, &strict, nullptr, &doc), GIMG_ERR_CORRUPT);
+    gimg_doc_destroy(doc);
+    gimg_stream_destroy(s);
+  }
+  if (oracle_gate::reachable("libjpeg12")) {
+    Gray g;
+    g.front = dqt(0, kA);
+    g.sof_sos = empty;
+    same_in_djpeg(gray(g), plain(kA), "empty_dqt");
+  }
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

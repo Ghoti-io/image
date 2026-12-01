@@ -74,7 +74,7 @@ bool gimg_decode_options_in_range(const GIMG_Decode_Options * options) {
   return GIMG_RESERVED_ZERO(options) && options->strict <= 1u &&
       options->jpeg_zero_fill_truncated_scans <= 1u &&
       options->jpeg_hierarchical_unclamped <= 1u &&
-      options->jpeg_requantized <= GIMG_JPEG_REQUANTIZED_LAST &&
+      options->jpeg_requantized <= GIMG_JPEG_REQUANTIZED_PER_SCAN &&
       options->jpeg_chroma_upsampling <= GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE &&
       (p == 0u || p == 8u || p == 12u || p == 16u) &&
       options->gif_background <= GIMG_GIF_BACKGROUND_PAINT &&

@@ -253,6 +253,15 @@ static bool jpeg_first_com_looks_like_text(const unsigned char * com_combined,
   return true;
 }
 
+/** Free a frame's comp_quant and the changes it kept. */
+static void jpeg_free_comp_quant(
+    const GIMG_Allocator * alloc, gimg_jpeg_comp_quant_t * bound) {
+  for (uint8_t i = 0; bound && i < bound[0].components; i++) {
+    gimg_free(alloc, bound[i].changes);
+  }
+  gimg_free(alloc, bound);
+}
+
 /** Free all codec-private state. Cleanup order (add new fields here to avoid
  * leaks): Huffman tables (dc/ac/refine), scan data and per-scan Huffman, APP/COM buffers, ICC chunks, then state itself. */
 void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
@@ -296,10 +305,10 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
         gimg_free(alloc, sc->huff_ac_refine[j]);
       }
     }
-    gimg_free(alloc, f->comp_quant);
+    jpeg_free_comp_quant(alloc, f->comp_quant);
     gimg_free(alloc, f);
   }
-  gimg_free(alloc, state->comp_quant);
+  jpeg_free_comp_quant(alloc, state->comp_quant);
   gimg_free(alloc, state->app0_jfif);
   for (size_t i = 0; i < state->app0_jfxx_count; i++) {
     gimg_free(alloc, state->app0_jfxx[i].data);
@@ -361,6 +370,13 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
     const unsigned char * payload, size_t payload_size,
     const char ** out_why) {
   *out_why = NULL;
+  // B.2.4.1: a DQT holds one table or more.  One that holds none defines
+  // nothing and changes nothing; djpeg reads past it.  Damage.
+  if (payload_size == 0u) {
+    *out_why = "a DQT segment with no table in it (T.81 B.2.4.1 has one or "
+               "more); it was ignored";
+    return GIMG_OK;
+  }
   if (!payload) {
     *out_why = "DQT payload missing";
     return GIMG_ERR_FORMAT;
@@ -562,6 +578,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_bind_quant(
       return GIMG_ERR_OOM;
     }
     memset(*bound, 0, size);
+    for (uint8_t j = 0; j < sof->num_components; j++) {
+      (*bound)[j].components = sof->num_components;
+    }
   }
   jpeg_late_quant(state, sof, *bound);
   for (uint8_t a = 0; a < scan->comp_count; a++) {
@@ -590,6 +609,23 @@ GIMG_NODISCARD static GIMG_Result jpeg_bind_quant(
         if (memcmp(q->last, state->quant_tbl[qid], sizeof(q->last)) != 0) {
           memcpy(q->last, state->quant_tbl[qid], sizeof(q->last));
           q->flags |= GIMG_JPEG_QUANT_REDEFINED;
+          if (q->change_count == q->change_capacity) {
+            const size_t room =
+                q->change_capacity ? q->change_capacity * 2u : 2u;
+            gimg_jpeg_quant_change_t * more =
+                (gimg_jpeg_quant_change_t *)gimg_realloc(
+                    gimg_alloc_or_default(state->allocator), q->changes,
+                    room * sizeof(*more));
+            if (!more) {
+              return GIMG_ERR_OOM;
+            }
+            q->changes = more;
+            q->change_capacity = room;
+          }
+          q->changes[q->change_count].scan_index = scan_index;
+          memcpy(q->changes[q->change_count].table, state->quant_tbl[qid],
+              sizeof(q->changes[0].table));
+          q->change_count++;
         }
         if (state->quant_tbl_wide[qid]) {
           q->flags |= GIMG_JPEG_QUANT_WIDE;
@@ -607,6 +643,10 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_component_quant_tables(
     const uint16_t * out[GIMG_JPEG_MAX_COMPONENTS]) {
   const bool want_last =
       options && options->jpeg_requantized == GIMG_JPEG_REQUANTIZED_LAST;
+  // Under PER_SCAN the scans' walk has already multiplied a changed
+  // component's coefficients (jpeg_decode_progressive_scans()).
+  const bool per_scan =
+      options && options->jpeg_requantized == GIMG_JPEG_REQUANTIZED_PER_SCAN;
   // The first component each kind of damage was met on.
   const gimg_jpeg_comp_quant_t * late = NULL;
   const gimg_jpeg_comp_quant_t * redefined = NULL;
@@ -645,7 +685,11 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_component_quant_tables(
           "before it (T.81 B.2.2 has it installed by then); the definition "
           "after it was used"},
       {redefined,
-          want_last
+          per_scan
+              ? "a quantization table was changed between the scans of a "
+                "component (T.81 B.2.2 and B.2.4 forbid it); each scan's "
+                "coefficients were dequantized by the one in force at it"
+          : want_last
               ? "a quantization table was changed between the scans of a "
                 "component (T.81 B.2.2 and B.2.4 forbid it); the one in "
                 "force at its last scan was used (jpeg_requantized)"

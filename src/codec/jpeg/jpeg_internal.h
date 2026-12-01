@@ -799,6 +799,12 @@ typedef struct {
 #define GIMG_JPEG_QUANT_REDEFINED 0x08u ///< It changed between its scans.
 #define GIMG_JPEG_QUANT_WIDE 0x10u      ///< One used had Pq = 1.
 
+/** A component's table as it was changed to between its scans. */
+typedef struct {
+  uint32_t scan_index; ///< The first scan of the component to find it.
+  uint16_t table[GIMG_JPEG_DQT_ENTRIES];
+} gimg_jpeg_quant_change_t;
+
 /** What the scans of one frame found of one component's quantization table
  * (T.81 B.2.2, B.2.4; gimg_jpeg_component_quant_tables()). */
 typedef struct {
@@ -809,6 +815,12 @@ typedef struct {
   uint8_t flags;       ///< GIMG_JPEG_QUANT_*.
   uint32_t scan_index; ///< The first scan carrying it, for diagnostics.
   size_t scan_offset;  ///< That scan's file offset.
+  /** Every change of a bound table between the component's scans, in file
+   * order, for GIMG_JPEG_REQUANTIZED_PER_SCAN; owned. */
+  gimg_jpeg_quant_change_t * changes;
+  size_t change_count;
+  size_t change_capacity;
+  uint8_t components; ///< Entries in the array this one is in.
 } gimg_jpeg_comp_quant_t;
 
 /**
@@ -1525,7 +1537,14 @@ GIMG_NODISCARD GIMG_Result jpeg_decode_progressive_scans(const gimg_jpeg_doc_sta
     unsigned num_scans, int is_arithmetic, int differential, int sequential,
     uint32_t mcu_per_row,
     uint32_t mcu_per_col, const uint32_t * blk_w, const uint32_t * blk_h,
-    const uint32_t * grid_w, int16_t * const * coef_blocks);
+    const uint32_t * grid_w, int16_t * const * coef_blocks,
+    const gimg_jpeg_comp_quant_t * bound, const uint32_t * grid_h,
+    int32_t ** dequantized);
+
+/** One block, natural order, dequantized: from @p dequantized (zigzag order,
+ * already multiplied) when there is one, else @p coef (zigzag) by @p quant. */
+void jpeg_block_dequantized(const int16_t * coef, const int32_t * dequantized,
+    const uint16_t * quant, int32_t out[64]);
 
 GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_progressive(const gimg_jpeg_doc_state_t * state,
     const GIMG_Decode_Options * options, GIMG_Raster ** out_raster);
