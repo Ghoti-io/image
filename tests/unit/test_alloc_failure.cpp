@@ -940,8 +940,9 @@ TEST(AllocFailure, EveryFailedResaveFreesEverythingItTook) {
 /**
  * The same for a JPEG whose Exif thumbnail is in TIFF TechNote 2's form,
  * which a save writes as Exif's JPEG since 2026-11-30, even untouched: from
- * its one strip when that is a whole JPEG, and from the strip joined to its
- * JPEGTables when it is abbreviated. Each allocation of the re-save, refused
+ * its one strip when that is a whole JPEG, from the strip joined to its
+ * JPEGTables when it is abbreviated, and with the tables its decoder
+ * supplied written in. Each allocation of the re-save, refused
  * in turn, leaves nothing behind and returns GIMG_ERR_OOM or succeeds.
  */
 TEST(AllocFailure, EveryFailedTechNote2ResaveFreesEverythingItTook) {
@@ -956,6 +957,58 @@ TEST(AllocFailure, EveryFailedTechNote2ResaveFreesEverythingItTook) {
   tables.push_back(0xFF);
   tables.push_back(0xD9);
   const std::vector<uint8_t> strip(jpg.begin() + (long)sos, jpg.end());
+  // A progressive 8 x 8 gray JPEG with its AC tables taken out (the decoder
+  // reads it with Table K.5, which the save supplies).
+  auto encode = [](uint32_t h, bool progressive) {
+    GIMG_Raster * r = make_raster(GIMG_PIXEL_GRAY8, 8, h, 0u);
+    GIMG_Doc * doc = nullptr;
+    EXPECT_EQ(gimg_doc_from_raster(r, &doc), GIMG_OK);
+    gimg_raster_destroy(r);
+    GIMG_Save_Options o = GIMG_SAVE_OPTIONS_INIT;
+    o.metadata_policy = GIMG_META_DROP_ALL;
+    o.jpeg_progressive = progressive ? 1u : 0u;
+    GIMG_Stream * out = nullptr;
+    EXPECT_EQ(gimg_stream_create_memory_output(&out), GIMG_OK);
+    EXPECT_EQ(gimg_doc_save(doc, out, "jpeg", &o, nullptr), GIMG_OK);
+    const void * data = nullptr;
+    size_t size = 0;
+    EXPECT_EQ(gimg_stream_output_buffer(out, &data, &size), GIMG_OK);
+    std::vector<uint8_t> b(static_cast<const uint8_t *>(data),
+        static_cast<const uint8_t *>(data) + size);
+    gimg_stream_destroy(out);
+    gimg_doc_destroy(doc);
+    return b;
+  };
+  std::vector<uint8_t> no_ac;
+  {
+    const std::vector<uint8_t> p = encode(8, true);
+    no_ac.assign(p.begin(), p.begin() + 2);
+    size_t at = 2;
+    while (at + 4 <= p.size() && p[at] == 0xFF && p[at + 1] != 0xDA) {
+      const size_t len = 2 + ((size_t)p[at + 2] << 8 | p[at + 3]);
+      if (p[at + 1] != 0xC4) {
+        no_ac.insert(no_ac.end(), p.begin() + (long)at, p.begin() + (long)(at + len));
+      }
+      else {
+        std::vector<uint8_t> keep;
+        for (size_t k = at + 4; k + 17 <= at + len;) {
+          size_t codes = 0;
+          for (size_t i = 1; i <= 16; i++) { codes += p[k + i]; }
+          if ((p[k] >> 4) == 0) {
+            keep.insert(keep.end(), p.begin() + (long)k, p.begin() + (long)(k + 17 + codes));
+          }
+          k += 17 + codes;
+        }
+        if (!keep.empty()) {
+          const size_t n = keep.size() + 2;
+          no_ac.insert(no_ac.end(), {0xFF, 0xC4, (uint8_t)(n >> 8), (uint8_t)n});
+          no_ac.insert(no_ac.end(), keep.begin(), keep.end());
+        }
+      }
+      at += len;
+    }
+    no_ac.insert(no_ac.end(), p.begin() + (long)at, p.end());
+  }
   const struct {
     const char * name;
     std::vector<uint8_t> exif;
@@ -964,6 +1017,8 @@ TEST(AllocFailure, EveryFailedTechNote2ResaveFreesEverythingItTook) {
           exif_test::make_exif_with_tiff_jpeg_thumbnail({}, jpg)},
       {"technote 2, strip and tables",
           exif_test::make_exif_with_tiff_jpeg_thumbnail(tables, strip)},
+      {"technote 2, tables supplied",
+          exif_test::make_exif_with_tiff_jpeg_thumbnail({}, no_ac)},
   };
   for (const auto & form : forms) {
     std::vector<uint8_t> bytes = {0xFF, 0xD8, 0xFF, 0xE1};

@@ -3739,18 +3739,19 @@ typedef enum {
  * An Exif IFD1 that says Compression 7 - TIFF TechNote 2's JPEG, which Exif
  * 2.3 does not define for a thumbnail (it defines 1 and 6, 4.6.5) - is not
  * written back as it came, even untouched. *@p how says what is written
- * instead, and *@p out (for gimg_exif_with_thumbnail_of()) the new IFD1:
+ * instead, *@p made how a relabelled stream was made, and *@p out (for
+ * gimg_exif_with_thumbnail_of()) the new IFD1:
  *
  *  - The same JPEG data as Compression 6, JPEGInterchangeFormat pointing at
- *    it, when it is one complete interchange stream
- *    (gimg_jpeg_is_interchange_stream()): the one strip by itself, byte for
- *    byte, or else the strip behind the JPEGTables it was abbreviated
- *    against, joined as a reader joins them (gimg_exif_embedded_thumbnail_
- *    tiff_jpeg()). No coefficient changes, so no pixel does.
+ *    it, when gimg_jpeg_tn2_stream() makes one complete interchange stream of
+ *    it: the one strip by itself, byte for byte, or else behind the
+ *    JPEGTables it was abbreviated against, as a reader joins them; with the
+ *    Huffman tables the decoder read it with written into it where the
+ *    stream left them to a reader (Annex K's where it defined none). No
+ *    coefficient changes. Until 2026-11-30 a stream on a reader's default
+ *    tables was re-encoded.
  *  - Re-encoded as Exif's JPEG from @p thumb_item's raster - the thumbnail
- *    as this library read it - when the strips cannot be made one stream
- *    that way (a stream that leans on a reader's default tables, a
- *    thumbnail split across strips).
+ *    as this library read it - when no such stream can be made.
  *  - Left out, when there is no raster either (a thumbnail the reader could
  *    not take).
  *
@@ -3761,34 +3762,26 @@ GIMG_NODISCARD static GIMG_Result jpeg_exif_tn2(const GIMG_Allocator * alloc,
     const unsigned char * tiff, size_t tiff_size, const GIMG_Item * thumb_item,
     unsigned quality, unsigned fdct_method, unsigned quant_method,
     const jpeg_arith_cond_t * cond, void ** out, size_t * out_size,
-    jpeg_tn2_t * how) {
+    jpeg_tn2_t * how, gimg_jpeg_tn2_how_t * made) {
   *out = NULL;
   *out_size = 0;
   *how = JPEG_TN2_NONE;
+  memset(made, 0, sizeof(*made));
   gimg_exif_tiff_jpeg_parts_t parts;
   GIMG_Result r = gimg_exif_tiff_jpeg_parts(tiff, tiff_size, &parts);
   if (!parts.compression_7) {
     return GIMG_OK;
   }
-  if (r == GIMG_OK && parts.strip) {
-    size_t end = 0;
-    if (gimg_jpeg_is_interchange_stream(parts.strip, parts.strip_len, &end)) {
-      r = gimg_exif_build_with_thumbnail_jpeg_like(
-          alloc, tiff, tiff_size, parts.strip, end, out, out_size);
-    }
-    else {
-      void * joined = NULL;
-      size_t joined_size = 0;
-      r = gimg_exif_embedded_thumbnail_tiff_jpeg(
-          alloc, tiff, tiff_size, &joined, &joined_size);
-      if (r == GIMG_OK && joined &&
-          gimg_jpeg_is_interchange_stream(
-              (const unsigned char *)joined, joined_size, &end)) {
-        r = gimg_exif_build_with_thumbnail_jpeg_like(
-            alloc, tiff, tiff_size, joined, end, out, out_size);
-      }
-      gimg_free(alloc, joined);
-    }
+  unsigned char * stream = NULL;
+  size_t stream_len = 0;
+  r = gimg_jpeg_tn2_stream(alloc, tiff, tiff_size, &stream, &stream_len, made);
+  if (r == GIMG_ERR_OOM) {
+    return r;
+  }
+  if (stream) {
+    r = gimg_exif_build_with_thumbnail_jpeg_like(
+        alloc, tiff, tiff_size, stream, stream_len, out, out_size);
+    gimg_free(alloc, stream);
     if (r == GIMG_ERR_OOM) {
       return r;
     }
@@ -3800,6 +3793,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_exif_tn2(const GIMG_Allocator * alloc,
     *out = NULL;
     *out_size = 0;
   }
+  memset(made, 0, sizeof(*made));
   if (thumb_item) {
     bool owned = false;
     GIMG_Raster * raster = jpeg_thumbnail_raster_of(thumb_item, &owned, &r);
@@ -3823,6 +3817,45 @@ GIMG_NODISCARD static GIMG_Result jpeg_exif_tn2(const GIMG_Allocator * alloc,
   }
   *how = JPEG_TN2_DROPPED;
   return GIMG_OK;
+}
+
+/**
+ * Say in the save report what became of a TechNote 2 thumbnail
+ * (jpeg_exif_tn2()), once it has been written (@p written) or left out.
+ */
+static void jpeg_note_tn2(jpeg_tn2_t how, const gimg_jpeg_tn2_how_t * made,
+    bool written) {
+  if (how == JPEG_TN2_RELABELLED && written) {
+    gimg_save_loss_note_reason(GIMG_LOSS_THUMBNAIL_FORM,
+        made->supplied
+            ? "Thumbnail form changed: the Exif thumbnail was in TIFF "
+              "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does "
+              "not define; it was written as Exif's JPEG (Compression 6) from "
+              "the same JPEG data, not re-encoded, so no pixel of it changed; "
+              "the Huffman tables it was read with, which its stream left to "
+              "a reader (T.81 Annex K's where it defined none), were supplied "
+              "in it"
+            : "Thumbnail form changed: the Exif thumbnail was in TIFF "
+              "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 does "
+              "not define; it was written as Exif's JPEG (Compression 6) from "
+              "the same JPEG data, not re-encoded, so no pixel of it changed");
+  }
+  else if (how == JPEG_TN2_REENCODED && written) {
+    gimg_save_loss_note_reason(GIMG_LOSS_THUMBNAIL_FORM,
+        "Thumbnail form changed: the Exif thumbnail was in TIFF TechNote 2's "
+        "form (IFD1 Compression 7), which Exif 2.3 does not define, and its "
+        "strips do not make one complete JPEG stream; it was re-encoded as "
+        "Exif's JPEG (Compression 6) from its decoded pixels, which a JPEG "
+        "encode does not keep exactly");
+  }
+  else if (how == JPEG_TN2_DROPPED) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ITEMS,
+        "Items dropped: the Exif thumbnail was in TIFF TechNote 2's form "
+        "(IFD1 Compression 7), which Exif 2.3 does not define, and could be "
+        "neither written as Exif's JPEG from its own data (its strips do not "
+        "make one complete JPEG stream) nor re-encoded (it was not read); "
+        "IFD1 was left out of the Exif");
+  }
 }
 
 GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_Doc * doc,
@@ -4697,6 +4730,8 @@ have_scan:;
         // IFD1 changes: rebuilt from the item, or removed with it.
         bool ifd1_changes = !as_it_came && (thumb_item || exif_named);
         jpeg_tn2_t tn2 = JPEG_TN2_NONE;
+        gimg_jpeg_tn2_how_t tn2_made;
+        memset(&tn2_made, 0, sizeof(tn2_made));
 
         // The new IFD1, as a blob of its own (an empty IFD0 and the IFD1).
         void * built = NULL;
@@ -4770,7 +4805,8 @@ have_scan:;
               // untouched TechNote 2 thumbnail was written back as one.
               r = jpeg_exif_tn2(alloc, tiff, tiff_size,
                   as_it_came ? thumb_item : NULL, thumb_quality, fdct_method,
-                  quant_method, &arith_cond, &built, &built_size, &tn2);
+                  quant_method, &arith_cond, &built, &built_size, &tn2,
+                  &tn2_made);
               ifd1_changes = tn2 != JPEG_TN2_NONE;
             }
             void * bare = NULL;
@@ -4817,31 +4853,8 @@ have_scan:;
                 thumb_dropped = true;
               }
             }
-            if (r == GIMG_OK && grafted && tn2 == JPEG_TN2_RELABELLED) {
-              gimg_save_loss_note_reason(GIMG_LOSS_THUMBNAIL_FORM,
-                  "Thumbnail form changed: the Exif thumbnail was in TIFF "
-                  "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 "
-                  "does not define; it was written as Exif's JPEG "
-                  "(Compression 6) from the same JPEG data, not re-encoded, "
-                  "so no pixel of it changed");
-            }
-            else if (r == GIMG_OK && grafted && tn2 == JPEG_TN2_REENCODED) {
-              gimg_save_loss_note_reason(GIMG_LOSS_THUMBNAIL_FORM,
-                  "Thumbnail form changed: the Exif thumbnail was in TIFF "
-                  "TechNote 2's form (IFD1 Compression 7), which Exif 2.3 "
-                  "does not define, and its strips do not hold one complete "
-                  "JPEG stream; it was re-encoded as Exif's JPEG "
-                  "(Compression 6) from its decoded pixels, which a JPEG "
-                  "encode does not keep exactly");
-            }
-            else if (r == GIMG_OK && tn2 == JPEG_TN2_DROPPED) {
-              gimg_save_loss_note_reason(GIMG_LOSS_ITEMS,
-                  "Items dropped: the Exif thumbnail was in TIFF TechNote "
-                  "2's form (IFD1 Compression 7), which Exif 2.3 does not "
-                  "define, and could be neither written as Exif's JPEG from "
-                  "its own data (its strips do not hold one complete JPEG "
-                  "stream) nor re-encoded (it was not read); IFD1 was left "
-                  "out of the Exif");
+            if (r == GIMG_OK && tn2 != JPEG_TN2_NONE) {
+              jpeg_note_tn2(tn2, &tn2_made, grafted != NULL);
             }
             if (r == GIMG_OK) {
               const unsigned char * src = grafted ? (const unsigned char *)grafted

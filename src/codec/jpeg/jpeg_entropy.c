@@ -881,9 +881,8 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t
   // component's own blocks, not over MCUs of H x V blocks, which is the order
   // both single-scan walks below assume.  Only a 2 x 2 component of a
   // one-component frame is affected, and it is scrambled when it is.
-  if (state->num_scans > 1u ||
-      (scan0->comp_count == 1u &&
-          (sof->h_samp[0] != 1u || sof->v_samp[0] != 1u))) {
+  if (gimg_jpeg_sequential_walks_coefficients(state->num_scans,
+          scan0->comp_count, sof->h_samp[0], sof->v_samp[0])) {
     return jpeg_decode_progressive_extended(state, options, out_raster);
   }
   if (sof->precision != 8) {

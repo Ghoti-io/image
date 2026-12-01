@@ -1018,6 +1018,48 @@ const char * const kTn2Read = "TIFF TechNote 2's form (IFD1 Compression 7)";
 const char * const kRelabelled = "from the same JPEG data, not re-encoded, so "
                                  "no pixel of it changed";
 const char * const kReencoded = "it was re-encoded as Exif's JPEG";
+const char * const kSupplied = "(T.81 Annex K's where it defined none), were "
+                               "supplied in it";
+
+/** Every segment of @p j after SOI, in order, each with its marker and
+ * length; an SOS with its entropy-coded data; EOI last. */
+std::vector<std::pair<uint8_t, Bytes>> walk(const Bytes & j) {
+  std::vector<std::pair<uint8_t, Bytes>> out;
+  size_t at = 2;
+  while (at + 2 <= j.size() && j[at] == 0xFF) {
+    const uint8_t m = j[at + 1];
+    if (m == 0xD9) {
+      out.push_back({m, Bytes(j.begin() + (long)at, j.begin() + (long)at + 2)});
+      break;
+    }
+    if (at + 4 > j.size()) {
+      break;
+    }
+    size_t end = at + 2 + ((size_t)j[at + 2] << 8 | j[at + 3]);
+    if (m == 0xDA) {
+      while (end + 1 < j.size() &&
+             !(j[end] == 0xFF && j[end + 1] != 0x00 &&
+                 (j[end + 1] < 0xD0 || j[end + 1] > 0xD7))) {
+        end++;
+      }
+    }
+    end = std::min(end, j.size());
+    out.push_back({m, Bytes(j.begin() + (long)at, j.begin() + (long)end)});
+    at = end;
+  }
+  return out;
+}
+
+/** @p j with every DHT segment taken out, wherever it stands. */
+Bytes without_dht(const Bytes & j) {
+  Bytes out(j.begin(), j.begin() + 2);
+  for (const auto & s : walk(j)) {
+    if (s.first != 0xC4) {
+      out.insert(out.end(), s.second.begin(), s.second.end());
+    }
+  }
+  return out;
+}
 
 } // namespace
 
@@ -1203,14 +1245,17 @@ TEST(JpegThumbnailSave, AnAbbreviatedTechNote2ThumbnailIsJoinedToItsTablesNotRee
 }
 
 /**
- * A strip that cannot be made one complete stream - here one with no AC
- * Huffman tables, which the reader decodes with Annex K's in their place
- * (said as a recovery; a progressive frame, where it may) - is re-encoded
- * from the thumbnail as read, as Exif's JPEG, and the report says so. A gray
- * picture: the reader's Annex K table is the one it was coded with, so the
- * reading is the picture's.
+ * A stream that leans on a reader's default Huffman tables - here one with no
+ * AC tables, which the decoder reads with Table K.5 in their place (said as a
+ * recovery; a progressive frame, where it may) - is not re-encoded: the
+ * tables it was read with go into it, before the scans that read them, and
+ * it is written as Exif's JPEG from its own entropy-coded data, which no
+ * byte of changes, and the report says the tables were supplied. Until
+ * 2026-11-30 it was re-encoded from its pixels. A gray picture: this
+ * library's writer codes with Annex K's tables, so the reading is the
+ * picture's.
  */
-TEST(JpegThumbnailSave, ATechNote2ThumbnailOnDefaultTablesIsReencoded) {
+TEST(JpegThumbnailSave, ATechNote2ThumbnailOnDefaultTablesGetsThemNotAReencode) {
   GIMG_Raster * g = raster_of(8, 8, &GIMG_PIXEL_GRAY8, 5);
   GIMG_Save_Options po = GIMG_SAVE_OPTIONS_INIT;
   po.jpeg_progressive = 1;
@@ -1232,19 +1277,148 @@ TEST(JpegThumbnailSave, ATechNote2ThumbnailOnDefaultTablesIsReencoded) {
   }
   std::vector<std::string> said;
   const Bytes out = saved(in.doc, nullptr, &said);
-  EXPECT_TRUE(any_says(said, kReencoded));
-  EXPECT_FALSE(any_says(said, kRelabelled));
+  EXPECT_TRUE(any_says(said, kRelabelled));
+  EXPECT_TRUE(any_says(said, kSupplied));
+  EXPECT_FALSE(any_says(said, kReencoded));
   Loaded back;
   try_load(out, true, &back);
   ASSERT_EQ(back.result, GIMG_OK) << (back.said.empty() ? "" : back.said[0]);
+  EXPECT_FALSE(back.says("no DHT defined")) << "nothing left to a default";
   const std::vector<Bytes> ex = blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF);
   ASSERT_EQ(ex.size(), 1u);
   EXPECT_EQ(ifd1_compression(ex[0]), 6u);
   const Bytes written = ifd1_jpeg(ex[0]);
   EXPECT_TRUE(gimg_jpeg_is_interchange_stream(written.data(), written.size(), nullptr));
-  const std::vector<uint32_t> again = item_rgb(back.doc, 1);
-  EXPECT_EQ(again.size(), thumb.size());
-  EXPECT_LE(max_diff(again, thumb), 24) << "a JPEG of the same picture";
+  EXPECT_EQ(without_dht(written), without_dht(strip))
+      << "the strip's own bytes but for the tables";
+  EXPECT_EQ(without_dht(written), without_dht(gray)) << "not re-encoded";
+  EXPECT_EQ(item_rgb(back.doc, 1), thumb) << "no pixel changed";
+}
+
+/**
+ * gimg_jpeg_supply_tables() writes into a stream the Huffman tables the
+ * decoder read each scan with, where the stream does not define them before
+ * the scan, by the decoder's own rule for its frame:
+ *
+ *  - a stream that defines everything comes back as it was;
+ *  - a progressive frame with no AC tables gets Table K.5 (the recovery's)
+ *    for each AC table a scan reads, numbered as the scan numbers it, and
+ *    nothing for a DC-only scan; the result reads as the original did, and
+ *    with no recovery;
+ *  - a single-scan frame whose DHT stands after its scan (the decoder takes
+ *    the last definition of a table) gets that table before the scan;
+ *  - a single-scan frame with no AC table at all, which the decoder refuses
+ *    (it has no default there), is refused: there is nothing it read.
+ */
+TEST(JpegThumbnailSave, TheTablesAScanWasReadWithAreSupplied) {
+  GIMG_Raster * g = raster_of(16, 16, &GIMG_PIXEL_GRAY8, 6);
+  const Bytes base = jpeg_of(g);
+  GIMG_Save_Options po = GIMG_SAVE_OPTIONS_INIT;
+  po.jpeg_progressive = 1;
+  const Bytes prog = jpeg_with(g, po);
+  gimg_raster_destroy(g);
+  auto supply = [](const Bytes & in, Bytes * out) {
+    unsigned char * o = nullptr;
+    size_t n = 0;
+    bool supplied = false;
+    const GIMG_Result r =
+        gimg_jpeg_supply_tables(nullptr, in.data(), in.size(), &o, &n, &supplied);
+    out->assign(o, o + n);
+    gimg_allocator_default()->free_fn(gimg_allocator_default()->ctx, o);
+    return std::make_pair(r, supplied);
+  };
+  auto pixels = [](const Bytes & j, bool * recovered) {
+    Loaded l;
+    try_load(j, false, &l);
+    std::vector<uint32_t> p;
+    if (l.result == GIMG_OK && l.doc) {
+      GIMG_Diagnostics d = GIMG_DIAGNOSTICS_INIT;
+      GIMG_Decode_Options o = GIMG_DECODE_OPTIONS_INIT;
+      o.diagnostics = &d;
+      GIMG_Raster * r = nullptr;
+      if (gimg_item_decode(gimg_doc_item(l.doc, 0), &o, &r) == GIMG_OK) {
+        p = rgb_of(r);
+      }
+      gimg_raster_destroy(r);
+      *recovered = d.count > 0;
+      gimg_diagnostics_destroy(&d);
+    }
+    return p;
+  };
+  Bytes out;
+  {
+    const auto r = supply(base, &out);
+    EXPECT_EQ(r.first, GIMG_OK);
+    EXPECT_FALSE(r.second);
+    EXPECT_EQ(out, base) << "complete: unchanged";
+  }
+  {
+    const Bytes no_ac = without_ac_tables(prog);
+    const auto r = supply(no_ac, &out);
+    ASSERT_EQ(r.first, GIMG_OK);
+    EXPECT_TRUE(r.second);
+    EXPECT_TRUE(gimg_jpeg_is_interchange_stream(out.data(), out.size(), nullptr));
+    EXPECT_EQ(without_dht(out), without_dht(no_ac));
+    const Bytes k5 = {0x10, 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125,
+        0x01, 0x02, 0x03, 0x00, 0x04, 0x11};
+    EXPECT_TRUE(has(out, k5)) << "Table K.5, numbered 0";
+    // A DHT before every scan that reads AC coefficients, none before a DC
+    // scan (it reads no AC table) that follows the first.
+    size_t dht_before_ac = 0, ac_scans = 0;
+    const auto segs = walk(out);
+    for (size_t i = 0; i < segs.size(); i++) {
+      if (segs[i].first != 0xDA) {
+        continue;
+      }
+      const Bytes & sos = segs[i].second;
+      const size_t ns = sos[4];
+      const bool ac = sos[5 + 2 * ns + 1] > 0; // Se
+      ac_scans += ac ? 1u : 0u;
+      dht_before_ac += ac && i > 0 && segs[i - 1].first == 0xC4 ? 1u : 0u;
+    }
+    EXPECT_GT(ac_scans, 0u);
+    bool rec_in = false, rec_out = true;
+    const std::vector<uint32_t> a = pixels(no_ac, &rec_in);
+    const std::vector<uint32_t> b = pixels(out, &rec_out);
+    EXPECT_TRUE(rec_in) << "the original was read by a recovery";
+    EXPECT_FALSE(rec_out) << "the supplied one needs none";
+    EXPECT_FALSE(a.empty());
+    EXPECT_EQ(a, b) << "read the same";
+    EXPECT_GE(dht_before_ac, 1u);
+  }
+  {
+    // The DHT moved behind the scan, before EOI.
+    Bytes late(base.begin(), base.begin() + 2);
+    Bytes dht;
+    for (const auto & sg : walk(base)) {
+      if (sg.first == 0xC4) {
+        dht.insert(dht.end(), sg.second.begin(), sg.second.end());
+      }
+      else if (sg.first == 0xD9) {
+        late.insert(late.end(), dht.begin(), dht.end());
+        late.insert(late.end(), sg.second.begin(), sg.second.end());
+      }
+      else {
+        late.insert(late.end(), sg.second.begin(), sg.second.end());
+      }
+    }
+    ASSERT_FALSE(gimg_jpeg_is_interchange_stream(late.data(), late.size(), nullptr));
+    bool rec = false;
+    const std::vector<uint32_t> want = pixels(base, &rec);
+    EXPECT_EQ(pixels(late, &rec), want) << "the decoder takes the last definition";
+    const auto r = supply(late, &out);
+    ASSERT_EQ(r.first, GIMG_OK);
+    EXPECT_TRUE(r.second);
+    EXPECT_TRUE(gimg_jpeg_is_interchange_stream(out.data(), out.size(), nullptr));
+    EXPECT_EQ(pixels(out, &rec), want);
+  }
+  {
+    const Bytes no_ac = without_ac_tables(base);
+    bool rec = false;
+    EXPECT_TRUE(pixels(no_ac, &rec).empty()) << "the decoder refuses it";
+    const auto r = supply(no_ac, &out);
+    EXPECT_EQ(r.first, GIMG_ERR_CORRUPT) << "so nothing is supplied";
+  }
 }
 
 /**
@@ -1428,7 +1602,8 @@ std::map<std::string, std::string> validate(
  * is not Exif's) and to nothing this writer made of them; the thumbnail it
  * extracts from each written file is the JPEG IFD1 names, byte for byte - for
  * the relabelled ones, the file's own strip, or the strip joined to its
- * tables. A file that keeps no thumbnail (the split one) validates too.
+ * tables, or with the tables a reader's default stood for. A file that keeps
+ * no thumbnail (the split one) validates too.
  */
 TEST(JpegThumbnailSave, ExifToolValidatesWhatATechNote2SaveWrote) {
   if (!oracle_gate::reachable("exiftool")) {
@@ -1502,6 +1677,93 @@ TEST(JpegThumbnailSave, ExifToolValidatesWhatATechNote2SaveWrote) {
   EXPECT_EQ(written_thumb.at("tn2_whole_saved.jpg"), src.exif_jpeg);
   EXPECT_EQ(scan_of(written_thumb.at("tn2_tables_saved.jpg")),
       scan_of(src.exif_jpeg));
+}
+
+// ---------------------------------------------------------------------------
+// What djpeg (libjpeg-turbo 3.0.4's djpeg-static, a decoder that is not
+// this library) makes of what was written
+// ---------------------------------------------------------------------------
+
+ORACLE_SENTINEL(JpegThumbnailSave, libjpeg12)
+
+namespace {
+
+/** A PNM's samples (P5 or P6), or none. */
+Bytes pnm_samples(const std::string & pnm) {
+  std::istringstream in(pnm);
+  std::string magic;
+  int w = 0, h = 0, max = 0;
+  in >> magic >> w >> h >> max;
+  in.get();
+  if ((magic != "P5" && magic != "P6") || w <= 0 || h <= 0 || max != 255) {
+    return {};
+  }
+  const size_t n = (size_t)w * (size_t)h * (magic == "P6" ? 3u : 1u);
+  const std::string rest = pnm.substr((size_t)in.tellg());
+  return rest.size() == n ? Bytes(rest.begin(), rest.end()) : Bytes();
+}
+
+/** djpeg's decode of @p jpeg (with @p flags before the file), its exit
+ * status in *@p status. */
+Bytes djpeg(const Bytes & jpeg, const std::string & name,
+    const std::vector<std::string> & flags, int * status) {
+  const std::string in = put(name + ".jpg", jpeg);
+  const std::string out = out_dir() + "/" + name + ".pnm";
+  oracle_gate::Call call;
+  call.reference = "libjpeg12";
+  call.scratch = {out_dir()};
+  call.argv = {"/opt/libjpeg-turbo/bin/djpeg-static", "-pnm"};
+  call.argv.insert(call.argv.end(), flags.begin(), flags.end());
+  call.argv.insert(call.argv.end(), {"-outfile", out, in});
+  call.inputs = {in};
+  call.stderr_path = out_dir() + "/" + name + ".djpeg.err";
+  *status = oracle_gate::run(call);
+  return *status == 0 ? pnm_samples(slurp(out)) : Bytes();
+}
+
+} // namespace
+
+/**
+ * djpeg, as a black box, reads a stream that leaned on a reader's default
+ * tables, with Table K.5 written into it, to the samples of the stream it was
+ * cut from (coded with Annex K's tables) - while djpeg itself refuses the
+ * stream that leaned on them, a recovery it does not make in a progressive
+ * frame.
+ */
+TEST(JpegThumbnailSave, DjpegReadsATechNote2ThumbnailWithItsTablesSupplied) {
+  if (!oracle_gate::reachable("libjpeg12")) {
+    GTEST_SKIP() << "the sentinel for libjpeg12 has failed the run";
+  }
+  // Default tables. djpeg makes no such recovery in a progressive frame (it
+  // refuses the stream that leaned on them), and reads the stream with Table
+  // K.5 supplied to the samples of the stream it was cut from, which this
+  // library's writer coded with Annex K's tables.
+  GIMG_Raster * g = raster_of(8, 8, &GIMG_PIXEL_GRAY8, 5);
+  GIMG_Save_Options po = GIMG_SAVE_OPTIONS_INIT;
+  po.jpeg_progressive = 1;
+  const Bytes coded = jpeg_with(g, po);
+  const Bytes no_ac = without_ac_tables(coded);
+  gimg_raster_destroy(g);
+  Loaded in;
+  try_load(tn2_file({}, {no_ac}), false, &in);
+  ASSERT_EQ(in.result, GIMG_OK);
+  const Bytes out = saved(in.doc, nullptr);
+  Loaded back;
+  try_load(out, true, &back);
+  ASSERT_EQ(back.result, GIMG_OK);
+  const Bytes supplied = ifd1_jpeg(blocks(back.doc, GIMG_JPEG_RAW_APP1_EXIF)[0]);
+  int st = -1;
+  (void)djpeg(no_ac, "default_tables_source", {}, &st);
+  EXPECT_NE(st, 0) << "djpeg refuses a progressive stream with no AC tables";
+  EXPECT_NE(slurp(out_dir() + "/default_tables_source.djpeg.err")
+                .find("was not defined"),
+      std::string::npos);
+  const Bytes theirs = djpeg(coded, "default_tables_coded", {}, &st);
+  ASSERT_EQ(st, 0);
+  const Bytes ours = djpeg(supplied, "default_tables_supplied", {}, &st);
+  ASSERT_EQ(st, 0) << "djpeg reads it with the tables supplied";
+  EXPECT_FALSE(theirs.empty());
+  EXPECT_EQ(ours, theirs) << "to the samples it was coded from";
 }
 
 int main(int argc, char ** argv) {

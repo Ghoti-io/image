@@ -23,7 +23,10 @@
  *
  * Which item a JPEG save writes into which thumbnail segment: the one place
  * that decides it, read by the writer and by the save report, so that the
- * two cannot disagree about which items reach the file.
+ * two cannot disagree about which items reach the file. And the structural
+ * work on a thumbnail's JPEG stream that writing one in TIFF TechNote 2's
+ * form as Exif's JPEG needs: whether a stream is complete, the tables its
+ * scans were read with, and strips joined into one frame.
  */
 
 #include <ghoti.io/image/macros.h>
@@ -35,8 +38,12 @@
 #include <string.h>
 
 #include "../../container/doc_internal.h"
+#include "../../core/alloc_internal.h"
+#include "../../core/safe_math_internal.h"
 #include "../../meta/meta_internal.h"
+#include "../../meta/exif_internal.h"
 #include "../codec_internal.h"
+#include "jpeg_huffman_tables_internal.h"
 #include "jpeg_internal.h"
 
 bool gimg_jpeg_doc_items_are_thumbnails(const GIMG_Doc * doc) {
@@ -324,4 +331,363 @@ bool gimg_jpeg_is_interchange_stream(
     // DRI, DAC, COM, APPn and the rest of the miscellaneous segments carry
     // nothing a table check reads.
   }
+}
+
+/** One marker segment of a stream, as jpeg_seg_next() reads it. */
+typedef struct {
+  unsigned char marker;
+  size_t start;     ///< The segment's first 0xFF (after fill bytes).
+  size_t pay;       ///< Its payload (after the length); start + 2 for none.
+  size_t pay_len;   ///< Its payload's length; 0 for SOI and EOI.
+  size_t ecs_start; ///< An SOS's entropy-coded data, [ecs_start, ecs_end),
+  size_t ecs_end;   ///< without the fill bytes before the next marker.
+  size_t next;      ///< Where the next segment's marker (or fill) begins.
+} jpeg_seg_t;
+
+/**
+ * The segment at @p p of @p data: a marker (after any fill bytes), its
+ * payload when it has a length, and for an SOS its entropy-coded data up to
+ * the next marker that is not a stuffed zero or a restart marker. SOI and
+ * EOI have no payload. False on what is not a marker, a segment past the
+ * end, a TEM, or a restart marker outside a scan.
+ */
+static bool jpeg_seg_next(const unsigned char * data, size_t size, size_t p,
+    jpeg_seg_t * s) {
+  memset(s, 0, sizeof(*s));
+  if (p >= size || data[p] != 0xFFu) {
+    return false;
+  }
+  while (p + 1u < size && data[p + 1u] == 0xFFu) {
+    p++;
+  }
+  if (p + 1u >= size) {
+    return false;
+  }
+  s->start = p;
+  s->marker = data[p + 1u];
+  p += 2u;
+  if (s->marker == 0xD8u || s->marker == 0xD9u) {
+    s->pay = p;
+    s->next = p;
+    return true;
+  }
+  if (s->marker == 0x00u || s->marker == 0x01u ||
+      (s->marker >= 0xD0u && s->marker <= 0xD7u) || p + 2u > size) {
+    return false;
+  }
+  const size_t len = ((size_t)data[p] << 8) | data[p + 1u];
+  if (len < 2u || len > size - p) {
+    return false;
+  }
+  s->pay = p + 2u;
+  s->pay_len = len - 2u;
+  p += len;
+  if (s->marker == 0xDAu) {
+    s->ecs_start = p;
+    for (;;) {
+      if (p + 1u >= size) {
+        return false;
+      }
+      if (data[p] != 0xFFu) {
+        p++;
+        continue;
+      }
+      const unsigned char next = data[p + 1u];
+      if (next == 0x00u || (next >= 0xD0u && next <= 0xD7u)) {
+        p += 2u;
+      }
+      else if (next == 0xFFu) {
+        p++;
+      }
+      else {
+        break;
+      }
+    }
+    size_t e = p;
+    while (e > s->ecs_start && data[e - 1u] == 0xFFu) {
+      e--; // fill before the marker (an ECS byte 0xFF is always stuffed)
+    }
+    s->ecs_end = e;
+  }
+  s->next = p;
+  return true;
+}
+
+/** A Huffman table's definition: its 16 counts and its values. */
+typedef struct {
+  const unsigned char * def; ///< NULL when none
+  size_t len;                ///< 16 + the number of values
+} jpeg_huff_def_t;
+
+static bool jpeg_huff_def_eq(jpeg_huff_def_t a, jpeg_huff_def_t b) {
+  return a.def && b.def && a.len == b.len && memcmp(a.def, b.def, a.len) == 0;
+}
+
+/** Walk the tables of a DHT payload into @p defs ([class][Th]). */
+static bool jpeg_dht_read(const unsigned char * seg, size_t n,
+    jpeg_huff_def_t defs[2][4]) {
+  size_t k = 0;
+  while (k < n) {
+    if (n - k < 17u) {
+      return false;
+    }
+    const unsigned tc = seg[k] >> 4;
+    const unsigned th = seg[k] & 0x0Fu;
+    size_t codes = 0;
+    for (size_t i = 1; i <= 16u; i++) {
+      codes += seg[k + i];
+    }
+    if (tc > 1u || th > 3u || codes > 256u || n - k - 17u < codes) {
+      return false;
+    }
+    defs[tc][th].def = seg + k + 1u;
+    defs[tc][th].len = 16u + codes;
+    k += 17u + codes;
+  }
+  return true;
+}
+
+/** Which tables a scan header's component @p i decodes with: whether it
+ * reads its DC table and its AC table, by the frame's process. */
+static void jpeg_scan_reads(bool progressive, unsigned ss, unsigned se,
+    unsigned ah, bool * dc, bool * ac) {
+  if (!progressive) {
+    *dc = true;
+    *ac = true;
+    return;
+  }
+  *dc = ss == 0u && ah == 0u;
+  *ac = se > 0u;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
+    const GIMG_Allocator * alloc, const unsigned char * data, size_t size,
+    unsigned char ** out, size_t * out_size, bool * supplied) {
+  if (!data || !out || !out_size || !supplied) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  *out_size = 0;
+  *supplied = false;
+  alloc = gimg_alloc_or_default(alloc);
+  if (size < 4u || data[0] != 0xFFu || data[1] != 0xD8u) {
+    return GIMG_ERR_CORRUPT;
+  }
+  // First pass: the frame, how many scans, and the last definition of each
+  // table (what a decoder that reads the whole header holds at the end).
+  jpeg_huff_def_t last[2][4];
+  memset(last, 0, sizeof(last));
+  int kind = -1;
+  unsigned h0 = 1u;
+  unsigned v0 = 1u;
+  unsigned scans = 0;
+  unsigned scan0_comps = 0;
+  size_t end = 0;
+  for (size_t p = 2u;;) {
+    jpeg_seg_t sg;
+    if (!jpeg_seg_next(data, size, p, &sg) || sg.marker == 0xD8u) {
+      return GIMG_ERR_CORRUPT;
+    }
+    if (sg.marker == 0xD9u) {
+      end = sg.next;
+      break;
+    }
+    const unsigned char * pay = data + sg.pay;
+    if (sg.marker == 0xC4u) {
+      if (!jpeg_dht_read(pay, sg.pay_len, last)) {
+        return GIMG_ERR_CORRUPT;
+      }
+    }
+    else if (sg.marker >= 0xC0u && sg.marker <= 0xCFu && sg.marker != 0xC8u &&
+        sg.marker != 0xCCu) {
+      if (kind >= 0 || sg.pay_len < 9u) {
+        return GIMG_ERR_CORRUPT;
+      }
+      kind = sg.marker & 0x0F;
+      h0 = pay[7] >> 4;
+      v0 = pay[7] & 0x0Fu;
+    }
+    else if (sg.marker == 0xDAu) {
+      if (kind < 0 || sg.pay_len < 1u) {
+        return GIMG_ERR_CORRUPT;
+      }
+      if (scans++ == 0u) {
+        scan0_comps = pay[0];
+      }
+    }
+    p = sg.next;
+  }
+  if (kind < 0 || scans == 0u) {
+    return GIMG_ERR_CORRUPT;
+  }
+  const bool huffman_dct = kind == 0 || kind == 1 || kind == 2;
+  // Room for the stream and, before each scan, a DHT of up to eight tables.
+  size_t room = 0;
+  if (!gcu_safe_mul_size((size_t)scans, 4u + 8u * 273u, &room) ||
+      !gcu_safe_add_size(room, end, &room)) {
+    return GIMG_ERR_LIMIT;
+  }
+  unsigned char * o = (unsigned char *)gimg_malloc(alloc, room);
+  if (!o) {
+    return GIMG_ERR_OOM;
+  }
+  size_t on = 0;
+  if (!huffman_dct) {
+    // Arithmetic conditioning has defaults; a lossless frame's tables are
+    // what is defined, as the interchange test reads them.
+    memcpy(o, data, end);
+    *out = o;
+    *out_size = end;
+    return GIMG_OK;
+  }
+  const bool coef_walk = kind == 2 ||
+      gimg_jpeg_sequential_walks_coefficients(scans, scan0_comps, h0, v0);
+  const bool progressive = kind == 2;
+  jpeg_huff_def_t cur[2][4];
+  memset(cur, 0, sizeof(cur));
+  o[on++] = 0xFFu;
+  o[on++] = 0xD8u;
+  for (size_t p = 2u;;) {
+    jpeg_seg_t sg;
+    if (!jpeg_seg_next(data, size, p, &sg)) {
+      gimg_free(alloc, o);
+      return GIMG_ERR_INTERNAL; // read once already
+    }
+    if (sg.marker == 0xD9u) {
+      o[on++] = 0xFFu;
+      o[on++] = 0xD9u;
+      break;
+    }
+    const unsigned char * pay = data + sg.pay;
+    if (sg.marker == 0xC4u) {
+      (void)jpeg_dht_read(pay, sg.pay_len, cur);
+    }
+    else if (sg.marker == 0xDAu) {
+      const unsigned ns = pay[0];
+      if (ns == 0u || ns > 4u || sg.pay_len != 4u + 2u * ns) {
+        gimg_free(alloc, o);
+        return GIMG_ERR_CORRUPT;
+      }
+      const unsigned ss = pay[1u + 2u * ns];
+      const unsigned se = pay[2u + 2u * ns];
+      const unsigned ah = pay[3u + 2u * ns] >> 4;
+      bool reads_dc = false;
+      bool reads_ac = false;
+      jpeg_scan_reads(progressive, ss, se, ah, &reads_dc, &reads_ac);
+      // The DHT this scan needs, built in place after its marker and length.
+      const size_t dht_at = on;
+      size_t dn = 4u;
+      for (unsigned i = 0; i < ns; i++) {
+        const unsigned ids[2] = {pay[2u + 2u * i] >> 4, pay[2u + 2u * i] & 0x0Fu};
+        const bool reads[2] = {reads_dc, reads_ac};
+        for (unsigned c = 0; c < 2u; c++) {
+          if (!reads[c]) {
+            continue;
+          }
+          const unsigned id = ids[c];
+          if (id > 3u) {
+            gimg_free(alloc, o);
+            return GIMG_ERR_CORRUPT;
+          }
+          jpeg_huff_def_t used = coef_walk ? cur[c][id] : last[c][id];
+          if (!used.def && coef_walk) {
+            used = last[c][id];
+          }
+          if (!used.def && coef_walk && c == 1u) {
+            // The decoder's recovery: Table K.5 in place of an AC table no
+            // DHT defined.
+            used.def = gimg_jpeg_default_ac_lum_dht_payload + 1u;
+            used.len = sizeof(gimg_jpeg_default_ac_lum_dht_payload) - 1u;
+          }
+          if (!used.def) {
+            gimg_free(alloc, o); // the decoder refuses this scan
+            return GIMG_ERR_CORRUPT;
+          }
+          if (jpeg_huff_def_eq(used, cur[c][id])) {
+            continue;
+          }
+          o[dht_at + dn++] = (unsigned char)((c << 4) | id);
+          memcpy(o + dht_at + dn, used.def, used.len);
+          dn += used.len;
+          cur[c][id] = used;
+          *supplied = true;
+        }
+      }
+      if (dn > 4u) {
+        o[dht_at] = 0xFFu;
+        o[dht_at + 1u] = 0xC4u;
+        o[dht_at + 2u] = (unsigned char)((dn - 2u) >> 8);
+        o[dht_at + 3u] = (unsigned char)(dn - 2u);
+        on += dn;
+      }
+    }
+    // The segment as it is (an SOS with its entropy-coded data).
+    const size_t to = sg.marker == 0xDAu ? sg.ecs_end : sg.pay + sg.pay_len;
+    memcpy(o + on, data + sg.start, to - sg.start);
+    on += to - sg.start;
+    p = sg.next;
+  }
+  *out = o;
+  *out_size = on;
+  return GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_jpeg_tn2_stream(const GIMG_Allocator * alloc,
+    const void * tiff, size_t tiff_size, unsigned char ** out,
+    size_t * out_size, gimg_jpeg_tn2_how_t * how) {
+  if (!tiff || !out || !out_size || !how) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out = NULL;
+  *out_size = 0;
+  memset(how, 0, sizeof(*how));
+  alloc = gimg_alloc_or_default(alloc);
+  gimg_exif_tiff_jpeg_parts_t parts;
+  GIMG_Result r = gimg_exif_tiff_jpeg_parts(tiff, tiff_size, &parts);
+  if (r != GIMG_OK || !parts.compression_7 || parts.strip_count != 1u) {
+    return r == GIMG_ERR_OOM ? r : GIMG_OK;
+  }
+  const unsigned char * strip = NULL;
+  size_t strip_len = 0;
+  if (gimg_exif_tiff_jpeg_strip(&parts, tiff, tiff_size, 0u, &strip,
+          &strip_len) != GIMG_OK) {
+    return GIMG_OK;
+  }
+  // The strip by itself where it is complete; else as a reader joins it to
+  // JPEGTables.
+  size_t end = 0;
+  void * base = NULL;
+  size_t base_len = 0;
+  if (gimg_jpeg_is_interchange_stream(strip, strip_len, &end)) {
+    base_len = end;
+    base = gimg_malloc(alloc, end);
+    r = base ? GIMG_OK : GIMG_ERR_OOM;
+    if (base) {
+      memcpy(base, strip, end);
+    }
+  }
+  else {
+    r = gimg_exif_tiff_jpeg_join(alloc, strip, strip_len, parts.tables,
+        parts.tables_len, &base, &base_len);
+  }
+  unsigned char * s = NULL;
+  size_t s_len = 0;
+  bool supplied = false;
+  if (r == GIMG_OK) {
+    r = gimg_jpeg_supply_tables(alloc, (const unsigned char *)base, base_len,
+        &s, &s_len, &supplied);
+  }
+  gimg_free(alloc, base);
+  if (r == GIMG_ERR_OOM) {
+    return r;
+  }
+  if (r != GIMG_OK || !gimg_jpeg_is_interchange_stream(s, s_len, &end) ||
+      end != s_len) {
+    gimg_free(alloc, s);
+    return GIMG_OK;
+  }
+  *out = s;
+  *out_size = s_len;
+  how->supplied = supplied;
+  return GIMG_OK;
 }

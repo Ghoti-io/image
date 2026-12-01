@@ -1899,6 +1899,62 @@ size_t gimg_jpeg_thumbs_written(const GIMG_Doc * doc, bool app_segments);
 bool gimg_jpeg_is_interchange_stream(
     const unsigned char * data, size_t size, size_t * end);
 
+/**
+ * Whether a sequential DCT frame is decoded by the coefficient-buffer walk
+ * (the one Annex G needed) rather than a single-scan walk: when it is coded
+ * as more than one scan (@p num_scans), or its first scan has one component
+ * (@p scan0_comps) and the frame's first component's sampling factors
+ * (@p h0, @p v0) are not 1 x 1 (A.2.2). A progressive frame always is.
+ *
+ * It matters beyond the walk because the two take a scan's Huffman tables
+ * differently: the coefficient walk takes the tables in force at the scan's
+ * SOS, else the last of that number the file defines, else (an AC table)
+ * T.81 Annex K's Table K.5 as a recovery; a single-scan walk takes the last
+ * of that number the file defines and has no default. The decoder routes by
+ * this, and gimg_jpeg_supply_tables() states what each route read.
+ */
+static inline bool gimg_jpeg_sequential_walks_coefficients(unsigned num_scans,
+    unsigned scan0_comps, unsigned h0, unsigned v0) {
+  return num_scans > 1u || (scan0_comps == 1u && (h0 != 1u || v0 != 1u));
+}
+
+/**
+ * @p size bytes at @p data (one frame, as gimg_jpeg_is_interchange_stream()
+ * reads them) with a DHT segment before each scan for every Huffman table the
+ * scan decodes with that is not the one this library's decoder used for it
+ * (gimg_jpeg_sequential_walks_coefficients() says which rule): a table the
+ * stream defines only later, or none, Table K.5 for an AC table where the
+ * decoder's recovery used it. So the stream states exactly what was read and
+ * needs no reader default. A Huffman stream that needs nothing, an arithmetic
+ * one, and a lossless one come back unchanged; *@p supplied says whether a
+ * table was added. *@p out (allocated; caller frees) ends at EOI.
+ * @return GIMG_OK; GIMG_ERR_CORRUPT when the stream cannot be read as one
+ *   frame or a scan reads a table the decoder had none for (it refuses
+ *   such a stream); GIMG_ERR_OOM.
+ */
+GIMG_NODISCARD GIMG_Result gimg_jpeg_supply_tables(
+    const GIMG_Allocator * alloc, const unsigned char * data, size_t size,
+    unsigned char ** out, size_t * out_size, bool * supplied);
+
+/** How gimg_jpeg_tn2_stream() made its stream. */
+typedef struct {
+  /** Tables were written into it (gimg_jpeg_supply_tables()). */
+  bool supplied;
+} gimg_jpeg_tn2_how_t;
+
+/**
+ * The one complete interchange stream an Exif IFD1 in TechNote 2's form
+ * (Compression 7) holds, made from its own JPEG data without re-encoding:
+ * its one strip by itself where it is complete, else joined to JPEGTables as
+ * a reader joins it; then the tables the decoder read it with supplied
+ * (gimg_jpeg_supply_tables()). *@p out is NULL (and GIMG_OK) when no such
+ * stream can be made (a thumbnail split across strips among them).
+ * @return GIMG_OK, GIMG_ERR_OOM.
+ */
+GIMG_NODISCARD GIMG_Result gimg_jpeg_tn2_stream(const GIMG_Allocator * alloc,
+    const void * tiff, size_t tiff_size, unsigned char ** out,
+    size_t * out_size, gimg_jpeg_tn2_how_t * how);
+
 /** @} */
 
 #ifdef __cplusplus

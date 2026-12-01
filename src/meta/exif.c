@@ -1422,6 +1422,8 @@ GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_parts(const void * tiff,
     else if (tag == GIMG_EXIF_TAG_STRIP_OFFSETS) {
       if (type == GIMG_EXIF_TYPE_LONG || type == GIMG_EXIF_TYPE_SHORT) {
         strip_count = count;
+        out->offsets_at = tag_data_ptr(buf, size, off, le, type, count);
+        out->offsets_long = type == GIMG_EXIF_TYPE_LONG;
       }
       if ((type == GIMG_EXIF_TYPE_LONG || type == GIMG_EXIF_TYPE_SHORT) &&
           count == 1) {
@@ -1429,9 +1431,30 @@ GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_parts(const void * tiff,
       }
     }
     else if (tag == GIMG_EXIF_TAG_STRIP_BYTE_COUNTS) {
+      if (type == GIMG_EXIF_TYPE_LONG || type == GIMG_EXIF_TYPE_SHORT) {
+        out->counts_at = tag_data_ptr(buf, size, off, le, type, count);
+        out->counts_count = count;
+        out->counts_long = type == GIMG_EXIF_TYPE_LONG;
+      }
       if ((type == GIMG_EXIF_TYPE_LONG || type == GIMG_EXIF_TYPE_SHORT) &&
           count == 1) {
         strip_length = tag_value_or_offset(buf, size, off, le, type, count);
+      }
+    }
+    else if ((tag == GIMG_EXIF_TAG_IMAGE_WIDTH ||
+                 tag == GIMG_EXIF_TAG_IMAGE_LENGTH ||
+                 tag == GIMG_EXIF_TAG_ROWS_PER_STRIP) &&
+        count == 1 &&
+        (type == GIMG_EXIF_TYPE_LONG || type == GIMG_EXIF_TYPE_SHORT)) {
+      const uint32_t v = tag_value_or_offset(buf, size, off, le, type, count);
+      if (tag == GIMG_EXIF_TAG_IMAGE_WIDTH) {
+        out->width = v;
+      }
+      else if (tag == GIMG_EXIF_TAG_IMAGE_LENGTH) {
+        out->length = v;
+      }
+      else {
+        out->rows_per_strip = v;
       }
     }
     else if (tag == GIMG_EXIF_TAG_JPEG_TABLES) {
@@ -1457,6 +1480,9 @@ GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_parts(const void * tiff,
   // Compression 7 IFD1 learns it is one even when its parts are damaged.
   out->compression_7 = compression_7;
   out->strip_count = strip_count;
+  out->little_endian = le != 0;
+  out->tables = jpeg_tables;
+  out->tables_len = jpeg_tables_len;
   if (tables_bad) {
     return GIMG_ERR_CORRUPT;
   }
@@ -1469,8 +1495,87 @@ GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_parts(const void * tiff,
   }
   out->strip = buf + strip_offset;
   out->strip_len = strip_length;
-  out->tables = jpeg_tables;
-  out->tables_len = jpeg_tables_len;
+  return GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_strip(
+    const gimg_exif_tiff_jpeg_parts_t * parts, const void * tiff, size_t size,
+    uint32_t k, const unsigned char ** strip, size_t * len) {
+  if (!parts || !tiff || !strip || !len) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *strip = NULL;
+  *len = 0;
+  if (!parts->compression_7 || !parts->offsets_at || !parts->counts_at ||
+      parts->counts_count != parts->strip_count || k >= parts->strip_count) {
+    return GIMG_ERR_CORRUPT;
+  }
+  const int le = parts->little_endian ? 1 : 0;
+  const uint32_t at = parts->offsets_long
+      ? read_u32(parts->offsets_at + (size_t)k * 4u, le)
+      : read_u16(parts->offsets_at + (size_t)k * 2u, le);
+  const uint32_t n = parts->counts_long
+      ? read_u32(parts->counts_at + (size_t)k * 4u, le)
+      : read_u16(parts->counts_at + (size_t)k * 2u, le);
+  if (n == 0u || !exif_region_fits(at, n, size)) {
+    return GIMG_ERR_CORRUPT;
+  }
+  *strip = (const unsigned char *)tiff + at;
+  *len = n;
+  return GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_join(
+    const GIMG_Allocator * allocator, const unsigned char * strip,
+    size_t strip_len, const unsigned char * jpeg_tables,
+    size_t jpeg_tables_len, void ** out_data, size_t * out_size) {
+  if (!strip || !out_data || !out_size) {
+    return GIMG_ERR_INTERNAL;
+  }
+  *out_data = NULL;
+  *out_size = 0;
+  allocator = gimg_alloc_or_default(allocator);
+  if (jpeg_tables && jpeg_tables_len >= 2) {
+    // Reassemble: SOI + (JPEGTables without leading SOI and trailing EOI) +
+    // strip. If strip starts with SOI (0xFF 0xD8), skip it so we don't
+    // duplicate SOI.
+    size_t tables_skip_lead =
+        (jpeg_tables[0] == 0xFF && jpeg_tables[1] == 0xD8) ? 2u : 0u;
+    size_t tables_skip_tail = 0u;
+    if (jpeg_tables_len >= 4 && jpeg_tables[jpeg_tables_len - 2] == 0xFF &&
+        jpeg_tables[jpeg_tables_len - 1] == 0xD9) {
+      tables_skip_tail = 2u;
+    }
+    size_t tables_body = jpeg_tables_len - tables_skip_lead - tables_skip_tail;
+    if (tables_body > jpeg_tables_len) {
+      return GIMG_ERR_CORRUPT;
+    }
+    const unsigned char * strip_start = strip;
+    size_t strip_use = strip_len;
+    if (strip_len >= 2 && strip_start[0] == 0xFF && strip_start[1] == 0xD8) {
+      strip_start += 2;
+      strip_use -= 2;
+    }
+    size_t out_len = 2 + tables_body + strip_use;
+    unsigned char * out_buf = (unsigned char *)gimg_malloc(allocator, out_len);
+    if (!out_buf) {
+      return GIMG_ERR_OOM;
+    }
+    out_buf[0] = 0xFF;
+    out_buf[1] = 0xD8;
+    memcpy(out_buf + 2, jpeg_tables + tables_skip_lead, tables_body);
+    memcpy(out_buf + 2 + tables_body, strip_start, strip_use);
+    *out_data = out_buf;
+    *out_size = out_len;
+    return GIMG_OK;
+  }
+  unsigned char * out_buf = (unsigned char *)gimg_malloc(allocator, strip_len);
+  if (!out_buf) {
+    return GIMG_ERR_OOM;
+  }
+  memcpy(out_buf, strip, strip_len);
+  *out_data = out_buf;
+  *out_size = strip_len;
   return GIMG_OK;
 }
 
@@ -1490,54 +1595,8 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_tiff_jpeg(
   if (!parts.strip) {
     return GIMG_OK;
   }
-  const unsigned char * jpeg_tables = parts.tables;
-  const size_t jpeg_tables_len = parts.tables_len;
-  const size_t strip_length = parts.strip_len;
-  allocator = gimg_alloc_or_default(allocator);
-  if (jpeg_tables && jpeg_tables_len >= 2) {
-    // Reassemble: SOI + (JPEGTables without leading SOI and trailing EOI) +
-    // strip. If strip starts with SOI (0xFF 0xD8), skip it so we don't
-    // duplicate SOI.
-    size_t tables_skip_lead =
-        (jpeg_tables[0] == 0xFF && jpeg_tables[1] == 0xD8) ? 2u : 0u;
-    size_t tables_skip_tail = 0u;
-    if (jpeg_tables_len >= 4 && jpeg_tables[jpeg_tables_len - 2] == 0xFF &&
-        jpeg_tables[jpeg_tables_len - 1] == 0xD9) {
-      tables_skip_tail = 2u;
-    }
-    size_t tables_body = jpeg_tables_len - tables_skip_lead - tables_skip_tail;
-    if (tables_body > jpeg_tables_len) {
-      return GIMG_ERR_CORRUPT;
-    }
-    const unsigned char * strip_start = parts.strip;
-    size_t strip_use = strip_length;
-    if (strip_length >= 2 && strip_start[0] == 0xFF && strip_start[1] == 0xD8) {
-      strip_start += 2;
-      strip_use -= 2;
-    }
-    size_t out_len = 2 + tables_body + strip_use;
-    unsigned char * out_buf = (unsigned char *)gimg_malloc(allocator, out_len);
-    if (!out_buf) {
-      return GIMG_ERR_OOM;
-    }
-    out_buf[0] = 0xFF;
-    out_buf[1] = 0xD8;
-    memcpy(out_buf + 2, jpeg_tables + tables_skip_lead, tables_body);
-    memcpy(out_buf + 2 + tables_body, strip_start, strip_use);
-    *out_data = out_buf;
-    *out_size = out_len;
-  }
-  else {
-    unsigned char * out_buf =
-        (unsigned char *)gimg_malloc(allocator, strip_length);
-    if (!out_buf) {
-      return GIMG_ERR_OOM;
-    }
-    memcpy(out_buf, parts.strip, strip_length);
-    *out_data = out_buf;
-    *out_size = strip_length;
-  }
-  return GIMG_OK;
+  return gimg_exif_tiff_jpeg_join(allocator, parts.strip, parts.strip_len,
+      parts.tables, parts.tables_len, out_data, out_size);
 }
 
 /** One IFD1 entry for exif_thumbnail_blob(): a SHORT or LONG value inline,

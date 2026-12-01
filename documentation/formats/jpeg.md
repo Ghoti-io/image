@@ -622,23 +622,39 @@ writes it there again:
   Compression 7 is not written back, even untouched: Exif 2.3 does not define
   the value, and the writer writes none Exif does not define. It is written
   as Exif's JPEG, Compression 6, with JPEGInterchangeFormat and its length,
-  and IFD1's resolution kept. Where its strip is one complete JPEG
-  interchange stream - every table its scans read in it, from SOI to EOI - the
-  same bytes are pointed at; where the strip is abbreviated and JPEGTables
-  completes it, the two are joined as a reader joins them (SOI, the tables,
-  the frame and the scan). Either way nothing is re-encoded, no coefficient
-  changes, and the save report says "Thumbnail form changed: ... from the
-  same JPEG data, not re-encoded, so no pixel of it changed". A stream that
-  cannot be made one complete stream that way (one that leans on a reader's
-  default Huffman tables) is re-encoded from the thumbnail as read, and the
-  report says "... it was re-encoded as Exif's JPEG ..."; one there is no
-  raster for either (split across strips, so never read) is left out of the
-  Exif, and the report says "Items dropped: the Exif thumbnail was in TIFF
-  TechNote 2's form ...". ExifTool's `-validate` says OK of each written file
-  and objects to the Compression 7 one it came from, and the thumbnail it
-  extracts is what IFD1 names; libjpeg-turbo's djpeg decodes each, and the
-  relabelled ones to the very pixels of the JPEG they were cut from. Until
-  2026-11-30 an untouched one went back as it came, Compression 7.
+  and IFD1's resolution kept. It is made one complete JPEG interchange
+  stream - every table its scans read in it, from SOI to EOI - from its own
+  data, without re-encoding, where that can be done:
+  - a strip that is one already is pointed at as it is;
+  - a strip that is abbreviated is joined to JPEGTables as a reader joins
+    them (SOI, the tables, the frame and the scan);
+  - the Huffman tables the decoder read each scan with, where the stream left
+    them to a reader, are written into it before that scan: the table of that
+    number the stream defines only later, or, for an AC table it never
+    defines, T.81 Annex K's Table K.5, which is what the decoder's recovery
+    uses ("a scan names an AC Huffman table no DHT defined; the Annex K table
+    was used in its place"; it makes it in a progressive frame and in a
+    sequential one of several scans, and has none for a frame of one scan,
+    which is then not read). The stream then states exactly what was read and
+    needs no reader's default; libjpeg-turbo's djpeg, which refuses such a
+    progressive stream, reads it.
+
+  No coefficient changes, and the save report says "Thumbnail form changed:
+  ... from the same JPEG data, not re-encoded, so no pixel of it changed",
+  adding "the Huffman tables it was read with, which its stream left to a
+  reader (T.81 Annex K's where it defined none), were supplied in it" when
+  tables were written in. A thumbnail no such stream can be made of is
+  re-encoded from the thumbnail as read, and the report says "... it was
+  re-encoded as Exif's JPEG ..."; one there is no raster for either (split
+  across strips, so never read) is left out of the Exif, and the report says
+  "Items dropped: the Exif thumbnail was in TIFF TechNote 2's form ...".
+  ExifTool's `-validate` says OK of each written file and objects to the
+  Compression 7 one it came from, and the thumbnail it extracts is what IFD1
+  names; djpeg decodes each, the relabelled ones to the very pixels of the
+  JPEG they were cut from. Until 2026-11-30 an untouched one went back as it
+  came, Compression 7, then (briefly) a stream on a reader's default tables
+  was re-encoded.
+
 - **Changed, from the raster.** An item given another raster
   (`gimg_item_set_raster()`), or whose raster was written to - a call to
   `gimg_raster_pixels()`, which hands out a writable pointer, or

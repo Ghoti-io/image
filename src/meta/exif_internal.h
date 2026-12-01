@@ -286,7 +286,7 @@ GIMG_NODISCARD GIMG_Result gimg_exif_embedded_thumbnail_uncompressed(
 
 /** What an IFD1 in TIFF TechNote 2's JPEG form (Compression 7) holds: see
  * gimg_exif_tiff_jpeg_parts(). Pointers are into the blob it was read from. */
-typedef struct {
+typedef struct gimg_exif_tiff_jpeg_parts_s {
   /** IFD1 says Compression 7 (a SHORT of one value), which Exif 2.3 does not
    * define for a thumbnail (it defines 1 and 6, 4.6.5). */
   bool compression_7;
@@ -301,7 +301,46 @@ typedef struct {
   /** JPEGTables (tag 347) as the file holds it, or NULL. */
   const unsigned char * tables;
   size_t tables_len;
+  /** ImageWidth, ImageLength and RowsPerStrip, 0 where IFD1 does not state
+   * one as a SHORT or LONG of one value. TechNote 2 has each strip's frame
+   * header agree with them (gimg_jpeg_tn2_strips_geometry()). */
+  uint32_t width;
+  uint32_t length;
+  uint32_t rows_per_strip;
+  /** Where StripOffsets' and StripByteCounts' values are (NULL when absent,
+   * past the blob, or not SHORT or LONG), their counts and whether each is
+   * LONG, and the blob's byte order: read through
+   * gimg_exif_tiff_jpeg_strip(). */
+  const unsigned char * offsets_at;
+  const unsigned char * counts_at;
+  uint32_t counts_count;
+  bool offsets_long;
+  bool counts_long;
+  bool little_endian;
 } gimg_exif_tiff_jpeg_parts_t;
+
+/**
+ * Strip @p k of a TechNote 2 thumbnail @p parts describes (read from the blob
+ * of @p size bytes at @p tiff): *@p strip and *@p len, into the blob.
+ * @return GIMG_OK; GIMG_ERR_CORRUPT when @p parts is not Compression 7, has
+ *   no strip @p k, the counts disagree, or the strip is empty or past the
+ *   blob.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_strip(
+    const gimg_exif_tiff_jpeg_parts_t * parts, const void * tiff, size_t size,
+    uint32_t k, const unsigned char ** strip, size_t * len);
+
+/**
+ * One strip as a TechNote 2 reader takes it: @p strip alone when there are
+ * no tables, else SOI, the body of @p tables (its SOI and EOI off) and the
+ * strip (its SOI off), as gimg_exif_embedded_thumbnail_tiff_jpeg() joins
+ * them. Allocates *@p out (caller frees).
+ * @return GIMG_OK, GIMG_ERR_OOM, GIMG_ERR_CORRUPT.
+ */
+GIMG_NODISCARD GIMG_Result gimg_exif_tiff_jpeg_join(
+    const GIMG_Allocator * allocator, const unsigned char * strip,
+    size_t strip_len, const unsigned char * tables, size_t tables_len,
+    void ** out, size_t * out_size);
 
 /**
  * Read IFD1 of @p tiff for a TechNote 2 thumbnail's parts (Compression 7,
