@@ -38,6 +38,7 @@
 
 #include "../../container/doc_internal.h"
 #include "../../core/alloc_internal.h"
+#include "../../core/color_save_internal.h"
 #include "../codec_internal.h"
 #include "../../meta/exif_internal.h"
 #include "webp_internal.h"
@@ -532,6 +533,75 @@ static void clear_rect(uint8_t * screen, size_t screen_stride, uint32_t x,
  * to omit either, and an absent one is written as 0 (repeat forever,
  * transparent black).
  */
+/** The sentence for a colour model no ICCP chunk could be built for. */
+#define GIMG_WEBP_MODEL_NO_PROFILE                                            \
+  "Color description dropped: a WebP states color only as an ICCP profile, " \
+  "and none could be built from what the raster states of its gamut and "   \
+  "transfer function"
+
+/**
+ * The ICCP payload for @p raster when the document brought none: the
+ * raster's own profile, or one built for the colour model it states.
+ *
+ * ICCP is the only colour statement a WebP has (the RIFF container's VP8X
+ * flag and chunk), as APP2 is a JPEG's, so a model stated without a profile is
+ * built one through the shared helper (gimg_color_icc_synthesize(): read back
+ * and used only when it states the raster's model). This used to copy the
+ * raster's profile and nothing else, so a model with no profile - an sRGB or
+ * Display P3 raster - was left out in silence; one no profile can be built
+ * for is now reported.
+ */
+GIMG_NODISCARD static GIMG_Result webp_profile_from_raster(
+    const GIMG_Allocator * alloc, const GIMG_Raster * raster,
+    unsigned char ** out, size_t * out_size) {
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
+  if (!ci) {
+    return GIMG_OK;
+  }
+  if (ci->icc_bytes && ci->icc_size > 0u) {
+    unsigned char * copy = (unsigned char *)gimg_malloc(alloc, ci->icc_size);
+    if (!copy) {
+      return GIMG_ERR_OOM;
+    }
+    memcpy(copy, ci->icc_bytes, ci->icc_size);
+    *out = copy;
+    *out_size = ci->icc_size;
+    return GIMG_OK;
+  }
+  if (!gimg_color_states_model(ci)) {
+    return GIMG_OK;
+  }
+  void * built = NULL;
+  size_t built_size = 0;
+  const GIMG_Result r =
+      gimg_color_icc_synthesize(alloc, ci, &built, &built_size);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  if (!built) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_WEBP_MODEL_NO_PROFILE);
+    return GIMG_OK;
+  }
+  *out = (unsigned char *)built;
+  *out_size = built_size;
+  return GIMG_OK;
+}
+
+/** A profile, or a colour model, @p raster carries and a policy that writes
+ * no ICCP left out: noted, and filtered by the policy (DROP_ALL asked for it;
+ * KEEP_COMMON_ONLY keeps colour, and this writer writes none under it). */
+static void webp_note_profile_left_out(const GIMG_Raster * raster) {
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
+  if (ci && ci->icc_bytes && ci->icc_size > 0u) {
+    gimg_save_loss_note(GIMG_LOSS_ICC);
+  }
+  else if (gimg_color_states_model(ci)) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC,
+        "Color description dropped: the WebP writer writes no ICCP profile "
+        "under GIMG_META_KEEP_COMMON_ONLY");
+  }
+}
+
 GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const GIMG_Doc * doc,
     GIMG_Stream * stream, const GIMG_Save_Options * options,
     GIMG_Save_Report * report) {
@@ -773,15 +843,9 @@ GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const 
       goto Done;
     }
     if (iccp_size == 0u && meta_policy != GIMG_META_KEEP_RAW_ONLY && first) {
-      const GCOL_Color_Info * ci = gimg_raster_color_info_const(first);
-      if (ci && ci->icc_bytes && ci->icc_size > 0u) {
-        iccp = (unsigned char *)gimg_malloc(alloc, ci->icc_size);
-        if (!iccp) {
-          r = GIMG_ERR_OOM;
-          goto Done;
-        }
-        memcpy(iccp, ci->icc_bytes, ci->icc_size);
-        iccp_size = ci->icc_size;
+      r = webp_profile_from_raster(alloc, first, &iccp, &iccp_size);
+      if (r != GIMG_OK) {
+        goto Done;
       }
     }
   }
@@ -789,10 +853,7 @@ GIMG_NODISCARD static GIMG_Result webp_save_animation(GIMG_Codec * codec, const 
     // DROP_ALL and KEEP_COMMON_ONLY read neither the raw blocks nor the
     // raster's profile.  The save report names a profile left out under the
     // second, which keeps colour.
-    const GCOL_Color_Info * ci = gimg_raster_color_info_const(first);
-    if (ci && ci->icc_bytes && ci->icc_size > 0u) {
-      gimg_save_loss_note(GIMG_LOSS_ICC);
-    }
+    webp_note_profile_left_out(first);
   }
 
   if (any_alpha) {
@@ -1062,15 +1123,9 @@ GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * d
       goto Done;
     }
     if (iccp_size == 0u && meta_policy != GIMG_META_KEEP_RAW_ONLY) {
-      const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
-      if (ci && ci->icc_bytes && ci->icc_size > 0u) {
-        iccp = (unsigned char *)gimg_malloc(alloc, ci->icc_size);
-        if (!iccp) {
-          r = GIMG_ERR_OOM;
-          goto Done;
-        }
-        memcpy(iccp, ci->icc_bytes, ci->icc_size);
-        iccp_size = ci->icc_size;
+      r = webp_profile_from_raster(alloc, raster, &iccp, &iccp_size);
+      if (r != GIMG_OK) {
+        goto Done;
       }
     }
   }
@@ -1079,10 +1134,7 @@ GIMG_NODISCARD GIMG_Result gimg_webp_save(GIMG_Codec * codec, const GIMG_Doc * d
     {
       // A profile the raster holds and this policy leaves out; under
       // KEEP_COMMON_ONLY the colour is not what the caller asked to drop.
-      const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
-      if (ci && ci->icc_bytes && ci->icc_size > 0u) {
-        gimg_save_loss_note(GIMG_LOSS_ICC);
-      }
+      webp_note_profile_left_out(raster);
     }
     gimg_free(alloc, iccp);
     gimg_free(alloc, exif);

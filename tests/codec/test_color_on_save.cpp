@@ -505,6 +505,10 @@ TEST(ColorOnSave, ASixteenBitTiffSaysNothingFalseEither) {
   sweep("tiff", &GIMG_PIXEL_RGBA16);
 }
 
+TEST(ColorOnSave, WebpSaysNothingFalseAndReportsWhatItCannotSay) {
+  sweep("webp", &GIMG_PIXEL_RGBA8);
+}
+
 // ---------------------------------------------------------------------------
 // PNG
 // ---------------------------------------------------------------------------
@@ -967,6 +971,71 @@ TEST(ColorOnSave, TiffReadsATransferTableOnlyAsTheCurveItIs) {
 }
 
 // ---------------------------------------------------------------------------
+// WebP
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/** The four-character codes of a WebP's chunks, space-separated. */
+std::string webp_chunks(const Bytes & webp) {
+  std::string out;
+  for (size_t at = 12; at + 8 <= webp.size();) {
+    out += (out.empty() ? "" : " ") +
+        std::string(reinterpret_cast<const char *>(&webp[at]), 4);
+    const uint32_t len = le32(webp, at + 4);
+    at += 8u + len + (len & 1u);
+  }
+  return out;
+}
+
+} // namespace
+
+/**
+ * ICCP is the only colour statement a WebP has, and the writer used to copy a
+ * raster's profile and nothing else: an sRGB or Adobe RGB raster stating its
+ * model without one was written untagged, without a word. It now gets a
+ * profile built for it, as a JPEG does; one no profile can be built for
+ * (Display P3, as of 2026-11-30) is reported.
+ */
+TEST(ColorOnSave, WebpCarriesAModelAsABuiltProfileAndReportsWhatItCannot) {
+  const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                          GCOL_TRANSFER_SRGB),
+                           &GIMG_PIXEL_RGBA8),
+      "webp");
+  ASSERT_EQ(s.result, GIMG_OK);
+  EXPECT_EQ(webp_chunks(s.file).rfind("VP8X ICCP", 0), 0u) << webp_chunks(s.file);
+  const ReadBack rb = read_back(s.file);
+  EXPECT_TRUE(rb.had_profile);
+  EXPECT_EQ(gcol_gamut_identify(&rb.info.gamut, 0), GCOL_PRIMARIES_SRGB);
+  EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_SRGB);
+  EXPECT_EQ(color_warnings(s), 0u);
+
+  const Saved p3 = save(raster_stating(describe(GCOL_PRIMARIES_DISPLAY_P3,
+                                           GCOL_TRANSFER_SRGB),
+                            &GIMG_PIXEL_RGBA8),
+      "webp");
+  if (!read_back(p3.file).had_profile) {
+    EXPECT_EQ(webp_chunks(p3.file).find("ICCP"), std::string::npos);
+    EXPECT_EQ(color_warnings(p3), 1u);
+  }
+
+  // KEEP_COMMON_ONLY: this writer writes no ICCP under it, and says so for a
+  // model as it does for a profile.
+  const Saved common = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                               GCOL_TRANSFER_SRGB),
+                                &GIMG_PIXEL_RGBA8),
+      "webp", GIMG_META_KEEP_COMMON_ONLY);
+  EXPECT_EQ(webp_chunks(common.file).find("ICCP"), std::string::npos);
+  EXPECT_EQ(color_warnings(common), 1u);
+  // DROP_ALL asked for it: nothing reported.
+  const Saved drop = save(raster_stating(describe(GCOL_PRIMARIES_SRGB,
+                                             GCOL_TRANSFER_SRGB),
+                              &GIMG_PIXEL_RGBA8),
+      "webp", GIMG_META_DROP_ALL);
+  EXPECT_EQ(color_warnings(drop), 0u);
+}
+
+// ---------------------------------------------------------------------------
 // What other readers make of the files
 // ---------------------------------------------------------------------------
 
@@ -1332,6 +1401,69 @@ TEST(ColorOnSave, TiffReadersReadEachFileAsTheRasterDescribedIt) {
   EXPECT_TRUE(has(pil, "bt2020_pq16.tif True True False 65536 0") ||
       has(pil, "bt2020_pq16.tif True True False 65536 1"))
       << pil;
+}
+
+ORACLE_SENTINEL(ColorOnSave, libwebp)
+
+/**
+ * What libwebp, exiftool, ImageMagick and Pillow read the WebP files as. The
+ * sRGB and Adobe RGB rasters used to be written with no ICCP chunk; each
+ * reader now finds the built profile and names it. libwebp's webpinfo checks
+ * the container and lists the chunk.
+ */
+TEST(ColorOnSave, WebpReadersReadTheBuiltProfile) {
+  for (const char * ref : {"exiftool", "imagemagick", "pillow", "libwebp"}) {
+    if (!oracle_gate::reachable(ref)) {
+      GTEST_SKIP() << "the sentinel for " << ref << " has failed the run";
+    }
+  }
+  struct F {
+    const char * name;
+    GCOL_Color_Info ci;
+  };
+  const F files[] = {
+      {"srgb.webp", describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB)},
+      {"adobe_g22.webp",
+          describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA, 2.2)},
+  };
+  std::vector<std::string> paths;
+  for (const F & f : files) {
+    const Saved s = save(raster_stating(f.ci, &GIMG_PIXEL_RGBA8), "webp");
+    ASSERT_EQ(s.result, GIMG_OK) << f.name;
+    paths.push_back(put(f.name, s.file));
+  }
+  for (const std::string & p : paths) {
+    const std::string info = ask("libwebp", {"webpinfo", p}, {p},
+        "webpinfo-" + std::filesystem::path(p).filename().string());
+    EXPECT_TRUE(has(info, "Chunk ICCP")) << info;
+    EXPECT_TRUE(has(info, "No error detected.")) << info;
+  }
+  std::vector<std::string> ex = {"exiftool", "-a", "-G1", "-s"};
+  ex.insert(ex.end(), paths.begin(), paths.end());
+  const auto et = sections(ask("exiftool", ex, paths, "webp"), "======== ");
+  ASSERT_EQ(et.size(), 2u);
+  EXPECT_EQ(exif_tag(et.at("srgb.webp"), "ICC_Profile", "ProfileDescription"),
+      "sRGB");
+  EXPECT_EQ(exif_tag(et.at("adobe_g22.webp"), "ICC_Profile", "ProfileDescription"),
+      "Adobe RGB (1998), gamma 2.2");
+  std::vector<std::string> im = {"magick", "identify", "-verbose"};
+  im.insert(im.end(), paths.begin(), paths.end());
+  const auto ims = sections(ask("imagemagick", im, paths, "webp"), "  Filename: ");
+  ASSERT_EQ(ims.size(), 2u);
+  EXPECT_TRUE(has(ims.at("srgb.webp"), "icc:description: sRGB"));
+  EXPECT_TRUE(has(ims.at("adobe_g22.webp"), "icc:description: Adobe RGB (1998), gamma 2.2"));
+  const std::string py =
+      "import sys\nfrom PIL import Image\nfor p in sys.argv[1:]:\n"
+      "  im = Image.open(p); im.load()\n"
+      "  print(p.split('/')[-1], len(im.info.get('icc_profile', b'')))\n";
+  const std::string script = put("pillow_webp.py", Bytes(py.begin(), py.end()));
+  std::vector<std::string> pa = {"python3", script};
+  pa.insert(pa.end(), paths.begin(), paths.end());
+  std::vector<std::string> pin = paths;
+  pin.push_back(script);
+  const std::string pil = ask("pillow", pa, pin, "webp");
+  EXPECT_TRUE(has(pil, "srgb.webp 976")) << pil;
+  EXPECT_TRUE(has(pil, "adobe_g22.webp 492")) << pil;
 }
 
 int main(int argc, char ** argv) {

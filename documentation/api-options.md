@@ -403,7 +403,7 @@ no PNG chunk states (a white point alone; an unnamed gamut with a curve that is
 neither a power curve nor named by H.273, when no profile can be built; see
 \ref format_png "PNG"'s *Color on save*), and of what no BMP header states
 (see \ref format_bmp "BMP"'s *Color on save*) or no TIFF tag states (see
-\ref format_tiff "TIFF"); a damaged JPEG's second
+\ref format_tiff "TIFF"), and the model a WebP gets no profile for; a damaged JPEG's second
 JFIF APP0 or Exif APP1, kept among the raw blocks, is left out (a JPEG has one
 of each, and the writer writes the document's), reported as format-specific
 metadata and as Exif; a JPEG thumbnail item changed to one no form of its
@@ -1123,11 +1123,15 @@ offers something different to say them with.
 | BMP | `BITMAPV5HEADER` with `PROFILE_EMBEDDED` | `LCS_sRGB` only for the whole of sRGB; else a V4 calibrated header (endpoints, which carry no white, and a power-curve gamma) when that states it all; else a synthesized profile, embedded; else what the calibrated fields can say, and a warning |
 | PNG | `iCCP` | `sRGB` only for the whole of sRGB (its primaries, white and curve); else `cHRM` for a gamut and `gAMA` for a power curve when those state it all; else `cICP` for a gamut and curve H.273 names (Display P3 or BT.2020 with the sRGB curve, PQ, HLG), with `cHRM` and, for the sRGB curve, `gAMA` 45455 beside it; else a synthesized `iCCP` for an RGB image; else what `cHRM` and `gAMA` can say, and a warning. Coordinates are written as stored, so a space this library cannot name round-trips too |
 | JPEG | APP2 `ICC_PROFILE`, split across segments when needed | APP2 carrying an ICC profile **synthesized** to say it |
+| WebP | `ICCP` (not under `GIMG_META_KEEP_COMMON_ONLY`) | `ICCP` carrying a synthesized profile, as JPEG's APP2 does; a warning when none can be built |
 | TIFF | ICCProfile (34675) | a synthesized profile on an RGB page; else WhitePoint, PrimaryChromaticities and a TransferFunction table (the pair only beside a table, whose default is gamma 2.2), or what of those applies; and a warning for the rest |
 
-JPEG is the one that manufactures rather than repeats, because APP2 is the
-only place the format can name a colour space — there is no `gAMA` or `cHRM`
-equivalent. A profile the raster already carries is always written unchanged
+A writer manufactures a profile rather than repeating one only where its
+format has nowhere else to say what the raster states: JPEG and WebP always
+(APP2 and `ICCP` are the only places those formats can name a colour space —
+there is no `gAMA` or `cHRM` equivalent), and PNG, BMP and TIFF when none of
+their own fields states it all (Adobe RGB with the sRGB curve, say). All of
+them use one builder, with the rules below. A profile the raster already carries is always written unchanged
 in preference to a built one; a model missing either half is written as
 nothing; and only a three-component frame gets one. A built profile is read
 back before it is written and is used only when it states the raster's model:
