@@ -237,6 +237,77 @@ size_t color_warnings(const Saved & s) {
   return n;
 }
 
+/** save() for a document of one item per raster, in order. */
+Saved save_frames(const std::vector<GIMG_Raster *> & rasters,
+    const char * format, GIMG_Meta_Policy policy = GIMG_META_PRESERVE_ALL) {
+  Saved s;
+  GIMG_Doc * doc = nullptr;
+  if (gimg_doc_create(&doc) != GIMG_OK ||
+      gimg_doc_set_item_count(doc, rasters.size()) != GIMG_OK) {
+    for (GIMG_Raster * r : rasters) {
+      gimg_raster_destroy(r);
+    }
+    gimg_doc_destroy(doc);
+    return s;
+  }
+  for (size_t i = 0; i < rasters.size(); i++) {
+    EXPECT_EQ(GIMG_OK, gimg_item_set_raster(gimg_doc_item(doc, i), rasters[i]));
+  }
+  GIMG_Stream * stream = nullptr;
+  EXPECT_EQ(GIMG_OK, gimg_stream_create_memory_output(&stream));
+  GIMG_Save_Options opts = GIMG_SAVE_OPTIONS_INIT;
+  opts.metadata_policy = policy;
+  GIMG_Diagnostics diags = GIMG_DIAGNOSTICS_INIT;
+  GIMG_Save_Report report = GIMG_SAVE_REPORT_INIT;
+  report.diagnostics = &diags;
+  s.result = gimg_doc_save(doc, stream, format, &opts, &report);
+  if (s.result == GIMG_OK) {
+    const void * bytes = nullptr;
+    size_t size = 0;
+    EXPECT_EQ(GIMG_OK, gimg_stream_output_buffer(stream, &bytes, &size));
+    s.file.assign(static_cast<const uint8_t *>(bytes),
+        static_cast<const uint8_t *>(bytes) + size);
+  }
+  for (size_t i = 0; i < diags.count; i++) {
+    s.said.emplace_back(diags.items[i].recommended_action
+            ? diags.items[i].recommended_action
+            : "");
+  }
+  gimg_diagnostics_destroy(&diags);
+  gimg_stream_destroy(stream);
+  gimg_doc_destroy(doc);
+  return s;
+}
+
+/** How many ICCRGBG1 extensions @p file holds. */
+size_t iccrgbg1_count(const Bytes & file) {
+  const std::string text(file.begin(), file.end());
+  size_t n = 0;
+  for (size_t at = text.find("\x21\xff\x0bICCRGBG1012");
+       at != std::string::npos;
+       at = text.find("\x21\xff\x0bICCRGBG1012", at + 1)) {
+    n++;
+  }
+  return n;
+}
+
+bool said(const Saved & s, const char * what) {
+  for (const std::string & w : s.said) {
+    if (w.find(what) != std::string::npos) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A raster of 16x16 opaque gray stating nothing of its color. */
+GIMG_Raster * raster_stating_nothing() {
+  GCOL_Color_Info none;
+  gcol_color_info_default(&none);
+  return raster_stating(none, &GIMG_PIXEL_RGBA8);
+}
+
+
 /** What a file is read back as stating: the decoded raster's description,
  * and a profile's own reading of itself when it carries one. */
 struct ReadBack {
@@ -1105,6 +1176,78 @@ TEST(ColorOnSave, GifCarriesAProfileInAnIccrgbg1Extension) {
   if (!read_back(p3.file).had_profile) {
     EXPECT_EQ(color_warnings(p3), 1u);
   }
+}
+
+/**
+ * A GIF holds one profile, which describes every frame (ICC.1:2010 Annex
+ * B.5). A later frame whose color would be written otherwise - another model,
+ * or a model when the first frame stated none - is reported once; until
+ * 2026-11-30 it was written under the first frame's profile without a word.
+ * Frames that agree, and a later frame that states nothing, are not reported,
+ * and neither is anything under a policy that drops color.
+ */
+TEST(ColorOnSave, GifReportsALaterFrameWhoseColorIsNotTheFilesProfile) {
+  const GCOL_Color_Info srgb = describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB);
+  const GCOL_Color_Info adobe =
+      describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_SRGB);
+  const char * const kOther = "a frame after the first states a color";
+
+  const Saved differ = save_frames({raster_stating(srgb, &GIMG_PIXEL_RGBA8),
+                                       raster_stating(adobe, &GIMG_PIXEL_RGBA8)},
+      "gif");
+  ASSERT_EQ(differ.result, GIMG_OK);
+  EXPECT_EQ(iccrgbg1_count(differ.file), 1u) << "one profile: the first frame's";
+  EXPECT_EQ(color_warnings(differ), 1u);
+  EXPECT_TRUE(said(differ, kOther));
+
+  const Saved late = save_frames({raster_stating_nothing(),
+                                     raster_stating(srgb, &GIMG_PIXEL_RGBA8)},
+      "gif");
+  ASSERT_EQ(late.result, GIMG_OK);
+  EXPECT_EQ(iccrgbg1_count(late.file), 0u);
+  EXPECT_EQ(color_warnings(late), 1u);
+  EXPECT_TRUE(said(late, kOther));
+
+  // The controls: frames that agree, and a later frame stating nothing.
+  const Saved same = save_frames({raster_stating(srgb, &GIMG_PIXEL_RGBA8),
+                                     raster_stating(srgb, &GIMG_PIXEL_RGBA8),
+                                     raster_stating(srgb, &GIMG_PIXEL_RGBA8)},
+      "gif");
+  ASSERT_EQ(same.result, GIMG_OK);
+  EXPECT_EQ(iccrgbg1_count(same.file), 1u);
+  EXPECT_EQ(color_warnings(same), 0u);
+  const Saved quiet = save_frames({raster_stating(srgb, &GIMG_PIXEL_RGBA8),
+                                      raster_stating_nothing()},
+      "gif");
+  EXPECT_EQ(color_warnings(quiet), 0u);
+  // A policy that drops color asked for it.
+  for (GIMG_Meta_Policy p : {GIMG_META_DROP_ALL, GIMG_META_KEEP_RAW_ONLY}) {
+    const Saved dropped = save_frames({raster_stating(srgb, &GIMG_PIXEL_RGBA8),
+                                          raster_stating(adobe, &GIMG_PIXEL_RGBA8)},
+        "gif", p);
+    EXPECT_EQ(color_warnings(dropped), 0u) << (int)p;
+  }
+
+  // A GIF read back carries its profile on every frame, so a round trip of
+  // the file is the same profile throughout and says nothing.
+  GIMG_Stream * in = nullptr;
+  ASSERT_EQ(gimg_stream_create_memory(same.file.data(), same.file.size(), &in),
+      GIMG_OK);
+  GIMG_Doc * doc = nullptr;
+  ASSERT_EQ(gimg_doc_load(in, nullptr, nullptr, &doc), GIMG_OK);
+  ASSERT_EQ(gimg_doc_item_count(doc), 3u);
+  std::vector<GIMG_Raster *> frames;
+  for (size_t i = 0; i < 3; i++) {
+    GIMG_Raster * r = nullptr;
+    ASSERT_EQ(gimg_item_decode(gimg_doc_item(doc, i), nullptr, &r), GIMG_OK);
+    frames.push_back(r);
+  }
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(in);
+  const Saved again = save_frames(frames, "gif");
+  ASSERT_EQ(again.result, GIMG_OK);
+  EXPECT_EQ(iccrgbg1_count(again.file), 1u);
+  EXPECT_EQ(color_warnings(again), 0u);
 }
 
 /**

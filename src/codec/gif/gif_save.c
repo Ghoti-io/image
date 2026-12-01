@@ -926,6 +926,93 @@ GIMG_NODISCARD static GIMG_Result gif_write_comment(
   "an ICCRGBG1 extension, and none could be built from what the raster "    \
   "states of its gamut and transfer function"
 
+/** The sentence for a frame after the first whose color is not the file's. */
+#define GIMG_GIF_FRAME_OTHER_PROFILE                                          \
+  "Color description dropped: a GIF holds one ICC profile for every frame, " \
+  "and a frame after the first states a color description other than the "  \
+  "one written"
+
+/** Whether the policy writes a GIF's profile (DROP_ALL and KEEP_RAW_ONLY
+ * leave it out, as every writer leaves color out under them). */
+static bool gif_policy_keeps_color(const GIMG_Save_Options * options) {
+  const GIMG_Meta_Policy policy =
+      options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
+  return policy != GIMG_META_DROP_ALL && policy != GIMG_META_KEEP_RAW_ONLY;
+}
+
+/**
+ * The profile @p raster's color would be written as: its own, or one built
+ * for the model it states (gimg_color_icc_synthesize()), as an owned copy in
+ * *@p out (NULL, with *@p out_size 0, when it states nothing or no profile
+ * can be built for it; *@p states says which).
+ */
+GIMG_NODISCARD static GIMG_Result gif_profile_of(const GIMG_Allocator * alloc,
+    const GIMG_Raster * raster, unsigned char ** out, size_t * out_size,
+    bool * states) {
+  *out = NULL;
+  *out_size = 0;
+  *states = false;
+  const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
+  if (!ci) {
+    return GIMG_OK;
+  }
+  if (ci->icc_bytes && ci->icc_size > 0u) {
+    *states = true;
+    unsigned char * copy = (unsigned char *)gimg_malloc(alloc, ci->icc_size);
+    if (!copy) {
+      return GIMG_ERR_OOM;
+    }
+    memcpy(copy, ci->icc_bytes, ci->icc_size);
+    *out = copy;
+    *out_size = ci->icc_size;
+    return GIMG_OK;
+  }
+  if (!gimg_color_states_model(ci)) {
+    return GIMG_OK;
+  }
+  *states = true;
+  void * built = NULL;
+  const GIMG_Result r = gimg_color_icc_synthesize(alloc, ci, &built, out_size);
+  *out = (unsigned char *)built;
+  return r;
+}
+
+/**
+ * A frame after the first, against the profile the file was written with
+ * (@p written, or NULL for none): ICC.1:2010 Annex B.5 gives a GIF one
+ * profile, which describes every frame, so a frame whose own color would be
+ * written otherwise - another profile, another model, or a model when the
+ * first frame stated none - is not what the file says of it, and is reported
+ * once. Until 2026-11-30 such a frame was written under the first one's
+ * profile without a word. A frame that states nothing is not reported: it
+ * makes no statement for the file to contradict.
+ */
+GIMG_NODISCARD static GIMG_Result gif_check_frame_profile(
+    const GIMG_Allocator * alloc, const GIMG_Raster * raster,
+    const GIMG_Save_Options * options, const unsigned char * written,
+    size_t written_size) {
+  if (!gif_policy_keeps_color(options)) {
+    return GIMG_OK;
+  }
+  unsigned char * mine = NULL;
+  size_t mine_size = 0;
+  bool states = false;
+  const GIMG_Result r =
+      gif_profile_of(alloc, raster, &mine, &mine_size, &states);
+  if (r != GIMG_OK) {
+    return r;
+  }
+  if (states && !mine) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_GIF_MODEL_NO_PROFILE);
+  }
+  else if (states && (!written || written_size != mine_size ||
+                         memcmp(written, mine, mine_size) != 0)) {
+    gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_GIF_FRAME_OTHER_PROFILE);
+  }
+  gimg_free(alloc, mine);
+  return GIMG_OK;
+}
+
 /**
  * Write the first frame's ICC profile as an ICCRGBG1 Application Extension
  * (ICC.1:2010 Annex B.5: identifier "ICCRGBG1", authentication code "012",
@@ -942,30 +1029,26 @@ GIMG_NODISCARD static GIMG_Result gif_write_comment(
  */
 GIMG_NODISCARD static GIMG_Result gif_write_profile(GIMG_Stream * stream,
     const GIMG_Allocator * alloc, const GIMG_Raster * raster,
-    const GIMG_Save_Options * options) {
-  const GIMG_Meta_Policy policy =
-      options ? options->metadata_policy : GIMG_META_PRESERVE_ALL;
-  const GCOL_Color_Info * ci = gimg_raster_color_info_const(raster);
-  if (!ci || policy == GIMG_META_DROP_ALL ||
-      policy == GIMG_META_KEEP_RAW_ONLY) {
+    const GIMG_Save_Options * options, unsigned char ** out_written,
+    size_t * out_written_size) {
+  *out_written = NULL;
+  *out_written_size = 0;
+  if (!gif_policy_keeps_color(options)) {
     return GIMG_OK;
   }
-  const unsigned char * profile = (const unsigned char *)ci->icc_bytes;
-  size_t size = ci->icc_size;
-  void * built = NULL;
-  if (!profile || size == 0u) {
-    if (!gimg_color_states_model(ci)) {
-      return GIMG_OK;
-    }
-    const GIMG_Result br = gimg_color_icc_synthesize(alloc, ci, &built, &size);
-    if (br != GIMG_OK) {
-      return br;
-    }
-    if (!built) {
+  unsigned char * profile = NULL;
+  size_t size = 0;
+  bool states = false;
+  const GIMG_Result br =
+      gif_profile_of(alloc, raster, &profile, &size, &states);
+  if (br != GIMG_OK) {
+    return br;
+  }
+  if (!profile) {
+    if (states) {
       gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_GIF_MODEL_NO_PROFILE);
-      return GIMG_OK;
     }
-    profile = (const unsigned char *)built;
+    return GIMG_OK;
   }
   static const unsigned char head[14] = {0x21u, 0xFFu, 0x0Bu, 'I', 'C', 'C',
       'R', 'G', 'B', 'G', '1', '0', '1', '2'};
@@ -983,8 +1066,14 @@ GIMG_NODISCARD static GIMG_Result gif_write_profile(GIMG_Stream * stream,
     const unsigned char end = 0u;
     r = gif_write(stream, &end, 1u);
   }
-  gimg_free(alloc, built);
-  return r;
+  if (r != GIMG_OK) {
+    gimg_free(alloc, profile);
+    return r;
+  }
+  // Kept, for the frames after this one to be compared with.
+  *out_written = profile;
+  *out_written_size = size;
+  return GIMG_OK;
 }
 
 /**
@@ -1493,6 +1582,10 @@ GIMG_NODISCARD static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_D
   size_t held_item = 0u;
   uint8_t * prev_rgba = NULL;
   uint8_t * first_rgba = NULL;
+  // The ICCRGBG1 profile written, which every frame after the first is
+  // compared with (gif_check_frame_profile()).
+  unsigned char * written_icc = NULL;
+  size_t written_icc_size = 0;
   const size_t canvas_bytes = (size_t)canvas_w * (size_t)canvas_h * 4u;
   const size_t flat = (size_t)canvas_w * 4u;
 
@@ -1555,7 +1648,18 @@ GIMG_NODISCARD static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_D
       }
       if (i == 0u) {
         // The first frame's colour, before any image block is written.
-        r = gif_write_profile(stream, alloc, raster, options);
+        r = gif_write_profile(
+            stream, alloc, raster, options, &written_icc, &written_icc_size);
+        if (r != GIMG_OK) {
+          if (owned) {
+            gimg_raster_destroy(raster);
+          }
+          goto done;
+        }
+      }
+      else {
+        r = gif_check_frame_profile(
+            alloc, raster, options, written_icc, written_icc_size);
         if (r != GIMG_OK) {
           if (owned) {
             gimg_raster_destroy(raster);
@@ -1709,6 +1813,7 @@ GIMG_NODISCARD static GIMG_Result gif_save_body(GIMG_Codec * codec, const GIMG_D
   }
 
 done:
+  gimg_free(alloc, written_icc);
   if (prev_rgba != first_rgba) {
     gimg_free(alloc, prev_rgba);
   }

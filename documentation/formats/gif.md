@@ -148,8 +148,16 @@ when it states the raster's model), under every policy but
 built for (Display P3 as of 2026-11-30, BT.709's curve, PQ, half a model) is
 reported once, *"Color description dropped: a GIF states color only as an ICC
 profile in an ICCRGBG1 extension ..."*. Until 2026-11-30 a profile was reported
-dropped and a model left out in silence. One profile describes the file, so a
-later frame stating another colour model is written under the first frame's.
+dropped and a model left out in silence. One profile describes the file (Annex
+B.5 gives a GIF one), so a later frame whose color would be written otherwise
+- another profile or model, or a model when the first frame stated none - is
+written under the first frame's and reported once, *"Color description
+dropped: a GIF holds one ICC profile for every frame, and a frame after the
+first states a color description other than the one written"*; a later frame
+stating nothing is not, having made no statement for the file to contradict.
+Until 2026-11-30 such a frame was written under the first one's profile
+without a word. A GIF read back carries its profile on every frame, so it
+saves again with nothing reported.
 
 **What a GIF cannot carry.** The comment extensions are the only metadata a GIF holds, written from the raw block under the format id `"gif"` (every comment) or from the description. Exif, XMP, the resolution, text fields and the other formats' blocks have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). The loop count and the frame delays are written for any document. A thumbnail, level or alternate item is written as a frame, which is reported as its role being dropped. The background color and the pixel aspect ratio are written under every policy; a background the Global Color Table has no room for (or no table to hold), and a ratio outside the byte's 16/64 to 270/64, are reported. The writer chooses each frame's disposal for the rectangles it writes, so an item whose own disposal is not the one written is reported, and GIF has no blend operation.
 
