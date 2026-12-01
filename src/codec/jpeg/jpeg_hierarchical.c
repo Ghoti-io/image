@@ -314,6 +314,16 @@ GIMG_NODISCARD static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_stat
   uint32_t cw[GIMG_JPEG_MAX_COMPONENTS], ch[GIMG_JPEG_MAX_COMPONENTS];
   hier_component_dims(sof, h_max, v_max, cw, ch);
 
+  // Each component's quantization table, as the frame's scans found it.
+  const uint16_t * quants[GIMG_JPEG_MAX_COMPONENTS];
+  {
+    const GIMG_Result qr = gimg_jpeg_component_quant_tables(
+        state, options, sof, f->comp_quant, quants);
+    if (qr != GIMG_OK) {
+      return qr;
+    }
+  }
+
   gimg_jpeg_huff_table_t dc_tables[4], ac_tables[4];
   memset(dc_tables, 0, sizeof(dc_tables));
   memset(ac_tables, 0, sizeof(ac_tables));
@@ -397,12 +407,11 @@ GIMG_NODISCARD static GIMG_Result hier_decode_dct_frame(const gimg_jpeg_doc_stat
           r = GIMG_ERR_FORMAT;
           goto fail;
         }
-        uint8_t qid = sof->quant_tbl_id[ci];
-        if (qid >= GIMG_JPEG_MAX_QUANT_TABLES || !f->quant_tbl_present[qid]) {
+        const uint16_t * quant = quants[ci];
+        if (!quant) {
           r = GIMG_ERR_CORRUPT;
           goto fail;
         }
-        const uint16_t * quant = f->quant_tbl[qid];
         for (uint8_t by = 0; by < sof->v_samp[ci]; by++) {
           for (uint8_t bx = 0; bx < sof->h_samp[ci]; bx++) {
             if (f->is_differential) {
@@ -858,6 +867,16 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
     }
   }
 
+  // Each component's quantization table, as the frame's scans found it.
+  const uint16_t * quants[GIMG_JPEG_MAX_COMPONENTS];
+  {
+    const GIMG_Result qr = gimg_jpeg_component_quant_tables(
+        state, options, sof, f->comp_quant, quants);
+    if (qr != GIMG_OK) {
+      return qr;
+    }
+  }
+
   int16_t * coef[GIMG_JPEG_MAX_COMPONENTS];
   memset(coef, 0, sizeof(coef));
   GIMG_Result r = GIMG_OK;
@@ -897,12 +916,11 @@ GIMG_NODISCARD static GIMG_Result hier_decode_progressive_frame(
     int16_t block_rz[64];
     int32_t block_q[64], block_idct[64];
     for (uint8_t ci = 0; ci < num_comp; ci++) {
-      uint8_t qid = sof->quant_tbl_id[ci];
-      if (qid >= GIMG_JPEG_MAX_QUANT_TABLES || !f->quant_tbl_present[qid]) {
+      const uint16_t * quant = quants[ci];
+      if (!quant) {
         r = GIMG_ERR_CORRUPT;
         goto fail;
       }
-      const uint16_t * quant = f->quant_tbl[qid];
       for (uint32_t by = 0; by < blk_h[ci]; by++) {
         for (uint32_t bx = 0; bx < blk_w[ci]; bx++) {
           const int16_t * block =

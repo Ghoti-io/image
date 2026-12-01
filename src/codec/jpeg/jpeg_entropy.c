@@ -211,6 +211,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_baseline_extended(
     return GIMG_ERR_LIMIT;
   }
 
+  // Each component's quantization table, as its scans found it (B.2.2).
+  const uint16_t * quants[GIMG_JPEG_MAX_COMPONENTS];
+  {
+    const GIMG_Result qr = gimg_jpeg_component_quant_tables(
+        state, options, sof, state->comp_quant, quants);
+    if (qr != GIMG_OK) {
+      return qr;
+    }
+  }
+
   const gimg_jpeg_scan_t * scan0 = &state->scans[0];
   gimg_jpeg_huff_table_t dc_tables[4];
   gimg_jpeg_huff_table_t ac_tables[4];
@@ -389,9 +399,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_baseline_extended(
         }
         uint8_t h_samp = sof->h_samp[comp_idx];
         uint8_t v_samp = sof->v_samp[comp_idx];
-        uint8_t qid = sof->quant_tbl_id[comp_idx];
-        const uint16_t * quant =
-            gimg_jpeg_component_quant(state, comp_idx, qid);
+        const uint16_t * quant = quants[comp_idx];
         if (!quant) {
           goto ext_fail;
         }
@@ -882,6 +890,16 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t
     return jpeg_decode_baseline_extended(state, options, out_raster);
   }
 
+  // Each component's quantization table, as its scans found it (B.2.2).
+  const uint16_t * quants[GIMG_JPEG_MAX_COMPONENTS];
+  {
+    const GIMG_Result qr = gimg_jpeg_component_quant_tables(
+        state, options, sof, state->comp_quant, quants);
+    if (qr != GIMG_OK) {
+      return qr;
+    }
+  }
+
   // Build Huffman tables for scan components.
   gimg_jpeg_huff_table_t dc_tables[4];
   gimg_jpeg_huff_table_t ac_tables[4];
@@ -1055,9 +1073,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_decode_baseline(const gimg_jpeg_doc_state_t
         }
         uint8_t h_samp = sof->h_samp[comp_idx];
         uint8_t v_samp = sof->v_samp[comp_idx];
-        uint8_t qid = sof->quant_tbl_id[comp_idx];
-        const uint16_t * quant =
-            gimg_jpeg_component_quant(state, comp_idx, qid);
+        const uint16_t * quant = quants[comp_idx];
         if (!quant) {
           goto fail_comp;
         }
@@ -1643,6 +1659,16 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
     return GIMG_ERR_LIMIT;
   }
 
+  // Each component's quantization table, as its scans found it (B.2.2).
+  const uint16_t * quants[GIMG_JPEG_MAX_COMPONENTS];
+  {
+    const GIMG_Result qr = gimg_jpeg_component_quant_tables(
+        state, options, sof, state->comp_quant, quants);
+    if (qr != GIMG_OK) {
+      return qr;
+    }
+  }
+
   uint8_t h_max = 0;
   uint8_t v_max = 0;
   for (uint8_t i = 0; i < num_comp; i++) {
@@ -1787,8 +1813,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_decode_progressive_extended(
   int32_t block_q[64];
   int32_t block_idct[64];
   for (uint8_t comp_idx = 0; comp_idx < num_comp; comp_idx++) {
-    uint8_t qid = sof->quant_tbl_id[comp_idx];
-    const uint16_t * quant = gimg_jpeg_component_quant(state, comp_idx, qid);
+    const uint16_t * quant = quants[comp_idx];
     if (!quant) {
       goto prog_ext_fail_buf;
     }

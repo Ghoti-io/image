@@ -225,10 +225,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_tables_install(const GIMG_JPEG_Tables * tab
     GIMG_Result r = GIMG_OK;
     switch (marker) {
       case GIMG_JPEG_MARKER_DQT:
-        // No frame header has been read yet, so the Pq-against-precision rule
-        // of B.2.4.1 cannot be checked here; the frame's own DQT segments are
-        // checked against it in the ordinary way.
-        r = gimg_jpeg_apply_dqt(state, payload, payload_size, false, out_why);
+        r = gimg_jpeg_apply_dqt(state, payload, payload_size, out_why);
         break;
       case GIMG_JPEG_MARKER_DHT:
         r = jpeg_apply_dht_payload(state, payload, payload_size, alloc);

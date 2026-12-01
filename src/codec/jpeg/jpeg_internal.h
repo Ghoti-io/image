@@ -796,6 +796,25 @@ typedef struct {
  */
 #define GIMG_JPEG_HIERARCHICAL_AREA_FACTOR 8u
 
+/** gimg_jpeg_comp_quant_t.flags */
+#define GIMG_JPEG_QUANT_SCANNED 0x01u   ///< A scan carries the component.
+#define GIMG_JPEG_QUANT_BOUND 0x02u     ///< Its first scan found a table.
+#define GIMG_JPEG_QUANT_LATE 0x04u      ///< One was defined only after that.
+#define GIMG_JPEG_QUANT_REDEFINED 0x08u ///< It changed between its scans.
+#define GIMG_JPEG_QUANT_WIDE 0x10u      ///< One used had Pq = 1.
+
+/** What the scans of one frame found of one component's quantization table
+ * (T.81 B.2.2, B.2.4; gimg_jpeg_component_quant_tables()). */
+typedef struct {
+  uint16_t first[GIMG_JPEG_DQT_ENTRIES]; ///< In force at its first scan.
+  /** In force at its latest scan; or, for a component whose first scan found
+   * none, the latest definition in the frame. */
+  uint16_t last[GIMG_JPEG_DQT_ENTRIES];
+  uint8_t flags;       ///< GIMG_JPEG_QUANT_*.
+  uint32_t scan_index; ///< The first scan carrying it, for diagnostics.
+  size_t scan_offset;  ///< That scan's file offset.
+} gimg_jpeg_comp_quant_t;
+
 /**
  * One frame of a hierarchical sequence (T.81 Annex J).
  *
@@ -821,13 +840,12 @@ typedef struct {
    * the reference components to be expanded by two before use.  The segment
    * applies to one frame only, so these are per-frame and not carried on. */
   unsigned char exp_h, exp_v;
-  /** Quantization tables in force at this frame header.  A hierarchical file
-   * usually redefines them between frames, so the frame cannot read them from
-   * the document at decode time. */
-  int quant_tbl_present[GIMG_JPEG_MAX_QUANT_TABLES];
-  uint16_t quant_tbl[GIMG_JPEG_MAX_QUANT_TABLES][GIMG_JPEG_DQT_ENTRIES];
-  /** Arithmetic conditioning in force at this frame header (B.2.4.3). */
-  jpeg_arith_cond_t arith_cond;
+  /** The quantization table each component of a DCT frame is dequantized
+   * with, as the frame's scans found it (see gimg_jpeg_comp_quant_t): one
+   * entry per component of sof, NULL before the first scan.  A hierarchical
+   * file usually redefines tables between frames, so a frame cannot read
+   * them from the document at decode time. */
+  gimg_jpeg_comp_quant_t * comp_quant;
   unsigned num_scans;
   gimg_jpeg_scan_t scans[GIMG_JPEG_MAX_SCANS];
 } gimg_jpeg_frame_t;
@@ -884,12 +902,12 @@ typedef struct gimg_jpeg_doc_state {
   // Quantization tables: 64 entries each; -1 = not present.
   int quant_tbl_present[GIMG_JPEG_MAX_QUANT_TABLES];
   uint16_t quant_tbl[GIMG_JPEG_MAX_QUANT_TABLES][GIMG_JPEG_DQT_ENTRIES];
-  /** The table a component's first scan found in force (B.2.4.1: it is
-   * defined before the first scan that includes the component, and may be
-   * redefined between scans).  The decoders dequantize after every scan has
-   * been read, when quant_tbl holds only the last definition. */
-  uint16_t comp_quant[GIMG_JPEG_MAX_COMPONENTS][GIMG_JPEG_DQT_ENTRIES];
-  uint8_t comp_quant_set[GIMG_JPEG_MAX_COMPONENTS];
+  /** Whether the table in force in each destination was defined with 16-bit
+   * elements (Pq = 1). */
+  uint8_t quant_tbl_wide[GIMG_JPEG_MAX_QUANT_TABLES];
+  /** As gimg_jpeg_frame_t.comp_quant, for the one frame of a file that is
+   * not hierarchical. */
+  gimg_jpeg_comp_quant_t * comp_quant;
 
   // Huffman tables (simplified: we store raw DHT payloads for decode later).
   unsigned char * huff_dc[4]; ///< DC 0..3
@@ -999,20 +1017,47 @@ typedef struct gimg_jpeg_doc_state {
 } gimg_jpeg_doc_state_t;
 
 /**
- * The quantization table component @p comp_idx is dequantized with, or NULL
- * when none was defined for it: the one in force at its first scan, else the
- * last definition of the table its frame header names.
+ * The quantization table each component of a DCT frame is dequantized with,
+ * by gimg_jpeg_component_quant_tables(): out[i] for component i of @p sof, or
+ * NULL where there is none.
+ *
+ * T.81 B.2.2 binds a component's table at the scans that carry it: it "shall
+ * have been installed in this destination by the time the decoder is ready to
+ * decode the scan(s) containing component Ci", and the destination "shall not
+ * be re-specified, or its contents changed, until all scans containing Ci
+ * have been completed" (B.2.4 says the same of progressive scans).  So a
+ * definition may stand anywhere before the component's first scan, in a
+ * hierarchical frame as in any other, and a destination may be redefined
+ * once the scans of the components that use it are done.
+ *
+ * The three things a file can do against that are read and reported as
+ * damage through @p options (once each per frame):
+ *  - no definition before the component's first scan: the last one in the
+ *    frame is used, as a decoder that dequantizes when the frame is complete
+ *    does (stb_image and Go's image/jpeg; libjpeg refuses such a file);
+ *    none at all leaves NULL;
+ *  - the destination changed between two scans of the component: the table of
+ *    its first scan is used (libjpeg), or under
+ *    GIMG_JPEG_REQUANTIZED_LAST that of its last (stb_image, Go's image/jpeg
+ *    and image-rs jpeg-decoder);
+ *  - 16-bit elements (Pq = 1) at 8-bit sample precision (B.2.4.1: Pq "shall
+ *    be zero"): read as written, as every decoder compared reads them.
+ *
+ * A component no scan carries has only zero coefficients; it takes whatever
+ * its destination holds, and is not reported here.
+ *
+ * @param state The document.
+ * @param options The decode's options (may be NULL).
+ * @param sof The frame's header.
+ * @param bound The frame's comp_quant (may be NULL: no scan was read).
+ * @param out Receives sof->num_components pointers.
+ * @return GIMG_OK, or under strict GIMG_ERR_CORRUPT, or GIMG_ERR_OOM.
  */
-static inline const uint16_t * gimg_jpeg_component_quant(
-    const gimg_jpeg_doc_state_t * state, unsigned comp_idx, unsigned qid) {
-  if (comp_idx < GIMG_JPEG_MAX_COMPONENTS && state->comp_quant_set[comp_idx]) {
-    return state->comp_quant[comp_idx];
-  }
-  if (qid >= GIMG_JPEG_MAX_QUANT_TABLES || !state->quant_tbl_present[qid]) {
-    return NULL;
-  }
-  return state->quant_tbl[qid];
-}
+GIMG_NODISCARD GIMG_Result gimg_jpeg_component_quant_tables(
+    const struct gimg_jpeg_doc_state * state,
+    const GIMG_Decode_Options * options, const gimg_jpeg_sof_t * sof,
+    const gimg_jpeg_comp_quant_t * bound,
+    const uint16_t * out[GIMG_JPEG_MAX_COMPONENTS]);
 
 
 /**
@@ -1143,7 +1188,7 @@ bool gimg_jpeg_marker_has_no_length(uint8_t marker);
 
 /** Install a DQT segment's tables (T.81 B.2.4.1).  Defined in jpeg_load.c. */
 GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
-    const unsigned char * payload, size_t payload_size, bool seen_sof,
+    const unsigned char * payload, size_t payload_size,
     const char ** out_why);
 
 /** Install a DAC segment's conditioning (T.81 B.2.4.3).  In jpeg_load.c. */

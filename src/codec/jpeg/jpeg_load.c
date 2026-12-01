@@ -300,8 +300,10 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
         gimg_free(alloc, sc->huff_ac_refine[j]);
       }
     }
+    gimg_free(alloc, f->comp_quant);
     gimg_free(alloc, f);
   }
+  gimg_free(alloc, state->comp_quant);
   gimg_free(alloc, state->app0_jfif);
   for (size_t i = 0; i < state->app0_jfxx_count; i++) {
     gimg_free(alloc, state->app0_jfxx[i].data);
@@ -355,11 +357,12 @@ void gimg_jpeg_free_doc_state(GIMG_Codec * codec, void * codec_private) {
  * for table-specification data installs the very same segments from a stream
  * that has no frame in it at all.
  *
- * @param seen_sof Whether a frame header has already been read, which decides
- *   whether the Pq-against-precision rule can be checked yet.
+ * Which frame will use a table is not known here (a DQT may stand ahead of any
+ * frame or scan header), so B.2.4.1's rule against Pq = 1 at 8-bit precision
+ * is judged by the decoder, from quant_tbl_wide.
  */
 GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
-    const unsigned char * payload, size_t payload_size, bool seen_sof,
+    const unsigned char * payload, size_t payload_size,
     const char ** out_why) {
   *out_why = NULL;
   if (!payload) {
@@ -384,11 +387,6 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
       *out_why = "DQT Pq must be 0 or 1 (T.81 B.2.4.1)";
       return GIMG_ERR_FORMAT;
     }
-    // B.2.4.1: "Pq shall be zero for 8-bit sample precision."
-    if (pq == 1u && seen_sof && state->sof.precision == 8u) {
-      *out_why = "DQT Pq=1 with 8-bit sample precision (T.81 B.2.4.1)";
-      return GIMG_ERR_FORMAT;
-    }
     if (tq >= GIMG_JPEG_MAX_QUANT_TABLES) {
       *out_why = "DQT Tq above 3 (T.81 B.2.4.1)";
       return GIMG_ERR_FORMAT;
@@ -401,6 +399,7 @@ GIMG_NODISCARD GIMG_Result gimg_jpeg_apply_dqt(gimg_jpeg_doc_state_t * state,
     p++;
     remain--;
     state->quant_tbl_present[tq] = 1;
+    state->quant_tbl_wide[tq] = pq;
     if (is_16bit) {
       for (size_t i = 0; i < GIMG_JPEG_DQT_ENTRIES; i++) {
         state->quant_tbl[tq][i] = (uint16_t)((p[i * 2] << 8) | p[i * 2 + 1]);
@@ -517,6 +516,159 @@ GIMG_NODISCARD static GIMG_Result jpeg_apply_dnl(gimg_jpeg_doc_state_t * state,
 }
 
 /**
+ * Give each component of @p sof that a scan has carried without finding its
+ * table the one its destination now holds.  Called at each scan of the frame
+ * and, for the last frame (or the only one), at the end of the stream; a
+ * definition behind another frame's header is that frame's (B.2.1).
+ */
+static void jpeg_late_quant(const gimg_jpeg_doc_state_t * state,
+    const gimg_jpeg_sof_t * sof, gimg_jpeg_comp_quant_t * bound) {
+  if (!bound) {
+    return;
+  }
+  for (uint8_t j = 0; j < sof->num_components; j++) {
+    gimg_jpeg_comp_quant_t * q = &bound[j];
+    const uint8_t qid = sof->quant_tbl_id[j];
+    if (!(q->flags & GIMG_JPEG_QUANT_SCANNED) ||
+        (q->flags & GIMG_JPEG_QUANT_BOUND) ||
+        qid >= GIMG_JPEG_MAX_QUANT_TABLES || !state->quant_tbl_present[qid]) {
+      continue;
+    }
+    memcpy(q->last, state->quant_tbl[qid], sizeof(q->last));
+    q->flags |= GIMG_JPEG_QUANT_LATE;
+    if (state->quant_tbl_wide[qid]) {
+      q->flags |= GIMG_JPEG_QUANT_WIDE;
+    }
+  }
+}
+
+/**
+ * Bind the quantization tables of the components @p scan carries to what is
+ * in force at its SOS (T.81 B.2.2).  One rule for the frame of an ordinary
+ * file and each frame of a hierarchical sequence.  A lossless frame has no
+ * quantization.
+ */
+GIMG_NODISCARD static GIMG_Result jpeg_bind_quant(
+    const gimg_jpeg_doc_state_t * state, const gimg_jpeg_sof_t * sof,
+    const gimg_jpeg_scan_t * scan, uint32_t scan_index, size_t scan_offset,
+    gimg_jpeg_comp_quant_t ** bound) {
+  if (!*bound) {
+    const GIMG_Allocator * alloc = gimg_alloc_or_default(state->allocator);
+    const size_t size =
+        (size_t)sof->num_components * sizeof(gimg_jpeg_comp_quant_t);
+    *bound = (gimg_jpeg_comp_quant_t *)gimg_malloc(alloc, size);
+    if (!*bound) {
+      return GIMG_ERR_OOM;
+    }
+    memset(*bound, 0, size);
+  }
+  jpeg_late_quant(state, sof, *bound);
+  for (uint8_t a = 0; a < scan->comp_count; a++) {
+    for (uint8_t j = 0; j < sof->num_components; j++) {
+      if (sof->comp_id[j] != scan->comp_id[a]) {
+        continue;
+      }
+      gimg_jpeg_comp_quant_t * q = &(*bound)[j];
+      const uint8_t qid = sof->quant_tbl_id[j];
+      const bool here =
+          qid < GIMG_JPEG_MAX_QUANT_TABLES && state->quant_tbl_present[qid];
+      if (!(q->flags & GIMG_JPEG_QUANT_SCANNED)) {
+        q->flags |= GIMG_JPEG_QUANT_SCANNED;
+        q->scan_index = scan_index;
+        q->scan_offset = scan_offset;
+        if (here) {
+          memcpy(q->first, state->quant_tbl[qid], sizeof(q->first));
+          memcpy(q->last, state->quant_tbl[qid], sizeof(q->last));
+          q->flags |= GIMG_JPEG_QUANT_BOUND;
+          if (state->quant_tbl_wide[qid]) {
+            q->flags |= GIMG_JPEG_QUANT_WIDE;
+          }
+        }
+      }
+      else if ((q->flags & GIMG_JPEG_QUANT_BOUND) && here) {
+        if (memcmp(q->last, state->quant_tbl[qid], sizeof(q->last)) != 0) {
+          memcpy(q->last, state->quant_tbl[qid], sizeof(q->last));
+          q->flags |= GIMG_JPEG_QUANT_REDEFINED;
+        }
+        if (state->quant_tbl_wide[qid]) {
+          q->flags |= GIMG_JPEG_QUANT_WIDE;
+        }
+      }
+      break;
+    }
+  }
+  return GIMG_OK;
+}
+
+GIMG_NODISCARD GIMG_Result gimg_jpeg_component_quant_tables(
+    const gimg_jpeg_doc_state_t * state, const GIMG_Decode_Options * options,
+    const gimg_jpeg_sof_t * sof, const gimg_jpeg_comp_quant_t * bound,
+    const uint16_t * out[GIMG_JPEG_MAX_COMPONENTS]) {
+  const bool want_last =
+      options && options->jpeg_requantized == GIMG_JPEG_REQUANTIZED_LAST;
+  // The first component each kind of damage was met on.
+  const gimg_jpeg_comp_quant_t * late = NULL;
+  const gimg_jpeg_comp_quant_t * redefined = NULL;
+  const gimg_jpeg_comp_quant_t * wide = NULL;
+  for (uint8_t i = 0; i < sof->num_components; i++) {
+    const gimg_jpeg_comp_quant_t * q = bound ? &bound[i] : NULL;
+    const uint8_t qid = sof->quant_tbl_id[i];
+    out[i] = NULL;
+    if (!q || !(q->flags & GIMG_JPEG_QUANT_SCANNED)) {
+      if (qid < GIMG_JPEG_MAX_QUANT_TABLES && state->quant_tbl_present[qid]) {
+        out[i] = state->quant_tbl[qid];
+      }
+      continue;
+    }
+    if (q->flags & GIMG_JPEG_QUANT_BOUND) {
+      out[i] = want_last ? q->last : q->first;
+      if ((q->flags & GIMG_JPEG_QUANT_REDEFINED) && !redefined) {
+        redefined = q;
+      }
+    }
+    else if (q->flags & GIMG_JPEG_QUANT_LATE) {
+      out[i] = q->last;
+      late = late ? late : q;
+    }
+    if (out[i] && (q->flags & GIMG_JPEG_QUANT_WIDE) && sof->precision == 8u &&
+        !wide) {
+      wide = q;
+    }
+  }
+  const struct {
+    const gimg_jpeg_comp_quant_t * q;
+    const char * what;
+  } found[] = {
+      {late,
+          "a scan dequantizes with a quantization table that no DQT defined "
+          "before it (T.81 B.2.2 has it installed by then); the definition "
+          "after it was used"},
+      {redefined,
+          want_last
+              ? "a quantization table was changed between the scans of a "
+                "component (T.81 B.2.2 and B.2.4 forbid it); the one in "
+                "force at its last scan was used (jpeg_requantized)"
+              : "a quantization table was changed between the scans of a "
+                "component (T.81 B.2.2 and B.2.4 forbid it); the one in "
+                "force at its first scan was used"},
+      {wide,
+          "a quantization table of 16-bit elements in an 8-bit frame (T.81 "
+          "B.2.4.1 has Pq zero there); it was read as written"},
+  };
+  for (size_t i = 0; i < sizeof(found) / sizeof(found[0]); i++) {
+    if (!found[i].q) {
+      continue;
+    }
+    const GIMG_Result r = gimg_decode_recovered(options, "jpeg", 0u,
+        found[i].q->scan_index, found[i].q->scan_offset, 0xDBu, found[i].what);
+    if (r != GIMG_OK) {
+      return r;
+    }
+  }
+  return GIMG_OK;
+}
+
+/**
  * The 8x8 blocks a frame covers, over all its components: the area its
  * decode, and a hierarchical sequence's expansion of it, is proportional to.
  * Every component is counted at the full frame size, which over-counts a
@@ -531,12 +683,11 @@ static uint64_t jpeg_frame_blocks(const gimg_jpeg_sof_t * sof) {
 /**
  * Start another frame of a hierarchical sequence (T.81 B.3.1, Annex J).
  *
- * The frame takes a copy of the quantization tables and arithmetic
- * conditioning in force at its header, because a hierarchical file normally
- * redefines them between frames and the frame is decoded long after the loader
- * has moved past them.  Huffman tables are not copied: each scan already
- * snapshots the tables in force at its own SOS, which B.2.4 makes the finer
- * and correct granularity.
+ * No table is copied here.  A table segment may stand after the frame header
+ * as well as before it (B.2.1), so what applies is what each scan finds in
+ * force at its own SOS (B.2.4): the scan snapshots its Huffman tables,
+ * arithmetic conditioning and restart interval, and the quantization table of
+ * each component it carries (jpeg_bind_quant()).
  *
  * Returns GIMG_OK and sets *out_frame, or an error with *out_why set.
  */
@@ -605,10 +756,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_begin_hierarchical_frame(gimg_jpeg_doc_st
   f->is_arithmetic = (unsigned char)jpeg_sof_is_arithmetic(marker);
   f->exp_h = exp_h;
   f->exp_v = exp_v;
-  memcpy(f->quant_tbl_present, state->quant_tbl_present,
-      sizeof(f->quant_tbl_present));
-  memcpy(f->quant_tbl, state->quant_tbl, sizeof(f->quant_tbl));
-  f->arith_cond = state->arith_cond;
   state->frames[state->num_frames++] = f;
   *out_frame = f;
   return GIMG_OK;
@@ -1198,6 +1345,14 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
 
     if (marker == GIMG_JPEG_MARKER_EOI) {
+      // A table defined behind the last frame's scans, for a component whose
+      // scan found none (jpeg_late_quant()).
+      if (cur_frame) {
+        jpeg_late_quant(state, &cur_frame->sof, cur_frame->comp_quant);
+      }
+      else {
+        jpeg_late_quant(state, &state->sof, state->comp_quant);
+      }
       break;
     }
 
@@ -1418,7 +1573,7 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
     }
     case GIMG_JPEG_MARKER_DQT: {
       const char * why = NULL;
-      r = gimg_jpeg_apply_dqt(state, payload_buf, payload_size, seen_sof, &why);
+      r = gimg_jpeg_apply_dqt(state, payload_buf, payload_size, &why);
       if (payload_buf) {
         gimg_free(alloc, payload_buf);
       }
@@ -1595,25 +1750,6 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
                   gimg_jpeg_free_doc_state(codec, state);
                   return GIMG_ERR_FORMAT;
                 }
-              }
-            }
-          }
-        }
-        // Snapshot the quantization table of each component this scan is the
-        // first to carry.  Not for a hierarchical frame, which keeps its own.
-        if (!cur_frame) {
-          for (uint8_t a = 0; a < ns; a++) {
-            for (uint8_t j = 0; j < sos_sof->num_components; j++) {
-              if (sos_sof->comp_id[j] != scan->comp_id[a] ||
-                  state->comp_quant_set[j]) {
-                continue;
-              }
-              const uint8_t qid = sos_sof->quant_tbl_id[j];
-              if (qid < GIMG_JPEG_MAX_QUANT_TABLES &&
-                  state->quant_tbl_present[qid]) {
-                memcpy(state->comp_quant[j], state->quant_tbl[qid],
-                    sizeof(state->comp_quant[j]));
-                state->comp_quant_set[j] = 1;
               }
             }
           }
@@ -1862,6 +1998,20 @@ GIMG_NODISCARD static GIMG_Result jpeg_load_impl(GIMG_Codec * codec, GIMG_Stream
         {
           size_t pos = gimg_stream_tell(stream);
           scan->file_offset = (pos != (size_t)-1) ? pos : 0u;
+        }
+        // The quantization table of each component the scan carries, in force
+        // now (B.2.2).  A lossless frame has none.
+        if (!(cur_frame ? cur_frame->is_lossless : state->is_lossless)) {
+          r = jpeg_bind_quant(state, sos_sof, scan, scan->file_index,
+              scan->file_offset,
+              cur_frame ? &cur_frame->comp_quant : &state->comp_quant);
+          if (r != GIMG_OK) {
+            gimg_free(alloc, payload_buf);
+            jpeg_load_diag(diagnostics, seg_start, marker, r,
+                "out of memory keeping a scan's quantization tables");
+            gimg_jpeg_free_doc_state(codec, state);
+            return r;
+          }
         }
         state->inter_scan_dht_index_set = 0;  // Next scan data end will set index.
       }

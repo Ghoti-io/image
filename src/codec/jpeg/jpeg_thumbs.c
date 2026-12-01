@@ -149,6 +149,11 @@ bool gimg_jpeg_is_interchange_stream(
     return false;
   }
   unsigned q_defined = 0u;  // bit per quantization table Tq
+  unsigned q_wide = 0u;     // bit per Tq whose table has 16-bit elements
+  const unsigned char * q_at[4] = {NULL, NULL, NULL, NULL}; // its Pq/Tq byte
+  const unsigned char * comp_q[256]; // the one a component's first scan found
+  memset(comp_q, 0, sizeof(comp_q));
+  unsigned precision = 0u;
   unsigned dc_defined = 0u; // bit per Huffman DC table Th
   unsigned ac_defined = 0u; // bit per Huffman AC table Th
   int frame = -1;           // the SOF marker's low nibble, -1 before one
@@ -205,6 +210,8 @@ bool gimg_jpeg_is_interchange_stream(
           return false;
         }
         q_defined |= 1u << tq;
+        q_wide = (q_wide & ~(1u << tq)) | (pq << tq);
+        q_at[tq] = seg + k;
         k += 1u + body;
       }
     }
@@ -256,6 +263,7 @@ bool gimg_jpeg_is_interchange_stream(
         comp_tq[id] = (unsigned char)tq;
       }
       frame = (int)kind;
+      precision = seg[0];
     }
     else if (m == 0xDAu) { // SOS (B.2.3)
       if (frame < 0 || n < 1u) {
@@ -278,8 +286,23 @@ bool gimg_jpeg_is_interchange_stream(
         if (!comp_in_frame[id]) {
           return false;
         }
-        if (!lossless && !(q_defined & (1u << comp_tq[id]))) {
-          return false;
+        if (!lossless) {
+          // Installed by the component's scan, of 8-bit elements in an 8-bit
+          // frame (B.2.4.1), and not changed between its scans (B.2.2): a
+          // reader of the stream otherwise reports damage, and readers part.
+          const unsigned tq = comp_tq[id];
+          if (!(q_defined & (1u << tq)) ||
+              (precision == 8u && (q_wide & (1u << tq)))) {
+            return false;
+          }
+          const unsigned char * q = q_at[tq];
+          if (comp_q[id] &&
+              ((comp_q[id][0] >> 4) != (q[0] >> 4) ||
+                  memcmp(comp_q[id] + 1, q + 1,
+                      (q[0] >> 4) ? 128u : 64u) != 0)) {
+            return false;
+          }
+          comp_q[id] = q;
         }
         if (!huffman) {
           continue;

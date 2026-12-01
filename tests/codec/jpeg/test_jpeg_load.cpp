@@ -7618,8 +7618,8 @@ std::vector<uint8_t> frame_payload(uint8_t precision, uint16_t w, uint16_t h) {
 /**
  * A quantization table that T.81 B.2.4.1 does not allow is refused.
  *
- * Pq selects 8- or 16-bit elements and must be zero for an 8-bit frame, Tq
- * picks one of four tables, and no element may be zero - dequantization
+ * Pq selects 8- or 16-bit elements (16-bit ones in an 8-bit frame are damage
+ * the decode reads and reports: test_jpeg_tables.cpp), Tq picks one of four tables, and no element may be zero - dequantization
  * multiplies by it, so a zero silently discards a coefficient rather than
  * failing anywhere a reader would look. Every fixture in the suite has valid
  * tables, so none of these had run.
@@ -7635,11 +7635,6 @@ TEST(JpegLoad, AQuantizationTableOutsideT81IsRefused) {
   EXPECT_TRUE(RefusedBecause(
       make_segments({{0xDBu, dqt_payload(0x00u, false, 1u, 17)}}),
       "zero quantization value"));
-  // 16-bit elements declared in an 8-bit frame.
-  EXPECT_TRUE(RefusedBecause(
-      make_segments({{0xC0u, frame_payload(8u, 8u, 8u)},
-          {0xDBu, dqt_payload(0x10u, true)}}),
-      "Pq=1 with 8-bit sample precision"));
   // The control: a table that breaks none of those is not refused for any of
   // them.
   const std::string why =

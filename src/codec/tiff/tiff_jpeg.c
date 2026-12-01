@@ -215,6 +215,7 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_jpeg_block(const gimg_tiff_doc_state_t * st
     GIMG_Diagnostics * diag = NULL;
     if (options) {
       dopts.jpeg_chroma_upsampling = options->jpeg_chroma_upsampling;
+      dopts.jpeg_requantized = options->jpeg_requantized;
       dopts.strict = options->strict;
       dopts.jpeg_zero_fill_truncated_scans =
           options->jpeg_zero_fill_truncated_scans;

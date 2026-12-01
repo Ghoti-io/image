@@ -1420,6 +1420,12 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_doc_save(const GIMG_Doc * doc, GIMG_Str
 #define GIMG_ANIM_BACKWARD_WINDOW 1u
 /** @} */
 
+/** GIMG_Decode_Options.jpeg_requantized: a component whose quantization
+ * table changed between its scans takes the one of its first scan. */
+#define GIMG_JPEG_REQUANTIZED_FIRST 0u
+/** GIMG_Decode_Options.jpeg_requantized: it takes the one of its last. */
+#define GIMG_JPEG_REQUANTIZED_LAST 1u
+
 /** @name The canvas of a grayscale APNG (GIMG_Decode_Options.png_gray_canvas)
  * @{ */
 /** Gray with alpha (RGBA rasters, every channel the gray) for a file whose
@@ -1572,6 +1578,26 @@ typedef struct {
    * or 1 is refused with GIMG_ERR_INVALID, before anything is decoded and
    * whatever the format. Ignored for non-JPEG and for every other JPEG. */
   uint8_t jpeg_hierarchical_unclamped;
+  /** JPEG: which quantization table dequantizes a component whose table was
+   * changed between two of its own scans (a progressive frame; T.81 B.2.2
+   * and B.2.4 forbid it, and the decode reports it as damage, which strict
+   * refuses).
+   *
+   * ::GIMG_JPEG_REQUANTIZED_FIRST (0, default) takes the one in force at the
+   * component's first scan, which is libjpeg's reading (djpeg, and what is
+   * built on it). ::GIMG_JPEG_REQUANTIZED_LAST takes the one in force at its
+   * last scan, which is stb_image's, Go image/jpeg's and image-rs
+   * jpeg-decoder's. libavcodec reads such a file a third way, dequantizing
+   * each scan's coefficients by the table then in force; that reading is not
+   * offered.
+   *
+   * A table changed between the scans of different components, or after a
+   * component's last scan, is legal and read the same under either value:
+   * each component takes the table in force at its own scans, in a
+   * hierarchical sequence's frames as in any other. Any value other than 0
+   * or 1 is refused with GIMG_ERR_INVALID before anything is decoded,
+   * whatever the format. Ignored for non-JPEG. */
+  uint8_t jpeg_requantized;
   /** GIF, APNG, animated WebP: the most the canvases a document keeps between
    * decodes - the checkpoints, and the window of ::GIMG_ANIM_BACKWARD_WINDOW -
    * may hold together, as a share of this decode's `max_memory`.
@@ -1646,10 +1672,11 @@ typedef struct {
   uint8_t png_srgb_chrm_gama;
   /** Zero; room to grow.  The two animation fields took the last two bytes
    * of the old reserve, so it was made eight again (the struct grew by
-   * eight bytes, which its struct_size header carries); png_gray_canvas
-   * and png_srgb_chrm_gama took two of those. A byte other than zero is
-   * refused with GIMG_ERR_INVALID (until 2026-11-30 it was ignored). */
-  uint8_t _reserved[6];
+   * eight bytes, which its struct_size header carries); png_gray_canvas,
+   * png_srgb_chrm_gama and jpeg_requantized took three of those. A byte
+   * other than zero is refused with GIMG_ERR_INVALID (until 2026-11-30 it
+   * was ignored). */
+  uint8_t _reserved[5];
   /** Where the decode reports what it recovered from, or NULL for nothing.
    *
    * When set it must point to a GIMG_Diagnostics the caller has initialized,
