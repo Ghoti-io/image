@@ -579,7 +579,7 @@ CXXFLAGS += $(GTEST_CFLAGS)
 # $(APP_DIR)/$(TARGET), which the ASan targets do not build; making it a
 # dependency there would link a release library as a side effect of asking for
 # an instrumented run, to re-check exactly what `make test` already checked.
-TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-spec-fixtures check-test-run check-hardening check-link check-tool-answers
+TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-spec-fixtures check-test-run check-hardening check-link check-tool-answers check-sanitizer-build
 
 
 # Valgrind flags (exclude "still reachable" as it's not a leak)
@@ -1321,7 +1321,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c \
 .PHONY: fuzz-run-webp_load fuzz-run-webp_encode
 .PHONY: bmp-dump-raster ico-dump-raster bmpsuite resample-tool
 # Release build commands
-.PHONY: all install test test-build test-run test-verify test-run-check check-test-run check-tool-answers check-hardening check-link test-quiet test-asan test-asan-build test-asan-run test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch
+.PHONY: all install test test-build test-run test-verify test-run-check check-test-run check-tool-answers check-hardening check-link test-quiet test-asan test-asan-build test-asan-run test-ubsan test-valgrind test-valgrind-quiet test-verify-png test-verify-jpeg test-verify-bmp test-verify-gif test-verify-structure test-watch uninstall watch check-sanitizer-build
 # Debug build commands
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -2142,28 +2142,49 @@ TSAN_TESTS := tests/unit/test_threads.cpp tests/unit/test_threads_shared.cpp \
 	tests/codec/test_threads_recovery_logs.cpp \
 	tests/codec/test_webp_inter_frames.cpp
 
+# Every object and program is a file target, rebuilt behind its own flags
+# stamp, so check-sanitizer-build can build the tree without running it. The
+# flags are the ones this target has always used; unlike the release and ASan
+# trees they carry no -Werror.
+TSAN_OBJ_DIR := $(TSAN_DIR)/objects
+TSAN_FLAGS_STAMP := $(TSAN_OBJ_DIR)/.flags
+TSAN_LIBOBJECTS := $(patsubst src/%.c,$(TSAN_OBJ_DIR)/%.o,$(SOURCES))
+TSAN_TEST_PROGRAMS := $(addprefix $(TSAN_DIR)/tests/,$(basename $(notdir $(TSAN_TESTS))))
+TSAN_C_FLAGS := $(TSAN_FLAGS) -std=c17 -DGIMG_BUILD $(INCLUDE)
+TSAN_TEST_CXXFLAGS := $(TSAN_FLAGS) -std=c++20 $(INCLUDE) \
+	-DGIMG_TEST_DATA_ROOT=\"$(TEST_DATA_ROOT)\" -DGIMG_TEST_DATA_JPEG=\"$(TEST_DATA_JPEG)\" \
+	-DGIMG_TEST_DATA_PNG=\"$(TEST_DATA_PNG)\"
+TSAN_TEST_LIBS := $(LDFLAGS) $(TESTFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) \
+	$(LDLIBS) -lpthread
+
+$(TSAN_FLAGS_STAMP): force-flags
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(TSAN_C_FLAGS)' '$(TSAN_TEST_CXXFLAGS)' '$(TSAN_TEST_LIBS)' \
+		'cc: $(CC) = $(CC_IDENTITY)' 'c++: $(CXX) = $(CXX_IDENTITY)' > $@.new
+	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@
+
+$(TSAN_OBJ_DIR)/%.o: src/%.c $(TSAN_FLAGS_STAMP) | $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(TSAN_C_FLAGS) -c $< -MMD -MP -MF $(@:.o=.d) -o $@
+
+define tsan-test-program-rule
+$(TSAN_DIR)/tests/$(basename $(notdir $1)).o: $1 $(TSAN_FLAGS_STAMP) | $(LIBVER_GEN)
+	@mkdir -p $$(@D)
+	$(CXX) $(TSAN_TEST_CXXFLAGS) -c $$< -MMD -MP -MF $$(@:.o=.d) -o $$@
+
+$(TSAN_DIR)/tests/$(basename $(notdir $1)): $(TSAN_DIR)/tests/$(basename $(notdir $1)).o $(TSAN_LIBOBJECTS)
+	$(CXX) $(TSAN_FLAGS) -o $$@ $$< $(TSAN_LIBOBJECTS) $(TSAN_TEST_LIBS)
+endef
+$(foreach t,$(TSAN_TESTS),$(eval $(call tsan-test-program-rule,$t)))
+
+-include $(TSAN_LIBOBJECTS:.o=.d) $(TSAN_TEST_PROGRAMS:=.d)
+
 test-tsan: ## Build the concurrency test under ThreadSanitizer and run it (Linux only)
 ifeq ($(OS_NAME), Linux)
-test-tsan: $(LIBVER_GEN)
+test-tsan: $(TSAN_TEST_PROGRAMS)
 	@printf "\033[0;30;43m\n############################\n### ThreadSanitizer ###\n############################\033[0m\n\n"
-	@rm -rf $(TSAN_DIR) && mkdir -p $(TSAN_DIR)
-	@for src in $(SOURCES); do \
-		obj=$(TSAN_DIR)/$$(echo $$src | tr '/' '_' | sed 's/\.c$$/.o/'); \
-		$(CC) $(TSAN_FLAGS) -std=c17 -DGIMG_BUILD $(INCLUDE) -c $$src -o $$obj \
-			|| exit 1; \
-	done
-	@mkdir -p $(TSAN_DIR)/tests
-	@for t in $(TSAN_TESTS); do \
-		name=$$(basename $$t .cpp); \
-		$(CXX) $(TSAN_FLAGS) -std=c++20 $(INCLUDE) \
-			-DGIMG_TEST_DATA_ROOT=\"$(TEST_DATA_ROOT)\" -DGIMG_TEST_DATA_JPEG=\"$(TEST_DATA_JPEG)\" \
-			-DGIMG_TEST_DATA_PNG=\"$(TEST_DATA_PNG)\" -c $$t \
-			-o $(TSAN_DIR)/tests/$$name.o || exit 1; \
-		$(CXX) $(TSAN_FLAGS) -o $(TSAN_DIR)/tests/$$name \
-			$(TSAN_DIR)/tests/$$name.o $(TSAN_DIR)/*.o \
-			$(LDFLAGS) $(TESTFLAGS) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) \
-			$(LDLIBS) -lpthread || exit 1; \
-		env -u LD_PRELOAD $(TSAN_DIR)/tests/$$name || exit 1; \
+	@for t in $(TSAN_TEST_PROGRAMS); do \
+		env -u LD_PRELOAD $$t || exit 1; \
 	done
 	@printf "\033[0;32mThreadSanitizer found no data races.\033[0m\n"
 else
@@ -2499,6 +2520,26 @@ $(ASAN_APP_DIR)/testJpeg_load$(EXE_EXTENSION): $(ASAN_OBJ_DIR)/tests/test_jpeg_l
 	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_jpeg_load.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_NAMES)))
+
+# The ASan tree is built with its own flags (-O1 and the instrumentation), and
+# with -Werror a warning that only those flags raise fails test-asan while
+# `make test` passes, and would go unseen until someone ran test-asan, because
+# nothing else builds the tree. So `make test` builds every ASan+UBSan test
+# program (the instrumented library's objects and its link, the test objects
+# and the test links) without running them: running is test-asan's job. Linux
+# only, where the sanitizer is part of the toolchain.
+#
+# test-inputs, a prerequisite of test-asan, is left out: it fetches and
+# generates the data the programs read when they run, and builds none of them.
+# The ThreadSanitizer programs are built too (test-tsan's; they link against the
+# ordinary dependencies).
+check-sanitizer-build: ## Fail if the ASan+UBSan or ThreadSanitizer test programs stop building
+ifeq ($(OS_NAME), Linux)
+check-sanitizer-build: $(ASAN_APP_DIR)/$(ASAN_TARGET) $(ASAN_TEST_EXECUTABLES) $(TSAN_TEST_PROGRAMS)
+	@printf 'The ASan+UBSan and ThreadSanitizer test programs build.\n'
+else
+	@printf 'check-sanitizer-build: skipped (Linux only)\n'
+endif
 
 # Every ASan+UBSan program in $(3) in turn, under the runtime $(1), with $(2)
 # put in front of the library path. test-asan and test-asan-run share it, so
