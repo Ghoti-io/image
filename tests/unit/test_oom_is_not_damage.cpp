@@ -702,7 +702,14 @@ TEST(OutOfMemory, AnApngFrameKeepsItsProfileWhenTheCheckpointsCrowdItOut) {
  * orientation).  The block refused is the profile's copy, once.
  */
 TEST(OutOfMemory, AnAnimatedWebpFrameKeepsItsProfileWhenTheCacheCrowdsItOut) {
-  const std::vector<uint8_t> icc = adobe_rgb_profile();
+  // The block to refuse is picked by its size, so the profile is padded to a
+  // size no structure of the decoder has: the Adobe RGB profile's own 536
+  // bytes are also what a raster takes on a 32-bit target.
+  std::vector<uint8_t> icc = adobe_rgb_profile();
+  icc.resize(4100, 0);
+  for (int i = 0; i < 4; i++) {
+    icc[i] = (uint8_t)(icc.size() >> (24 - 8 * i));
+  }
   const std::vector<uint8_t> file = tagged_animation("webp", 9u, icc);
   ASSERT_FALSE(file.empty());
   FailOneSize s;
