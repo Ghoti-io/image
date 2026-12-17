@@ -25,8 +25,10 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -34,6 +36,7 @@
 #include <ghoti.io/color/cicp.h>
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/color/icc.h>
+#include <ghoti.io/color/math.h>
 #include <ghoti.io/image/codec.h>
 #include <ghoti.io/image/core.h>
 #include <ghoti.io/image/doc.h>
@@ -65,10 +68,11 @@ struct Desc {
   GCOL_Color_Info info;
 };
 
-/** H.273 code 1's curve as libs/color holds it (cicp.c). */
+/** H.273 code 1's curve, with Table 3's own alpha and beta. */
 void set_bt709_curve(GCOL_Color_Info & ci) {
+  const double alpha = 1.099296826809442, beta = 0.018053968510807;
   const double terms[] = {
-      1.0 / 0.45, 1.0 / 1.099, 0.099 / 1.099, 1.0 / 4.5, 0.081};
+      1.0 / 0.45, 1.0 / alpha, (alpha - 1.0) / alpha, 1.0 / 4.5, 4.5 * beta};
   ci.transfer = GCOL_TRANSFER_PARAMETRIC;
   for (size_t i = 0; i < 5; i++) {
     ci.transfer_params[i] = terms[i];
@@ -313,9 +317,38 @@ GIMG_Raster * raster_stating_nothing() {
 struct ReadBack {
   bool ok = false;
   GCOL_Color_Info info{};
+  /** The tables @a info reads, copied: what they were borrowed from (a raster
+   * or a parsed profile) is gone when read_back() returns. */
+  std::shared_ptr<std::vector<uint16_t>> tables =
+      std::make_shared<std::vector<uint16_t>>(4u * 65536u);
   bool had_profile = false;
   std::string why;
 };
+
+/** Point @p rb's sampled curves at its own copies of them. */
+void keep_tables(ReadBack & rb) {
+  size_t at = 0;
+  const auto keep = [&](const uint16_t *& samples, size_t count) {
+    if (samples && count && at + count <= rb.tables->size()) {
+      std::memcpy(rb.tables->data() + at, samples, count * sizeof(uint16_t));
+      samples = rb.tables->data() + at;
+      at += count;
+    }
+    else {
+      samples = nullptr;
+    }
+  };
+  if (rb.info.transfer == GCOL_TRANSFER_SAMPLED) {
+    keep(rb.info.transfer_samples, rb.info.transfer_sample_count);
+  }
+  if (rb.info.transfer == GCOL_TRANSFER_PER_CHANNEL) {
+    for (GCOL_Curve & c : rb.info.channel_curves) {
+      if (c.transfer == GCOL_TRANSFER_SAMPLED) {
+        keep(c.samples, c.sample_count);
+      }
+    }
+  }
+}
 
 ReadBack read_back(const Bytes & file) {
   ReadBack rb;
@@ -343,6 +376,7 @@ ReadBack read_back(const Bytes & file) {
         rb.ok = false;
         rb.why = "a profile libs/color does not read as a model";
       }
+      keep_tables(rb);
       gcol_icc_free(p);
     }
     else if (ci) {
@@ -350,6 +384,7 @@ ReadBack read_back(const Bytes & file) {
       rb.info.icc_bytes = nullptr;
       rb.info.icc_size = 0;
       rb.info.icc_linked_path = nullptr;
+      keep_tables(rb);
     }
   }
   gimg_raster_destroy(raster);
@@ -389,12 +424,30 @@ bool same_curve(const GCOL_Color_Info & a, const GCOL_Color_Info & b) {
   if (pa > 0.0 || pb > 0.0) {
     return near(pa, pb, 1.0 / 256.0) && pa > 0.0 && pb > 0.0;
   }
+  // A table states a curve by its values: what a profile or a TransferFunction
+  // that has no name for the curve holds.
+  if (a.transfer == GCOL_TRANSFER_SAMPLED ||
+      b.transfer == GCOL_TRANSFER_SAMPLED) {
+    if (a.sample_scale == GCOL_SAMPLE_SCALE_ABSOLUTE &&
+        b.sample_scale != GCOL_SAMPLE_SCALE_ABSOLUTE) {
+      return false;
+    }
+    for (int i = 0; i <= 64; i++) {
+      const double x = i / 64.0;
+      if (!near(gcol_transfer_decode(&a, x), gcol_transfer_decode(&b, x),
+              3e-4)) {
+        return false;
+      }
+    }
+    return true;
+  }
   if (a.transfer != b.transfer) {
     return false;
   }
   if (a.transfer == GCOL_TRANSFER_PARAMETRIC) {
     for (size_t i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
-      if (!near(a.transfer_params[i], b.transfer_params[i], 1e-6)) {
+      // A profile holds each term as s15Fixed16.
+      if (!near(a.transfer_params[i], b.transfer_params[i], 2e-5)) {
         return false;
       }
     }
@@ -566,6 +619,10 @@ TEST(ColorOnSave, JpegSaysNothingFalseAndReportsWhatItCannotSay) {
   sweep("jpeg", &GIMG_PIXEL_RGBA8);
 }
 
+TEST(ColorOnSave, AGrayJpegSaysNothingFalseEither) {
+  sweep("jpeg", &GIMG_PIXEL_GRAY8);
+}
+
 TEST(ColorOnSave, BmpSaysNothingFalseAndReportsWhatItCannotSay) {
   sweep("bmp", &GIMG_PIXEL_RGBA8);
 }
@@ -697,14 +754,19 @@ TEST(ColorOnSave, PngWritesAModelOnlyAProfileStatesAsABuiltProfile) {
   EXPECT_EQ(rb.info.transfer, GCOL_TRANSFER_SRGB);
   EXPECT_EQ(color_warnings(s), 0u);
 
-  // A gray image gets no profile: 11.3.2.3 wants a gray one, and what is
-  // built is RGB. Its gamut goes in cHRM, and the curve is reported.
+  // A gray image gets a gray profile (11.3.2.3), which states the white and
+  // the curve.  The primaries it cannot hold go in cHRM too, and are reported.
   const Saved gray = save(raster_stating(describe(GCOL_PRIMARIES_ADOBE_RGB,
                                              GCOL_TRANSFER_SRGB),
                               &GIMG_PIXEL_GRAY8),
       "png");
-  EXPECT_EQ(png_color_chunks(gray.file), "cHRM");
+  EXPECT_EQ(png_color_chunks(gray.file), "iCCP cHRM");
   EXPECT_EQ(color_warnings(gray), 1u);
+  const ReadBack g = read_back(gray.file);
+  ASSERT_TRUE(g.ok);
+  EXPECT_TRUE(g.had_profile);
+  EXPECT_EQ(g.info.transfer, GCOL_TRANSFER_SRGB);
+  EXPECT_TRUE(g.info.white_stated);
 }
 
 /**
@@ -1051,10 +1113,11 @@ TEST(ColorOnSave, TiffWritesNoColorimetricTagThatWouldImplyACurve) {
 
 /**
  * The reader names a TransferFunction only when every entry is within one of
- * a named curve's or a power curve's own table; any other table is left
- * unread, as every table was before (fitting a curve to it would invent one).
+ * a named curve's or a power curve's own table; any other table is the
+ * sampled curve it is (fitting a function to it would invent one), and is
+ * written back entry for entry.
  */
-TEST(ColorOnSave, TiffReadsATransferTableOnlyAsTheCurveItIs) {
+TEST(ColorOnSave, TiffNamesATransferTableOnlyWhereItIsThatCurve) {
   const Saved s = save(raster_stating(describe(GCOL_PRIMARIES_UNKNOWN,
                                           GCOL_TRANSFER_SRGB),
                            &GIMG_PIXEL_RGBA8),
@@ -1069,8 +1132,84 @@ TEST(ColorOnSave, TiffReadsATransferTableOnlyAsTheCurveItIs) {
     bent[e] = (uint8_t)(v & 0xFF);
     bent[e + 1] = (uint8_t)(v >> 8);
     EXPECT_EQ(read_back(bent).info.transfer,
-        delta == 1 ? GCOL_TRANSFER_SRGB : GCOL_TRANSFER_UNKNOWN)
+        delta == 1 ? GCOL_TRANSFER_SRGB : GCOL_TRANSFER_SAMPLED)
         << "one entry off by " << delta;
+  }
+}
+
+namespace {
+
+/** Save @p info on a raster of @p format as TIFF, load it, and return the
+ * TransferFunction entries of the file saved from the loaded document. */
+std::vector<uint16_t> tiff_table_after(const GCOL_Color_Info & info,
+    const GIMG_Pixel_Format * format, Saved * first) {
+  *first = save(raster_stating(info, format), "tiff");
+  GIMG_Stream * in = nullptr;
+  GIMG_Doc * doc = nullptr;
+  std::vector<uint16_t> table;
+  if (first->result != GIMG_OK ||
+      gimg_stream_create_memory(
+          first->file.data(), first->file.size(), &in) != GIMG_OK) {
+    return table;
+  }
+  GIMG_Raster * raster = nullptr;
+  if (gimg_doc_load(in, nullptr, nullptr, &doc) == GIMG_OK &&
+      gimg_item_decode(gimg_doc_item(doc, 0), nullptr, &raster) == GIMG_OK) {
+    const Saved again = save(raster, "tiff");
+    const auto [at, count] = tiff_tag(again.file, 301);
+    for (size_t k = 0; k < count; k++) {
+      table.push_back(le16(again.file, at + 2u * k));
+    }
+  }
+  else if (raster) {
+    gimg_raster_destroy(raster);
+  }
+  gimg_doc_destroy(doc);
+  gimg_stream_destroy(in);
+  return table;
+}
+
+} // namespace
+
+/**
+ * A sampled curve goes out as its own entries, and three that differ as three
+ * tables: what a table states survives a load and a save.
+ */
+TEST(ColorOnSave, TiffWritesASampledCurveAsItsTable) {
+  static uint16_t odd[256], steep[256];
+  for (unsigned i = 0; i < 256u; i++) {
+    const double x = i / 255.0;
+    odd[i] = (uint16_t)std::lround(65535.0 * x * x * (3.0 - 2.0 * x));
+    steep[i] = (uint16_t)std::lround(65535.0 * x * x * x * x * x * x);
+  }
+  GCOL_Color_Info one;
+  gcol_color_info_default(&one);
+  one.transfer = GCOL_TRANSFER_SAMPLED;
+  one.transfer_samples = odd;
+  one.transfer_sample_count = 256u;
+  Saved s;
+  std::vector<uint16_t> got = tiff_table_after(one, &GIMG_PIXEL_RGBA8, &s);
+  EXPECT_EQ(color_warnings(s), 0u);
+  ASSERT_EQ(got.size(), 256u);
+  for (unsigned i = 0; i < 256u; i++) {
+    ASSERT_EQ(got[i], odd[i]) << i;
+  }
+
+  GCOL_Color_Info each;
+  gcol_color_info_default(&each);
+  each.transfer = GCOL_TRANSFER_PER_CHANNEL;
+  each.channel_curves[0].transfer = GCOL_TRANSFER_SRGB;
+  for (unsigned c = 1; c < 3u; c++) {
+    each.channel_curves[c].transfer = GCOL_TRANSFER_SAMPLED;
+    each.channel_curves[c].samples = c == 1u ? odd : steep;
+    each.channel_curves[c].sample_count = 256u;
+  }
+  got = tiff_table_after(each, &GIMG_PIXEL_RGBA8, &s);
+  EXPECT_EQ(color_warnings(s), 0u);
+  ASSERT_EQ(got.size(), 768u);
+  for (unsigned i = 0; i < 256u; i++) {
+    ASSERT_EQ(got[256u + i], odd[i]) << i;
+    ASSERT_EQ(got[512u + i], steep[i]) << i;
   }
 }
 

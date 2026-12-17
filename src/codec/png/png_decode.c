@@ -381,8 +381,8 @@ static bool gimg_png_fill_color_info_from_ancillary(
       else {
       // H.273 code point 2 is "unspecified": the file saying nothing, not
       // a value to report.  Any other code the colour library has no
-      // mapping for (it names three gamuts and the common transfers) leaves
-      // that half of the description unsaid, which used to happen without
+      // description for (a reserved one) leaves that half of the
+      // description unsaid, which used to happen without
       // a word - and with both halves unmapped, an untagged image.
       const bool said = gcol_cicp_to_color_info(primaries, transfer, out_info);
       const bool primaries_lost = primaries != 2u && !out_info->primaries_stated;

@@ -504,19 +504,30 @@ TEST(JpegSynthesizedIcc, HalfAColorModelSaysNothing) {
 }
 
 /**
- * A gray JPEG must not be given an RGB profile.
- *
- * What is synthesized is a three-colorant matrix profile, which describes an
- * RGB frame and nothing else. A gray frame would need a profile of a
- * different kind, and a wrong profile is worse than none.
+ * A gray JPEG is given a gray profile, never an RGB one: ICC.1's data color
+ * space is the image's.  It states the white point and the curve, which is
+ * what a gray picture has.
  */
-TEST(JpegSynthesizedIcc, AGrayFrameGetsNoRgbProfile) {
+TEST(JpegSynthesizedIcc, AGrayFrameGetsAGrayProfile) {
   std::vector<uint8_t> jpeg;
   ASSERT_TRUE(save_as(stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB, 0.0,
                           &GIMG_PIXEL_GRAY8),
       "jpeg", jpeg));
-  EXPECT_TRUE(profile_in(jpeg).empty())
-      << "an RGB matrix profile does not describe a one-component frame";
+  const std::vector<uint8_t> profile = profile_in(jpeg);
+  ASSERT_GE(profile.size(), 128u);
+  EXPECT_EQ(std::string(profile.begin() + 16, profile.begin() + 20), "GRAY");
+  GCOL_ICC_Profile * parsed = nullptr;
+  ASSERT_EQ(gcol_icc_parse(nullptr, nullptr, profile.data(), profile.size(),
+                &parsed),
+      GCOL_OK);
+  GCOL_Color_Info back;
+  ASSERT_EQ(gcol_icc_to_color_info(parsed, &back), GCOL_OK);
+  EXPECT_FALSE(back.primaries_stated);
+  EXPECT_TRUE(back.white_stated);
+  EXPECT_NEAR(back.gamut.white.x, 0.3127, 1e-3);
+  EXPECT_NEAR(back.gamut.white.y, 0.3290, 1e-3);
+  EXPECT_EQ(back.transfer, GCOL_TRANSFER_SRGB);
+  gcol_icc_free(parsed);
 }
 
 /**
@@ -656,8 +667,11 @@ constexpr const char * kNoProfile = "Color description dropped: a JPEG states "
                                     "could be built";
 constexpr const char * kNotRgb = "Color description dropped: a JPEG states "
                                  "color only as an ICC profile, and the JPEG "
-                                 "writer builds one only for a three-component "
-                                 "frame";
+                                 "writer builds one only for a one- or "
+                                 "three-component frame";
+constexpr const char * kGrayPrimaries =
+    "Primaries dropped: a gray ICC profile states a white point and a curve, "
+    "and has nowhere to put the primaries the raster states";
 
 /** save_as() that also hands back the save report's sentences. */
 ::testing::AssertionResult save_reporting(GIMG_Raster * raster,
@@ -927,15 +941,21 @@ TEST(JpegSynthesizedIcc, HalfAModelIsReportedDropped) {
 }
 
 /**
- * A gray frame gets no RGB profile (AGrayFrameGetsNoRgbProfile), and the
- * model it stated is reported dropped rather than left out in silence. A gray
- * raster stating nothing is the control.
+ * What a gray profile cannot say is reported: the primaries.  A CMYK frame
+ * gets no profile at all.  A raster stating nothing is the control.
  */
-TEST(JpegSynthesizedIcc, AGrayFramesModelIsReportedDropped) {
+TEST(JpegSynthesizedIcc, WhatAFramesProfileCannotSayIsReportedDropped) {
   std::vector<uint8_t> jpeg;
   std::vector<std::string> said;
   ASSERT_TRUE(save_reporting(stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB,
                                  0.0, &GIMG_PIXEL_GRAY8),
+      "jpeg", jpeg, said));
+  EXPECT_FALSE(profile_in(jpeg).empty());
+  EXPECT_EQ(count_said(said, kGrayPrimaries), 1u);
+  EXPECT_EQ(count_color_said(said), 1u);
+
+  ASSERT_TRUE(save_reporting(stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB,
+                                 0.0, &GIMG_PIXEL_CMYK8),
       "jpeg", jpeg, said));
   EXPECT_TRUE(profile_in(jpeg).empty());
   EXPECT_EQ(count_said(said, kNotRgb), 1u);

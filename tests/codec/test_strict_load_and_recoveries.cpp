@@ -889,9 +889,10 @@ TEST(PngColorRecoveries, ACicpTheColourLibraryCannotDescribeIsReported) {
       {1, 13, false, true, true},  // sRGB: the control.
       {2, 2, false, false, false}, // Unspecified twice: the file says nothing.
       {1, 2, false, true, false},  // Transfer unspecified.
-      {4, 13, true, false, true},  // BT.470 M primaries: no description.
-      {1, 7, true, true, false},   // SMPTE 240M transfer: no description.
-      {22, 17, true, false, false}, // Neither: the image comes out untagged.
+      {4, 7, false, true, true},   // BT.470 M, SMPTE 240M: both described.
+      {3, 13, true, false, true},  // Reserved primaries: no description.
+      {1, 3, true, true, false},   // Reserved transfer: no description.
+      {0, 19, true, false, false}, // Neither: the image comes out untagged.
   };
   for (const Case & c : cases) {
     SCOPED_TRACE(std::to_string(c.primaries) + "/" + std::to_string(c.transfer));
@@ -909,8 +910,8 @@ TEST(PngColorRecoveries, ACicpTheColourLibraryCannotDescribeIsReported) {
     EXPECT_STREQ(diags[0].recommended_action, said);
     EXPECT_EQ(diags[0].chunk_or_tag_id, 0x63494350u); // 'cICP'
     EXPECT_EQ(diags[0].offset, 33u) << "the chunk, after the IHDR";
-    // A code point H.273 defines and this library has no description for
-    // is a valid file it cannot hold: refused as unsupported, not damaged.
+    // A code point reserved for future use (H.273) is a valid file the
+    // library has no description for: refused as unsupported, not damaged.
     EXPECT_EQ(diags[0].cause, GIMG_DIAG_CAUSE_UNREPRESENTABLE);
     std::vector<GIMG_Diagnostic> strict;
     EXPECT_EQ(decode_png_color(file, 1, nullptr, &strict, nullptr),

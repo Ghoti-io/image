@@ -574,7 +574,7 @@ GIMG_NODISCARD static GIMG_Result webp_profile_from_raster(
   void * built = NULL;
   size_t built_size = 0;
   const GIMG_Result r =
-      gimg_color_icc_synthesize(alloc, ci, &built, &built_size);
+      gimg_color_icc_synthesize(alloc, ci, false, &built, &built_size);
   if (r != GIMG_OK) {
     return r;
   }

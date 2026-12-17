@@ -190,22 +190,21 @@ stops a save as PNG writing a `cHRM` whose primaries are all `(0, 0)`.
 A Lab page is the exception, and the section below says why: there tag 318
 is the reference white of the conversion, and neither it nor the file's
 primaries is attached as an RGB gamut.
-**TransferFunction (301) is read as the curve it is, or not at all**: it is
-a sampled lookup table of 2^BitsPerSample sixteen-bit entries (one table, or
-three alike; on an RGB, Palette, YCbCr, WhiteIsZero or BlackIsZero page of
-integer samples), and `GCOL_Transfer` holds named and parametric curves. A
-table every entry of which is within one of linear's, sRGB's, PQ's, HLG's or a
-power curve's own table - the curve evaluated at i / (2^BitsPerSample - 1) and
-rounded, the exponent of a power found from the middle entry - is that curve.
-Any other is left out, since fitting a function to the samples would be
-inventing one the file never stated and a color description holds no sampled
-curve, and **is reported**: a table that names no curve, three tables that
-differ, or a table for samples of more than 16 bits, as a valid file the model
-cannot hold (`GIMG_DIAG_CAUSE_UNREPRESENTABLE`, which a strict load refuses with
-`GIMG_ERR_UNSUPPORTED`); a table of a type other than SHORT or a count other
-than one or three times 2^BitsPerSample as damage (`GIMG_DIAG_CAUSE_DAMAGE`,
-`GIMG_ERR_CORRUPT` under strict). The page then states no curve, not the
-default below. Until 2026-11-30 every such table was left out without a word.
+**TransferFunction (301) is carried as the table it is**: 2^BitsPerSample
+sixteen-bit entries (one table, or three, red, green and blue; on an RGB,
+Palette, YCbCr, WhiteIsZero or BlackIsZero page of integer samples). A table
+every entry of which is within one of linear's, sRGB's, PQ's, HLG's or a power
+curve's own table - the curve evaluated at i / (2^BitsPerSample - 1) and
+rounded, the exponent of a power found from the middle entry - is that curve
+(`GCOL_Color_Info.transfer` names it). Any other is a sampled curve
+(`GCOL_TRANSFER_SAMPLED`), and three that differ are one curve per channel
+(`GCOL_TRANSFER_PER_CHANNEL`), each named or sampled; a gray page has one
+channel, whose table is the first. A table for samples of more than 16 bits or
+of floating point is reported as a valid file the codec does not read as a
+curve (`GIMG_DIAG_CAUSE_UNREPRESENTABLE`); one of a type other than SHORT or a
+count other than one or three times 2^BitsPerSample as damage
+(`GIMG_DIAG_CAUSE_DAMAGE`, `GIMG_ERR_CORRUPT` under strict). The page then
+states no curve, not the default below.
 On a page the function is not used with (section 20: CMYK, Lab and the rest)
 the tag is passed over in silence. A
 WhiteIsZero table runs from white and is read reversed. **A page with
@@ -257,11 +256,11 @@ and reports the rest, the first that applies:
 
 | Raster's `GCOL_Color_Info` | Written |
 |---|---|
-| An RGB page whose model libs/color builds a profile for (`gimg_color_icc_synthesize()`: read back and used only when it states the raster's model; sRGB or Adobe RGB with a linear, sRGB or power curve) | ICCProfile (34675) holding that profile |
-| A gamut (primaries and a white, or primaries that name their space) and a curve the table below names, on a gray or RGB page | WhitePoint (318), PrimaryChromaticities (319), each coordinate over 1,000,000, and TransferFunction (301) |
-| A curve linear, sRGB, a power from 0.01 to 100, PQ or HLG, on a gray or RGB page | TransferFunction: one table of 2^BitsPerSample entries, entry i the curve's linear light at i / (2^BitsPerSample - 1) as 0 to 65535, rounded (256 entries at 8 bits, 65,536 at 16) |
-| Primaries with no white point, and a curve the table names | PrimaryChromaticities and TransferFunction |
-| A white point the above did not write, and a curve the table names | WhitePoint and TransferFunction |
+| An RGB page, or a gray page that states no primaries beside a curve a table can state, whose model libs/color builds a profile for (`gimg_color_icc_synthesize()`: read back and used only when it states the raster's model) | ICCProfile (34675) holding that profile; a gray profile's missing primaries are reported |
+| A gamut (primaries and a white, or primaries that name their space) and a curve a table states, on a gray or RGB page | WhitePoint (318), PrimaryChromaticities (319), each coordinate over 1,000,000, and TransferFunction (301) |
+| A curve whose light stays within 0 to 1, on a gray or RGB page | TransferFunction: 2^BitsPerSample entries (256 at 8 bits, 65,536 at 16), entry i the curve's linear light at i / (2^BitsPerSample - 1) as 0 to 65535, rounded; a sampled curve of that length is copied, and an RGB page whose channels differ gets three tables |
+| Primaries with no white point, and such a curve | PrimaryChromaticities and TransferFunction |
+| A white point the above did not write, and such a curve | WhitePoint and TransferFunction |
 
 PrimaryChromaticities and WhitePoint, together or either alone, are written
 only beside a TransferFunction: a page with either and no table has section
@@ -273,7 +272,8 @@ Display P3 raster with the sRGB curve whose page takes no profile is the three
 tags; ExifTool, ImageMagick and Pillow read the P3 coordinates, and Pillow's
 table is within one of IEC 61966-2-1's formula evaluated independently (PQ's
 within one of SMPTE ST 2084's). Whatever none of these
-states - a curve such as BT.709's or BT.1886, a gamut or a white with no curve
+states - a curve that leaves 0 to 1, an absolute scale the table's reader would
+not restore, a gamut or a white with no curve
 beside it (none of the three tags is written), anything on a separated page, where section 20
 uses no TransferFunction - is reported once under the ICC profile row of the
 save report (@ref api_options_save_loss): *"Color description dropped: a TIFF

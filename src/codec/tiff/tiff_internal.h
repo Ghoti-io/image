@@ -325,12 +325,10 @@ typedef struct {
    * with no primaries is not a gamut and is kept only so that a reader is
    * told what the file said.
    *
-   * TransferFunction (301) is read only as a curve it is: a sampled lookup
-   * table of 2^BitsPerSample entries, which GCOL_Transfer cannot hold, is
-   * named when every entry is within one of a named curve's or a power
-   * curve's own table (tiff_transfer.c), and otherwise left unread; fitting a
-   * curve to the samples would be inventing a function the file did not
-   * state. */
+   * TransferFunction (301) is a sampled lookup table of 2^BitsPerSample
+   * entries: named when every entry is within one of a named curve's or a
+   * power curve's own table (tiff_transfer.c), and otherwise carried as the
+   * table it is. */
   GCOL_Chromaticity white_point;
   GCOL_Chromaticity primaries[3];
   bool has_white_point;
@@ -340,11 +338,15 @@ typedef struct {
   size_t white_point_at;
   size_t primaries_at;
   size_t icc_at;
-  /** TransferFunction (301), named (gimg_tiff_transfer_from_table()): the
-   * transfer, its gamma and its reference conventions, in an otherwise
-   * default description. */
+  /** TransferFunction (301): the transfer and what it needs (its gamma, its
+   * tables, per channel when they differ, its reference conventions), in an
+   * otherwise default description.  A sampled curve points into
+   * @a transfer_tables. */
   GCOL_Color_Info transfer;
   bool has_transfer;
+  /** The stored tables, owned; NULL when the curve was named. */
+  uint16_t * transfer_tables;
+  size_t transfer_tables_count; ///< Entries in @a transfer_tables.
   /** Whether the directory has a TransferFunction entry at all, read or
    * not: section 20's default (gamma 2.2) is for a page without one, and a
    * table that is there but cannot be used is reported, not replaced by it. */
@@ -719,19 +721,23 @@ void gimg_tiff_ycbcr_to_rgba8(const double luma[3],
     size_t count, unsigned char * rgba);
 
 /**
- * Whether gimg_tiff_transfer_table() tabulates @p info's transfer and
- * gimg_tiff_transfer_from_table() names it again: linear, sRGB, a usable
- * power curve, PQ or HLG.
+ * Whether a TransferFunction table states @p info's transfer: any curve with
+ * a usable exponent whose linear light stays within 0 to 1.
  */
 bool gimg_tiff_transfer_tabulable(const GCOL_Color_Info * info);
 
+/** How many tables @p info's transfer takes: 3 when red, green and blue have
+ * different curves, else 1. */
+unsigned gimg_tiff_transfer_table_count(const GCOL_Color_Info * info);
+
 /**
- * @p info's transfer as a TransferFunction table (TIFF 6.0 section 20):
- * @p count entries, entry i the linear light of encoded value i / (count - 1)
- * as 0 to 65535, rounded to nearest.
+ * Channel @p channel's curve as a TransferFunction table (TIFF 6.0 section
+ * 20): @p count entries, entry i the linear light of encoded value
+ * i / (count - 1) as 0 to 65535, rounded to nearest.  A sampled curve of
+ * exactly @p count entries is copied.
  */
-void gimg_tiff_transfer_table(
-    const GCOL_Color_Info * info, uint16_t * table, size_t count);
+void gimg_tiff_transfer_table(const GCOL_Color_Info * info, unsigned channel,
+    uint16_t * table, size_t count);
 
 /**
  * Name the curve a TransferFunction table holds: linear, sRGB, PQ, HLG or a

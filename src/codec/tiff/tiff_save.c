@@ -658,8 +658,8 @@ static void tiff_add_info(tiff_page_t * page, size_t slot) {
  * all (tiff_plan_color()). */
 #define GIMG_TIFF_COLOR_DROPPED                                                \
   "Color description dropped: a TIFF page states color as an ICC profile "    \
-  "(built only for an RGB page), or as WhitePoint, PrimaryChromaticities and " \
-  "a TransferFunction table (not on a separated page, and the primaries "     \
+  "(RGB or gray), or as WhitePoint, PrimaryChromaticities and a "             \
+  "TransferFunction table (not on a separated page, and the primaries "       \
   "or the white only beside a table, which is otherwise gamma 2.2), and none " \
   "of these could state all the raster says"
 
@@ -677,8 +677,11 @@ static bool tiff_rational_holds(GCOL_Chromaticity c) {
  * what every reader of colour in a TIFF acts on. Otherwise TIFF 6.0 section
  * 20's tags state what they can, and only what is true:
  *
- * - TransferFunction (301) for a curve gimg_tiff_transfer_tabulable() names,
- *   on a gray or RGB page (section 20 does not use it for separated pages).
+ * - TransferFunction (301) for any curve whose light stays within 0 to 1
+ *   (gimg_tiff_transfer_tabulable()), on a gray or RGB page (section 20 does
+ *   not use it for separated pages): three tables when an RGB page's channels
+ *   differ.  An absolute scale the table's reader would not restore is
+ *   reported.
  * - PrimaryChromaticities (319) and WhitePoint (318), together or either
  *   alone, only beside a TransferFunction: a page with either and no table
  *   has section 20's default curve, a gamma of 2.2 (which the reader
@@ -692,11 +695,15 @@ GIMG_NODISCARD static GIMG_Result tiff_plan_color(const GIMG_Allocator * alloc,
     tiff_page_t * page, const GCOL_Color_Info * info) {
   const bool rgb = page->photometric == GIMG_TIFF_PHOTOMETRIC_RGB;
   const bool gray = page->photometric == GIMG_TIFF_PHOTOMETRIC_BLACK_IS_ZERO;
-  if (rgb) {
+  // A gray profile has no place for primaries, so a gray page that states
+  // some keeps to the tags, which have, when a table can state the curve.
+  if (rgb ||
+      (gray &&
+          !(info->primaries_stated && gimg_tiff_transfer_tabulable(info)))) {
     void * built = NULL;
     size_t built_size = 0;
     const GIMG_Result r =
-        gimg_color_icc_synthesize(alloc, info, &built, &built_size);
+        gimg_color_icc_synthesize(alloc, info, gray, &built, &built_size);
     if (r != GIMG_OK) {
       return r;
     }
@@ -704,12 +711,14 @@ GIMG_NODISCARD static GIMG_Result tiff_plan_color(const GIMG_Allocator * alloc,
       page->icc_built = built;
       page->icc = (const unsigned char *)built;
       page->icc_size = built_size;
+      if (gray && info->primaries_stated) {
+        gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_TIFF_COLOR_DROPPED);
+      }
       return GIMG_OK;
     }
   }
-  const bool table = (rgb || gray) &&
-      info->transfer != GCOL_TRANSFER_UNKNOWN &&
-      gimg_tiff_transfer_tabulable(info);
+  const bool table = (rgb || gray) && gimg_tiff_transfer_tabulable(info) &&
+      !(gray && gimg_tiff_transfer_table_count(info) > 1u);
   GCOL_Gamut gamut;
   const bool named = gimg_color_stated_gamut(info, &gamut);
   const bool prims_fit = info->primaries_stated &&
@@ -737,9 +746,19 @@ GIMG_NODISCARD static GIMG_Result tiff_plan_color(const GIMG_Allocator * alloc,
     page->primaries[1] = info->gamut.green;
     page->primaries[2] = info->gamut.blue;
   }
+  // What a reader of the table takes the samples to be relative to.
+  GCOL_Reference reference = GCOL_REFERENCE_DISPLAY;
+  GCOL_Sample_Scale scale = GCOL_SAMPLE_SCALE_RELATIVE;
+  double white_luminance = 0.0;
+  (void)gcol_transfer_conventions(
+      info->transfer, &reference, &scale, &white_luminance);
   if (table) {
     page->has_transfer = true;
     page->transfer = *info;
+    if (info->sample_scale == GCOL_SAMPLE_SCALE_ABSOLUTE &&
+        scale != GCOL_SAMPLE_SCALE_ABSOLUTE) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_TIFF_COLOR_DROPPED);
+    }
   }
   if ((info->primaries_stated && !page->has_primaries) ||
       (info->white_stated && !page->has_white) ||
@@ -764,7 +783,7 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
   need += page->icc_size;              // The profile, if there is one
   need += 8u * 2u + 8u * 6u;           // WhitePoint, PrimaryChromaticities
   if (page->has_transfer) {
-    need += ((size_t)1u << page->bits) * 2u; // TransferFunction
+    need += ((size_t)1u << page->bits) * 2u * 3u; // TransferFunction
   }
   need += page->icc_size > 4u ? (page->icc_size & 1u) : 0u;
   need += page->xmp_size;              // The XMP packet, if there is one
@@ -923,21 +942,26 @@ GIMG_NODISCARD static GIMG_Result tiff_build_entries(const GIMG_Allocator * allo
   tiff_add_entry(page, GIMG_TIFF_TAG_RESOLUTION_UNIT, GIMG_TIFF_TYPE_SHORT,
       1u, scratch, 2u);
   if (page->has_transfer) {
-    // TransferFunction (301), one table for every channel (section 20).
+    // TransferFunction (301): one table for every channel, or three in a
+    // row when they differ (section 20).
     const size_t n = (size_t)1u << page->bits;
+    const size_t tables = gimg_tiff_transfer_table_count(&page->transfer);
     uint16_t * table = (uint16_t *)gimg_malloc(alloc, n * sizeof(uint16_t));
-    unsigned char * packed = (unsigned char *)gimg_malloc(alloc, n * 2u);
+    unsigned char * packed =
+        (unsigned char *)gimg_malloc(alloc, tables * n * 2u);
     if (!table || !packed) {
       gimg_free(alloc, table);
       gimg_free(alloc, packed);
       return GIMG_ERR_OOM;
     }
-    gimg_tiff_transfer_table(&page->transfer, table, n);
-    for (size_t k = 0; k < n; k++) {
-      tiff_put_u16(packed + (k * 2u), table[k], be);
+    for (size_t c = 0; c < tables; c++) {
+      gimg_tiff_transfer_table(&page->transfer, (unsigned)c, table, n);
+      for (size_t k = 0; k < n; k++) {
+        tiff_put_u16(packed + ((c * n + k) * 2u), table[k], be);
+      }
     }
     tiff_add_entry(page, GIMG_TIFF_TAG_TRANSFER_FUNCTION, GIMG_TIFF_TYPE_SHORT,
-        (uint32_t)n, packed, n * 2u);
+        (uint32_t)(tables * n), packed, tables * n * 2u);
     gimg_free(alloc, table);
     gimg_free(alloc, packed);
   }

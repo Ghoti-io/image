@@ -283,9 +283,9 @@ of its own to go - only an ICC profile survives a save.
 **So one is built for it.** A BMP with a calibrated V4 header naming Adobe RGB
 and a gamma of 2.2 carries no profile at all; saved as a JPEG it used to keep
 neither half, because there was nowhere in the format to put them. Such a
-raster now gets an ICC v2.1 RGB matrix/TRC profile synthesized from what
+raster now gets an ICC matrix/TRC profile synthesized from what
 `GCOL_Color_Info` states: `rXYZ`, `gXYZ`, `bXYZ` and `wtpt` for the gamut,
-and a shared tone curve for the transfer function.
+and a tone curve for the transfer function (a gray frame: `wtpt` and `kTRC`).
 
 This is the only place in the library that manufactures a color statement
 rather than repeating one, and the rules that keep it honest are worth
@@ -313,10 +313,14 @@ stating:
   that are exactly a named space's (Adobe RGB, sRGB) are that space, white
   included. Primaries that name nothing get no profile, because the white
   would be made up.
-- **Only a three-component frame.** What is built describes an RGB image.
-  A gray or CMYK frame would need a different kind of profile and gets none.
+- **A profile for the frame's color space.** A three-component frame gets an
+  RGB matrix profile. A one-component frame gets a gray one (ICC.1 grayTRC),
+  which states the white point and the curve: it needs no primaries, and the
+  primaries a raster does state are reported as dropped, since a gray profile
+  has nowhere to put them. A CMYK frame would need output tables nobody stated
+  and gets none.
 - **A model that gets no profile is reported, not dropped in silence.** In
-  each of the three cases above the save report (@ref api_options_save_loss)
+  each of those cases the save report (@ref api_options_save_loss)
   carries one warning under the ICC profile row, *"Color description dropped:
   a JPEG states color only as an ICC profile, and ..."*, saying which (a
   profile that read back as another model is reported as none built). The

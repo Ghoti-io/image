@@ -184,7 +184,7 @@ applies is written:
 | An ICC profile is attached | `iCCP`, deflated, keyword "ICC Profile" |
 | A gamut (primaries and a white) and a power curve, either alone, or both | `cHRM` for the gamut, `gAMA` for the curve; linear is a gamma of 1 |
 | A gamut and a curve that H.273 names: primaries 1 (sRGB), 9 (BT.2020) or 12 (Display P3), or none; the sRGB curve (13), BT.709's (1), linear (8), gamma 2.2 or 2.8 (4, 5), PQ (16), HLG (18), or none | `cICP` (matrix 0, full range), with `cHRM` for the gamut and, for the sRGB curve, the `gAMA` 45455 of 11.3.2.5 Table 17 beside it for a reader that does not act on `cICP` |
-| An RGB image (colour type 2, 3 or 6) whose model libs/color builds a profile for (`gimg_color_icc_synthesize()`: read back and used only when it states the raster's model) | `iCCP` holding that profile: Adobe RGB with the sRGB curve, say |
+| A model libs/color builds a profile for (`gimg_color_icc_synthesize()`: read back and used only when it states the raster's model): an RGB profile for colour types 2, 3 and 6, a gray one for types 0 and 4 | `iCCP` holding that profile: Adobe RGB with the sRGB curve, say; on a gray image with `cHRM` beside it for primaries the profile cannot hold, which are reported |
 | Anything else that states something | what `cHRM` and `gAMA` can say of it, and one warning in the save report |
 | Nothing stated | nothing |
 
@@ -249,8 +249,9 @@ curve that is not a power curve goes into a profile. Where none can be built
 the file keeps what `cHRM` or `gAMA` can say and gets one warning under the ICC profile row of the save
 report (@ref api_options_save_loss): *"Color description dropped: a PNG states
 a gamut as cHRM ... and none of these could state all the raster says"*. So do
-a white point alone, and a gray image whose model only a profile states (a
-built profile is RGB, which 11.3.2.3 does not allow a gray image). The sweep in
+a white point alone, and the primaries of a gray image whose curve only a
+profile states (a gray profile holds a white point and a curve; `cHRM` beside
+it holds the primaries for a reader that does not act on `iCCP`). The sweep in
 `tests/codec/test_color_on_save.cpp` holds the writer to this for every
 description the library can hold: what a saved file reads back as is what the
 raster stated, and when it is less, there is exactly one warning.

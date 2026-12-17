@@ -84,43 +84,34 @@ bool gimg_color_stated_gamut(const GCOL_Color_Info * info, GCOL_Gamut * out);
 bool gimg_color_is_srgb(const GCOL_Color_Info * info);
 
 /**
- * The ITU-T H.273 code points that state @p info: ColourPrimaries 1 (BT.709
- * and sRGB), 9 (BT.2020) or 12 (Display P3), and TransferCharacteristics 1
- * (BT.709's curve as libs/color holds code 1), 4 and 5 (gamma 2.2 and 2.8),
- * 8 (linear), 13 (sRGB), 16 (PQ) or 18 (HLG); 2 (unspecified) for a half the
- * description does not state. The mapping is the inverse of
- * gcol_cicp_to_color_info(), so that a reader of the codes gets the
- * description back.
- *
- * @return false when a half it states has no code point (another gamut, a
- *   white point without primaries, another curve), or when it states neither
- *   half.
- */
-bool gimg_color_cicp_codes(
-    const GCOL_Color_Info * info, uint8_t * out_primaries, uint8_t * out_transfer);
-
-/**
- * Build an ICC profile that says what @p info says, for a three-channel
- * (RGB) frame, or answer that none can be built.
+ * Build an ICC profile that says what @p info says, for an RGB or a gray
+ * frame, or answer that none can be built.
  *
  * The profile comes from gcol_icc_write() (with the embedded flag, since it
  * goes into a file) and is read back with libs/color's own parser before it is
- * used: it is used only when the primaries and white point it states are
- * gimg_color_stated_gamut()'s (within GCOL_GAMUT_TOLERANCE_DEFAULT) and the
- * curve it states for each channel is @p info's as a function. None is built
- * for a description libs/color refuses, as no description or as one no
+ * used.  An RGB profile is used only when the primaries and white point it
+ * states are gimg_color_stated_gamut()'s (within
+ * GCOL_GAMUT_TOLERANCE_DEFAULT) and the curve it states for each channel is
+ * @p info's as a function.  A gray profile (a grayTRC) holds a white point and
+ * one curve, @p info's first channel's: it needs no primaries, and takes the
+ * white @p info states or the one its named primaries carry.  It states no
+ * primaries, so a writer whose raster has some reports them dropped.  Without
+ * a cicp tag it cannot name HLG or keep an absolute scale, so none is built
+ * for those.  None is built for a description libs/color refuses, as no description or as one no
  * profile can hold.
  *
  * @param alloc The writer's allocator; the bytes are its, freed with
  *   gimg_free().
- * @param info A description stating a gamut and a transfer.
+ * @param info A description stating a transfer and what the profile needs.
+ * @param gray Whether the profile is for a gray frame.
  * @param out_bytes Receives the profile, or NULL when none was built.
  * @param out_size Receives its length, or 0.
  * @return GIMG_OK whether or not one was built; GIMG_ERR_OOM when memory was
  *   refused, GIMG_ERR_INTERNAL for any other failure of libs/color.
  */
 GIMG_NODISCARD GIMG_Result gimg_color_icc_synthesize(const GIMG_Allocator * alloc,
-    const GCOL_Color_Info * info, void ** out_bytes, size_t * out_size);
+    const GCOL_Color_Info * info, bool gray, void ** out_bytes,
+    size_t * out_size);
 
 /** Whether @p a and @p b are one description: every field a writer states
  * (the gamut and which parts of it are stated, the transfer and its terms,

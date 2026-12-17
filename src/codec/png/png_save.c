@@ -68,6 +68,7 @@
 #include <ctype.h>
 #include <ghoti.io/image/macros.h>
 #include <ghoti.io/image/codec.h>
+#include <ghoti.io/color/cicp.h>
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/image/doc.h>
 #include <ghoti.io/image/meta.h>
@@ -1801,15 +1802,17 @@ static bool png_cicp_for(const GCOL_Color_Info * info, unsigned char out[4]) {
   const bool gamut_said =
       chrm || (!info->primaries_stated && !info->white_stated);
   const bool curve_said = gama || info->transfer == GCOL_TRANSFER_UNKNOWN;
-  uint8_t primaries = 0, transfer = 0;
+  // cICP has the gamut and the curve from the code points, so it is written
+  // only when they name what the raster states.
+  unsigned primaries = 0, transfer = 0;
   if ((gamut_said && curve_said) ||
-      !gimg_color_cicp_codes(info, &primaries, &transfer)) {
+      !gcol_color_info_to_cicp(info, &primaries, &transfer)) {
     return false;
   }
   // Matrix 0 (RGB) and full range, the only values 11.3.2.6 allows an image
   // of this library's to carry.
-  out[0] = primaries;
-  out[1] = transfer;
+  out[0] = (unsigned char)primaries;
+  out[1] = (unsigned char)transfer;
   out[2] = 0u;
   out[3] = 1u;
   return true;
@@ -1972,12 +1975,13 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_iccp(GIMG_Stream * stream,
  *   assumption and read back as no gamut at all; a gamma is a power curve).
  * - **cICP** (PNG Third Edition 11.3.2.6, the highest-precedence colour chunk)
  *   when H.273 code points name the gamut and the curve
- *   (gimg_color_cicp_codes()): Display P3 or BT.2020 with the sRGB curve, PQ,
- *   HLG. Beside it go the chunks a reader without cICP falls back to, which
+ *   (gcol_color_info_to_cicp()): Display P3 or BT.2020 with the sRGB curve,
+ *   PQ, HLG. Beside it go the chunks a reader without cICP falls back to, which
  *   11.3.2.6 ranks below it: cHRM for the gamut, and for the sRGB curve the
  *   gAMA 45455 that 11.3.2.5 Table 17 gives that curve.
- * - **iCCP** synthesized (gimg_color_icc_synthesize()) for an RGB image whose
- *   model no chunk names but libs/color can build a profile for.
+ * - **iCCP** synthesized (gimg_color_icc_synthesize()) for a model no chunk
+ *   names but libs/color can build a profile for: an RGB profile, or for a
+ *   gray image a gray one, with cHRM beside it for primaries it cannot hold.
  * - Otherwise what can be said (cHRM, gAMA) and one warning, under the ICC
  *   profile row of the save report, for the rest.
  *
@@ -1988,9 +1992,8 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_iccp(GIMG_Stream * stream,
  *
  * @param stream Destination.
  * @param info The raster's color info.
- * @param color_type The IHDR colour type: a profile is built only for an RGB
- *   image (types 2, 3 and 6), which is the colour space 11.3.2.3 requires an
- *   iCCP profile of one to have.
+ * @param color_type The IHDR colour type, which says whether a built profile
+ *   is gray (types 0 and 4) or RGB (2, 3 and 6), as 11.3.2.3 requires.
  * @param alloc Allocator for the iCCP compression buffer and a built profile.
  * @param report Byte count is added to.
  * @return GIMG_OK, or a write error.
@@ -2040,16 +2043,28 @@ GIMG_NODISCARD static GIMG_Result gimg_png_write_color_from_info(
     }
     return r;
   }
-  else if (color_type == 2u || color_type == 3u || color_type == 6u) {
+  else {
+    // 11.3.2.3: an iCCP profile is in the image's color space, so a gray
+    // image (types 0 and 4) takes a gray profile.
+    const bool gray = color_type == 0u || color_type == 4u;
     void * built = NULL;
     size_t built_size = 0;
-    r = gimg_color_icc_synthesize(alloc, info, &built, &built_size);
+    r = gimg_color_icc_synthesize(alloc, info, gray, &built, &built_size);
     if (r != GIMG_OK) {
       return r;
     }
     if (built) {
       r = gimg_png_write_iccp(stream, built, built_size, alloc, report);
       gimg_free(alloc, built);
+      // A gray profile states no primaries, and a reader that acts on iCCP
+      // passes over cHRM (4.3): cHRM holds them for one that does not, and
+      // they are reported as not carried.
+      if (r == GIMG_OK && gray && info->primaries_stated) {
+        if (chrm) {
+          r = gimg_png_write_chrm(stream, &gamut, report);
+        }
+        gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_PNG_COLOR_DROPPED);
+      }
       return r;
     }
   }

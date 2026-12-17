@@ -1405,6 +1405,12 @@ GIMG_NODISCARD GIMG_Result gimg_tiff_decode(GIMG_Codec * codec, const GIMG_Item 
       info.reference = ifd->transfer.reference;
       info.sample_scale = ifd->transfer.sample_scale;
       info.white_luminance = ifd->transfer.white_luminance;
+      // Borrowed from the directory; the raster takes its own copy.
+      info.transfer_samples = ifd->transfer.transfer_samples;
+      info.transfer_sample_count = ifd->transfer.transfer_sample_count;
+      for (unsigned c = 0; c < 3u; c++) {
+        info.channel_curves[c] = ifd->transfer.channel_curves[c];
+      }
     }
     if (has_icc) {
       info.icc_bytes = ifd->icc;

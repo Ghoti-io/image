@@ -398,7 +398,12 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
  * pointer, so these are literals). */
 #define GIMG_JPEG_MODEL_NOT_RGB                                               \
   "Color description dropped: a JPEG states color only as an ICC profile, "   \
-  "and the JPEG writer builds one only for a three-component frame"
+  "and the JPEG writer builds one only for a one- or three-component frame"
+
+/** A gray profile has a white point and a curve and no primaries. */
+#define GIMG_JPEG_GRAY_PRIMARIES                                               \
+  "Primaries dropped: a gray ICC profile states a white point and a curve, "   \
+  "and has nowhere to put the primaries the raster states"
 
 /** ... and for a three-component frame whose model no profile was built
  * for. */
@@ -427,12 +432,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_xmp(GIMG_Stream * stream,
  * color statement the source did not carry, and it is here because APP2 is
  * the only place a JPEG has to put one: a raster that knew its primaries and
  * its gamma had both silently dropped on the way into a format with no gAMA
- * and no cHRM.  It is done only for a three-component frame, the one an RGB
- * matrix profile describes; a gray or CMYK frame would need a different kind
- * of profile and gets none.
+ * and no cHRM.  A three-component frame gets an RGB matrix profile and a
+ * one-component frame a gray one, which states the white and the curve and
+ * not the primaries (reported when the raster states some); a CMYK frame
+ * would need output tables nobody stated and gets none.
  *
  * A stated model that does not become a profile is reported as dropped, never
- * left out in silence: a gray or CMYK frame, and every model no profile is
+ * left out in silence: a CMYK frame, and every model no profile is
  * built for.  The profile comes from gimg_color_icc_synthesize(), the one
  * builder every writer uses, which answers "none" both for a model libs/color
  * declines (half a model, a gamut without tabulated colorants) and for a
@@ -466,12 +472,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
     if (!gimg_color_states_model(info)) {
       return GIMG_OK; // Nothing stated, so nothing to carry or to lose.
     }
-    if (num_components != 3) {
+    if (num_components != 1 && num_components != 3) {
       gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_JPEG_MODEL_NOT_RGB);
       return GIMG_OK;
     }
-    GIMG_Result sr =
-        gimg_color_icc_synthesize(alloc, info, &synthesized, &icc_size);
+    const bool gray = num_components == 1;
+    GIMG_Result sr = gimg_color_icc_synthesize(
+        alloc, info, gray, &synthesized, &icc_size);
     if (sr != GIMG_OK) {
       return sr;
     }
@@ -479,6 +486,9 @@ GIMG_NODISCARD static GIMG_Result jpeg_write_icc_from_info(GIMG_Stream * stream,
       // No profile says what the raster states, so the model is lost.
       gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_JPEG_MODEL_NO_PROFILE);
       return GIMG_OK;
+    }
+    if (gray && info->primaries_stated) {
+      gimg_save_loss_note_reason(GIMG_LOSS_ICC, GIMG_JPEG_GRAY_PRIMARIES);
     }
     src = (const unsigned char *)synthesized;
   }

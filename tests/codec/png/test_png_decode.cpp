@@ -3356,10 +3356,10 @@ TEST(PngDecode, EachCicpCombinationThisModelCanHoldIsTranslated) {
       {"BT.470 System M, gamma 2.2", 1, 4, 0, 1, GCOL_PRIMARIES_SRGB,
           GCOL_TRANSFER_GAMMA},
       // Theatrical DCI-P3 shares Display P3's primaries under a different
-      // white, so naming it would break the invariant gcol_gamut_identify()
-      // rests on.  The gamut goes unstated and the transfer still lands,
-      // which is the point of reading the two code points separately.
-      {"DCI-P3 primaries are not named", 11, 13, 0, 1, GCOL_PRIMARIES_UNKNOWN,
+      // white.  The gamut is stated, with that white, and is no named space:
+      // naming it would break the invariant gcol_gamut_identify() rests on.
+      {"DCI-P3 primaries are stated and not named", 11, 13, 0, 1,
+          GCOL_PRIMARIES_UNKNOWN,
           GCOL_TRANSFER_SRGB},
       // Unspecified on both axes says nothing, which is not the same as the
       // chunk being refused: it was read and held no claim.
@@ -3388,7 +3388,8 @@ TEST(PngDecode, EachCicpCombinationThisModelCanHoldIsTranslated) {
     EXPECT_EQ(gcol_gamut_identify(&info.gamut, GCOL_GAMUT_TOLERANCE_DEFAULT),
         c.want_primaries);
     EXPECT_EQ(info.transfer, c.want_transfer);
-    EXPECT_EQ(info.primaries_stated, c.want_primaries != GCOL_PRIMARIES_UNKNOWN)
+    EXPECT_EQ(info.primaries_stated,
+        c.want_primaries != GCOL_PRIMARIES_UNKNOWN || c.primaries == 11u)
         << "a cICP this reader does not translate states no gamut at all, "
            "which is not the same as one it cannot name";
   }

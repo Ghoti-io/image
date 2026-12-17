@@ -972,7 +972,7 @@ GIMG_NODISCARD static GIMG_Result gif_profile_of(const GIMG_Allocator * alloc,
   }
   *states = true;
   void * built = NULL;
-  const GIMG_Result r = gimg_color_icc_synthesize(alloc, ci, &built, out_size);
+  const GIMG_Result r = gimg_color_icc_synthesize(alloc, ci, false, &built, out_size);
   *out = (unsigned char *)built;
   return r;
 }

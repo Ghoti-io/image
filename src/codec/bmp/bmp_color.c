@@ -498,7 +498,7 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_color_plan(const GCOL_Color_Info * info,
   void * built = NULL;
   size_t built_size = 0;
   const GIMG_Result r =
-      gimg_color_icc_synthesize(alloc, info, &built, &built_size);
+      gimg_color_icc_synthesize(alloc, info, false, &built, &built_size);
   if (r != GIMG_OK) {
     return r;
   }
