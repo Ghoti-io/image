@@ -1050,9 +1050,10 @@ std::vector<Path> paths() {
   Path ico_dib{"ico dib payload", "ico",
       saver("ico", &GIMG_PIXEL_RGBA8, Content::kNoiseAlpha,
           [](O & o) { o.ico_payload = GIMG_ICO_PAYLOAD_DIB; }),
-      kNone, 256, 256, 27,
-      "24.2 at 1 x 256: the DIB decode and the AND mask, for 65536 pixels at "
-      "most"};
+      kNone, 256, 256, 28,
+      "27.25 at 1 x 256: the DIB decode and the AND mask, and the color "
+      "descriptions, a few hundred bytes each, over 256 pixels; for 65536 "
+      "pixels at most"};
   v.push_back(ico_dib);
   return v;
 }

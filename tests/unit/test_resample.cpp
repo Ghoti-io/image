@@ -900,6 +900,16 @@ TEST(Resize, LinearHonoursTheStatedTransfer) {
       info.transfer_params[0] = 2.2;
       info.transfer_params[1] = 1.0;
     }
+    static const uint16_t table[3] = {0, 16384, 65535};
+    if (transfer == GCOL_TRANSFER_SAMPLED) {
+      info.transfer_samples = table;
+      info.transfer_sample_count = 3;
+    }
+    if (transfer == GCOL_TRANSFER_PER_CHANNEL) {
+      for (int c = 0; c < 3; c++) {
+        info.channel_curves[c].transfer = GCOL_TRANSFER_LINEAR;
+      }
+    }
     ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
 
     GIMG_Raster * out = nullptr;
@@ -909,6 +919,40 @@ TEST(Resize, LinearHonoursTheStatedTransfer) {
     gimg_raster_destroy(out);
     gimg_raster_destroy(src);
   }
+}
+
+/**
+ * A description with a curve for each channel linearizes each channel by its
+ * own: the mean of black and white is a different sample under a gamma of 1,
+ * 2 and 4.
+ */
+TEST(Resize, LinearHonoursACurveForEachChannel) {
+  GIMG_Raster * src = make_raster(2, 1, &GIMG_PIXEL_RGBA8);
+  ASSERT_NE(src, nullptr);
+  unsigned char * px = (unsigned char *)gimg_raster_pixels(src);
+  for (int c = 0; c < 3; c++) {
+    px[c] = 0;
+    px[4 + c] = 255;
+  }
+  px[3] = 255;
+  px[7] = 255;
+  GCOL_Color_Info info;
+  gcol_color_info_default(&info);
+  info.transfer = GCOL_TRANSFER_PER_CHANNEL;
+  const double gamma[3] = {1.0, 2.0, 4.0};
+  for (int c = 0; c < 3; c++) {
+    info.channel_curves[c].transfer = GCOL_TRANSFER_GAMMA;
+    info.channel_curves[c].gamma_value = gamma[c];
+  }
+  ASSERT_EQ(gimg_raster_set_color_info(src, &info), GIMG_OK);
+  GIMG_Raster * out = nullptr;
+  ASSERT_EQ(resize_linear(src, 1, 1, GIMG_FILTER_BOX, &out), GIMG_OK);
+  const unsigned char * got = (const unsigned char *)gimg_raster_pixels_const(out);
+  EXPECT_NEAR(got[0], 128, 1); // 255 * 0.5
+  EXPECT_NEAR(got[1], 180, 1); // 255 * 0.5^(1/2)
+  EXPECT_NEAR(got[2], 214, 1); // 255 * 0.5^(1/4)
+  gimg_raster_destroy(out);
+  gimg_raster_destroy(src);
 }
 
 /**

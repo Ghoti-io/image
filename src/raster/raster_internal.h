@@ -55,6 +55,7 @@ struct GIMG_Raster {
   void * color_icc_owned; ///< If non-NULL, raster owns ICC bytes; color_info.icc_bytes points here.
   char * color_icc_linked_path_owned; ///< If non-NULL, raster owns the linked
                                       ///< profile path; color_info.icc_linked_path points here.
+  uint16_t * color_tables_owned; ///< The curve tables color_info points at.
   /** Held by an item (gimg_item_set_raster()), which frees it: the public
    * gimg_raster_destroy() then does nothing, and attaching it to a second item
    * is refused. Only gimg_raster_destroy_attached() frees one. */

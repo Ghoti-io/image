@@ -145,7 +145,7 @@ any image block, or, for a colour model the raster states without one, a
 profile built for it (`gimg_color_icc_synthesize()`, read back and used only
 when it states the raster's model), under every policy but
 `GIMG_META_DROP_ALL` and `GIMG_META_KEEP_RAW_ONLY`. A model no profile can be
-built for (Display P3 as of 2026-11-30, BT.709's curve, PQ, half a model) is
+built for (half a model, or a value no profile holds) is
 reported once, *"Color description dropped: a GIF states color only as an ICC
 profile in an ICCRGBG1 extension ..."*. Until 2026-11-30 a profile was reported
 dropped and a model left out in silence. One profile describes the file (Annex

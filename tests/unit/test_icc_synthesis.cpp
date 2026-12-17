@@ -25,6 +25,7 @@
 #include <cstring>
 #include <limits>
 #include <ghoti.io/image/codec.h>
+#include <ghoti.io/color/math.h>
 #include <ghoti.io/color/color.h>
 #include <ghoti.io/color/icc.h>
 #include <ghoti.io/image/core.h>
@@ -274,26 +275,29 @@ TEST(JpegSynthesizedIcc, ColorantsSumToTheMediaWhitePoint) {
   }
 }
 
-/**
- * A stated gamma must reach the profile as that gamma.
- *
- * A curveType of one sample point holds a u8Fixed8Number exponent, which is
- * the whole of what GCOL_TRANSFER_GAMMA says.
- */
+/** The exponent of the rTRC of @p profile: a curveType of one entry, or a
+ * parametricCurveType of function 0; 0 for anything else. */
+static double trc_gamma(const std::vector<uint8_t> & profile) {
+  auto [off, size] = tag_in(profile, "rTRC");
+  if (size >= 14u && std::memcmp(profile.data() + off, "curv", 4) == 0 &&
+      be32(profile.data() + off + 8) == 1u) {
+    return (double)(((unsigned)profile[off + 12] << 8) | profile[off + 13]) /
+        256.0;
+  }
+  if (size >= 16u && std::memcmp(profile.data() + off, "para", 4) == 0 &&
+      profile[off + 8] == 0 && profile[off + 9] == 0) {
+    return (double)(int32_t)be32(profile.data() + off + 12) / 65536.0;
+  }
+  return 0.0;
+}
+
+/** A stated gamma reaches the curve: 1.8 is no u8Fixed8Number, so it takes a
+ * parametric curve, which holds it to 1/65536. */
 TEST(JpegSynthesizedIcc, AStatedGammaReachesTheToneCurve) {
   std::vector<uint8_t> jpeg;
   ASSERT_TRUE(save_as(
       stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_GAMMA, 1.8), "jpeg", jpeg));
-  std::vector<uint8_t> profile = profile_in(jpeg);
-
-  auto [off, size] = tag_in(profile, "rTRC");
-  ASSERT_GE(size, 14u);
-  EXPECT_EQ(std::memcmp(profile.data() + off, "curv", 4), 0);
-  ASSERT_EQ(be32(profile.data() + off + 8), 1u)
-      << "a single gamma value is one sample point";
-  unsigned raw = ((unsigned)profile.data()[off + 12] << 8) |
-      (unsigned)profile.data()[off + 13];
-  EXPECT_NEAR((double)raw / 256.0, 1.8, 0.005);
+  EXPECT_NEAR(trc_gamma(profile_in(jpeg)), 1.8, 1.0 / 65536.0);
 }
 
 /**
@@ -373,33 +377,14 @@ TEST(JpegSynthesizedIcc, EveryChannelGetsTheSameToneCurve) {
  * where there is nothing to repeat. A raster carrying both a profile and a
  * stated model must come out carrying its own profile.
  */
-/**
- * The description falls back to the gamut's bare name, and says nothing more.
- *
- * gimg_icc_describe has four arms and three of them were reached: "sRGB" when
- * the primaries and the transfer are both sRGB, "<gamut>, gamma <g>", and
- * "<gamut>, linear". The fourth is what is left - a transfer this library
- * carries but cannot state as a curve alongside primaries that are not sRGB -
- * and nothing had ever produced it, because every raster in the suite either
- * stated sRGB throughout or stated a gamma.
- *
- * The arm matters precisely because it is the silent one: it drops the
- * transfer from the description rather than misstating it, and a reader of
- * the profile has to be able to tell "Display P3" from "Display P3, linear".
- */
-TEST(JpegSynthesizedIcc, AnUnstatableTransferLeavesTheDescriptionBare) {
+/** The profile's description names the gamut and the curve. */
+TEST(JpegSynthesizedIcc, TheDescriptionNamesTheGamutAndTheCurve) {
   std::vector<uint8_t> jpeg;
   ASSERT_TRUE(save_as(
       stating(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_SRGB, 0.0), "jpeg",
       jpeg));
-  std::string desc = desc_of(profile_in(jpeg));
-  EXPECT_EQ(desc, "Adobe RGB (1998)")
-      << "sRGB's transfer curve on another gamut names the gamut alone";
-  EXPECT_EQ(desc.find(","), std::string::npos)
-      << "and adds no clause it cannot support";
+  EXPECT_EQ(desc_of(profile_in(jpeg)), "Adobe RGB (1998), sRGB curve");
 
-  // The control: the same gamut with a transfer it *can* state does say so,
-  // so the assertion above is about this arm and not about the gamut.
   std::vector<uint8_t> linear;
   ASSERT_TRUE(save_as(
       stating(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_LINEAR, 0.0), "jpeg",
@@ -408,23 +393,15 @@ TEST(JpegSynthesizedIcc, AnUnstatableTransferLeavesTheDescriptionBare) {
 }
 
 /**
- * A gamma the curve type cannot hold produces no profile at all.
+ * A gamma no curve can hold produces no profile at all.
  *
- * ICC v2's single-point curveType stores the exponent as a u8Fixed8Number, so
- * only (0, 256) is representable. gcol_icc_write refuses the rest, and
- * refuses by writing *nothing* rather than by returning an error: half a
- * colour model is not worth stating, and a profile carrying a wrong exponent
- * is worse than no profile.
- *
- * That gate had never been tested, and testing it settled two other
- * questions. GCOL_Color_Info carries a plain double that nothing polices, so
- * infinity and NaN reach here as easily as 300 does; all of them take this
- * path. And the gate is what makes two guards further down unreachable - the
- * negative clamp in gimg_icc_write_trc and the non-finite early return in
- * gimg_icc_format_gamma, both since removed, since the value they guarded
- * against can no longer arrive.
+ * A parametricCurveType holds its exponent as an s15Fixed16Number, so only
+ * (0, 32768) is representable. gcol_icc_write refuses the rest: a profile
+ * carrying a wrong exponent is worse than no profile. GCOL_Color_Info carries
+ * a plain double, so infinity and NaN reach here as easily as 1e9 does; the
+ * setter refuses them all, and this is the writer's defence.
  */
-TEST(JpegSynthesizedIcc, AGammaTheCurveTypeCannotHoldProducesNoProfile) {
+TEST(JpegSynthesizedIcc, AGammaNoCurveCanHoldProducesNoProfile) {
   const double inf = std::numeric_limits<double>::infinity();
   struct Case {
     double gamma;
@@ -436,7 +413,7 @@ TEST(JpegSynthesizedIcc, AGammaTheCurveTypeCannotHoldProducesNoProfile) {
       {std::numeric_limits<double>::quiet_NaN(), "a NaN"},
       {0.0, "zero, which the range excludes at its lower end"},
       {-2.2, "a negative exponent"},
-      {256.0, "exactly 256, which the range excludes at its upper end"},
+      {32768.0, "exactly 32768, past the top of s15Fixed16Number"},
       {1e9, "far past anything representable"},
   };
   for (const Case & c : cases) {
@@ -447,7 +424,7 @@ TEST(JpegSynthesizedIcc, AGammaTheCurveTypeCannotHoldProducesNoProfile) {
         stating_refused(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_GAMMA, c.gamma),
         "jpeg", jpeg));
     EXPECT_TRUE(profile_in(jpeg).empty())
-        << "a gamma outside (0, 256) must produce no profile, not a wrong one";
+        << "a gamma outside (0, 32768) must produce no profile, not a wrong one";
   }
 
   // The control, without which every assertion above would also pass if
@@ -460,29 +437,18 @@ TEST(JpegSynthesizedIcc, AGammaTheCurveTypeCannotHoldProducesNoProfile) {
 }
 
 /**
- * A gamma just inside the top of the range still rounds past what fits.
- *
- * The exponent is written as gamma * 256 rounded to nearest, so a gamma the
- * gate admits - anything below 256 - can still land on 65536, which the
- * sixteen bits cannot hold. 255.999 does exactly that. The clamp that catches
- * it is the one arm of the pair that survives the gate above, and it had
- * never run.
+ * A gamma past what a u8Fixed8Number holds, which the setter refuses, is
+ * still stated as it is by a parametric curve.
  */
-TEST(JpegSynthesizedIcc, AGammaAtTheTopOfTheRangeIsClamped) {
+TEST(JpegSynthesizedIcc, AGammaAtTheTopOfTheRangeIsStatedAsItIs) {
   std::vector<uint8_t> jpeg;
   // Past 100, so the setter refuses it and this is the writer's defence.
   ASSERT_TRUE(save_as(
       stating_refused(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_GAMMA, 255.999),
       "jpeg", jpeg));
   std::vector<uint8_t> profile = profile_in(jpeg);
-  ASSERT_FALSE(profile.empty()) << "255.999 is inside the range the gate admits";
-  auto [off, size] = tag_in(profile, "rTRC");
-  ASSERT_GE(size, 14u);
-  ASSERT_EQ(be32(profile.data() + off + 8), 1u);
-  unsigned raw = ((unsigned)profile.data()[off + 12] << 8) |
-      (unsigned)profile.data()[off + 13];
-  EXPECT_EQ(raw, 0xFFFFu)
-      << "gamma * 256 + 0.5 is 65536 here, which does not fit in sixteen bits";
+  ASSERT_FALSE(profile.empty());
+  EXPECT_NEAR(trc_gamma(profile), 255.999, 1.0 / 65536.0);
 }
 
 TEST(JpegSynthesizedIcc, ACarriedProfileIsNotReplaced) {
@@ -575,22 +541,15 @@ TEST(JpegSynthesizedIcc, TheStatedRenderingIntentReachesTheHeader) {
         << "ICC.1:2001-04 section 6.1.11 puts the intent at byte 64";
   }
 
-  // An intent outside the four ICC defines.  GCOL_Rendering_Intent is an enum
-  // and a caller can hold any integer in one, so the writer folds an unknown
-  // value to perceptual rather than writing it through - a header field ICC
-  // gives four legal values must not carry a fifth.  That fold had never run.
+  // An intent outside the four ICC defines: the setter refuses it, and
+  // libs/color refuses to write a header that would carry it.
   for (uint32_t bad : {(uint32_t)GCOL_INTENT_COUNT, 7u, 0xFFFFFFFFu}) {
     std::vector<uint8_t> jpeg;
-    // The setter refuses an intent past its enum: the writer's defence.
     ASSERT_TRUE(save_as(stating_refused(GCOL_PRIMARIES_SRGB,
                             GCOL_TRANSFER_GAMMA, 2.2, &GIMG_PIXEL_RGBA8,
                             (GCOL_Rendering_Intent)bad),
         "jpeg", jpeg));
-    std::vector<uint8_t> profile = profile_in(jpeg);
-    ASSERT_GE(profile.size(), 128u);
-    EXPECT_EQ(be32(profile.data() + 64), (uint32_t)GCOL_INTENT_PERCEPTUAL)
-        << "intent " << bad << " is not one ICC defines, so the header must "
-           "say perceptual rather than repeat it";
+    EXPECT_TRUE(profile_in(jpeg).empty()) << "intent " << bad;
   }
 }
 
@@ -685,18 +644,7 @@ TEST(JpegSynthesizedIcc, ACalibratedBmpReachesAJpegStillSayingSo) {
 
 // ---------------------------------------------------------------------------
 // A stated model that does not become a profile is reported, never dropped in
-// silence
-//
-// gcol_icc_write() answers GCOL_OK with no bytes when it builds no profile:
-// by design for half a model or a gamma its curve cannot hold, and today also
-// for a gamut whose colorants libs/color does not tabulate - Display P3,
-// BT.2020 and ProPhoto as of 2026-11-30 (libs/color writes 976 bytes for sRGB
-// and nothing for those). The JPEG writer took that answer as "nothing to
-// say" and wrote an untagged file with no word in the save report. These
-// assert the save report instead, and ask libs/color first: a case whose
-// premise - that libs/color writes nothing for it - no longer holds skips,
-// saying so, rather than failing, so a libs/color that learns to write P3
-// turns these into skips and the guard stays.
+// silence, and every whole model becomes one that states it
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -776,7 +724,7 @@ size_t count_color_said(const std::vector<std::string> & said) {
 }
 
 /** The bytes libs/color builds for a description, asked directly: the
- * premise of each case below. */
+ * premise of a case below. */
 size_t libcolor_profile_size(GCOL_Primaries primaries, GCOL_Transfer transfer,
     double gamma) {
   GCOL_Color_Info ci;
@@ -788,99 +736,143 @@ size_t libcolor_profile_size(GCOL_Primaries primaries, GCOL_Transfer transfer,
   ci.gamma_value = gamma;
   void * bytes = nullptr;
   size_t n = 0;
-  const GCOL_Result r = gcol_icc_write(nullptr, &ci, &bytes, &n);
+  const GCOL_Result r = gcol_icc_write(nullptr, &ci, 0, &bytes, &n);
   gcol_icc_bytes_free(nullptr, bytes);
   return r == GCOL_OK && bytes ? n : 0u;
+}
+
+/** Whether @p profile reads back with @p want's curve on every channel. */
+::testing::AssertionResult profile_states_curve(
+    const std::vector<uint8_t> & profile, const GCOL_Color_Info & want) {
+  GCOL_ICC_Profile * p = nullptr;
+  if (gcol_icc_parse(nullptr, nullptr, profile.data(), profile.size(), &p) !=
+      GCOL_OK) {
+    return ::testing::AssertionFailure() << "the profile does not parse";
+  }
+  GCOL_Color_Info back;
+  gcol_color_info_default(&back);
+  ::testing::AssertionResult out = ::testing::AssertionSuccess();
+  if (gcol_icc_to_color_info(p, &back) != GCOL_OK) {
+    out = ::testing::AssertionFailure() << "the profile states no description";
+  }
+  for (unsigned c = 0; out && c < 3u; c++) {
+    for (int i = 0; i <= 16; i++) {
+      const double x = (double)i / 16.0;
+      const double a = gcol_transfer_decode_channel(&want, c, x);
+      const double b = gcol_transfer_decode_channel(&back, c, x);
+      if (!(a - b <= 2e-4 && b - a <= 2e-4)) {
+        out = ::testing::AssertionFailure()
+            << "channel " << c << " at " << x << ": " << b << ", not " << a;
+        break;
+      }
+    }
+  }
+  gcol_icc_free(p); // back's tables are the profile's, read above.
+  return out;
 }
 
 } // namespace
 
 /**
- * The named defect: a Display P3 raster saved as a JPEG.
- *
- * libs/color returns GCOL_OK and no bytes for Display P3 (sRGB primaries and
- * transfer give 976). Before, the JPEG writer took that as success and wrote
- * the file untagged, with nothing in the save report: the one thing the
- * raster said about its color was gone and nobody was told. The sRGB raster
- * is the control - the same save, a profile written and nothing reported -
- * without which "a warning appears" would also pass if every save warned.
+ * Every gamut and curve libs/color can write reaches a JPEG as a profile that
+ * states it: the wide gamuts, the curves that are not sRGB's or a plain
+ * gamma, a table, and a curve for each channel. Nothing is reported lost.
  */
-TEST(JpegSynthesizedIcc, ADisplayP3ModelWithNoProfileIsReportedDropped) {
-  std::vector<uint8_t> jpeg;
-  std::vector<std::string> said;
-  ASSERT_TRUE(save_reporting(
-      stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB, 0.0), "jpeg", jpeg,
-      said));
-  EXPECT_EQ(profile_in(jpeg).size(), 976u) << "the sRGB control is tagged";
-  EXPECT_EQ(count_color_said(said), 0u) << "and nothing is reported lost";
-
-  if (libcolor_profile_size(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_SRGB,
-          0.0) != 0u) {
-    GTEST_SKIP() << "libs/color now writes a profile for Display P3, so this "
-                    "case no longer reaches the writer's no-profile arm; "
-                    "HalfAModelIsReportedDropped still does";
-  }
-  for (GIMG_Meta_Policy policy :
-      {GIMG_META_PRESERVE_ALL, GIMG_META_KEEP_COMMON_ONLY}) {
-    // The two policies reach the profile writer from its two call sites.
-    SCOPED_TRACE(policy == GIMG_META_PRESERVE_ALL ? "PRESERVE_ALL"
-                                                  : "KEEP_COMMON_ONLY");
-    ASSERT_TRUE(save_reporting(
-        stating(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_SRGB, 0.0), "jpeg",
-        jpeg, said, policy));
-    EXPECT_TRUE(profile_in(jpeg).empty())
-        << "no profile was built, and none is written";
-    EXPECT_EQ(count_said(said, kNoProfile), 1u)
-        << "the P3 description is reported dropped, once";
+TEST(JpegSynthesizedIcc, EveryGamutAndCurveReachesAProfileThatStatesIt) {
+  static const uint16_t table[5] = {0, 2000, 9000, 30000, 65535};
+  struct Case {
+    const char * what;
+    GCOL_Primaries primaries;
+    GCOL_Transfer transfer;
+  };
+  static const Case cases[] = {
+      {"Display P3", GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_SRGB},
+      {"BT.2020", GCOL_PRIMARIES_BT2020, GCOL_TRANSFER_LINEAR},
+      {"ProPhoto", GCOL_PRIMARIES_PROPHOTO, GCOL_TRANSFER_GAMMA},
+      {"BT.709's curve", GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_PARAMETRIC},
+      {"BT.1886", GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_BT1886},
+      {"PQ", GCOL_PRIMARIES_BT2020, GCOL_TRANSFER_PQ},
+      {"HLG", GCOL_PRIMARIES_BT2020, GCOL_TRANSFER_HLG},
+      {"a table", GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SAMPLED},
+      {"a curve a channel", GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_PER_CHANNEL},
+  };
+  for (const Case & c : cases) {
+    SCOPED_TRACE(c.what);
+    GIMG_Raster * raster = stating(c.primaries, GCOL_TRANSFER_UNKNOWN, 1.8);
+    ASSERT_NE(raster, nullptr);
+    GCOL_Color_Info ci = *gimg_raster_color_info_const(raster);
+    ci.transfer = c.transfer;
+    if (c.transfer == GCOL_TRANSFER_PARAMETRIC) {
+      const double terms[] = {
+          1.0 / 0.45, 1.0 / 1.099, 0.099 / 1.099, 1.0 / 4.5, 0.081};
+      for (size_t i = 0; i < 5; i++) {
+        ci.transfer_params[i] = terms[i];
+      }
+    }
+    if (c.transfer == GCOL_TRANSFER_SAMPLED) {
+      ci.transfer_samples = table;
+      ci.transfer_sample_count = 5;
+    }
+    if (c.transfer == GCOL_TRANSFER_PER_CHANNEL) {
+      for (int i = 0; i < 3; i++) {
+        ci.channel_curves[i].transfer = GCOL_TRANSFER_GAMMA;
+        ci.channel_curves[i].gamma_value = 1.8 + 0.4 * i;
+      }
+    }
+    if (c.transfer != GCOL_TRANSFER_SAMPLED &&
+        c.transfer != GCOL_TRANSFER_PER_CHANNEL) {
+      (void)gcol_transfer_conventions(
+          ci.transfer, &ci.reference, &ci.sample_scale, &ci.white_luminance);
+    }
+    ASSERT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_OK);
+    const GCOL_Color_Info stated = *gimg_raster_color_info_const(raster);
+    std::vector<uint16_t> kept(table, table + 5);
+    GCOL_Color_Info want = stated;
+    if (c.transfer == GCOL_TRANSFER_SAMPLED) {
+      want.transfer_samples = kept.data();
+    }
+    std::vector<uint8_t> jpeg;
+    std::vector<std::string> said;
+    ASSERT_TRUE(save_reporting(raster, "jpeg", jpeg, said));
+    const std::vector<uint8_t> profile = profile_in(jpeg);
+    ASSERT_FALSE(profile.empty());
+    EXPECT_EQ(count_color_said(said), 0u);
+    EXPECT_TRUE(profile_states_curve(profile, want));
+    // ICC.1's embedded-profile flag: it is in a file.
+    EXPECT_EQ(profile[47] & 1u, 1u);
   }
 }
 
-/**
- * Every gamut libs/color builds no profile for is reported the same way, by a
- * guard that does not know which they are. Each is asked of libs/color
- * first; one it has learnt to write is left out, and if none is left the
- * test skips, saying so.
- */
-TEST(JpegSynthesizedIcc, EveryGamutWithoutAProfileIsReportedDropped) {
-  struct Case {
-    GCOL_Primaries primaries;
-    GCOL_Transfer transfer;
-    double gamma;
-    const char * what;
-  };
-  static const Case cases[] = {
-      {GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_GAMMA, 2.2, "P3, gamma 2.2"},
-      {GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_LINEAR, 0.0, "P3, linear"},
-      {GCOL_PRIMARIES_BT2020, GCOL_TRANSFER_SRGB, 0.0, "BT.2020"},
-      {GCOL_PRIMARIES_PROPHOTO, GCOL_TRANSFER_GAMMA, 1.8, "ProPhoto"},
-  };
-  size_t asked = 0;
-  for (const Case & c : cases) {
-    SCOPED_TRACE(c.what);
-    if (libcolor_profile_size(c.primaries, c.transfer, c.gamma) != 0u) {
-      continue; // libs/color writes this one now; the premise is gone.
-    }
-    asked++;
-    std::vector<uint8_t> jpeg;
-    std::vector<std::string> said;
-    ASSERT_TRUE(save_reporting(
-        stating(c.primaries, c.transfer, c.gamma), "jpeg", jpeg, said));
-    EXPECT_TRUE(profile_in(jpeg).empty());
-    EXPECT_EQ(count_said(said, kNoProfile), 1u);
+/** A raster owns the tables its description reads: the caller's buffer may go
+ * the moment the description is set, and a copy outlives the original. */
+TEST(JpegSynthesizedIcc, ARasterKeepsItsOwnCopyOfACurveTable) {
+  GIMG_Raster * raster =
+      stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_UNKNOWN, 0.0);
+  ASSERT_NE(raster, nullptr);
+  uint16_t * table = (uint16_t *)malloc(3 * sizeof(uint16_t));
+  ASSERT_NE(table, nullptr);
+  table[0] = 0;
+  table[1] = 1234;
+  table[2] = 65535;
+  GCOL_Color_Info ci = *gimg_raster_color_info_const(raster);
+  ci.transfer = GCOL_TRANSFER_PER_CHANNEL;
+  for (int i = 0; i < 3; i++) {
+    ci.channel_curves[i].transfer = GCOL_TRANSFER_SAMPLED;
+    ci.channel_curves[i].samples = table;
+    ci.channel_curves[i].sample_count = 3;
   }
-  // The control: Adobe RGB, which libs/color writes, is tagged and silent.
-  std::vector<uint8_t> jpeg;
-  std::vector<std::string> said;
-  ASSERT_TRUE(save_reporting(
-      stating(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA, 2.2), "jpeg", jpeg,
-      said));
-  EXPECT_EQ(profile_in(jpeg).size(), 492u);
-  EXPECT_EQ(count_color_said(said), 0u);
-  if (asked == 0u) {
-    GTEST_SKIP() << "libs/color now writes a profile for every gamut this "
-                    "test names; HalfAModelIsReportedDropped still reaches "
-                    "the no-profile arm";
+  ASSERT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_OK);
+  table[1] = 9;
+  free(table);
+  GIMG_Raster * copy = nullptr;
+  ASSERT_EQ(gimg_raster_copy(raster, &copy), GIMG_OK);
+  gimg_raster_destroy(raster);
+  const GCOL_Color_Info * got = gimg_raster_color_info_const(copy);
+  for (int i = 0; i < 3; i++) {
+    ASSERT_EQ(got->channel_curves[i].sample_count, 3u);
+    EXPECT_EQ(got->channel_curves[i].samples[1], 1234);
   }
+  gimg_raster_destroy(copy);
 }
 
 /**
@@ -971,101 +963,6 @@ TEST(JpegSynthesizedIcc, APolicyThatWritesNoProfileReportsNoneDropped) {
     EXPECT_TRUE(profile_in(jpeg).empty());
     EXPECT_EQ(count_color_said(said), 0u) << (int)policy;
   }
-}
-
-namespace {
-
-/** What libs/color's own profile for a description says its curve is, read
- * back through its own parser: GCOL_TRANSFER_COUNT when it builds none. */
-GCOL_Transfer libcolor_profile_transfer(const GCOL_Color_Info & ci) {
-  void * bytes = nullptr;
-  size_t n = 0;
-  GCOL_Transfer said = GCOL_TRANSFER_COUNT;
-  if (gcol_icc_write(nullptr, &ci, &bytes, &n) == GCOL_OK && bytes && n) {
-    GCOL_ICC_Profile * p = nullptr;
-    if (gcol_icc_parse(nullptr, nullptr, bytes, n, &p) == GCOL_OK) {
-      GCOL_Color_Info back;
-      gcol_color_info_default(&back);
-      if (gcol_icc_to_color_info(p, &back) == GCOL_OK) {
-        said = back.transfer;
-      }
-      gcol_icc_free(p);
-    }
-  }
-  gcol_icc_bytes_free(nullptr, bytes);
-  return said;
-}
-
-} // namespace
-
-/**
- * A profile that states a different curve is not written.
- *
- * libs/color (ef88910) answers BT.709's camera curve, BT.1886, PQ and HLG
- * with a profile whose tone curves are sRGB's: the same 976 bytes as an sRGB
- * raster. The JPEG writer embedded it, so a PQ raster was saved as a JPEG that
- * says it is sRGB, which is a wrong statement and worse than none. The writer
- * now reads every built profile back before using it, so such a raster gets no
- * profile and the save report says its description was dropped. Each case is
- * asked of libs/color first: once it builds a profile that reads back as the
- * curve asked for, the case expects that profile, tagged and silent, so the
- * test follows libs/color rather than pinning its defect. sRGB and linear on
- * the same gamut are the controls.
- */
-TEST(JpegSynthesizedIcc, AProfileThatStatesAnotherCurveIsNotWritten) {
-  struct Case {
-    const char * what;
-    GCOL_Transfer transfer;
-  };
-  static const Case cases[] = {
-      {"BT.709's curve", GCOL_TRANSFER_PARAMETRIC},
-      {"BT.1886", GCOL_TRANSFER_BT1886},
-      {"PQ", GCOL_TRANSFER_PQ},
-      {"HLG", GCOL_TRANSFER_HLG},
-  };
-  size_t misstated = 0;
-  for (const Case & c : cases) {
-    SCOPED_TRACE(c.what);
-    GIMG_Raster * raster =
-        stating(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_UNKNOWN, 0.0);
-    ASSERT_NE(raster, nullptr);
-    GCOL_Color_Info ci = *gimg_raster_color_info_const(raster);
-    ci.transfer = c.transfer;
-    if (c.transfer == GCOL_TRANSFER_PARAMETRIC) {
-      // H.273 code 1 as libs/color reads it (cicp.c).
-      const double terms[] = {
-          1.0 / 0.45, 1.0 / 1.099, 0.099 / 1.099, 1.0 / 4.5, 0.081};
-      for (size_t i = 0; i < 5; i++) {
-        ci.transfer_params[i] = terms[i];
-      }
-    }
-    (void)gcol_transfer_conventions(
-        ci.transfer, &ci.reference, &ci.sample_scale, &ci.white_luminance);
-    ASSERT_EQ(gimg_raster_set_color_info(raster, &ci), GIMG_OK);
-    const GCOL_Transfer built = libcolor_profile_transfer(ci);
-    std::vector<uint8_t> jpeg;
-    std::vector<std::string> said;
-    ASSERT_TRUE(save_reporting(raster, "jpeg", jpeg, said));
-    if (built == c.transfer) {
-      EXPECT_FALSE(profile_in(jpeg).empty()) << "libs/color states it now";
-      EXPECT_EQ(count_color_said(said), 0u);
-      continue;
-    }
-    misstated += built != GCOL_TRANSFER_COUNT ? 1u : 0u;
-    EXPECT_TRUE(profile_in(jpeg).empty())
-        << "a profile stating curve " << (int)built << " is not written for "
-        << "a raster stating curve " << (int)c.transfer;
-    EXPECT_EQ(count_said(said, kNoProfile), 1u);
-  }
-  for (GCOL_Transfer control : {GCOL_TRANSFER_SRGB, GCOL_TRANSFER_LINEAR}) {
-    std::vector<uint8_t> jpeg;
-    std::vector<std::string> said;
-    ASSERT_TRUE(save_reporting(
-        stating(GCOL_PRIMARIES_SRGB, control, 0.0), "jpeg", jpeg, said));
-    EXPECT_FALSE(profile_in(jpeg).empty()) << (int)control;
-    EXPECT_EQ(count_color_said(said), 0u) << (int)control;
-  }
-  RecordProperty("libcolor_misstated_curves", (int)misstated);
 }
 
 int main(int argc, char ** argv) {
@@ -1276,6 +1173,18 @@ std::string desc_of(const std::vector<uint8_t> & icc) {
     const uint32_t off = be(e + 4);
     const uint32_t len = be(e + 8);
     if ((size_t)off + len > icc.size() || len < 12u) { break; }
+    if (std::memcmp(&icc[off], "mluc", 4) == 0) {
+      // ICC.1 10.15, the first record: UTF-16BE, ASCII in what is read here.
+      if (len < 28u) { break; }
+      const uint32_t text_len = be((size_t)off + 20);
+      const uint32_t text_at = be((size_t)off + 24);
+      if ((size_t)text_at + text_len > len) { break; }
+      std::string text;
+      for (uint32_t c = 1; c < text_len; c += 2) {
+        text += (char)icc[(size_t)off + text_at + c];
+      }
+      return text;
+    }
     const uint32_t ascii_len = be((size_t)off + 8);
     if (ascii_len == 0u || (size_t)off + 12u + ascii_len > icc.size()) { break; }
     return std::string((const char *)&icc[off + 12u], ascii_len - 1u);
@@ -1286,7 +1195,7 @@ std::string desc_of(const std::vector<uint8_t> & icc) {
 std::vector<uint8_t> synth(const GCOL_Color_Info & info) {
   void * bytes = nullptr;
   size_t n = 0;
-  if (gcol_icc_write(nullptr, &info, &bytes, &n) != GCOL_OK || !bytes) {
+  if (gcol_icc_write(nullptr, &info, 0, &bytes, &n) != GCOL_OK || !bytes) {
     return std::vector<uint8_t>();
   }
   std::vector<uint8_t> out((uint8_t *)bytes, (uint8_t *)bytes + n);

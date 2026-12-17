@@ -305,10 +305,11 @@ typedef enum {
   /**
    * Linearize, average, re-encode. More nearly correct - averaging non-linear
    * values darkens - and **opt-in**. The curve comes from the raster's
-   * GCOL_Color_Info via libs/color: sRGB, BT.1886, PQ, HLG, a plain gamma,
-   * or a complete parametric. An unstated transfer is still the caller's
-   * assertion of sRGB; GCOL_Color_Info is not consulted to *infer* one, for
-   * the same reason the CMYK conversion refuses to guess a polarity.
+   * GCOL_Color_Info via libs/color: sRGB, BT.1886, PQ, HLG, a plain gamma, a
+   * complete parametric, a table, or a curve for each channel. An unstated
+   * transfer is still the caller's assertion of sRGB; GCOL_Color_Info is not
+   * consulted to *infer* one, for the same reason the CMYK conversion refuses
+   * to guess a polarity.
    *
    * A raster cannot hold a GCOL_Color_Info that cannot be a description -
    * GAMMA without a positive gamma_value, PARAMETRIC without a positive g
@@ -570,7 +571,8 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_convert_bit_depth_with_limits(
  * does not is the caller's mistake, refused with GIMG_ERR_INVALID; see
  * ::gimg_ops_transform_color. Intent defaults to relative
  * colorimetric. @a flags are passed to libs/color (::GCOL_TRANSFORM_CLIP,
- * ::GCOL_TRANSFORM_BPC, ::GCOL_TRANSFORM_TONE_MAP).
+ * ::GCOL_TRANSFORM_BPC, ::GCOL_TRANSFORM_TONE_MAP,
+ * ::GCOL_TRANSFORM_NEGATIVE_UNMIRRORED, ::GCOL_TRANSFORM_TETRAHEDRAL).
  */
 typedef struct {
   uint32_t struct_size;  ///< Header; see \ref GIMG_STRUCT_HEADER_INIT.
@@ -653,9 +655,11 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * It carries @a options->dest.
  *
  * Float results are not clipped: light above the destination's white and
- * colour outside its gamut come out as the numbers they are, as littleCMS
- * gives them, unless @a options->flags has ::GCOL_TRANSFORM_CLIP. Integer
- * results are clipped, because nothing else fits.
+ * colour outside its gamut come out as the numbers they are, unless
+ * @a options->flags has ::GCOL_TRANSFORM_CLIP. A negative value meets a curve
+ * as libs/color states it (mirrored, or with
+ * ::GCOL_TRANSFORM_NEGATIVE_UNMIRRORED as littleCMS does). Integer results
+ * are clipped, because nothing else fits.
  *
  * A gray raster under an RGB description is that space's neutrals. Refused
  * with ::GIMG_ERR_UNSUPPORTED: CMYK sources without a stated
@@ -666,7 +670,7 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * libs/color's answers are passed on as what they mean. What it does not
  * implement - an intent it has no tables or gamut map for, a LUT on both
  * sides - is GIMG_ERR_UNSUPPORTED. A description that cannot be one is
- * GIMG_ERR_INVALID: a chromaticity with y <= 0 or one that is not finite,
+ * GIMG_ERR_INVALID: a chromaticity with y == 0 or one that is not finite,
  * three primaries on one line, a white on the line through two primaries, a
  * GAMMA exponent or a PARAMETRIC curve's exponent outside 0.01 to 100 (zero,
  * negative and not finite among them; libpng applies no gamma outside it),
@@ -698,8 +702,7 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  *   GIMG_ERR_INVALID, before anything is read, for a NULL @p src, @p options
  *   or @p out_raster (GIMG_ERR_INTERNAL until 2026-11), @p options not made
  *   by its initialiser, an `intent` past GCOL_INTENT_COUNT or a `flags` bit
- *   other than ::GCOL_TRANSFORM_CLIP, ::GCOL_TRANSFORM_BPC and
- *   ::GCOL_TRANSFORM_TONE_MAP; GIMG_ERR_INVALID for a destination that does
+ *   that is not a ::GCOL_Transform_Flags value; GIMG_ERR_INVALID for a destination that does
  *   not state a usable one (neither a profile nor primaries, white and
  *   transfer, or for gray a white and a transfer; a CMYK profile with
  *   ::GCOL_CMYK_POLARITY_UNKNOWN; all

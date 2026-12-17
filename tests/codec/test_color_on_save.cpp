@@ -373,10 +373,12 @@ bool same_primaries(const GCOL_Gamut & a, const GCOL_Gamut & b) {
       same_point(a.blue, b.blue);
 }
 
-/** A power curve's exponent (linear is 1), or 0. */
+/** A power curve's exponent (linear is 1, and BT.1886 with no black is 2.4),
+ * or 0. */
 double power_of(const GCOL_Color_Info & ci) {
   return ci.transfer == GCOL_TRANSFER_LINEAR ? 1.0
       : ci.transfer == GCOL_TRANSFER_GAMMA   ? ci.gamma_value
+      : ci.transfer == GCOL_TRANSFER_BT1886 && ci.black_luminance == 0.0 ? 2.4
                                              : 0.0;
 }
 
@@ -707,7 +709,8 @@ TEST(ColorOnSave, PngWritesAModelOnlyAProfileStatesAsABuiltProfile) {
 
 /**
  * What no chunk can state is reported, and what can be is still written: a
- * gamut with no name and the sRGB curve keeps its cHRM; a white point alone
+ * gamut with no name and the sRGB curve is stated whole by a profile; a white
+ * point alone
  * keeps nothing but its gamma.
  */
 TEST(ColorOnSave, PngReportsWhatNoChunkStates) {
@@ -716,8 +719,8 @@ TEST(ColorOnSave, PngReportsWhatNoChunkStates) {
   custom.primaries_stated = true;
   custom.white_stated = true;
   const Saved a = save(raster_stating(custom, &GIMG_PIXEL_RGBA8), "png");
-  EXPECT_EQ(png_color_chunks(a.file), "cHRM");
-  EXPECT_EQ(color_warnings(a), 1u);
+  EXPECT_EQ(png_color_chunks(a.file), "iCCP");
+  EXPECT_EQ(color_warnings(a), 0u);
 
   GCOL_Color_Info white =
       describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_GAMMA, 2.2);
@@ -851,16 +854,16 @@ TEST(ColorOnSave, BmpEmbedsABuiltProfileOnlyWhenTheHeaderCannotSayIt) {
   EXPECT_EQ(bmp_color_header(b.file), "108 calibrated");
   EXPECT_EQ(color_warnings(b), 0u);
 
-  // An unnamed gamut's white has nowhere to go and no profile is built for
-  // it: the endpoints and the gamma are written, and the white reported.
+  // An unnamed gamut's white has no place in the header's fields, so a
+  // profile states the whole.
   GCOL_Color_Info custom =
       describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_GAMMA, 2.2);
   custom.gamut = custom_gamut();
   custom.primaries_stated = true;
   custom.white_stated = true;
   const Saved c = save(raster_stating(custom, &GIMG_PIXEL_RGBA8), "bmp");
-  EXPECT_EQ(bmp_color_header(c.file), "108 calibrated");
-  EXPECT_EQ(color_warnings(c), 1u);
+  EXPECT_EQ(bmp_color_header(c.file), "124 MBED");
+  EXPECT_EQ(color_warnings(c), 0u);
 }
 
 /**
@@ -968,7 +971,7 @@ std::string tiff_color_tags(const Bytes & tif) {
  * A TIFF wrote a raster's own profile and nothing else, so every description
  * without one - a Display P3 raster, an sRGB one, a gamma - was dropped
  * without a word. An RGB page now carries a profile built for its model when
- * one can be (sRGB with the sRGB curve: 976 bytes), and otherwise TIFF 6.0
+ * one can be (sRGB with the sRGB curve: 1032 bytes), and otherwise TIFF 6.0
  * section 20's tags: WhitePoint and PrimaryChromaticities for the gamut, a
  * TransferFunction table for the curve (Display P3 with the sRGB curve, for
  * which libs/color builds no profile).
@@ -993,7 +996,7 @@ TEST(ColorOnSave, TiffWritesAProfileOrTheColorimetryTags) {
                               &GIMG_PIXEL_RGBA8),
       "tiff");
   EXPECT_EQ(tiff_color_tags(srgb.file), "34675");
-  EXPECT_EQ(tiff_tag(srgb.file, 34675).second, 976u);
+  EXPECT_EQ(tiff_tag(srgb.file, 34675).second, 1032u);
   const ReadBack b = read_back(srgb.file);
   EXPECT_TRUE(b.had_profile);
   EXPECT_EQ(b.info.transfer, GCOL_TRANSFER_SRGB);
@@ -1543,7 +1546,7 @@ TEST(ColorOnSave, PngReadersReadEachFileAsTheRasterDescribedIt) {
       "Unspecified");
   EXPECT_EQ(exif_tag(et.at("srgb_curve.png"), "PNG", "SRGBRendering"), "<absent>");
   EXPECT_EQ(exif_tag(et.at("adobe_srgb.png"), "ICC_Profile", "ProfileDescription"),
-      "Adobe RGB (1998)");
+      "Adobe RGB (1998), sRGB curve");
   EXPECT_EQ(exif_tag(et.at("srgb.png"), "PNG", "SRGBRendering"), "Perceptual")
       << "the control";
 
@@ -1559,7 +1562,7 @@ TEST(ColorOnSave, PngReadersReadEachFileAsTheRasterDescribedIt) {
   EXPECT_TRUE(has(ims.at("p3_srgb.png"), "red primary: (0.68,0.32"));
   EXPECT_TRUE(has(ims.at("p3_srgb.png"), "Gamma: 0.45455"));
   EXPECT_TRUE(has(ims.at("bt2020_pq.png"), "red primary: (0.708,0.292"));
-  EXPECT_TRUE(has(ims.at("adobe_srgb.png"), "icc:description: Adobe RGB (1998)"));
+  EXPECT_TRUE(has(ims.at("adobe_srgb.png"), "icc:description: Adobe RGB (1998), sRGB curve"));
 
   const std::string py =
       "import sys\nfrom PIL import Image\nfor p in sys.argv[1:]:\n"
@@ -1580,7 +1583,7 @@ TEST(ColorOnSave, PngReadersReadEachFileAsTheRasterDescribedIt) {
                        "0.17, 0.797, 0.131, 0.046) None 0"))
       << pil;
   EXPECT_TRUE(has(pil, "srgb_curve.png False None 0.45455 0")) << pil;
-  EXPECT_TRUE(has(pil, "adobe_srgb.png False None None 988")) << pil;
+  EXPECT_TRUE(has(pil, "adobe_srgb.png False None None 1056")) << pil;
   // The control. Since 2026-11-30 the sRGB chunk has Table 17's gAMA and
   // cHRM beside it (PngReadersReadTheSrgbChunkWithItsCompanionsAsAlone),
   // which Pillow reports too; before, "srgb.png True None None 0".
@@ -1804,10 +1807,10 @@ TEST(ColorOnSave, PngReadersReadTheSrgbChunkWithItsCompanionsAsAlone) {
 
 /**
  * What exiftool and ImageMagick read the BMP files as (Pillow, GdkPixbuf and
- * netpbm do not report a BMP's colour). Before, the Display P3 file said
- * LCS_sRGB, and both read sRGB; now both read its calibrated endpoints as the
- * P3 primaries, and the Adobe RGB file with the sRGB curve as an embedded
- * profile describing itself as Adobe RGB. The sRGB file is the control.
+ * netpbm do not report a BMP's colour). A Display P3 file with a gamma is
+ * calibrated endpoints, which both read as the P3 primaries; P3 and Adobe RGB
+ * with the sRGB curve, which the header cannot say, are embedded profiles that
+ * describe themselves. The sRGB file is the control.
  */
 TEST(ColorOnSave, BmpReadersReadEachFileAsTheRasterDescribedIt) {
   for (const char * ref : {"exiftool", "imagemagick"}) {
@@ -1825,6 +1828,8 @@ TEST(ColorOnSave, BmpReadersReadEachFileAsTheRasterDescribedIt) {
       {"adobe_g22.bmp",
           describe(GCOL_PRIMARIES_ADOBE_RGB, GCOL_TRANSFER_GAMMA, 2.2)},
       {"srgb.bmp", describe(GCOL_PRIMARIES_SRGB, GCOL_TRANSFER_SRGB)},
+      {"p3_g22.bmp",
+          describe(GCOL_PRIMARIES_DISPLAY_P3, GCOL_TRANSFER_GAMMA, 2.2)},
   };
   std::vector<std::string> paths;
   for (const F & f : files) {
@@ -1835,16 +1840,18 @@ TEST(ColorOnSave, BmpReadersReadEachFileAsTheRasterDescribedIt) {
   std::vector<std::string> ex = {"exiftool", "-a", "-G1", "-s"};
   ex.insert(ex.end(), paths.begin(), paths.end());
   const auto et = sections(ask("exiftool", ex, paths, "bmp"), "======== ");
-  ASSERT_EQ(et.size(), 4u) << "exiftool read every file";
-  EXPECT_EQ(exif_tag(et.at("p3_srgb.bmp"), "File", "ColorSpace"),
+  ASSERT_EQ(et.size(), 5u) << "exiftool read every file";
+  EXPECT_EQ(exif_tag(et.at("p3_g22.bmp"), "File", "ColorSpace"),
       "Calibrated RGB");
-  EXPECT_EQ(exif_tag(et.at("p3_srgb.bmp"), "File", "RedEndpoint"),
+  EXPECT_EQ(exif_tag(et.at("p3_g22.bmp"), "File", "RedEndpoint"),
       "0.680000 0.320000 0.000000");
-  EXPECT_EQ(exif_tag(et.at("p3_srgb.bmp"), "File", "GammaRed"), "0");
+  EXPECT_EQ(exif_tag(et.at("p3_g22.bmp"), "File", "GammaRed"), "2.2");
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.bmp"), "ICC_Profile", "ProfileDescription"),
+      "Display P3, sRGB curve");
   EXPECT_EQ(exif_tag(et.at("adobe_srgb.bmp"), "File", "ColorSpace"),
       "Embedded Color Profile");
   EXPECT_EQ(exif_tag(et.at("adobe_srgb.bmp"), "ICC_Profile", "ProfileDescription"),
-      "Adobe RGB (1998)");
+      "Adobe RGB (1998), sRGB curve");
   EXPECT_EQ(exif_tag(et.at("adobe_g22.bmp"), "File", "GammaRed"), "2.2");
   EXPECT_EQ(exif_tag(et.at("srgb.bmp"), "File", "ColorSpace"), "sRGB")
       << "the control";
@@ -1852,26 +1859,26 @@ TEST(ColorOnSave, BmpReadersReadEachFileAsTheRasterDescribedIt) {
   std::vector<std::string> im = {"magick", "identify", "-verbose"};
   im.insert(im.end(), paths.begin(), paths.end());
   const auto ims = sections(ask("imagemagick", im, paths, "bmp"), "  Filename: ");
-  ASSERT_EQ(ims.size(), 4u) << "ImageMagick read every file";
+  ASSERT_EQ(ims.size(), 5u) << "ImageMagick read every file";
   for (const auto & [name, text] : ims) {
     SCOPED_TRACE(name);
     EXPECT_FALSE(has(text, "arning"));
   }
-  EXPECT_TRUE(has(ims.at("p3_srgb.bmp"), "red primary: (0.68,0.32"));
-  EXPECT_TRUE(has(ims.at("p3_srgb.bmp"), "green primary: (0.265,0.69"));
-  EXPECT_TRUE(has(ims.at("adobe_srgb.bmp"), "icc:description: Adobe RGB (1998)"));
+  EXPECT_TRUE(has(ims.at("p3_g22.bmp"), "red primary: (0.68,0.32"));
+  EXPECT_TRUE(has(ims.at("p3_g22.bmp"), "green primary: (0.265,0.69"));
+  EXPECT_TRUE(has(ims.at("p3_srgb.bmp"), "icc:description: Display P3, sRGB curve"));
+  EXPECT_TRUE(has(ims.at("adobe_srgb.bmp"), "icc:description: Adobe RGB (1998), sRGB curve"));
   EXPECT_TRUE(has(ims.at("srgb.bmp"), "red primary: (0.64,0.33")) << "control";
 }
 
 /**
  * What exiftool, ImageMagick and Pillow read the TIFF files as. Before, every
  * one of them carried no colour at all (only a raster's own profile was
- * written). The Display P3 page's WhitePoint and PrimaryChromaticities are the
- * P3 coordinates to all three; each TransferFunction table, read by Pillow, is
+ * written). An RGB page carries a profile; a gray one, for which none is
+ * built, a TransferFunction. Each table, read by Pillow, is
  * within one of the curve's own definition evaluated by Python from the
  * published formula (IEC 61966-2-1 for sRGB, SMPTE ST 2084 for PQ, a power for
- * the gamma) - independent of libs/color, which wrote it; an RGB page whose
- * model libs/color builds a profile for carries that profile.
+ * the gamma) - independent of libs/color, which wrote it.
  */
 TEST(ColorOnSave, TiffReadersReadEachFileAsTheRasterDescribedIt) {
   for (const char * ref : {"exiftool", "imagemagick", "pillow"}) {
@@ -1894,6 +1901,11 @@ TEST(ColorOnSave, TiffReadersReadEachFileAsTheRasterDescribedIt) {
           &GIMG_PIXEL_GRAY8},
       {"bt2020_pq16.tif", describe(GCOL_PRIMARIES_BT2020, GCOL_TRANSFER_PQ),
           &GIMG_PIXEL_RGBA16},
+      {"gray_srgb.tif",
+          describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_SRGB),
+          &GIMG_PIXEL_GRAY8},
+      {"gray_pq16.tif", describe(GCOL_PRIMARIES_UNKNOWN, GCOL_TRANSFER_PQ),
+          &GIMG_PIXEL_GRAY16},
   };
   std::vector<std::string> paths;
   for (const F & f : files) {
@@ -1905,29 +1917,29 @@ TEST(ColorOnSave, TiffReadersReadEachFileAsTheRasterDescribedIt) {
   std::vector<std::string> ex = {"exiftool", "-a", "-G1", "-s"};
   ex.insert(ex.end(), paths.begin(), paths.end());
   const auto et = sections(ask("exiftool", ex, paths, "tiff"), "======== ");
-  ASSERT_EQ(et.size(), 4u) << "exiftool read every file";
-  EXPECT_EQ(exif_tag(et.at("p3_srgb.tif"), "IFD0", "WhitePoint"), "0.3127 0.329");
-  EXPECT_EQ(exif_tag(et.at("p3_srgb.tif"), "IFD0", "PrimaryChromaticities"),
-      "0.68 0.32 0.265 0.69 0.15 0.06");
-  EXPECT_NE(exif_tag(et.at("p3_srgb.tif"), "IFD0", "TransferFunction"),
-      "<absent>");
+  ASSERT_EQ(et.size(), 6u) << "exiftool read every file";
+  EXPECT_EQ(exif_tag(et.at("p3_srgb.tif"), "ICC_Profile", "ProfileDescription"),
+      "Display P3, sRGB curve");
   EXPECT_EQ(exif_tag(et.at("srgb.tif"), "ICC_Profile", "ProfileDescription"),
       "sRGB");
   EXPECT_EQ(exif_tag(et.at("gray_g22.tif"), "IFD0", "PrimaryChromaticities"),
       "<absent>");
-  EXPECT_EQ(exif_tag(et.at("bt2020_pq16.tif"), "IFD0", "PrimaryChromaticities"),
-      "0.708 0.292 0.17 0.797 0.131 0.046");
+  EXPECT_EQ(exif_tag(et.at("bt2020_pq16.tif"), "ICC_Profile",
+                "ProfileDescription"),
+      "BT.2020, PQ");
+  EXPECT_NE(exif_tag(et.at("gray_pq16.tif"), "IFD0", "TransferFunction"),
+      "<absent>");
 
   std::vector<std::string> im = {"magick", "identify", "-verbose"};
   im.insert(im.end(), paths.begin(), paths.end());
   const auto ims = sections(ask("imagemagick", im, paths, "tiff"), "  Filename: ");
-  ASSERT_EQ(ims.size(), 4u) << "ImageMagick read every file";
+  ASSERT_EQ(ims.size(), 6u) << "ImageMagick read every file";
   for (const auto & [name, text] : ims) {
     SCOPED_TRACE(name);
     EXPECT_FALSE(has(text, "arning"));
   }
-  EXPECT_TRUE(has(ims.at("p3_srgb.tif"), "red primary: (0.68,0.32"));
-  EXPECT_TRUE(has(ims.at("bt2020_pq16.tif"), "red primary: (0.708,0.292"));
+  EXPECT_TRUE(has(ims.at("p3_srgb.tif"), "icc:description: Display P3, sRGB curve"));
+  EXPECT_TRUE(has(ims.at("bt2020_pq16.tif"), "icc:description: BT.2020, PQ"));
   EXPECT_TRUE(has(ims.at("srgb.tif"), "icc:description: sRGB"));
 
   // The tables, against the published formulas.
@@ -1954,7 +1966,7 @@ TEST(ColorOnSave, TiffReadersReadEachFileAsTheRasterDescribedIt) {
       "  print(p.split('/')[-1], 318 in t, 319 in t,"
       " 'icc_profile' in im.info, len(tf) if tf else 0, dev)\n";
   const std::string script = put("pillow_tiff.py", Bytes(py.begin(), py.end()));
-  const char * curve[] = {"srgb", "srgb", "g22", "pq"};
+  const char * curve[] = {"srgb", "srgb", "g22", "pq", "srgb", "pq"};
   std::vector<std::string> pa = {"python3", script};
   for (size_t i = 0; i < paths.size(); i++) {
     pa.push_back(paths[i]);
@@ -1963,16 +1975,16 @@ TEST(ColorOnSave, TiffReadersReadEachFileAsTheRasterDescribedIt) {
   std::vector<std::string> pin = paths;
   pin.push_back(script);
   const std::string pil = ask("pillow", pa, pin, "tiff");
-  EXPECT_TRUE(has(pil, "p3_srgb.tif True True False 256 1") ||
-      has(pil, "p3_srgb.tif True True False 256 0"))
-      << pil;
+  EXPECT_TRUE(has(pil, "p3_srgb.tif False False True 0 -1")) << pil;
   EXPECT_TRUE(has(pil, "srgb.tif False False True 0 -1")) << pil;
-  EXPECT_TRUE(has(pil, "gray_g22.tif False False False 256 0") ||
-      has(pil, "gray_g22.tif False False False 256 1"))
-      << pil;
-  EXPECT_TRUE(has(pil, "bt2020_pq16.tif True True False 65536 0") ||
-      has(pil, "bt2020_pq16.tif True True False 65536 1"))
-      << pil;
+  EXPECT_TRUE(has(pil, "bt2020_pq16.tif False False True 0 -1")) << pil;
+  for (const char * table : {"gray_g22.tif False False False 256 ",
+           "gray_srgb.tif False False False 256 ",
+           "gray_pq16.tif False False False 65536 "}) {
+    EXPECT_TRUE(has(pil, std::string(table) + "0") ||
+        has(pil, std::string(table) + "1"))
+        << table << pil;
+  }
 }
 
 ORACLE_SENTINEL(ColorOnSave, libwebp)
@@ -2034,8 +2046,8 @@ TEST(ColorOnSave, WebpReadersReadTheBuiltProfile) {
   std::vector<std::string> pin = paths;
   pin.push_back(script);
   const std::string pil = ask("pillow", pa, pin, "webp");
-  EXPECT_TRUE(has(pil, "srgb.webp 976")) << pil;
-  EXPECT_TRUE(has(pil, "adobe_g22.webp 492")) << pil;
+  EXPECT_TRUE(has(pil, "srgb.webp 1032")) << pil;
+  EXPECT_TRUE(has(pil, "adobe_g22.webp 556")) << pil;
 }
 
 /**

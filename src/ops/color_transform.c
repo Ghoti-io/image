@@ -664,8 +664,10 @@ GIMG_API GIMG_NODISCARD GIMG_Result gimg_ops_transform_color(const GIMG_Raster *
   // there, and an unknown intent came back as whatever the transform made of
   // it.
   if ((unsigned)options->intent >= (unsigned)GCOL_INTENT_COUNT ||
-      (options->flags & ~(GCOL_TRANSFORM_CLIP | GCOL_TRANSFORM_BPC |
-                            GCOL_TRANSFORM_TONE_MAP)) != 0u) {
+      (options->flags &
+          ~(uint32_t)(GCOL_TRANSFORM_CLIP | GCOL_TRANSFORM_BPC |
+              GCOL_TRANSFORM_TONE_MAP | GCOL_TRANSFORM_NEGATIVE_UNMIRRORED |
+              GCOL_TRANSFORM_TETRAHEDRAL)) != 0u) {
     return GIMG_ERR_INVALID;
   }
   gimg_limits_guard_t guard;

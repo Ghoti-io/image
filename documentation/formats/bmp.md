@@ -325,11 +325,11 @@ sRGB curve**, so a Display P3 raster - whose own transfer is that curve - was
 saved as sRGB and read back as sRGB, by this library, ExifTool and
 ImageMagick alike, without a word. It is now written as calibrated endpoints
 naming the P3 primaries (ExifTool: "Calibrated RGB", red endpoint 0.68 0.32;
-ImageMagick: red primary (0.68, 0.32)), with no gamma, because `bV4Gamma` is a
-power and the sRGB curve is not one, and libs/color builds no profile for
-Display P3 or BT.2020 to embed; the curve is reported dropped. The sRGB curve
-with no gamut is reported for the same reason; it used to be written as
-`LCS_sRGB`, stating primaries the raster never had.
+ImageMagick: red primary (0.68, 0.32)) when a power curve or none is all there
+is to add, and as an embedded ICC profile when the header cannot say the
+rest, as with the sRGB curve. The sRGB curve with no gamut is reported
+dropped, since a profile needs both; it used to be written as `LCS_sRGB`,
+stating primaries the raster never had.
 
 **What cannot be stated is reported** under the ICC profile row of the save
 report (@ref api_options_save_loss): *"Color description dropped: a BMP states

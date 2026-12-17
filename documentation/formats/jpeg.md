@@ -298,21 +298,16 @@ stating:
   function, or a transfer function without a gamut, cannot become a
   matrix/TRC profile without inventing the missing half, so nothing is
   written. That is what such a raster got before this existed.
-- **A gamut with no tabulated colorants gets no profile either.** The writer
-  holds published D50-adapted colorants for sRGB and Adobe RGB, which cannot
-  be derived from *x,y* without a Bradford adaptation, so a raster whose
-  gamut is named but absent from that table - Display P3, BT.2020 and
-  ProPhoto as of 2026-11-30 - is written without one rather than with the
-  wrong colorants.
+- **Every gamut and curve libs/color can write gets a profile.** Named
+  gamuts and any others, and the curves of a description: linear, sRGB, a
+  gamma, a parametric curve, BT.1886, PQ, HLG, a table, and a curve for each
+  channel.
 - **A profile that says something else is not written.** Every built
   profile is read back with libs/color's parser before it is used, and is
-  written only when its primaries, white point and tone curve are the
-  raster's (coordinates within 0.001; a gamma within the 1/256 an ICC curve
-  holds it to). libs/color writes the sRGB tone curve for BT.709's camera
-  curve, BT.1886, PQ and HLG (measured 2026-11-30), and until then such a
-  raster was saved as a JPEG whose profile said it was sRGB-encoded; it now
-  gets no profile, reported as below. The same builder, with the same check,
-  is what every writer that synthesizes a profile uses.
+  written only when its primaries and white point are the raster's
+  (coordinates within 0.001) and each channel's tone curve is the raster's
+  within 0.0002. The same builder, with the same check, is what every writer
+  that synthesizes a profile uses.
 - **Primaries with no white point name their space.** A BMP's calibrated
   header states three primaries and has nowhere to put a white; primaries
   that are exactly a named space's (Adobe RGB, sRGB) are that space, white

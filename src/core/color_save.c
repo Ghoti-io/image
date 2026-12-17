@@ -26,17 +26,15 @@
  *
  * --- Internal algorithms and design ---
  *
- * No libm: every comparison is a difference against a bound, and the one
- * curve this file evaluates is evaluated by libs/color.
+ * No libm: every comparison is a difference against a bound, and a curve is
+ * evaluated by libs/color.
  *
- * A synthesized profile is parsed back before it is used because the builder
- * was measured (2026-11-30, libs/color ef88910) answering two different ways
- * for a model it does not hold: no bytes for a gamut without tabulated
- * colorants, and a profile with the sRGB curve for BT.709's curve, BT.1886, PQ
- * and HLG. The first is easy to see; the second is a profile that states a
- * different picture, and the only way to see it is to read it.
+ * A synthesized profile is parsed back before it is used, so that a profile
+ * whose reading differs from the description is never written: what a writer
+ * says about a picture is checked rather than assumed.
  */
 
+#include <ghoti.io/color/math.h>
 #include <ghoti.io/color/icc.h>
 #include <string.h>
 
@@ -51,8 +49,9 @@ static bool gimg_cs_near(double a, double b, double bound) {
   return d <= bound && -d <= bound;
 }
 
-/** The precision of an ICC curve's single gamma (u8Fixed8Number). */
-#define GIMG_CS_ICC_GAMMA_STEP (1.0 / 256.0)
+/** How far a curve read back from a built profile may sit from the one
+ * asked for: a 4096-entry table is within this. */
+#define GIMG_CS_CURVE_EPSILON 2e-4
 
 /** How far a transfer term may be from a code point's own and still be it:
  * far below any difference between two curves anybody uses, far above the
@@ -97,12 +96,28 @@ bool gimg_color_info_same(
   if (a->white_stated && !same_point(a->gamut.white, b->gamut.white)) {
     return false;
   }
-  if (a->transfer == GCOL_TRANSFER_GAMMA && a->gamma_value != b->gamma_value) {
-    return false;
-  }
-  if (a->transfer == GCOL_TRANSFER_PARAMETRIC) {
-    for (size_t i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
-      if (a->transfer_params[i] != b->transfer_params[i]) {
+  if (a->transfer != GCOL_TRANSFER_UNKNOWN) {
+    // The curve of each channel, tables included.
+    for (unsigned c = 0; c < 3u; c++) {
+      GCOL_Curve p, q;
+      const GCOL_Result rp = gcol_color_info_curve(a, c, &p);
+      const GCOL_Result rq = gcol_color_info_curve(b, c, &q);
+      if (rp != rq) {
+        return false;
+      }
+      if (rp != GCOL_OK) {
+        continue;
+      }
+      if (p.transfer != q.transfer ||
+          (p.transfer == GCOL_TRANSFER_GAMMA &&
+              p.gamma_value != q.gamma_value) ||
+          (p.transfer == GCOL_TRANSFER_PARAMETRIC &&
+              memcmp(p.transfer_params, q.transfer_params,
+                  sizeof(p.transfer_params)) != 0) ||
+          (p.transfer == GCOL_TRANSFER_SAMPLED &&
+              (p.sample_count != q.sample_count ||
+                  memcmp(p.samples, q.samples,
+                      p.sample_count * sizeof(uint16_t)) != 0))) {
         return false;
       }
     }
@@ -273,13 +288,6 @@ bool gimg_color_cicp_codes(const GCOL_Color_Info * info,
   return true;
 }
 
-/** The exponent of a pure power curve (linear is 1), or 0 for any other. */
-static double gimg_cs_power(const GCOL_Color_Info * info) {
-  return info->transfer == GCOL_TRANSFER_LINEAR ? 1.0
-      : info->transfer == GCOL_TRANSFER_GAMMA   ? info->gamma_value
-                                                : 0.0;
-}
-
 /** Whether the description @p got, read back from a built profile, states
  * the gamut @p gamut and @p want's transfer function. */
 static bool gimg_cs_profile_says(const GCOL_Gamut * gamut,
@@ -297,15 +305,19 @@ static bool gimg_cs_profile_says(const GCOL_Gamut * gamut,
       return false;
     }
   }
-  // A power curve is one function whatever it is called: a gamma of 1 is
-  // written as the one-point curve libs/color reads back as linear.
-  const double p_want = gimg_cs_power(want);
-  const double p_got = gimg_cs_power(got);
-  if (p_want > 0.0 || p_got > 0.0) {
-    return p_want > 0.0 && p_got > 0.0 &&
-        gimg_cs_near(p_got, p_want, GIMG_CS_ICC_GAMMA_STEP);
+  // The curve is compared as a function, each channel by itself: a profile
+  // calls a pure power, or BT.1886 with no black, by another name and states
+  // the same picture.
+  for (unsigned c = 0; c < 3u; c++) {
+    for (int i = 0; i <= 64; i++) {
+      const double x = (double)i / 64.0;
+      if (!gimg_cs_near(gcol_transfer_decode_channel(want, c, x),
+              gcol_transfer_decode_channel(got, c, x), GIMG_CS_CURVE_EPSILON)) {
+        return false;
+      }
+    }
   }
-  return got->transfer == want->transfer;
+  return true;
 }
 
 GIMG_NODISCARD GIMG_Result gimg_color_icc_synthesize(const GIMG_Allocator * alloc,
@@ -321,14 +333,15 @@ GIMG_NODISCARD GIMG_Result gimg_color_icc_synthesize(const GIMG_Allocator * allo
   gimg_gcol_allocator_init(&a, alloc);
   void * bytes = NULL;
   size_t size = 0;
-  GCOL_Result cr = gcol_icc_write(&a.self, info, &bytes, &size);
-  if (cr != GCOL_OK) {
-    gimg_free(a.inner, bytes);
-    return cr == GCOL_ERR_OOM ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
+  // Every profile built here goes into a file.
+  GCOL_Result cr = gcol_icc_write(
+      &a.self, info, GCOL_ICC_WRITE_EMBEDDED, &bytes, &size);
+  if (cr == GCOL_ERR_INVALID || cr == GCOL_ERR_UNSUPPORTED ||
+      cr == GCOL_ERR_LIMIT) {
+    return GIMG_OK; // Not a description, or a value no profile can hold.
   }
-  if (!bytes || size == 0u) {
-    gimg_free(a.inner, bytes);
-    return GIMG_OK; // OK with nothing: libs/color built no profile.
+  if (cr != GCOL_OK) {
+    return cr == GCOL_ERR_OOM ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
   GCOL_ICC_Profile * profile = NULL;
   cr = gcol_icc_parse(&a.self, NULL, bytes, size, &profile);
@@ -341,12 +354,13 @@ GIMG_NODISCARD GIMG_Result gimg_color_icc_synthesize(const GIMG_Allocator * allo
     GCOL_Color_Info back;
     gcol_color_info_default(&back);
     cr = gcol_icc_to_color_info(profile, &back);
+    // Compared before the profile is freed: a table is read where it lies.
+    says = cr == GCOL_OK && gimg_cs_profile_says(&gamut, info, &back);
     gcol_icc_free(profile);
     if (cr == GCOL_ERR_OOM) {
       gimg_free(a.inner, bytes);
       return GIMG_ERR_OOM;
     }
-    says = cr == GCOL_OK && gimg_cs_profile_says(&gamut, info, &back);
   }
   if (!says) {
     // A profile that does not read back as the raster's model states a

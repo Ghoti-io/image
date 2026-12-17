@@ -914,7 +914,7 @@ TEST(BmpLoad, AllowsLimitsThatFit) {
   GIMG_Limits limits;
   gimg_limits_default(&limits);
   limits.max_decoded_pixels = 16;
-  limits.max_memory = 1024;
+  limits.max_memory = 4096;
 
   GIMG_Load_Options options = GIMG_LOAD_OPTIONS_INIT;
   options.limits = &limits;

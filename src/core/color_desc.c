@@ -138,7 +138,8 @@ void gimg_gcol_allocator_init(
 }
 
 static bool gimg_cd_chroma_ok(GCOL_Chromaticity c) {
-  return gimg_cd_finite(c.x) && gimg_cd_finite(c.y) && c.y > 0.0;
+  // Only y == 0 has no XYZ; ACES AP0 has a negative one.
+  return gimg_cd_finite(c.x) && gimg_cd_finite(c.y) && c.y != 0.0;
 }
 
 bool gimg_color_white_usable(GCOL_Chromaticity white) {
@@ -221,22 +222,41 @@ bool gimg_color_gamma_usable(double gamma) {
   return gamma >= GIMG_COLOR_GAMMA_MIN && gamma <= GIMG_COLOR_GAMMA_MAX;
 }
 
+/** Whether one curve's numbers are ones a curve can be applied with. */
+static bool gimg_cd_terms_usable(
+    GCOL_Transfer transfer, double gamma, const double * params) {
+  if (transfer == GCOL_TRANSFER_GAMMA) {
+    return gimg_color_gamma_usable(gamma);
+  }
+  if (transfer == GCOL_TRANSFER_PARAMETRIC) {
+    for (int i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
+      if (!gimg_cd_finite(params[i])) {
+        return false;
+      }
+    }
+    return gimg_color_gamma_usable(params[0]);
+  }
+  return true;
+}
+
 bool gimg_color_transfer_usable(const GCOL_Color_Info * info) {
   if (!info || (unsigned)info->transfer >= (unsigned)GCOL_TRANSFER_COUNT) {
     return false;
   }
-  if (info->transfer == GCOL_TRANSFER_GAMMA) {
-    return gimg_color_gamma_usable(info->gamma_value);
-  }
-  if (info->transfer == GCOL_TRANSFER_PARAMETRIC) {
-    for (int i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
-      if (!gimg_cd_finite(info->transfer_params[i])) {
+  if (info->transfer == GCOL_TRANSFER_SAMPLED ||
+      info->transfer == GCOL_TRANSFER_PER_CHANNEL) {
+    for (unsigned c = 0; c < 3u; c++) {
+      GCOL_Curve curve;
+      if (gcol_color_info_curve(info, c, &curve) != GCOL_OK ||
+          !gimg_cd_terms_usable(
+              curve.transfer, curve.gamma_value, curve.transfer_params)) {
         return false;
       }
     }
-    return gimg_color_gamma_usable(info->transfer_params[0]);
+    return true;
   }
-  return true;
+  return gimg_cd_terms_usable(
+      info->transfer, info->gamma_value, info->transfer_params);
 }
 
 /** Every number @p info holds is finite, whether or not a flag or the
@@ -252,6 +272,18 @@ static bool gimg_cd_all_finite(const GCOL_Color_Info * info) {
   for (int i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
     if (!gimg_cd_finite(info->transfer_params[i])) {
       return false;
+    }
+  }
+  for (int c = 0; c < 3; c++) {
+    const GCOL_Curve * curve = &info->channel_curves[c];
+    if (!gimg_cd_finite(curve->gamma_value) ||
+        !gimg_cd_finite(curve->black_level)) {
+      return false;
+    }
+    for (int i = 0; i < GCOL_TRANSFER_PARAM_COUNT; i++) {
+      if (!gimg_cd_finite(curve->transfer_params[i])) {
+        return false;
+      }
     }
   }
   return gimg_cd_finite(info->gamma_value) &&

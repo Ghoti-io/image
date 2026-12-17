@@ -269,10 +269,10 @@ only beside a TransferFunction: a page with either and no table has section
 raster with another curve, or none, did not state. Until 2026-11-30 primaries
 with no white, or a white alone, were written without a table, on the
 reasoning that only both make a page colorimetric. A
-Display P3 raster with the sRGB curve, which libs/color builds no profile for,
-is the three tags; ExifTool, ImageMagick and Pillow read the P3 coordinates,
-and Pillow's table is within one of IEC 61966-2-1's formula evaluated
-independently (PQ's within one of SMPTE ST 2084's). Whatever none of these
+Display P3 raster with the sRGB curve whose page takes no profile is the three
+tags; ExifTool, ImageMagick and Pillow read the P3 coordinates, and Pillow's
+table is within one of IEC 61966-2-1's formula evaluated independently (PQ's
+within one of SMPTE ST 2084's). Whatever none of these
 states - a curve such as BT.709's or BT.1886, a gamut or a white with no curve
 beside it (none of the three tags is written), anything on a separated page, where section 20
 uses no TransferFunction - is reported once under the ICC profile row of the

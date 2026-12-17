@@ -475,13 +475,21 @@ static void gimg_transfer_free(
   t->reverse = NULL;
 }
 
+static void gimg_transfers_free(
+    const GIMG_Allocator * alloc, gimg_transfer_tables t[3]) {
+  for (unsigned i = 0; i < 3u; i++) {
+    gimg_transfer_free(alloc, &t[i]);
+  }
+}
+
 /**
  * Tables for @p info's transfer, which the caller has found usable
  * (gimg_color_transfer_usable(): every stated curve is one libs/color
  * evaluates) and not UNKNOWN (the caller substitutes sRGB for that).
  */
 GIMG_NODISCARD static GIMG_Result gimg_transfer_build(const GIMG_Allocator * alloc,
-    uint32_t max, const GCOL_Color_Info * info, gimg_transfer_tables * out) {
+    uint32_t max, const GCOL_Color_Info * info, unsigned channel,
+    gimg_transfer_tables * out) {
   memset(out, 0, sizeof(*out));
   if (!gimg_color_transfer_usable(info) ||
       info->transfer == GCOL_TRANSFER_UNKNOWN) {
@@ -497,7 +505,7 @@ GIMG_NODISCARD static GIMG_Result gimg_transfer_build(const GIMG_Allocator * all
   }
   for (size_t v = 0; v < count; v++) {
     const double c = (double)v / (double)max;
-    const double linear = gcol_transfer_decode(info, c);
+    const double linear = gcol_transfer_decode_channel(info, channel, c);
     double scaled = linear * (double)GIMG_LINEAR_MAX + 0.5;
     if (scaled < 0.0) {
       scaled = 0.0;
@@ -606,10 +614,19 @@ GIMG_NODISCARD static GIMG_Result gimg_resample_linear_light(const GIMG_Allocato
     uint8_t channels, uint8_t bits, uint32_t max, bool has_alpha,
     const GCOL_Color_Info * transfer) {
   (void)bits;
-  gimg_transfer_tables tables;
-  GIMG_Result r = gimg_transfer_build(alloc, max, transfer, &tables);
-  if (r != GIMG_OK) {
-    return r;
+  // One pair of tables, or one for each color channel where they differ.
+  const unsigned curves =
+      transfer->transfer == GCOL_TRANSFER_PER_CHANNEL && channels >= 3u ? 3u
+                                                                        : 1u;
+  gimg_transfer_tables tables[3];
+  memset(tables, 0, sizeof(tables));
+  GIMG_Result r = GIMG_OK;
+  for (unsigned i = 0; i < curves; i++) {
+    r = gimg_transfer_build(alloc, max, transfer, i, &tables[i]);
+    if (r != GIMG_OK) {
+      gimg_transfers_free(alloc, tables);
+      return r;
+    }
   }
 
   const uint32_t src_w = gimg_raster_width(src);
@@ -628,7 +645,7 @@ GIMG_NODISCARD static GIMG_Result gimg_resample_linear_light(const GIMG_Allocato
       !gcu_safe_mul_size(lin_src_stride, (size_t)src_h, &lin_src_bytes) ||
       !gcu_safe_mul_size((size_t)dst_w, lin_bpp, &lin_dst_stride) ||
       !gcu_safe_mul_size(lin_dst_stride, (size_t)dst_h, &lin_dst_bytes)) {
-    gimg_transfer_free(alloc, &tables);
+    gimg_transfers_free(alloc, tables);
     return GIMG_ERR_LIMIT;
   }
   unsigned char * lin_src = (unsigned char *)gimg_malloc(alloc, lin_src_bytes);
@@ -636,7 +653,7 @@ GIMG_NODISCARD static GIMG_Result gimg_resample_linear_light(const GIMG_Allocato
   if (!lin_src || !lin_dst) {
     gimg_free(alloc, lin_src);
     gimg_free(alloc, lin_dst);
-    gimg_transfer_free(alloc, &tables);
+    gimg_transfers_free(alloc, tables);
     return GIMG_ERR_OOM;
   }
 
@@ -654,7 +671,8 @@ GIMG_NODISCARD static GIMG_Result gimg_resample_linear_light(const GIMG_Allocato
           lpx[c] = (uint16_t)gimg_resample_div_round(v * GIMG_LINEAR_MAX, max);
         }
         else {
-          lpx[c] = tables.forward[(v > max) ? max : v];
+          lpx[c] = tables[curves == 3u && c < 3u ? c : 0u]
+                       .forward[(v > max) ? max : v];
         }
       }
     }
@@ -666,7 +684,7 @@ GIMG_NODISCARD static GIMG_Result gimg_resample_linear_light(const GIMG_Allocato
   if (r != GIMG_OK) {
     gimg_free(alloc, lin_src);
     gimg_free(alloc, lin_dst);
-    gimg_transfer_free(alloc, &tables);
+    gimg_transfers_free(alloc, tables);
     return r;
   }
 
@@ -686,7 +704,7 @@ GIMG_NODISCARD static GIMG_Result gimg_resample_linear_light(const GIMG_Allocato
           v = gimg_resample_div_round((uint32_t)lpx[c] * max, GIMG_LINEAR_MAX);
         }
         else {
-          v = tables.reverse[lpx[c]];
+          v = tables[curves == 3u && c < 3u ? c : 0u].reverse[lpx[c]];
         }
         gimg_resample_put(dpx, src_wide, c, (v > max) ? max : v);
       }
@@ -695,7 +713,7 @@ GIMG_NODISCARD static GIMG_Result gimg_resample_linear_light(const GIMG_Allocato
 
   gimg_free(alloc, lin_src);
   gimg_free(alloc, lin_dst);
-  gimg_transfer_free(alloc, &tables);
+  gimg_transfers_free(alloc, tables);
   return GIMG_OK;
 }
 

@@ -429,9 +429,7 @@ or past the 4 MiB the BMP writer embeds, is left out; a color model a raster
 states without a profile, which a JPEG can state only as an ICC profile built
 for it, is reported under the ICC profile row when no profile is built: on a
 gray or CMYK frame, for half a model (a gamut without a transfer function, or
-the reverse, or a white point alone), and for a gamut libs/color builds no
-profile for (Display P3, BT.2020 and ProPhoto as of 2026-11-30; until then each
-of these was left out without a word), and so is the part of a description
+the reverse, or a white point alone), and so is the part of a description
 no PNG chunk states (a white point alone; an unnamed gamut with a curve that is
 neither a power curve nor named by H.273, when no profile can be built; see
 \ref format_png "PNG"'s *Color on save*), and of what no BMP header states
@@ -1114,7 +1112,9 @@ A description that cannot be one is the same thing wherever it is judged: a whit
 |-------|-------------|
 | `gamut` | **GCOL_Gamut** — the white point and three primaries as CIE 1931 *x,y*, exactly as the file stated them. |
 | `primaries_stated` / `white_stated` | Which halves of `gamut` the file actually stated. Independent in both directions: a BMP V4 header carries three endpoints and nowhere to put a white point, and a TIFF may carry WhitePoint (318) without PrimaryChromaticities (319). **`primaries_stated` is the flag meaning "there is a gamut here"** — three primaries are what make one, and a writer needing a gamut tests that one. Read these rather than comparing coordinates against zero. |
-| `transfer` | **GCOL_Transfer** — linear, sRGB, gamma, a parametric curve, BT.1886, PQ or HLG, or unknown. |
+| `transfer` | **GCOL_Transfer** — linear, sRGB, gamma, a parametric curve, BT.1886, PQ, HLG, a table, a curve for each channel, or unknown. |
+| `transfer_samples` / `transfer_sample_count` | The table when `transfer` is **GCOL_TRANSFER_SAMPLED**. A raster holds its own copy. |
+| `channel_curves` | The red, green and blue curves when `transfer` is **GCOL_TRANSFER_PER_CHANNEL**. A raster holds its own copy of their tables. |
 | `transfer_params` | The seven ICC `parametricCurveType` terms `{g, a, b, c, d, e, f}` when `transfer` is **GCOL_TRANSFER_PARAMETRIC**. |
 | `gamma_value` | Used when `transfer` is **GCOL_TRANSFER_GAMMA**. |
 | `reference` | **GCOL_Reference** — whether the sample describes light a display emits or light as it was in the scene. |

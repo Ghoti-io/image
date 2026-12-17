@@ -103,16 +103,13 @@ bool gimg_color_cicp_codes(
  * Build an ICC profile that says what @p info says, for a three-channel
  * (RGB) frame, or answer that none can be built.
  *
- * The profile comes from gcol_icc_write() and is read back with libs/color's
- * own parser before it is used: it is used only when the primaries, the white
- * point and the transfer function it states are gimg_color_stated_gamut()'s
- * and @p info's (coordinates within GCOL_GAMUT_TOLERANCE_DEFAULT; a power
- * curve's exponent within the u8.8 precision of an ICC curve, linear and a
- * gamma of 1 being one function). gcol_icc_write() answers GCOL_OK with no bytes
- * for a model it cannot build (a gamut without tabulated colorants: Display
- * P3, BT.2020, ProPhoto as of 2026-11-30) and with an sRGB curve for one it
- * does not hold (BT.709's curve, BT.1886, PQ and HLG, measured the same day),
- * so a profile is never taken on its word.
+ * The profile comes from gcol_icc_write() (with the embedded flag, since it
+ * goes into a file) and is read back with libs/color's own parser before it is
+ * used: it is used only when the primaries and white point it states are
+ * gimg_color_stated_gamut()'s (within GCOL_GAMUT_TOLERANCE_DEFAULT) and the
+ * curve it states for each channel is @p info's as a function. None is built
+ * for a description libs/color refuses, as no description or as one no
+ * profile can hold.
  *
  * @param alloc The writer's allocator; the bytes are its, freed with
  *   gimg_free().

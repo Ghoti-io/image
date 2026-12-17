@@ -245,9 +245,8 @@ nothing, or a white point alone, have no `cHRM` and are reported. Until
 no reader can use.
 
 **What cannot be stated is reported.** A gamut H.273 does not name with a
-curve that is not a power curve and that libs/color builds no profile for - an
-unnamed gamut with the sRGB curve, any gamut with BT.1886 - keeps what `cHRM`
-or `gAMA` can say and gets one warning under the ICC profile row of the save
+curve that is not a power curve goes into a profile. Where none can be built
+the file keeps what `cHRM` or `gAMA` can say and gets one warning under the ICC profile row of the save
 report (@ref api_options_save_loss): *"Color description dropped: a PNG states
 a gamut as cHRM ... and none of these could state all the raster says"*. So do
 a white point alone, and a gray image whose model only a profile states (a

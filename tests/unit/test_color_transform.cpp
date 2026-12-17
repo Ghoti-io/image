@@ -372,7 +372,7 @@ TEST(ColorTransform, AnIntentOrFlagItsEnumDoesNotDefineIsRefused) {
         << "intent " << intent;
     EXPECT_EQ(out, nullptr);
   }
-  for (uint32_t flags : {8u, 0x80000000u, 0xFFFFFFFFu}) {
+  for (uint32_t flags : {32u, 0x80000000u, 0xFFFFFFFFu}) {
     gimg_color_transform_options_srgb(&opts);
     opts.flags = flags;
     out = (GIMG_Raster *)0x1;
@@ -638,8 +638,9 @@ TEST(ColorTransform, RgbToGrayIsLuminanceAndRefusesTranslucency) {
 }
 
 // A float raster stays float and unbounded: linear 2.0 and 179 into sRGB are
-// 1.353 and 9.106, and -0.1 is -1.292, which is littleCMS 2.16's answer for
-// the same transform.  This is what a LogLuv decode is transformed with.
+// 1.353 and 9.106. -0.1 is -0.349, the curve mirrored; with
+// GCOL_TRANSFORM_NEGATIVE_UNMIRRORED it is -1.292, sRGB's linear segment
+// carried below zero, which is littleCMS 2.16's answer for the transform.  This is what a LogLuv decode is transformed with.
 TEST(ColorTransform, FloatStaysFloatAndUnbounded) {
   GIMG_Raster * src = make(&GIMG_PIXEL_RGBAF32, 2, 1);
   const float in[8] = {2.0f, 179.0f, -0.1f, 0.25f, 0.5f, 0.25f, 0.125f, 1.0f};
@@ -650,7 +651,7 @@ TEST(ColorTransform, FloatStaysFloatAndUnbounded) {
   GIMG_Raster * out = nullptr;
   ASSERT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK);
   ASSERT_EQ(gimg_raster_format(out)->channel_type, GIMG_CHANNEL_FLOAT);
-  const double want[8] = {1.35325599, 9.10596466, -1.29200006, 0.25,
+  const double want[8] = {1.35325599, 9.10596466, -0.349190213, 0.25,
       0.735356987, 0.537098706, 0.388572872, 1.0};
   for (int i = 0; i < 8; i++) {
     EXPECT_NEAR(f32_at(out, (size_t)i), want[i],
@@ -658,6 +659,14 @@ TEST(ColorTransform, FloatStaysFloatAndUnbounded) {
         << i;
   }
   gimg_raster_destroy(out);
+
+  o.flags = GCOL_TRANSFORM_NEGATIVE_UNMIRRORED;
+  out = nullptr;
+  ASSERT_EQ(gimg_ops_transform_color(src, &o, &out), GIMG_OK);
+  EXPECT_NEAR(f32_at(out, 2), -1.29200006, 3e-4);
+  EXPECT_NEAR(f32_at(out, 0), 1.35325599, 3e-4);
+  gimg_raster_destroy(out);
+  o.flags = 0u;
 
   GIMG_Raster * gray = make(&GIMG_PIXEL_GRAYF32, 1, 1);
   const float g = 3.0f;

@@ -472,6 +472,7 @@ GIMG_NODISCARD static GIMG_Result raster_build(const GIMG_Allocator * allocator,
   gcol_color_info_default(&r->color_info);
   r->color_icc_owned = NULL;
   r->color_icc_linked_path_owned = NULL;
+  r->color_tables_owned = NULL;
   r->attached = false;
   gcu_atomic_size_init(&r->generation, 0u);
   r->decoded_from = 0u;
@@ -561,6 +562,8 @@ GIMG_API void gimg_raster_destroy(GIMG_Raster * raster) {
     gimg_free(alloc, raster->color_icc_linked_path_owned);
     raster->color_icc_linked_path_owned = NULL;
   }
+  gimg_free(alloc, raster->color_tables_owned);
+  raster->color_tables_owned = NULL;
   if (raster->ownership == GIMG_RASTER_OWNED && raster->pixels) {
     gimg_free(alloc, raster->pixels);
   }
@@ -625,6 +628,62 @@ GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
 }
 
 /**
+ * Give @p next its own copy of the curve tables @p info's transfer reads, in
+ * one block returned through @p out_tables, and drop every other table
+ * pointer: a description borrows its tables, and a raster outlives the
+ * profile or buffer they were borrowed from.
+ */
+GIMG_NODISCARD static GIMG_Result raster_copy_tables(
+    const GIMG_Allocator * alloc, const GCOL_Color_Info * info,
+    GCOL_Color_Info * next, uint16_t ** out_tables) {
+  const uint16_t ** slot[4] = {&next->transfer_samples,
+      &next->channel_curves[0].samples, &next->channel_curves[1].samples,
+      &next->channel_curves[2].samples};
+  size_t * count[4] = {&next->transfer_sample_count,
+      &next->channel_curves[0].sample_count,
+      &next->channel_curves[1].sample_count,
+      &next->channel_curves[2].sample_count};
+  const bool used[4] = {info->transfer == GCOL_TRANSFER_SAMPLED,
+      info->transfer == GCOL_TRANSFER_PER_CHANNEL &&
+          info->channel_curves[0].transfer == GCOL_TRANSFER_SAMPLED,
+      info->transfer == GCOL_TRANSFER_PER_CHANNEL &&
+          info->channel_curves[1].transfer == GCOL_TRANSFER_SAMPLED,
+      info->transfer == GCOL_TRANSFER_PER_CHANNEL &&
+          info->channel_curves[2].transfer == GCOL_TRANSFER_SAMPLED};
+  *out_tables = NULL;
+  size_t total = 0;
+  for (int i = 0; i < 4; i++) {
+    if (!used[i] || !*slot[i]) {
+      *slot[i] = NULL;
+      *count[i] = 0u;
+      continue;
+    }
+    if (*count[i] > SIZE_MAX / (4u * sizeof(uint16_t))) {
+      return GIMG_ERR_LIMIT;
+    }
+    total += *count[i];
+  }
+  if (total == 0u) {
+    return GIMG_OK;
+  }
+  uint16_t * tables =
+      (uint16_t *)gimg_malloc(alloc, total * sizeof(uint16_t));
+  if (!tables) {
+    return GIMG_ERR_OOM;
+  }
+  size_t at = 0;
+  for (int i = 0; i < 4; i++) {
+    if (*count[i] > 0u) {
+      memcpy(tables + at, *slot[i], *count[i] * sizeof(uint16_t));
+      *slot[i] = tables + at;
+      at += *count[i];
+    }
+  }
+  *out_tables = tables;
+  return GIMG_OK;
+}
+
+/**
  * The one way a description reaches a raster. It is judged first by the rule
  * every consumer reads a raster's description with (gimg_color_info_check()):
  * one that cannot be a description is refused with @p refusal and the raster
@@ -671,6 +730,13 @@ GIMG_NODISCARD static GIMG_Result raster_set_color_info(GIMG_Raster * raster,
     memcpy(path_copy, info->icc_linked_path, len + 1u);
   }
   GCOL_Color_Info next = *info;
+  uint16_t * tables = NULL;
+  const GIMG_Result tr = raster_copy_tables(alloc, info, &next, &tables);
+  if (tr != GIMG_OK) {
+    gimg_free(alloc, icc_copy);
+    gimg_free(alloc, path_copy);
+    return tr;
+  }
   next.icc_bytes = icc_copy;
   next.icc_size = icc_copy ? info->icc_size : 0u;
   next.icc_linked_path = path_copy;
@@ -680,6 +746,8 @@ GIMG_NODISCARD static GIMG_Result raster_set_color_info(GIMG_Raster * raster,
   if (raster->color_icc_linked_path_owned) {
     gimg_free(alloc, raster->color_icc_linked_path_owned);
   }
+  gimg_free(alloc, raster->color_tables_owned);
+  raster->color_tables_owned = tables;
   raster->color_icc_owned = icc_copy;
   raster->color_icc_linked_path_owned = path_copy;
   raster->color_info = next;
