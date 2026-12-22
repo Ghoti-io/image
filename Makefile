@@ -354,16 +354,14 @@ endif
 # takes. -ffp-contract=off is named rather than left to the compiler's default
 # (GCC's ISO modes have it, clang's default does not): a fused multiply-add
 # rounds once where the source says twice.
-ifneq ($(filter i386-% i486-% i586-% i686-%,$(CC_MACHINE)),)
-FP_CFLAGS_ARCH := -msse2 -mfpmath=sse
-endif
-ifneq ($(filter i386-% i486-% i586-% i686-%,$(CXX_MACHINE)),)
-FP_CXXFLAGS_ARCH := -msse2 -mfpmath=sse
-endif
+# The compiler is asked what it builds for, not the machine it runs on: a cross
+# compiler and `CC="gcc -m32"` on a 64-bit host need the flags too
+# (tools/check-arch-flags.sh).
+ARCH_FP_FLAGS := $(if $(shell $(CC) $(EXTRA_CFLAGS) -dM -E -x c /dev/null 2>/dev/null | grep -w __i386__),-msse2 -mfpmath=sse)
 FP_FLAGS := -ffp-contract=off
 
-CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g $(FP_FLAGS) $(FP_CXXFLAGS_ARCH) $(LFS_FLAGS) $(HARDEN_FLAGS) $(HARDEN_CXXFLAGS_ARCH) $(FORTIFY_FLAGS) $(EXTRA_CXXFLAGS)
-CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -g $(FP_FLAGS) $(FP_CFLAGS_ARCH) $(LFS_FLAGS) $(HARDEN_FLAGS) $(HARDEN_CFLAGS_ARCH) $(FORTIFY_CFLAGS) $(EXTRA_CFLAGS)
+CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g $(FP_FLAGS) $(ARCH_FP_FLAGS) $(LFS_FLAGS) $(HARDEN_FLAGS) $(HARDEN_CXXFLAGS_ARCH) $(FORTIFY_FLAGS) $(EXTRA_CXXFLAGS)
+CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -g $(FP_FLAGS) $(ARCH_FP_FLAGS) $(LFS_FLAGS) $(HARDEN_FLAGS) $(HARDEN_CFLAGS_ARCH) $(FORTIFY_CFLAGS) $(EXTRA_CFLAGS)
 
 # What compiles this tree: the first line of each compiler's --version and the
 # target it builds for. Both go into the flag stamp below, so changing the
@@ -579,7 +577,7 @@ CXXFLAGS += $(GTEST_CFLAGS)
 # $(APP_DIR)/$(TARGET), which the ASan targets do not build; making it a
 # dependency there would link a release library as a side effect of asking for
 # an instrumented run, to re-check exactly what `make test` already checked.
-TEST_GATES ?= check-symbols check-aliasing check-vp8-tables check-spec-fixtures check-test-run check-hardening check-link check-tool-answers check-sanitizer-build
+TEST_GATES ?= check-symbols check-aliasing check-arch-flags check-vp8-tables check-spec-fixtures check-test-run check-hardening check-link check-tool-answers check-sanitizer-build
 
 
 # Valgrind flags (exclude "still reachable" as it's not a leak)
@@ -2520,6 +2518,13 @@ $(ASAN_APP_DIR)/testJpeg_load$(EXE_EXTENSION): $(ASAN_OBJ_DIR)/tests/test_jpeg_l
 	$(CXX) $(ASAN_CXXFLAGS) -o $@ $(ASAN_OBJ_DIR)/tests/test_jpeg_load.o $(ASAN_TEST_HELPER_OBJ) $(ASAN_OBJ_DIR)/tests/jpeg_test_utils.o $(ASAN_LDFLAGS) $(TESTFLAGS) $(ASAN_IMAGELIBRARY) $(COMPRESS_LIBS) $(CUTIL_LIBS) $(COLOR_LIBS) $(MATH_LIBS) $(LDLIBS)
 
 ASAN_TEST_EXECUTABLES := $(addprefix $(ASAN_APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_NAMES)))
+
+.PHONY: check-arch-flags print-arch-fp-flags
+print-arch-fp-flags:
+	@echo '$(ARCH_FP_FLAGS)'
+
+check-arch-flags: ## Fail unless the SSE flags follow the compiler's target, not the build machine
+	@CC='$(CC)' EXTRA_CFLAGS='$(EXTRA_CFLAGS)' MAKE='$(MAKE_COMMAND)' tools/check-arch-flags.sh
 
 # The ASan tree is built with its own flags (-O1 and the instrumentation), and
 # with -Werror a warning that only those flags raise fails test-asan while
