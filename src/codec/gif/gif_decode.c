@@ -109,13 +109,10 @@ GIMG_NODISCARD GIMG_Result gimg_gif_expand_lzw(const gimg_gif_frame_t * frame,
     return set == GCOMP_ERR_MEMORY ? GIMG_ERR_OOM : GIMG_ERR_INTERNAL;
   }
 
-  // The scratch buffer is one byte longer than the pixels asked for, for two
-  // separate reasons.  A GIF may carry more codes than the image has pixels,
-  // and the extra byte is what makes that visible as a length rather than
-  // being silently truncated to a correct-looking count.  It is also what the
-  // LZW method needs: handed a buffer of exactly the output size it returns
-  // GCOMP_ERR_LIMIT even though the data fits, which zlib, deflate, rle and
-  // zstd in the same library do not do.
+  // The scratch buffer is one byte longer than the pixels asked for.  A GIF
+  // may carry more codes than the image has pixels, and the extra byte is what
+  // makes that visible as a length rather than being silently truncated to a
+  // correct-looking count.
   size_t capacity = 0;
   if (!gcu_safe_add_size(pixels, 1u, &capacity)) {
     gcomp_options_destroy(opts);
