@@ -687,7 +687,7 @@ GIMG_API void gimg_color_transform_options_init_srgb(
  * @a options->dest that is the caller's mistake, GIMG_ERR_INVALID. The source
  * raster cannot hold one: ::gimg_raster_set_color_info refuses it with
  * GIMG_ERR_INVALID and the decoders leave it out of what they load, with a
- * recovery (\ref api_options_color_info). The transform checks the source
+ * recovery (\ref api_options_color_info "Color info"). The transform checks the source
  * again as defence, and finding one there is GIMG_ERR_INTERNAL (it was
  * GIMG_ERR_INVALID until the setter judged descriptions, 2026-11-30). Until
  * 2026-11 these were GIMG_ERR_UNSUPPORTED, a damaged profile

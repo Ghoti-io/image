@@ -223,7 +223,8 @@ typedef struct {
    * JPEG frame, the token partition of a VP8 frame, numbered from 0 in the
    * order the file lists them; or GIMG_DIAG_NO_INDEX when the item has no
    * such parts or the diagnostic is about the whole item.  What a part is
-   * for each codec is in \ref api_options_decode_diagnostics. */
+   * for each codec is in \ref api_options_decode_diagnostics
+   * "What a decode or a load recovers from". */
   uint32_t part_index;
   /** For a load's or a decode's recovery, the GIMG_Diag_Cause it was from:
    * the warning a lenient call appends and the error a strict call leaves

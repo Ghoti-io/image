@@ -1,11 +1,13 @@
 @page format_bmp BMP
+<a id="md_documentation_2formats_2bmp"></a>
+<a id="md_libs_2image_2documentation_2formats_2bmp"></a>
 
 # BMP
 
 What this codec implements of the Windows and OS/2 device-independent bitmap,
 where it deliberately differs from other decoders, and how each claim was
 checked. The library's format index is the
-\ref image_format_references "format and specification references".
+[format and specification references](formats.md).
 
 BMP has no ISO or W3C standard. What exists is Microsoft's documentation of
 the GDI structures a `.bmp` file is a serialization of, plus the OS/2
@@ -186,7 +188,7 @@ the same either way. At load, each is a `GIMG_DIAG_WARNING` in the
 diagnostics passed to `gimg_doc_load()`, and `GIMG_Load_Options.strict`
 refuses the load at the first damage, or the first recovery when there is
 none, with the result its `cause` names (see
-@ref api_options_decode_diagnostics): a V4 gamma outside 0.01 to 100 (16.16
+[API options, "What a decode or a load recovers from"](../api-options.md)): a V4 gamma outside 0.01 to 100 (16.16
 fixed point allows it) and a profile whose curve exponent is outside that
 range are `GIMG_ERR_UNSUPPORTED`; an embedded profile past the built-in size
 guard, and a resolved one past the limits, are `GIMG_ERR_LIMIT`; the rest is
@@ -200,9 +202,9 @@ damage, `GIMG_ERR_CORRUPT`. All carry codec `bmp`, `item_index`
 | Load | A Huffman 1D run past the end of its line | The pixel data, plus the byte the run ends in | Clipped |
 | Load | An embedded profile outside the file, implausibly large or unreadable; a linked profile's path too long, outside the file, unreadable or empty | Where the header says it is | The image is untagged |
 | Load | A profile from `icc_resolver` above the codec's ceiling or `max_metadata_size` | 0 | The image is untagged |
-| Load | An embedded profile, or the bytes `icc_resolver` returned, that is not a profile, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see @ref api_options_color_info) | Where the header says it is; 0 for the resolver's | The image is untagged; a linked path stays reported. The codec keeps no raw copy of a profile, so a BMP save does not write the bytes back. Until 2026-11 these were attached |
+| Load | An embedded profile, or the bytes `icc_resolver` returned, that is not a profile, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see [API options, "Color info"](../api-options.md)) | Where the header says it is; 0 for the resolver's | The image is untagged; a linked path stays reported. The codec keeps no raw copy of a profile, so a BMP save does not write the bytes back. Until 2026-11 these were attached |
 | Load | bV4Endpoints with a y of zero, or three on one line | The endpoints, 60 bytes into the DIB header | The primaries are left out; the gamma is kept. Until 2026-11 they were kept |
-| Load | A bV4Gamma outside 0.01 to 100, the exponents a transfer curve is applied with (see @ref api_options_color_info) | The gamma, 96 bytes into the DIB header | The gamma is left out; the endpoints are kept. Until 2026-11 any gamma above zero was kept, up to the field's 65535 |
+| Load | A bV4Gamma outside 0.01 to 100, the exponents a transfer curve is applied with (see [API options, "Color info"](../api-options.md)) | The gamma, 96 bytes into the DIB header | The gamma is left out; the endpoints are kept. Until 2026-11 any gamma above zero was kept, up to the field's 65535 |
 
 Short uncompressed pixel data is not a recovery: it is refused at load with
 `GIMG_ERR_CORRUPT`. A `BI_JPEG` or `BI_PNG` payload's own load and decode
@@ -256,7 +258,7 @@ The form follows the raster and the caller's options, in this order:
   than that stays true color: reducing them would be an image-processing
   decision and not a codec's. It has an explicit route, the same shape as the
   CMYK one below: `gimg_ops_quantize()` reduces the colors on request
-  (\ref module_palette "Palettes and colour reduction") and the result takes
+  ([Palettes and colour reduction](../modules/palette.md)) and the result takes
   the indexed path above with no option changed. Transparency rules the palette out whatever the
   color count, because a BMP palette has no alpha.
 - **Compression.** `GIMG_Save_Options.bmp_rle` defaults to
@@ -332,7 +334,7 @@ dropped, since a profile needs both; it used to be written as `LCS_sRGB`,
 stating primaries the raster never had.
 
 **What cannot be stated is reported** under the ICC profile row of the save
-report (@ref api_options_save_loss): *"Color description dropped: a BMP states
+report ([API options, "What a save could not carry"](../api-options.md)): *"Color description dropped: a BMP states
 color as LCS_sRGB, as calibrated endpoints with no white point and a
 power-curve gamma, or as an embedded ICC profile, and none of these could state
 all the raster says"* - a white point the primaries do not name (the endpoints
@@ -372,8 +374,8 @@ they state no resolution.
 Until this was written the writer emitted only a 40- or 56-byte header, so a
 BMP loaded and saved as a BMP lost the color it arrived with - the one
 conversion of the three that did not keep it. A profile also reaches a PNG
-saved from the same document (\ref format_png "PNG"'s *Color on save*) and a
-JPEG (\ref format_jpeg "JPEG"'s *Color on save*). A calibrated V4 header
+saved from the same document ([PNG](png.md)'s *Color on save*) and a
+JPEG ([JPEG](jpeg.md)'s *Color on save*). A calibrated V4 header
 states a gamut and a gamma while carrying no profile at all; that reaches a
 PNG as `cHRM` and `gAMA`, and a JPEG as a profile synthesized to say it, since
 APP2 is the only place a JPEG can. Pillow and GdkPixbuf both read the V4 and
@@ -400,7 +402,7 @@ adding or restricting features.
 | **64 bits per pixel** | `BI_RGB` only, BGRA of s2.13 fixed point in linear light; each sample goes through the sRGB transfer function to reach the 8-bit raster | Microsoft publishes no specification for it; what is implemented is what bmplib and GIMP agree on, pinned by `q/rgba64.bmp` and `bmp_4x1_rgba64.bmp`. Any compression other than `BI_RGB` at 64bpp &rarr; `GIMG_ERR_CORRUPT`: no channel mask can describe a sample that is not an integer. Samples outside 0.0 to 1.0, which s2.13 can hold, clamp |
 | **Color** | V4: `LCS_sRGB`, `LCS_WINDOWS_COLOR_SPACE`, `LCS_CALIBRATED_RGB` endpoints and gammas. V5: `bV5Intent`, `PROFILE_EMBEDDED`, and `PROFILE_LINKED` as a reported path | `PROFILE_LINKED` names a file, which is never opened here: the path is reported as `icc_linked_path` and a caller's `icc_resolver` may supply the bytes, which are then held to the same ceiling an embedded profile is. A path longer than 4096 bytes is not a path and is ignored. Endpoints are kept as the chromaticities they state, named or not; three gammas that disagree leave the transfer unknown rather than approximated. A profile running past the end of the file, or exceeding `max_memory`, yields no profile rather than no image |
 | **Resolution** | `biXPelsPerMeter` / `biYPelsPerMeter` read into and written from the document's common metadata | Both axes must be stated: one alone describes a pixel's shape rather than its size. A negative value reads as "not stated". A negative field or one axis alone is a load warning, and refused under strict |
-| **Metadata not carried** | Only the resolution (`biXPelsPerMeter`) and the colour space with an embedded profile (up to 4 MiB; a larger profile is left out and reported), under the policies that keep common metadata | Exif, XMP, comments, text, the description, a loop count, frame delays and every item after the first have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). A `BI_JPEG` or `BI_PNG` wrapper is saved from a bare raster, so it carries no resolution and that is reported too |
+| **Metadata not carried** | Only the resolution (`biXPelsPerMeter`) and the colour space with an embedded profile (up to 4 MiB; a larger profile is left out and reported), under the policies that keep common metadata | Exif, XMP, comments, text, the description, a loop count, frame delays and every item after the first have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped ([API options, "What a save could not carry"](../api-options.md)). A `BI_JPEG` or `BI_PNG` wrapper is saved from a bare raster, so it carries no resolution and that is reported too |
 | **Document shape** | One item, decoded to `GIMG_PIXEL_RGBA8`; an OS/2 `BA` container is as many items as it holds entries | A plain BMP holds a single image, so an item index above 0 &rarr; `GIMG_ERR_UNSUPPORTED`. The `BA` exception is real: its entries are one picture rendered for different displays, and which to use is the caller's choice, not this codec's |
 | **`BA` bitmap array** | The `'BA'` chain is walked and each entry loaded as the ordinary bitmap it is, through the same re-entry a `BI_JPEG` wrapper uses | An entry's `bfOffBits` counts from the start of the *container*, not the entry. The chain must advance: an `offNext` at or before the header holding it &rarr; `GIMG_ERR_CORRUPT`, which is also what makes a cycle impossible. At most 64 entries, and a container needs a sized stream since the chain is walked by absolute offset |
 | **Limits** | `max_decoded_pixels` at load and at decode, `max_memory` on the pixel buffer and on an embedded ICC profile | Exceeded &rarr; `GIMG_ERR_LIMIT`, before the allocation rather than after |
@@ -583,7 +585,7 @@ reconstruct one.
   `BI_JPEG` and `BI_PNG` wrapper, and every V4 or V5 color field was refused
   or skipped.
 
-@anchor format_bmp_gaps
+<a id="format_bmp_gaps"></a>
 
 ## Not implemented
 
@@ -604,4 +606,4 @@ Nothing the format defines is left unimplemented.
 
 ---
 
-Back to \ref image_format_references "Format and specification references".
+Back to [Format and specification references](formats.md).

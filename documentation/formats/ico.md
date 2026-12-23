@@ -1,10 +1,12 @@
 @page format_ico ICO and CUR
+<a id="md_documentation_2formats_2ico"></a>
+<a id="md_libs_2image_2documentation_2formats_2ico"></a>
 
 # ICO and CUR
 
 One codec named `"ico"` reads and writes both Windows Icon (`type = 1`) and
 Cursor (`type = 2`) files. The claims below are checked; see
-\ref image_format_references "Format and specification references".
+[Format and specification references](formats.md).
 
 ## Normative references
 
@@ -123,7 +125,7 @@ default options.
 
 **Colour.** An icon's colour is its payload's: a DIB entry is a
 `BITMAPINFOHEADER`, which says nothing of colour, and a PNG entry states it as
-\ref format_png "PNG"'s *Color on save* does (`sRGB`, `cHRM` and `gAMA`,
+[PNG](png.md)'s *Color on save* does (`sRGB`, `cHRM` and `gAMA`,
 `cICP`, `iCCP`), reporting what it cannot. So under `GIMG_ICO_PAYLOAD_AUTO` a
 raster that states its colour is written as a PNG entry, where it is carried;
 until 2026-11-30 a small opaque one was a DIB entry, its profile reported
@@ -142,7 +144,7 @@ whose hotspots are all (0, 0).
 An icon holds pictures and nothing else: the metadata kinds, the loop count and
 the frame delays have no place, an item whose role is a thumbnail or a level is
 skipped, and a save with `GIMG_Save_Report.diagnostics` set names each one
-(@ref api_options_save_loss). The hotspot is written, which is what makes the
+([API options, "What a save could not carry"](../api-options.md)). The hotspot is written, which is what makes the
 file a cursor.
 
 ## Compliance checklist

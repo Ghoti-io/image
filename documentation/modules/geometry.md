@@ -1,4 +1,6 @@
 @page module_geometry Geometry
+<a id="md_documentation_2modules_2geometry"></a>
+<a id="md_libs_2image_2documentation_2modules_2geometry"></a>
 
 # Geometry
 
@@ -31,7 +33,7 @@ refusal worth spelling out. The average of two palette indices is not a
 palette index - index 3 and index 7 average to index 5, which names an
 unrelated colour. Resize the colour form and call `gimg_ops_quantize()`
 afterwards, which is where the decision about which colours to keep already
-lives (\ref module_palette "Palettes and colour reduction").
+lives ([Palettes and colour reduction](palette.md)).
 
 ## Resizing
 
@@ -234,7 +236,7 @@ integer centre and none anywhere else.
 - **Resampling to square pixels.** `gimg_ops_resize()` is now the tool for it,
   but no codec applies a pixel aspect ratio on the caller's behalf - GIF's
   ratio is still read, reported and written without being acted on. Applying
-  it is a decision about the picture; see \ref format_gif "GIF".
+  it is a decision about the picture; see [GIF](../formats/gif.md).
 - **Arbitrary-angle rotation.** Only the quarter turns, which need no
   resampling. A general rotation needs a decision about what fills the corners
   and what happens to the bounding box, and neither has an obvious answer.
@@ -244,4 +246,4 @@ integer centre and none anywhere else.
 
 ---
 
-Back to \ref image_modules "Modules".
+Back to [Modules](modules.md).

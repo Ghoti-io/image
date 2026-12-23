@@ -1,4 +1,6 @@
 @page format_webp WebP
+<a id="md_documentation_2formats_2webp"></a>
+<a id="md_libs_2image_2documentation_2formats_2webp"></a>
 
 # WebP
 
@@ -10,7 +12,7 @@ duration, dispose and blend; decode returns the composited canvas),
 **VP8L lossless encode**, a **VP8 lossy encode** (Intra16 or 4×4
 predictors, a coefficient trellis, a finer segment, and an alpha plane;
 see Save and `make webp-rd`), and **animation encode** (each item is the
-canvas; the file stores the changed rectangle as a keyframe). See \ref image_format_references "Formats".
+canvas; the file stores the changed rectangle as a keyframe). See [Formats](formats.md).
 
 Claims below are checked. The structure gate is `webpinfo` (committed
 fixtures under `tests/data/webp/` plus outside corpora from
@@ -77,7 +79,7 @@ Codec-owned allocations use the codec's allocator (default when NULL).
   given another description is reported. Until 2026-12-01 the old profile was
   written whatever the raster said. A ColorSpace tag in the `EXIF` chunk is
   restated with it, 1 for sRGB and 0xFFFF otherwise, as a JPEG save does
-  (@ref format_jpeg "JPEG", *Color on save*). An `ICCP` payload
+  ([JPEG](jpeg.md), *Color on save*). An `ICCP` payload
   that is not a usable profile is put on no raster (see the recovery table)
   and still stays in the raw block, as the file held it: the raw block is the
   chunk, and does not say its bytes are a profile.
@@ -439,7 +441,7 @@ one-axis bar is unable to see.
 | Chunks | every RIFF chunk's declared payload bounded by `max_chunk_size`, nested `ANMF` bitstreams included | over the cap → `GIMG_ERR_LIMIT`; declared past the RIFF end → `GIMG_ERR_CORRUPT` |
 | Metadata | `ICCP`/`EXIF`/`XMP ` on the document, each bounded by `max_metadata_size` | over the caller's cap → `GIMG_ERR_LIMIT`; past the built-in 4 MiB guard → dropped with a warning, because an oversized profile says nothing about whether the picture decodes |
 | Metadata on save | `GIMG_META_STRIP_GPS` removes the GPS directory from `EXIF` and leaves `XMP ` out (it can carry a location and is not parsed); `GIMG_META_NORMALIZE_EXIF` rewrites `EXIF` | Exif the library cannot parse under either policy fails the save rather than passing through |
-| Metadata not carried | `EXIF` is written from the raw block under the format id `"webp"` only; `XMP ` from that block, or, when the document has none, from the packet `gimg_meta_raw_xmp()` gives (a JPEG's main and extended XMP joined, a PNG's or a TIFF's packet); `ICCP` from the raw block, the raster's profile, or a profile built for the color model the raster states without one (`gimg_color_icc_synthesize()`, as a JPEG's is: read back and used only when it states the raster's model; until 2026-11-30 such a model was left out in silence) | Exif that arrived in another format, the resolution, the description, comments and text have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). A loop count or frame delays on a one-item document are dropped, and an item's thumbnail or alternate role becomes an animation frame. The decoder puts a file's profile on the raster as well as leaving it in the `ICCP` block, so a loaded WebP saved as another format carries it; `GIMG_META_KEEP_COMMON_ONLY` writes the `ICCP` from the raster (its profile, or one built for its model) and no other block, as every writer keeps color under that policy (until 2026-11-30 this writer alone wrote none under it, and reported the profile or the model as dropped). A model no profile can be built for (half a model, or a value no profile holds) is reported once, *"Color description dropped: a WebP states color only as an ICCP profile, and none could be built ..."*; libwebp's `webpinfo`, ExifTool, ImageMagick and Pillow read the built profile of an sRGB or Adobe RGB raster. The background color reaches only an animation's `ANIM` chunk; an item's disposal is written in its `ANMF` (dispose-to-previous is refused), and every frame is written without blending, so an item's blend operation is reported dropped. A file past the 4 GiB a RIFF size can state is refused with `GIMG_ERR_LIMIT` |
+| Metadata not carried | `EXIF` is written from the raw block under the format id `"webp"` only; `XMP ` from that block, or, when the document has none, from the packet `gimg_meta_raw_xmp()` gives (a JPEG's main and extended XMP joined, a PNG's or a TIFF's packet); `ICCP` from the raw block, the raster's profile, or a profile built for the color model the raster states without one (`gimg_color_icc_synthesize()`, as a JPEG's is: read back and used only when it states the raster's model; until 2026-11-30 such a model was left out in silence) | Exif that arrived in another format, the resolution, the description, comments and text have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped ([API options, "What a save could not carry"](../api-options.md)). A loop count or frame delays on a one-item document are dropped, and an item's thumbnail or alternate role becomes an animation frame. The decoder puts a file's profile on the raster as well as leaving it in the `ICCP` block, so a loaded WebP saved as another format carries it; `GIMG_META_KEEP_COMMON_ONLY` writes the `ICCP` from the raster (its profile, or one built for its model) and no other block, as every writer keeps color under that policy (until 2026-11-30 this writer alone wrote none under it, and reported the profile or the model as dropped). A model no profile can be built for (half a model, or a value no profile holds) is reported once, *"Color description dropped: a WebP states color only as an ICCP profile, and none could be built ..."*; libwebp's `webpinfo`, ExifTool, ImageMagick and Pillow read the built profile of an sRGB or Adobe RGB raster. The background color reaches only an animation's `ANIM` chunk; an item's disposal is written in its `ANMF` (dispose-to-previous is refused), and every frame is written without blending, so an item's blend operation is reported dropped. A file past the 4 GiB a RIFF size can state is refused with `GIMG_ERR_LIMIT` |
 | VP8L decode | byte-identical to `dwebp -pam` | corrupt bitstream → `GIMG_ERR_CORRUPT` |
 | ALPH plane | byte-identical to `dwebp` alpha | corrupt → `GIMG_ERR_CORRUPT` |
 | VP8 decode | keyframe and, in one sequence, interframe → RGBA, optional ALPH merge, 9-3-3-1 chroma; a keyframe matches `dwebp` | a still interframe → `GIMG_ERR_CORRUPT`; version above 3 → `GIMG_ERR_UNSUPPORTED` |
@@ -455,7 +457,7 @@ when it is set, and `GIMG_Decode_Options.strict` turns it into
 the same either way. At load each is a `GIMG_DIAG_WARNING` in the diagnostics
 passed to `gimg_doc_load()`, and `GIMG_Load_Options.strict` refuses the load
 at the first damage, or the first recovery when there is none, with the
-result its `cause` names (see @ref api_options_decode_diagnostics): a frame
+result its `cause` names (see [API options, "What a decode or a load recovers from"](../api-options.md)): a frame
 duration past 65535 ms, which ANMF's 24 bits allow and an item's delay does
 not hold, is `GIMG_ERR_UNSUPPORTED`; a metadata chunk past the built-in guard
 is left out for the default of `max_metadata_size`, `GIMG_ERR_LIMIT`; the
@@ -470,7 +472,7 @@ chunk's four letters read as a big-endian number (`'ANMF'` is `0x414E4D46`).
 | Load | `ALPH` after a `VP8 ` bitstream, out of the order RFC 9649 section 2.7 requires, in a still image or a frame | The image or frame | The ALPH chunk | Ignored; with `webp_late_alph` = `GIMG_WEBP_LATE_ALPH_APPLY`, applied in a still image whose VP8X declares alpha, and the warning says so |
 | Load | A second `VP8 `, `VP8L` or `ALPH` chunk in a still image | 0 | That chunk | Only the first is used |
 | Load | One to seven bytes at the end of the RIFF payload | none | Where they start | Ignored |
-| Load | An ICCP profile that is not one, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see @ref api_options_color_info) | none | The ICCP payload | Left out of every decoded raster's colour description; kept in the raw blocks, so a WebP save writes it back. Until 2026-11 it was attached |
+| Load | An ICCP profile that is not one, is damaged, or is a matrix/TRC profile whose white, colorants or curve are not usable (see [API options, "Color info"](../api-options.md)) | none | The ICCP payload | Left out of every decoded raster's colour description; kept in the raw blocks, so a WebP save writes it back. Until 2026-11 it was attached |
 
 A partition that runs dry is damage and not the end of a sound stream: every
 lossy file in `tests/data/webp`, from libwebp and from this library's writer,
@@ -595,4 +597,4 @@ left, not a recovery.
 
 ---
 
-Back to \ref image_format_references "Formats".
+Back to [Formats](formats.md).

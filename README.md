@@ -244,7 +244,8 @@ frame by frame.
   written back out. Call `gimg_ops_transform_color()` when you want sRGB.
 - **A save keeps only what the format can hold.** JPEG has no transparency, so
   the alpha channel is dropped, and a BMP gets only the first frame. A
-  `GIMG_Save_Report` tells you about lost metadata and frames.
+  `GIMG_Save_Report` tells you about lost metadata and frames, but not about
+  lost transparency.
 - **Know who owns a raster.** `gimg_item_decode()` and the operations that return
   a new raster give it to you to destroy. `gimg_item_set_raster()` hands yours to
   the document, and `gimg_doc_from_raster()` copies it. A memory stream uses your

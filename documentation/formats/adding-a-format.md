@@ -1,4 +1,6 @@
 @page image_format_adding Adding a format
+<a id="md_documentation_2formats_2adding-a-format"></a>
+<a id="md_libs_2image_2documentation_2formats_2adding-a-format"></a>
 
 # Adding a format
 
@@ -18,7 +20,7 @@ tested for some time, was not mentioned in it at all.
 
 - [ ] `documentation/formats/<format>.md` exists, opens with
       `@page format_<format> <Title>`, and is linked from the table in
-      \ref image_format_references "Format and specification references".
+      [Format and specification references](formats.md).
 - [ ] The specification is **named with its version** and linked. A format
       with no formal standard says so and links what documentation there is;
       where that documentation is silent, the page states what the codec does
@@ -40,7 +42,7 @@ tested for some time, was not mentioned in it at all.
 - [ ] The gaps are listed. Absences are cheap to write down while they are
       fresh and expensive to rediscover.
 - [ ] `documentation/development.md` and the
-      \ref api_options "API options and types" page are updated for any
+      [API options and types](../api-options.md) page are updated for any
       option the format adds.
 - [ ] The parent `README.md` lists the format among the ones with a codec.
 

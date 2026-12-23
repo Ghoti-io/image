@@ -1,15 +1,17 @@
 @page api_options API options
+<a id="md_documentation_2api-options"></a>
+<a id="md_libs_2image_2documentation_2api-options"></a>
 
 
 This page documents the main option structures and enumerations used by the codec load, save, and decode APIs. Header-level documentation is generated from the source; here we summarize behavior and cross-references.
 
 Options belonging to an *operation* rather than to a codec are documented with
 that operation. `GIMG_Resize_Options`, `GIMG_Resample_Filter` and
-`GIMG_Resample_Space` are in \ref module_geometry "Geometry: cropping,
-resizing and compositing", which also says which filter answers which
+`GIMG_Resample_Space` are in [Geometry: cropping, resizing and compositing](modules/geometry.md), which also says which filter answers which
 question and why the default does not change with the scale.
 
-@section api_options_struct_header Initialising options and limits
+<a id="api_options_struct_header"></a>
+## Initialising options and limits
 
 Every options or limits struct a caller fills in and hands to the library -
 **GIMG_Limits**, **GIMG_Load_Options**, **GIMG_Decode_Options**,
@@ -83,7 +85,8 @@ form leaves a field for `-Wmissing-field-initializers` to report.
 - **GIMG_Probe_Result** — Filled by `gimg_probe()`. Contains `format_name` (e.g. `"png"`) and `confidence` (0–100). Used to select the codec for `gimg_doc_load()` or to report format detection. **Lifetime:** `format_name` is valid only until the next call that mutates the codec registry (e.g. `gimg_codec_register()`). Do not store the pointer long-term; copy the string if you need to keep it.
 - **GIMG_Codec** — Opaque codec descriptor. Create stubs with `gimg_codec_create_stub()` or `gimg_codec_create_stub_with_allocator()`, register with `gimg_codec_register()`. Look up by name with `gimg_codec_by_name()`. **Ownership:** a stub is the caller's until `gimg_codec_register()` returns `GIMG_OK`, and the registry then holds it for the life of the process. A stub never registered, or whose registration failed (a name already taken, `GIMG_ERR_OOM`), stays the caller's and is freed with `gimg_codec_destroy()`; that call leaves a registered codec alone, since its pointer may be in use elsewhere.
 
-@subsection api_options_codec_capabilities Codec capabilities (GIMG_CAP_*)
+<a id="api_options_codec_capabilities"></a>
+### Codec capabilities (GIMG_CAP_*)
 
 Codec capability bits (see `ghoti.io/image/codec.h`) form a bitmask returned by `gimg_codec_capabilities()`. They indicate what a codec supports so callers can check before using load/save/decode or format-specific options.
 
@@ -115,7 +118,8 @@ refused - and its writer reports `GIMG_ERR_UNSUPPORTED` for a CMYK raster
 rather than reinterpreting four ink channels as colour. JPEG has no palette:
 T.81 describes none. WebP write is VP8L by default and VP8 when asked; a lossy picture with alpha also writes an `ALPH` chunk. A document of several items is written as an animation; each frame is the rectangle that differs from the canvas already showing.
 
-@section api_options_values Every option value is one its field defines
+<a id="api_options_values"></a>
+## Every option value is one its field defines
 
 **A value outside a field's defined set or documented range is refused with
 `GIMG_ERR_INVALID`, and no value is clamped.** This holds for every field of
@@ -126,7 +130,7 @@ every format, and it is checked before the call does anything else:
 |------|--------------------------------|
 | `gimg_doc_load()` | `GIMG_ERR_INVALID` before a byte is read: no document, nothing appended to the diagnostics. |
 | `gimg_item_decode()`, `gimg_item_ensure_decoded()` | `GIMG_ERR_INVALID` before anything is decoded: no raster, nothing appended to the options' diagnostics. |
-| `gimg_doc_save()` | `GIMG_ERR_INVALID` before any writer runs, with nothing written and one `GIMG_DIAG_ERROR` in `GIMG_Save_Report.diagnostics` whose sentence names the field and says what it holds (see @ref api_options_save_refusals); `codec_name` is the format the save was to. |
+| `gimg_doc_save()` | `GIMG_ERR_INVALID` before any writer runs, with nothing written and one `GIMG_DIAG_ERROR` in `GIMG_Save_Report.diagnostics` whose sentence names the field and says what it holds (see [Why a save was refused](#api_options_save_refusals)); `codec_name` is the format the save was to. |
 
 **Refuse, not clamp, and why.** A value past a field's range is a caller's
 misunderstanding - a quality on a 0-255 scale, a flag set to a count, an enum
@@ -187,7 +191,7 @@ judged.
 **Not checked:** the fields whose every value is defined - `jpeg_restart_interval`,
 `gif_loop_count`, `tiff_rows_per_strip` (a count at least a page's height
 writes the page as one strip), the pointers and the limits (whose header is
-checked, @ref api_options_struct_header).
+checked, [Initialising options and limits](#api_options_struct_header)).
 
 ## Load options
 
@@ -195,28 +199,28 @@ checked, @ref api_options_struct_header).
 
 | Field        | Description |
 |-------------|-------------|
-| `struct_size`, `struct_magic` | The header; set by `GIMG_LOAD_OPTIONS_INIT` or `gimg_load_options_default()` (see @ref api_options_struct_header). |
+| `struct_size`, `struct_magic` | The header; set by `GIMG_LOAD_OPTIONS_INIT` or `gimg_load_options_default()` (see [Initialising options and limits](#api_options_struct_header)). |
 | `limits`    | Pointer to **GIMG_Limits**; `NULL` = the library's defaults, which are finite. Enforced during load and decode (chunk size, decoded pixels, frame count). |
-| `strict` | `0` (default): recover from the load-time damage and the valid content this library cannot hold listed in @ref api_options_decode_diagnostics and succeed, appending a warning for each to the diagnostics passed to `gimg_doc_load()`. `1`: refuse the load with no document and the result the recovery's cause names - `GIMG_ERR_CORRUPT` when the file is damaged anywhere, otherwise `GIMG_ERR_UNSUPPORTED` for a valid file the model cannot hold (or `GIMG_ERR_LIMIT` for a part past a limit's default) - leaving one `GIMG_DIAG_ERROR` that names the first damage, or the first recovery when there is none. Any other value is `GIMG_ERR_INVALID`. The same values and refusal as `GIMG_Decode_Options.strict`, and independent of it (see below). |
+| `strict` | `0` (default): recover from the load-time damage and the valid content this library cannot hold listed in [What a decode or a load recovers from](#api_options_decode_diagnostics) and succeed, appending a warning for each to the diagnostics passed to `gimg_doc_load()`. `1`: refuse the load with no document and the result the recovery's cause names - `GIMG_ERR_CORRUPT` when the file is damaged anywhere, otherwise `GIMG_ERR_UNSUPPORTED` for a valid file the model cannot hold (or `GIMG_ERR_LIMIT` for a part past a limit's default) - leaving one `GIMG_DIAG_ERROR` that names the first damage, or the first recovery when there is none. Any other value is `GIMG_ERR_INVALID`. The same values and refusal as `GIMG_Decode_Options.strict`, and independent of it (see below). |
 | `jpeg_tables` | For JPEG: tables to install before reading an abbreviated stream (T.81 B.4). Ignored by other codecs. |
 | `bmp_rgb32_alpha` | For BMP: what the undefined fourth byte of a 32-bit `BI_RGB` pixel means. `GIMG_BMP_RGB32_ALPHA_IGNORE` (0, default) decodes such an image opaque; `GIMG_BMP_RGB32_ALPHA_HEURISTIC` (1) reads the byte as alpha when any pixel sets it. A file that *declares* its alpha is unaffected either way. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. |
 | `tiff_narrowing` | For TIFF: how a sample of 17 to 32 bits becomes a code of the sixteen-bit raster it is read into. `GIMG_TIFF_NARROW_ROUND` (0, default) takes the code nearest the fraction v / (2^n - 1) the sample states, as TIFF 6.0 defines a sample and as narrower samples are widened; `GIMG_TIFF_NARROW_TRUNCATE` (1) takes the code at or below it, which is ImageMagick's reading of these depths (the two references disagree, so both are offered). Depths of sixteen bits and fewer are not affected. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. Until 2026-11-30 truncation was the only reading. |
 | `webp_late_alph` | For WebP: what becomes of an `ALPH` chunk after the `VP8 ` bitstream it would be the alpha of, which RFC 9649 section 2.7's order does not allow (damage, reported under either value, and refused by a strict load). `GIMG_WEBP_LATE_ALPH_IGNORE` (0, default) ignores it, as dwebp does; `GIMG_WEBP_LATE_ALPH_APPLY` (1) applies it in a still image whose VP8X declares alpha, which is image-rs's reading (the two references disagree there, so both are offered). In a frame, in the simple format and under a VP8X without the alpha flag every reference that reads the file ignores it, and so does this under either value. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. Until 2026-11-30 such an ALPH was applied everywhere, without a report. |
 | `jpeg_duplicate_jfif` | For JPEG: which of several JFIF APP0 segments is the document's. JFIF has one, so a second is damage under either value (reported, refused by a strict load), and every one is kept as a raw block, the document's first and the rest behind it in file order (`gimg_meta_raw_get_at()`). No specification says which a reader takes, and the readers that choose agree: `GIMG_JPEG_DUPLICATE_JFIF_LAST` (0, default) takes the last, which is what djpeg, Pillow and ImageMagick read (ExifTool lists every one); `GIMG_JPEG_DUPLICATE_JFIF_FIRST` (1) takes the first. The document's gives the density and the JFIF thumbnail. A second Exif APP1 is not affected: the first is the document's, as Pillow and ImageMagick read it. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. Until 2026-11-30 a later JFIF APP0 replaced the earlier without a report. |
 | `jpeg_app_after_scan` | For JPEG: what becomes of a JFIF APP0 or Exif APP1 after a scan. Both specifications put theirs directly after SOI, so one after any segment that is not an APP segment is damage (reported, refused by a strict load); before the first scan every reader reads it, and so does this under either value. After a scan the readers part: djpeg and ExifTool read a JFIF one, ExifTool and ImageMagick an Exif one, Pillow neither. `GIMG_JPEG_APP_AFTER_SCAN_READ` (0, default) reads it; `GIMG_JPEG_APP_AFTER_SCAN_IGNORE` (1) leaves it out, as Pillow does. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. Until 2026-11-30 it was read without a report. |
-| `png_duplicate_chunk` | For PNG: which of two copies of a chunk PNG 5.6 allows once is used. A second is damage under either value (reported, refused by a strict load), the other copy is not kept and a save writes one. `GIMG_PNG_DUPLICATE_CHUNK_FIRST` (0, default) takes the first, as libpng and image-rs do; `GIMG_PNG_DUPLICATE_CHUNK_LAST` (1) the last, as Pillow does. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. See \ref format_png "PNG", "Chunks repeated or out of order". |
+| `png_duplicate_chunk` | For PNG: which of two copies of a chunk PNG 5.6 allows once is used. A second is damage under either value (reported, refused by a strict load), the other copy is not kept and a save writes one. `GIMG_PNG_DUPLICATE_CHUNK_FIRST` (0, default) takes the first, as libpng and image-rs do; `GIMG_PNG_DUPLICATE_CHUNK_LAST` (1) the last, as Pillow does. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. See [PNG](formats/png.md), "Chunks repeated or out of order". |
 | `png_misplaced_chunk` | For PNG: what becomes of a chunk outside the place PNG 5.6 gives it. Damage under either value. `GIMG_PNG_MISPLACED_CHUNK_IGNORE` (0, default) ignores it and a save does not write it (libpng); `GIMG_PNG_MISPLACED_CHUNK_APPLY` (1) reads it and a save writes it in its place (Pillow). An eXIf after IDAT is read under both. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. Until 2026-11-30 it was read without a report. |
-| `png_apng_errors` | For PNG: how far an APNG with an error in its animation's chunks is read. Every such error is damage (reported, refused by a strict load). `GIMG_PNG_APNG_ERRORS_STATIC` (0, default) reads the static image (PNG 13.1); `GIMG_PNG_APNG_ERRORS_IGNORE_EXTRA` (1) is as 0 but plays the declared count when there are more frames, as Pillow and image-rs do; `GIMG_PNG_APNG_ERRORS_PLAY` (2) plays what can be played, as ffmpeg does. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. See \ref format_png "PNG". |
+| `png_apng_errors` | For PNG: how far an APNG with an error in its animation's chunks is read. Every such error is damage (reported, refused by a strict load). `GIMG_PNG_APNG_ERRORS_STATIC` (0, default) reads the static image (PNG 13.1); `GIMG_PNG_APNG_ERRORS_IGNORE_EXTRA` (1) is as 0 but plays the declared count when there are more frames, as Pillow and image-rs do; `GIMG_PNG_APNG_ERRORS_PLAY` (2) plays what can be played, as ffmpeg does. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. See [PNG](formats/png.md). |
 | `png_bad_data` | For PNG: image data that does not decode. The load inflates every APNG frame's data to find it. Damage under every value. Rows that are all there under a wrong or missing Adler-32 are not such data: they are read, as damage, under every value (Chrome, image-rs). `GIMG_PNG_BAD_DATA_STATIC` (0, default): an APNG with such a frame is read as its static image (PNG 13.1), and a still image's decode fails. `GIMG_PNG_BAD_DATA_SKIP` (1) leaves the frame out, as ffmpeg does, and with it a frame whose Adler-32 is wrong under all its rows. `GIMG_PNG_BAD_DATA_READ` (2) reads the rows the data gives, in a still image too, the missing rows zero samples (Pillow, ffmpeg). Data that only goes on past the image is ignored under every value. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. |
-| `ico_png_orientation` | For ICO and CUR: whether the orientation a PNG entry's eXIf states is applied. No specification says and the readers differ. `GIMG_ICO_PNG_ORIENTATION_IGNORE` (0, default) decodes the entry as stored (Pillow, Chrome); `GIMG_ICO_PNG_ORIENTATION_APPLY` (1) turns it, a quarter turn swapping width and height (ImageMagick with `-auto-orient`; Firefox for a half turn). Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. See \ref format_ico "ICO". |
+| `ico_png_orientation` | For ICO and CUR: whether the orientation a PNG entry's eXIf states is applied. No specification says and the readers differ. `GIMG_ICO_PNG_ORIENTATION_IGNORE` (0, default) decodes the entry as stored (Pillow, Chrome); `GIMG_ICO_PNG_ORIENTATION_APPLY` (1) turns it, a quarter turn swapping width and height (ImageMagick with `-auto-orient`; Firefox for a half turn). Any other value is `GIMG_ERR_INVALID`, for every format. Ignored by other codecs. See [ICO](formats/ico.md). |
 | `icc_resolver` | Called when a file names an ICC profile rather than carrying one - BMP's `PROFILE_LINKED` is the case. The library never opens the path itself; it hands the path over and takes bytes back, so the decision sits with the code that knows where the image came from. Return `GIMG_OK` with the bytes to attach them, or anything else to leave the image untagged, which is not an error. The bytes are copied before the call returns. Unset (the default) means no profile is resolved and the path is reported as `GCOL_Color_Info.icc_linked_path`. |
 | `icc_resolver_user` | Passed to `icc_resolver` untouched. |
-| `_reserved` | Reserved; zero. Any other byte is `GIMG_ERR_INVALID` (@ref api_options_values). |
+| `_reserved` | Reserved; zero. Any other byte is `GIMG_ERR_INVALID` ([Every option value is one its field defines](#api_options_values)). |
 
 A file held inside another is loaded with the caller's options: a BMP's
 `BI_PNG` or `BI_JPEG` stream and an OS/2 array's entries at the load, an
 icon's payloads at their decode (and at the load when it is strict or has an
-`icc_resolver`; see \ref format_ico "ICO and CUR"). A TIFF's JPEG strips and
+`icc_resolver`; see [ICO and CUR](formats/ico.md)). A TIFF's JPEG strips and
 tiles are coded data of the page, not files: they are decoded under the decode
 options (`strict`, `jpeg_chroma_upsampling`,
 `jpeg_zero_fill_truncated_scans`, `jpeg_hierarchical_unclamped`) and the
@@ -230,17 +234,17 @@ Used by `gimg_doc_load()`.
 
 Every field below is read and honoured, and holds one of the values given for
 it or the save is refused with `GIMG_ERR_INVALID` for every format (see
-@ref api_options_values). The one-line summaries here are a reference;
+[Every option value is one its field defines](#api_options_values)). The one-line summaries here are a reference;
 `codec.h` carries the full reasoning for each, and the format pages say what a
 given option costs in a real file.
 
 | Field | Description |
 |-------|-------------|
-| `struct_size`, `struct_magic` | The header; set by `GIMG_SAVE_OPTIONS_INIT` or `gimg_save_options_default()` (see @ref api_options_struct_header). |
-| `metadata_policy` | **GIMG_Meta_Policy** — which metadata to write (see @ref api_options_meta_policy). |
+| `struct_size`, `struct_magic` | The header; set by `GIMG_SAVE_OPTIONS_INIT` or `gimg_save_options_default()` (see [Initialising options and limits](#api_options_struct_header)). |
+| `metadata_policy` | **GIMG_Meta_Policy** — which metadata to write (see [Metadata policy](#api_options_meta_policy)). |
 | `png_interlaced` | For PNG: `0` = non-interlaced (default), `1` = Adam7 interlaced. |
 | `jpeg_quality` | For JPEG: `1`–`100` (100 = finest). `0` = unspecified, codec default (85). 101 and above are `GIMG_ERR_INVALID` (they were clamped to 100 until 2026-11). Ignored by a lossless frame, which reconstructs exactly. Ignored by other codecs. |
-| `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1` (uncompressed) or `6` (JPEG), the two Exif 2.3 defines for IFD1 (4.6.5). `7`, TIFF TechNote 2's JPEG, is `GIMG_ERR_INVALID`: Exif does not define it for a thumbnail, and ExifTool's `-validate` calls such an IFD1 invalid, so the writer does not make one. A file's own Compression 7 thumbnail is read, as damage, and written back as Compression 6 even untouched (from its own JPEG data where that can be made one complete stream - joined to JPEGTables, with the Huffman tables it was read with supplied, its strips joined at restart markers - so no coefficient changes; else re-encoded), with a "Thumbnail form changed" warning in the save report (@ref api_options_save_loss). Until 2026-11-30 `7` was written, `GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG` named it, and an untouched Compression 7 thumbnail went back as it came. A loaded JPEG's own Exif thumbnail, unchanged, is written as it came unless this or `exif_thumbnail_quality` is set (see @ref format_jpeg "JPEG", Saving thumbnails). |
+| `exif_thumbnail_format` | IFD1 thumbnail compression: `0` = default (6), or `1` (uncompressed) or `6` (JPEG), the two Exif 2.3 defines for IFD1 (4.6.5). `7`, TIFF TechNote 2's JPEG, is `GIMG_ERR_INVALID`: Exif does not define it for a thumbnail, and ExifTool's `-validate` calls such an IFD1 invalid, so the writer does not make one. A file's own Compression 7 thumbnail is read, as damage, and written back as Compression 6 even untouched (from its own JPEG data where that can be made one complete stream - joined to JPEGTables, with the Huffman tables it was read with supplied, its strips joined at restart markers - so no coefficient changes; else re-encoded), with a "Thumbnail form changed" warning in the save report ([What a save could not carry](#api_options_save_loss)). Until 2026-11-30 `7` was written, `GIMG_EXIF_THUMB_FORMAT_TIFF_JPEG` named it, and an untouched Compression 7 thumbnail went back as it came. A loaded JPEG's own Exif thumbnail, unchanged, is written as it came unless this or `exif_thumbnail_quality` is set (see [JPEG](formats/jpeg.md), Saving thumbnails). |
 | `exif_thumbnail_quality` | Thumbnail JPEG quality `1`–`100` when the format is 6; `0` = default (85). |
 
 **JPEG.** Ignored by other codecs.
@@ -287,18 +291,19 @@ given option costs in a real file.
 | `gif_interlace` | For GIF: `0` (default) writes rows top to bottom. `1` writes them in the four-pass interlaced order (89a 20), which lets a reader show a coarse version before the whole file arrives. It changes no pixel. Ignored by other codecs. |
 | `gif_alpha_threshold` | For GIF: what to do with a pixel that is neither fully opaque nor fully transparent. GIF has one bit of transparency (89a 23), so an alpha of 128 cannot be stored, only decided about. `0` (default) refuses such a raster with `GIMG_ERR_UNSUPPORTED` rather than choosing silently; `1`–`255` is a threshold, alpha at or above it becoming opaque. Fully opaque and fully transparent pixels are unaffected. Ignored by other codecs. |
 | `gif_loop_count` | For GIF: how many times a written animation repeats, as the NETSCAPE2.0 Application Extension every decoder reads for this. **An override, not the source** - the count normally comes from `gimg_doc_set_loop_count()`, so a loaded animation keeps what it declared. Non-zero wins; `0` (the default) means the caller did not ask and the document answers. Zero cannot mean "forever" here because it cannot also mean "not set"; say that on the document, which has a spelling for both. A document declaring no count gets no block at all, which browsers play once. Ignored by other codecs. |
-| `ico_payload` | For ICO/CUR: how each entry's image is stored. **GIMG_ICO_PAYLOAD_AUTO** (0, default) writes a PNG when either dimension is greater than 128, when the source has non-trivial alpha, or when its colour info states a profile or a colour model under a `metadata_policy` that keeps colour (a DIB entry has no colour fields; until 2026-11-30 that colour was dropped), and a DIB otherwise. **GIMG_ICO_PAYLOAD_DIB** and **GIMG_ICO_PAYLOAD_PNG** force one kind for every entry; a DIB entry's colour is reported dropped. See \ref format_ico "ICO and CUR". Ignored by other codecs. |
+| `ico_payload` | For ICO/CUR: how each entry's image is stored. **GIMG_ICO_PAYLOAD_AUTO** (0, default) writes a PNG when either dimension is greater than 128, when the source has non-trivial alpha, or when its colour info states a profile or a colour model under a `metadata_policy` that keeps colour (a DIB entry has no colour fields; until 2026-11-30 that colour was dropped), and a DIB otherwise. **GIMG_ICO_PAYLOAD_DIB** and **GIMG_ICO_PAYLOAD_PNG** force one kind for every entry; a DIB entry's colour is reported dropped. See [ICO and CUR](formats/ico.md). Ignored by other codecs. |
 | `webp_lossless` | For WebP: **GIMG_WEBP_COMPRESS_LOSSLESS** (0, default) writes VP8L. **GIMG_WEBP_COMPRESS_LOSSY** writes a VP8 keyframe; a non-opaque picture also writes an `ALPH` chunk, VP8L of the green channel when that is shorter than the raw plane, and the colour stays straight (RGB is zeroed only where alpha is 0). Ignored by other codecs. |
 | `webp_effort` | For WebP: 0–9; 10 and above are `GIMG_ERR_INVALID` (they were clamped to 9 until 2026-11). Lossless: search budget; effort ≥ 1 applies subtract-green. Lossy: the quantizer ladder, coarser at 0. Effort 4 is index 26, the single-segment index `cwebp` writes at quality 75. When `options` is NULL the codec uses 4; a zero in a present struct means effort 0. Ignored by other codecs. |
 | `webp_exact` | For WebP: `1` keeps RGB under fully transparent pixels (libwebp `-exact`). `0` clears them. Until 2026-11 any non-zero value meant 1; now 2 and above are `GIMG_ERR_INVALID`, as for every flag. Ignored by other codecs. |
-| `cmyk_unstated` | For JPEG and TIFF: what a CMYK raster whose `cmyk_polarity` is `GCOL_CMYK_POLARITY_UNKNOWN` holds. **GIMG_CMYK_UNSTATED_NO_INK** (0, default): 0 is no ink, as `GCOL_CMYK_POLARITY_REFLECTION` says; **GIMG_CMYK_UNSTATED_FULL_INK** (1): 0 is full ink, Adobe's JPEG convention, as `GCOL_CMYK_POLARITY_INK` says. Both writers read it the same way, so one raster is one picture in either file (see \ref api_options_color_info, `cmyk_polarity`). A raster that states its polarity is not affected. Any other value is `GIMG_ERR_INVALID`, for every format. Until 2026-11-30 the JPEG writer took an unstated raster to be 0 for full ink and the TIFF writer 0 for no ink. |
+| `cmyk_unstated` | For JPEG and TIFF: what a CMYK raster whose `cmyk_polarity` is `GCOL_CMYK_POLARITY_UNKNOWN` holds. **GIMG_CMYK_UNSTATED_NO_INK** (0, default): 0 is no ink, as `GCOL_CMYK_POLARITY_REFLECTION` says; **GIMG_CMYK_UNSTATED_FULL_INK** (1): 0 is full ink, Adobe's JPEG convention, as `GCOL_CMYK_POLARITY_INK` says. Both writers read it the same way, so one raster is one picture in either file (see [Color info](#api_options_color_info), `cmyk_polarity`). A raster that states its polarity is not affected. Any other value is `GIMG_ERR_INVALID`, for every format. Until 2026-11-30 the JPEG writer took an unstated raster to be 0 for full ink and the TIFF writer 0 for no ink. |
 | `limits` | Resource limits for this save, or NULL. Only `max_memory` is read. NULL uses the limits the document was loaded with, and a document built in memory the defaults; a struct that is present overrides them whole, a zero field being the default and `GIMG_LIMIT_NONE` lifting the cap. A refusal is `GIMG_ERR_LIMIT` with nothing written. See the Limits section below. |
 
 **GIMG_JPEG_Progressive_Config** holds `scan_count` and `scans` (array of **GIMG_JPEG_Progressive_Scan**). Each scan has `Ss`, `Se` (spectral selection, 0–63), `Ah`, `Al` (successive approximation). Caller keeps the array valid for the duration of `gimg_doc_save()`. **When `jpeg_progressive_config` is NULL or `scan_count` is 0:** the encoder uses the default scan script (one DC scan Ss=0, Se=0 then one AC scan Ss=1..63, Ah=0, Al=0). **Custom script:** non-NULL with `scan_count` > 0 uses the given sequence of scans. Initial AC spectral bands (Ah=0, Ss≥1) must not overlap (T.81 Annex G); overlapping [Ss,Se] ranges are rejected with **GIMG_ERR_INVALID**, as is every script the "Why a save was refused" table lists, whenever `jpeg_progressive` is 1 and whatever the format. Refinement passes (Ah>0) are supported: DC refinement (Ss=0, Se=0, Ah>0) and AC refinement (Ah>0 for band Ss..Se) with successive-approximation encoding and optional refinement DHT (Th=2).
 
 Used by `gimg_doc_save()`.
 
-@subsection api_options_meta_policy Metadata policy (GIMG_Meta_Policy)
+<a id="api_options_meta_policy"></a>
+### Metadata policy (GIMG_Meta_Policy)
 
 Controls which ancillary metadata is written on save. Defined in `ghoti.io/image/meta.h`. No silent stripping: the policy is explicit.
 
@@ -311,9 +316,10 @@ Controls which ancillary metadata is written on save. Defined in `ghoti.io/image
 | **GIMG_META_KEEP_RAW_ONLY**  | Emit only ancillary chunks that are *not* known semantic (no iCCP, sRGB, gAMA, cHRM, eXIf, tEXt, zTXt, iTXt), and no unrecognized chunk that is unsafe to copy (PNG 14.2). |
 | **GIMG_META_KEEP_COMMON_ONLY** | Emit only metadata that maps to common metadata (e.g. one color chunk from raster color info; no eXIf or text). Every writer keeps the raster's color under it (a PNG's color chunk, a JPEG's APP2, a WebP's `ICCP`, a TIFF's or BMP's profile or colorimetry, a GIF's ICCRGBG1 extension), and reports what its format cannot state, as under `GIMG_META_PRESERVE_ALL`; the WebP writer wrote no `ICCP` under it until 2026-11-30. |
 
-Format-specific behavior is described on the format's own page: \ref format_png "PNG and APNG" (save metadata policies), \ref format_jpeg "JPEG" (APP segment handling), \ref format_bmp "BMP" (the resolution and an embedded profile are all it has to write, and the policies that drop common metadata drop them).
+Format-specific behavior is described on the format's own page: [PNG and APNG](formats/png.md) (save metadata policies), [JPEG](formats/jpeg.md) (APP segment handling), [BMP](formats/bmp.md) (the resolution and an embedded profile are all it has to write, and the policies that drop common metadata drop them).
 
-@subsection api_options_save_loss What a save could not carry
+<a id="api_options_save_loss"></a>
+### What a save could not carry
 
 Each writer stores what its format has a place for, so a document loaded from
 one format and saved as another meets the difference. The save still returns
@@ -347,7 +353,7 @@ appear.
 | Cursor hotspot | no | no | no | no | no | no | yes |
 | Item roles | thumbnail | no | level | no | no | n/a | n/a |
 | Items | first, and the thumbnails of a JPEG's own Exif, JFIF and JFXX segments (each written back as it came while unchanged, from its raster once changed; a hand-built document's second item as the Exif one) | all | all | all | all | first only | image and alternate |
-| Item metadata (an item's own, see @ref api_options_item_meta) | no | no | each page's | no | no | no | no |
+| Item metadata (an item's own, see [Per-item metadata](#api_options_item_meta)) | no | no | each page's | no | no | no | no |
 | Background color | no | yes (a color the image's bKGD can name) | no | animation | yes (with room in the Global Color Table) | no | no |
 | Pixel aspect ratio | the document's (in the JFIF header, without a resolution) | the document's (without a resolution) | each page's (without a resolution) | no | the document's (16/64 to 270/64) | no | no |
 | Frame disposal | no | animation | no | animation | the writer's own | no | no |
@@ -411,9 +417,15 @@ complete JPEG stream can be made of its strips, it says "it was re-encoded as
 Exif's JPEG". One that can be neither (it was not read) is left out and
 reported under Items ("Items dropped: the Exif thumbnail was in TIFF
 TechNote 2's form ...").
-See @ref format_jpeg "JPEG", Saving thumbnails.
+See [JPEG](formats/jpeg.md), Saving thumbnails.
 
-Three things are deliberately not reported. **Orientation** is applied to the
+**Lost transparency is not reported.** JPEG has no alpha channel, so the JPEG
+writer leaves an RGBA raster's alpha out and stores the color samples as they
+are, a fully transparent pixel's included. The save returns `GIMG_OK` and no
+warning says so. To choose what shows through, composite the picture over a
+background with `gimg_ops_composite()` before saving it.
+
+Two things are deliberately not reported. **Orientation** is applied to the
 pixels when an item is decoded, so no writer has a loss to report; every one
 writes it as 1 or not at all. **GPS** is part of Exif, so it is reported with
 it, and its removal under `GIMG_META_STRIP_GPS` is the policy's.
@@ -432,9 +444,9 @@ CMYK frame, for half a model (a gamut without a transfer function, or
 the reverse, or a white point alone), and so is the part of a description
 no PNG chunk states (a white point alone; an unnamed gamut with a curve that is
 neither a power curve nor named by H.273, when no profile can be built; see
-\ref format_png "PNG"'s *Color on save*), and of what no BMP header states
-(see \ref format_bmp "BMP"'s *Color on save*) or no TIFF tag states (see
-\ref format_tiff "TIFF"), and the model a WebP or a GIF gets no profile for; an Exif block whose ColorSpace could not be restated for a changed description; a damaged JPEG's second
+[PNG](formats/png.md)'s *Color on save*), and of what no BMP header states
+(see [BMP](formats/bmp.md)'s *Color on save*) or no TIFF tag states (see
+[TIFF](formats/tiff.md)), and the model a WebP or a GIF gets no profile for; an Exif block whose ColorSpace could not be restated for a changed description; a damaged JPEG's second
 JFIF APP0 or Exif APP1, kept among the raw blocks, is left out (a JPEG has one
 of each, and the writer writes the document's), reported as format-specific
 metadata and as Exif; a JPEG thumbnail item changed to one no form of its
@@ -447,7 +459,7 @@ any length goes out as a chain of sub-blocks, and a JPEG profile is split
 across APP2 segments (ICC.1 Annex B.4). What cannot be written correctly at all
 is refused, not reported: a raw Exif block larger than one JPEG APP1 segment
 (`GIMG_ERR_LIMIT`; an XMP packet that large is split into extended XMP, see
-@ref jpeg_extended_xmp "Extended XMP", and refused only when it cannot be), a
+[JPEG, "Extended XMP"](formats/jpeg.md), and refused only when it cannot be), a
 PNG chunk
 longer than 2^31-1 bytes, and a WebP file past the 4 GiB its 32-bit RIFF size
 can state.
@@ -457,7 +469,8 @@ as the PNG, JPEG and TIFF decoders do, and keeps the raw `ICCP` block as well,
 so a loaded WebP saved as any other format carries its profile and a WebP saved
 as WebP writes one `ICCP` chunk.
 
-@subsection api_options_save_refusals Why a save was refused
+<a id="api_options_save_refusals"></a>
+### Why a save was refused
 
 A writer that refuses a raster because its format has no form for it returns
 `GIMG_ERR_UNSUPPORTED` and, when `GIMG_Save_Report.diagnostics` is set,
@@ -471,7 +484,7 @@ inks come back as inks - or refuses it with one of these. The one reading a
 save adds is JPEG's for channels that state no meaning at all: one, three and
 four such components come back as gray, RGB and Adobe CMYK, the meanings
 those counts carry by convention, with the samples unchanged (see
-\ref format_jpeg "JPEG"). The refusals that say why:
+[JPEG](formats/jpeg.md)). The refusals that say why:
 
 | Writer | Refused | Why |
 |--------|---------|-----|
@@ -485,7 +498,7 @@ those counts carry by convention, with the samples unchanged (see
 
 A save refused for its options does the same: it writes nothing and appends
 one `GIMG_DIAG_ERROR` whose sentence names the option and the value or the
-pair. There are two kinds (see @ref api_options_values).
+pair. There are two kinds (see [Every option value is one its field defines](#api_options_values)).
 
 **A value its field does not define** is `GIMG_ERR_INVALID`, refused by
 `gimg_doc_save()` before any writer runs, for every format - `codec_name` is
@@ -537,20 +550,20 @@ otherwise. The ICO and WebP writers have none.
 
 | Field     | Description |
 |-----------|-------------|
-| `struct_size`, `struct_magic` | The header; set by `GIMG_DECODE_OPTIONS_INIT` or `gimg_decode_options_default()` (see @ref api_options_struct_header). |
+| `struct_size`, `struct_magic` | The header; set by `GIMG_DECODE_OPTIONS_INIT` or `gimg_decode_options_default()` (see [Initialising options and limits](#api_options_struct_header)). |
 | `limits`  | Pointer to **GIMG_Limits**; `NULL` = use defaults. Enforced during decode (e.g. max decoded pixels). |
 | `jpeg_chroma_upsampling` | JPEG only: chroma upsampling for 4:2:0/4:2:2. **GIMG_JPEG_CHROMA_UPSAMPLE_DEFAULT** (0) = FANCY; **GIMG_JPEG_CHROMA_UPSAMPLE_FANCY** (1) = triangle filter; **GIMG_JPEG_CHROMA_UPSAMPLE_SIMPLE** (2) = box/replicate. SIMPLE deliberately does not live at zero, so that a default struct and a NULL pointer select the same filter. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored for non-JPEG. |
 | `jpeg_precision` | JPEG decode-to precision: `0` = use file precision (8→GRAY8/RGBA8; 12→GRAY16/RGB16, left-justified); `8`, `12`, or `16` = decode to that bit depth (library conversion when different from file). A *file* precision of 16 does not exist in T.81 and is rejected on load; this option is about the output raster. Any other value is `GIMG_ERR_INVALID` before anything is decoded, for every format (until 2026-11 the JPEG decoder alone refused it, with `GIMG_ERR_UNSUPPORTED`, after decoding the frame). Ignored for non-JPEG. |
-| `gif_background` | GIF only: what goes where no frame has drawn. **GIMG_GIF_BACKGROUND_TRANSPARENT** (0, default) leaves the logical screen empty and clears disposal method 2 to transparent, which is what browsers do; **GIMG_GIF_BACKGROUND_PAINT** paints the colour the Background Color Index names, which is what GIF89a 18 and 23 say. No effect on a file with no Global Color Table, where 89a 18 says the index is to be ignored. The colour is reported by `gimg_doc_background_color()` under either setting. See \ref format_gif "GIF" for why the default is the first, and for why the second still does not reproduce ImageMagick or Pillow. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored for non-GIF. |
-| `strict` | `0` (default): recover from what is listed in @ref api_options_decode_diagnostics and succeed, reporting each recovery as a warning when `diagnostics` is set. `1`: refuse the first of those the decode meets, with no raster and the result its cause names (`GIMG_ERR_CORRUPT` for damage, `GIMG_ERR_UNSUPPORTED` for a valid file the model cannot hold), appending one `GIMG_DIAG_ERROR` that names the recovery it would have made. Overrides `jpeg_zero_fill_truncated_scans`. A load's recoveries are `GIMG_Load_Options.strict`'s. Any other value is `GIMG_ERR_INVALID`. |
+| `gif_background` | GIF only: what goes where no frame has drawn. **GIMG_GIF_BACKGROUND_TRANSPARENT** (0, default) leaves the logical screen empty and clears disposal method 2 to transparent, which is what browsers do; **GIMG_GIF_BACKGROUND_PAINT** paints the colour the Background Color Index names, which is what GIF89a 18 and 23 say. No effect on a file with no Global Color Table, where 89a 18 says the index is to be ignored. The colour is reported by `gimg_doc_background_color()` under either setting. See [GIF](formats/gif.md) for why the default is the first, and for why the second still does not reproduce ImageMagick or Pillow. Any other value is `GIMG_ERR_INVALID`, for every format. Ignored for non-GIF. |
+| `strict` | `0` (default): recover from what is listed in [What a decode or a load recovers from](#api_options_decode_diagnostics) and succeed, reporting each recovery as a warning when `diagnostics` is set. `1`: refuse the first of those the decode meets, with no raster and the result its cause names (`GIMG_ERR_CORRUPT` for damage, `GIMG_ERR_UNSUPPORTED` for a valid file the model cannot hold), appending one `GIMG_DIAG_ERROR` that names the recovery it would have made. Overrides `jpeg_zero_fill_truncated_scans`. A load's recoveries are `GIMG_Load_Options.strict`'s. Any other value is `GIMG_ERR_INVALID`. |
 | `jpeg_zero_fill_truncated_scans` | JPEG only: `1` decodes a progressive or multi-scan frame's scan whose entropy-coded data runs out as though it went on with zero bits, and a bit pattern no Huffman code matches as symbol 0, for the rest of that scan - libjpeg's "premature end of data segment". `0` (default) refuses such a scan unless it runs out inside its last block. Each filled scan is reported as a warning. Not read by single-scan sequential frames, lossless frames or arithmetic scans. Any value other than 0 or 1 is `GIMG_ERR_INVALID`. This was the environment variable `GIMG_JPEG_RECOVER_STUFF_ZERO`, which is no longer read. |
-| `jpeg_requantized` | JPEG, a damaged file only: a component whose quantization table was changed between two of its own scans (T.81 B.2.2 and B.2.4 forbid it; reported, and refused under `strict`). `GIMG_JPEG_REQUANTIZED_FIRST` (0, default) uses the table of its first scan (libjpeg's reading); `GIMG_JPEG_REQUANTIZED_LAST` (1) the table of its last (stb_image, Go image/jpeg, image-rs jpeg-decoder); `GIMG_JPEG_REQUANTIZED_PER_SCAN` (2) dequantizes each scan's part of a coefficient by the table in force at that scan (libavcodec, ffmpeg), at the cost of six bytes a coefficient while such a component decodes. Any other value is `GIMG_ERR_INVALID`. A table changed between the scans of different components is legal and read the same under either. See \ref format_jpeg "JPEG". |
-| `jpeg_hierarchical_unclamped` | JPEG hierarchical sequences only. `0` (default): a non-differential DCT frame is clamped to 0..2^P - 1 before the frames after it are added to it, as T.81 A.3.1 ends its decoding. `1`: it is kept unclamped until the sequence is complete, which is how the ISO reference codec reads and writes these files; its files decode exactly only so where a base frame leaves the sample range. The two differ nowhere else. Any value other than 0 or 1 is `GIMG_ERR_INVALID`. See \ref format_jpeg "JPEG". |
+| `jpeg_requantized` | JPEG, a damaged file only: a component whose quantization table was changed between two of its own scans (T.81 B.2.2 and B.2.4 forbid it; reported, and refused under `strict`). `GIMG_JPEG_REQUANTIZED_FIRST` (0, default) uses the table of its first scan (libjpeg's reading); `GIMG_JPEG_REQUANTIZED_LAST` (1) the table of its last (stb_image, Go image/jpeg, image-rs jpeg-decoder); `GIMG_JPEG_REQUANTIZED_PER_SCAN` (2) dequantizes each scan's part of a coefficient by the table in force at that scan (libavcodec, ffmpeg), at the cost of six bytes a coefficient while such a component decodes. Any other value is `GIMG_ERR_INVALID`. A table changed between the scans of different components is legal and read the same under either. See [JPEG](formats/jpeg.md). |
+| `jpeg_hierarchical_unclamped` | JPEG hierarchical sequences only. `0` (default): a non-differential DCT frame is clamped to 0..2^P - 1 before the frames after it are added to it, as T.81 A.3.1 ends its decoding. `1`: it is kept unclamped until the sequence is complete, which is how the ISO reference codec reads and writes these files; its files decode exactly only so where a base frame leaves the sample range. The two differ nowhere else. Any value other than 0 or 1 is `GIMG_ERR_INVALID`. See [JPEG](formats/jpeg.md). |
 | `anim_keep` | GIF, APNG and animated WebP: the most the canvases a document keeps between decodes (the checkpoints, and the window below) may hold together, as a share of this decode's `max_memory`. **GIMG_ANIM_KEEP_DEFAULT** (0) is a quarter; 1 to 100 (**GIMG_ANIM_KEEP_MAX_PERCENT**) is that percentage, rounded down; with `max_memory` `GIMG_LIMIT_NONE` there is no ceiling; **GIMG_ANIM_KEEP_NONE** (255) keeps none. The canvas the last decode ended on, which a forward walk starts from, is kept whatever this says. A canvas is taken only when the cap has room and given back when the decode then runs out of memory, so this changes speed, never whether a decode succeeds or what it returns. Any other value (101 to 254) is `GIMG_ERR_INVALID`, for every format. Until 2026-11-30 the share was a quarter, fixed. |
 | `anim_backward` | GIF, APNG and animated WebP: how a decode that steps backwards is served. **GIMG_ANIM_BACKWARD_BOUNDED** (0, default): from the latest checkpoint at or below the frame, so no decode draws more than k = ceil(sqrt(N)) frames in any order, and a reverse walk draws about N(k+1)/2. **GIMG_ANIM_BACKWARD_WINDOW**: a decode that draws up from a checkpoint also keeps the canvases between it and its frame (at most k - 1), so a reverse walk draws about 2N frames, for up to twice the checkpoints' memory, within `anim_keep`'s ceiling (a checkpoint has the first claim). The pixels are the same. Any other value is `GIMG_ERR_INVALID`, for every format. |
-| `png_gray_canvas` | APNG: the canvas a grayscale animation (colour type 0, no tRNS) whose frames can leave it transparent is composed on. **GIMG_PNG_GRAY_CANVAS_ALPHA** (0, default): gray with alpha, as the APNG extension's output buffer starts transparent black, so each frame is RGBA with the gray in every colour channel (image-rs's reading; the PNG writer gives it back as colour type 4). **GIMG_PNG_GRAY_CANVAS_OPAQUE** (1): GRAY8 or GRAY16, where those pixels read opaque black (Pillow's reading). The two references disagree, so both are offered. An animation whose frames always cover the canvas is gray under either. Any other value is `GIMG_ERR_INVALID`, for every format. Until 2026-11-30 the opaque canvas was the only reading; see \ref format_png "PNG". |
-| `png_srgb_chrm_gama` | PNG: what cHRM and gAMA say beside an sRGB chunk that is the image's color description (no cICP or iCCP the decoder understands outranks it). **GIMG_PNG_SRGB_CHRM_GAMA_IGNORE** (0, default): nothing - PNG Third Edition 4.3 Table 1 ranks sRGB above both, so the image is sRGB's primaries, white and curve. **GIMG_PNG_SRGB_CHRM_GAMA_APPLY** (1): ImageMagick's reading - a cHRM other than sRGB's own primaries and white replaces the gamut, and a gAMA other than 45455 (the value 11.3.2.5 Table 17 pairs with sRGB) replaces the curve with that power curve; the sRGB chunk states the rest, its rendering intent included. The specification and that reference disagree, so both are offered. A cHRM or gAMA that cannot be used is reported under either, as when nothing outranks it. The `gAMA` and `cHRM` a PNG save writes beside its `sRGB` chunk agree with it, so such a file reads as the whole of sRGB under either value. Any other value is `GIMG_ERR_INVALID`, for every format. See \ref format_png "PNG"'s *Color on load*. |
-| `_reserved` | Reserved; zero. Any other byte is `GIMG_ERR_INVALID` (@ref api_options_values). |
+| `png_gray_canvas` | APNG: the canvas a grayscale animation (colour type 0, no tRNS) whose frames can leave it transparent is composed on. **GIMG_PNG_GRAY_CANVAS_ALPHA** (0, default): gray with alpha, as the APNG extension's output buffer starts transparent black, so each frame is RGBA with the gray in every colour channel (image-rs's reading; the PNG writer gives it back as colour type 4). **GIMG_PNG_GRAY_CANVAS_OPAQUE** (1): GRAY8 or GRAY16, where those pixels read opaque black (Pillow's reading). The two references disagree, so both are offered. An animation whose frames always cover the canvas is gray under either. Any other value is `GIMG_ERR_INVALID`, for every format. Until 2026-11-30 the opaque canvas was the only reading; see [PNG](formats/png.md). |
+| `png_srgb_chrm_gama` | PNG: what cHRM and gAMA say beside an sRGB chunk that is the image's color description (no cICP or iCCP the decoder understands outranks it). **GIMG_PNG_SRGB_CHRM_GAMA_IGNORE** (0, default): nothing - PNG Third Edition 4.3 Table 1 ranks sRGB above both, so the image is sRGB's primaries, white and curve. **GIMG_PNG_SRGB_CHRM_GAMA_APPLY** (1): ImageMagick's reading - a cHRM other than sRGB's own primaries and white replaces the gamut, and a gAMA other than 45455 (the value 11.3.2.5 Table 17 pairs with sRGB) replaces the curve with that power curve; the sRGB chunk states the rest, its rendering intent included. The specification and that reference disagree, so both are offered. A cHRM or gAMA that cannot be used is reported under either, as when nothing outranks it. The `gAMA` and `cHRM` a PNG save writes beside its `sRGB` chunk agree with it, so such a file reads as the whole of sRGB under either value. Any other value is `GIMG_ERR_INVALID`, for every format. See [PNG](formats/png.md)'s *Color on load*. |
+| `_reserved` | Reserved; zero. Any other byte is `GIMG_ERR_INVALID` ([Every option value is one its field defines](#api_options_values)). |
 | `diagnostics` | Pointer to a caller-initialized **GIMG_Diagnostics**, or `NULL`. The decode appends one `GIMG_DIAG_WARNING` per recovery (or, under `strict`, the `GIMG_DIAG_ERROR` of the one refused) and keeps what the list already holds. Asking for it changes no pixel. If the list cannot grow the decode fails with `GIMG_ERR_OOM` and returns no raster. |
 
 Used by `gimg_item_decode()` and `gimg_item_ensure_decoded()`. A default struct
@@ -558,7 +571,8 @@ Used by `gimg_item_decode()` and `gimg_item_ensure_decoded()`. A default struct
 that holds no raster, it does so with no options, so that decode recovers and
 reports nothing.
 
-@subsection api_options_decode_diagnostics What a decode or a load recovers from
+<a id="api_options_decode_diagnostics"></a>
+### What a decode or a load recovers from
 
 A decoder that meets damage it has a defined way round, or something a valid
 file may hold and this library's model cannot (and leaves out), recovers, and
@@ -610,13 +624,13 @@ The recoveries, by codec (each format page has the full table):
 
 | Codec | Decode recoveries |
 |---|---|
-| JPEG | Entropy-coded data that ends inside a scan's last block (the rest is zero), in every kind of scan including a refinement scan's EOB-run length; Huffman-coded data left over after a scan's last block, and arithmetic-coded data past the one byte FLUSH may leave after a scan's last decision (not decoded); a scan filled with zeros under `jpeg_zero_fill_truncated_scans`; a restart marker missing or out of turn; a Huffman table 0 or 1 no DHT defined before the scan that reads it (T.81 Annex K's by class and number: DC 0 K.3, DC 1 K.4, AC 0 K.5, AC 1 K.6, in every Huffman frame, whether or not a DHT defines it later); table 2 or 3 defined only after its scan, within its frame (that definition used; never defined, refused); a quantization table defined only after a component's first scan (the definition after it used; never defined, refused), changed between a component's scans (see `jpeg_requantized`), or of 16-bit elements in an 8-bit frame (read as written); a component no scan codes. See \ref format_jpeg "JPEG". |
-| TIFF | A strip or tile that holds fewer rows than its geometry (stored, LZW, Deflate, PackBits, CCITT, ThunderScan, LogLuv, YCbCr: the rows that arrived are kept, the rest are zero); a sparse block with no data; a JPEG strip that decodes smaller than its block; old-style JPEG whose JPEGInterchangeFormat names nothing in the file (the strips are read instead); a separated page's sample outside its DotRange (read as no ink or full ink); and what the JPEG inside a strip recovers from. See \ref format_tiff "TIFF". |
-| PNG, APNG | Image data past the image; every row there under a wrong or missing Adler-32; under `png_bad_data` = `READ`, image data that stops or breaks (zero samples); a palette index past the PLTE entries (opaque black); color chunks that cannot be used and are set aside, the next one in PNG Third Edition 4.3 Table 1's precedence (cICP, iCCP, sRGB, then cHRM and gAMA) speaking instead: cICP with a matrix or range the decoder does not apply (a narrow range is unrepresentable rather than damage), cICP primaries or a transfer the color library has no description for (that half is left unsaid), sRGB intent past 3, an iCCP that is malformed or does not inflate, or whose profile is not usable, a cHRM whose white and primaries are not usable, gAMA of zero or outside 1000 to 10000000 (a gamma outside 0.01 to 100); and, not a recovery but reported as one, an iCCP the decoder finds no memory to inflate into (a strict decode fails with `GIMG_ERR_OOM`; see "Strict loads and decodes" below). See \ref format_png "PNG". |
-| GIF | A colour index past the colour table (the pixel is not drawn), a frame with no colour table at all, LZW data that goes wrong after the frame is full, a background index past the table when painting it. See \ref format_gif "GIF". |
-| WebP | A VP8 partition that runs dry (its missing bytes are read as zeros, within the two the decoder tolerates; a partition shorter than the two bytes the decoder loads first counts those it lacks). See \ref format_webp "WebP". |
-| BMP | Run-length data that ends without an end-of-bitmap marker (the rest is transparent). A run past the edge of its row is what encoders write and is clipped without a report. See \ref format_bmp "BMP". |
-| ICO | A DIB entry with no AND mask (opaque), a 32-bit entry whose alpha is all zero and whose mask is missing or short (made opaque), and what the entry's PNG or DIB payload recovers from. See \ref format_ico "ICO". |
+| JPEG | Entropy-coded data that ends inside a scan's last block (the rest is zero), in every kind of scan including a refinement scan's EOB-run length; Huffman-coded data left over after a scan's last block, and arithmetic-coded data past the one byte FLUSH may leave after a scan's last decision (not decoded); a scan filled with zeros under `jpeg_zero_fill_truncated_scans`; a restart marker missing or out of turn; a Huffman table 0 or 1 no DHT defined before the scan that reads it (T.81 Annex K's by class and number: DC 0 K.3, DC 1 K.4, AC 0 K.5, AC 1 K.6, in every Huffman frame, whether or not a DHT defines it later); table 2 or 3 defined only after its scan, within its frame (that definition used; never defined, refused); a quantization table defined only after a component's first scan (the definition after it used; never defined, refused), changed between a component's scans (see `jpeg_requantized`), or of 16-bit elements in an 8-bit frame (read as written); a component no scan codes. See [JPEG](formats/jpeg.md). |
+| TIFF | A strip or tile that holds fewer rows than its geometry (stored, LZW, Deflate, PackBits, CCITT, ThunderScan, LogLuv, YCbCr: the rows that arrived are kept, the rest are zero); a sparse block with no data; a JPEG strip that decodes smaller than its block; old-style JPEG whose JPEGInterchangeFormat names nothing in the file (the strips are read instead); a separated page's sample outside its DotRange (read as no ink or full ink); and what the JPEG inside a strip recovers from. See [TIFF](formats/tiff.md). |
+| PNG, APNG | Image data past the image; every row there under a wrong or missing Adler-32; under `png_bad_data` = `READ`, image data that stops or breaks (zero samples); a palette index past the PLTE entries (opaque black); color chunks that cannot be used and are set aside, the next one in PNG Third Edition 4.3 Table 1's precedence (cICP, iCCP, sRGB, then cHRM and gAMA) speaking instead: cICP with a matrix or range the decoder does not apply (a narrow range is unrepresentable rather than damage), cICP primaries or a transfer the color library has no description for (that half is left unsaid), sRGB intent past 3, an iCCP that is malformed or does not inflate, or whose profile is not usable, a cHRM whose white and primaries are not usable, gAMA of zero or outside 1000 to 10000000 (a gamma outside 0.01 to 100); and, not a recovery but reported as one, an iCCP the decoder finds no memory to inflate into (a strict decode fails with `GIMG_ERR_OOM`; see "Strict loads and decodes" below). See [PNG](formats/png.md). |
+| GIF | A colour index past the colour table (the pixel is not drawn), a frame with no colour table at all, LZW data that goes wrong after the frame is full, a background index past the table when painting it. See [GIF](formats/gif.md). |
+| WebP | A VP8 partition that runs dry (its missing bytes are read as zeros, within the two the decoder tolerates; a partition shorter than the two bytes the decoder loads first counts those it lacks). See [WebP](formats/webp.md). |
+| BMP | Run-length data that ends without an end-of-bitmap marker (the rest is transparent). A run past the edge of its row is what encoders write and is clipped without a report. See [BMP](formats/bmp.md). |
+| ICO | A DIB entry with no AND mask (opaque), a 32-bit entry whose alpha is all zero and whose mask is missing or short (made opaque), and what the entry's PNG or DIB payload recovers from. See [ICO](formats/ico.md). |
 
 An animation frame is drawn over what the frames before it left, so a decode of
 frame N reports the recoveries in every frame it composes, each under its own
@@ -628,11 +642,11 @@ What a decoder refuses whatever `strict` says - data missing where no recovery
 is defined, a checksum that does not match - is refused either way and reported
 through the result code. A load's own recoveries (a damaged later TIFF
 directory, a chunk set aside, a value out of range replaced; each format page
-lists them) have the same fields. JPEG's load also reports bytes after a DQT or DHT segment's last table and an EXP that no differential frame follows (@ref format_jpeg "JPEG"). PNG's load also recovers from a chunk repeated or out of order (@ref format_png "PNG", "Chunks repeated or out of order").
+lists them) have the same fields. JPEG's load also reports bytes after a DQT or DHT segment's last table and an EXP that no differential frame follows ([JPEG](formats/jpeg.md)). PNG's load also recovers from a chunk repeated or out of order ([PNG](formats/png.md), "Chunks repeated or out of order").
 
 ## Limits (GIMG_Limits)
 
-**GIMG_Limits** (see `ghoti.io/image/stream.h`) is used by load and decode to cap resource use. Initialize with `GIMG_LIMITS_INIT` or `gimg_limits_default()` (see @ref api_options_struct_header). A field set to `0` means the library's default for that field; `GIMG_LIMIT_NONE` means no limit.
+**GIMG_Limits** (see `ghoti.io/image/stream.h`) is used by load and decode to cap resource use. Initialize with `GIMG_LIMITS_INIT` or `gimg_limits_default()` (see [Initialising options and limits](#api_options_struct_header)). A field set to `0` means the library's default for that field; `GIMG_LIMIT_NONE` means no limit.
 
 | Field                  | Read by | Use |
 |------------------------|---------|-----|
@@ -686,8 +700,8 @@ out for want of memory counts as such a decode, so it is drawn again without
 the checkpoints rather than returned untagged while the cache holds them. So
 they never change whether a decode succeeds under a given cap, or what it
 returns. What
-each format holds, at most, is in \ref format_gif "GIF", \ref format_png "PNG"
-and \ref format_webp "WebP".
+each format holds, at most, is in [GIF](formats/gif.md), [PNG](formats/png.md)
+and [WebP](formats/webp.md).
 
 ### Which calls the cap bounds
 
@@ -903,7 +917,7 @@ a writer is handed a raster that already exists, so they are ignored.
 
 `GIMG_Load_Options.strict` and `GIMG_Decode_Options.strict` decide whether the
 recoveries a load or a decode makes are failures; see
-@ref api_options_decode_diagnostics.
+[What a decode or a load recovers from](#api_options_decode_diagnostics).
 
 A part of the file left out because **the memory for it was refused**, or
 because it is past the call's limits, is not a recovery: nothing is wrong with
@@ -927,14 +941,15 @@ strictest and whose third level ("more heuristics") had no defined meaning.
 
 ## Save report
 
-**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see @ref api_options_struct_header); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see @ref api_options_save_loss) - and one, not a loss, when a thumbnail had to be written in another form than it came in - or, from a save a writer refused for something its format cannot hold, the one error that says what (see @ref api_options_save_refusals).
+**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see [Initialising options and limits](#api_options_struct_header)); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see [What a save could not carry](#api_options_save_loss)) - and one, not a loss, when a thumbnail had to be written in another form than it came in - or, from a save a writer refused for something its format cannot hold, the one error that says what (see [Why a save was refused](#api_options_save_refusals)).
 
 ## Result and diagnostics
 
 - **GIMG_Result** — Result codes (e.g. `GIMG_OK`, `GIMG_ERR_FORMAT`, `GIMG_ERR_LIMIT`, `GIMG_ERR_CORRUPT`). See `ghoti.io/image/core.h`.
-- **GIMG_Diagnostics** — List of **GIMG_Diagnostic** items (codec name, offset, chunk/tag id, severity, recommended action, and the item and part concerned - `item_index`, `part_index`, `GIMG_DIAG_NO_INDEX` where they do not apply). Filled by `gimg_doc_load()` (the rules a refused file broke, and the recoveries it made), by `gimg_item_decode()` through `GIMG_Decode_Options.diagnostics` (the recoveries a decode made, see @ref api_options_decode_diagnostics) and by `gimg_doc_save()` through `GIMG_Save_Report.diagnostics` (the metadata a save could not carry). See @ref api_options_decode_diagnostics. **A list is never left short.** A load or a decode that would succeed but could not append a diagnostic (the list's allocator refused to grow it) fails with `GIMG_ERR_OOM` and returns nothing; a save makes room for every metadata-loss warning it could append before its writer runs, so a list that cannot grow refuses the save before a byte is written. A call that fails for its own reason keeps that result, and its list may then lack the reason. Until 2026-11 the loaders dropped such a diagnostic and succeeded. **Lifecycle:** Make the list with `GIMG_DIAGNOSTICS_INIT` or `gimg_diagnostics_default(d)` (see @ref api_options_struct_header); a list made any other way is refused with `GIMG_ERR_INVALID` by every call it is passed to. To grow it through an allocator of your own, set its `allocator` field before the first append (NULL is the default); growth and release use the same one. When done, call `gimg_diagnostics_clear(d)` to free the entries and keep the list usable, or `gimg_diagnostics_destroy(d)` to free them and zero the whole struct, header included, after which it must be initialised again before it is used. Callers must call clear or destroy to avoid leaks.
+- **GIMG_Diagnostics** — List of **GIMG_Diagnostic** items (codec name, offset, chunk/tag id, severity, recommended action, and the item and part concerned - `item_index`, `part_index`, `GIMG_DIAG_NO_INDEX` where they do not apply). Filled by `gimg_doc_load()` (the rules a refused file broke, and the recoveries it made), by `gimg_item_decode()` through `GIMG_Decode_Options.diagnostics` (the recoveries a decode made, see [What a decode or a load recovers from](#api_options_decode_diagnostics)) and by `gimg_doc_save()` through `GIMG_Save_Report.diagnostics` (the metadata a save could not carry). See [What a decode or a load recovers from](#api_options_decode_diagnostics). **A list is never left short.** A load or a decode that would succeed but could not append a diagnostic (the list's allocator refused to grow it) fails with `GIMG_ERR_OOM` and returns nothing; a save makes room for every metadata-loss warning it could append before its writer runs, so a list that cannot grow refuses the save before a byte is written. A call that fails for its own reason keeps that result, and its list may then lack the reason. Until 2026-11 the loaders dropped such a diagnostic and succeeded. **Lifecycle:** Make the list with `GIMG_DIAGNOSTICS_INIT` or `gimg_diagnostics_default(d)` (see [Initialising options and limits](#api_options_struct_header)); a list made any other way is refused with `GIMG_ERR_INVALID` by every call it is passed to. To grow it through an allocator of your own, set its `allocator` field before the first append (NULL is the default); growth and release use the same one. When done, call `gimg_diagnostics_clear(d)` to free the entries and keep the list usable, or `gimg_diagnostics_destroy(d)` to free them and zero the whole struct, header included, after which it must be initialised again before it is used. Callers must call clear or destroy to avoid leaks.
 
-@subsection api_options_diagnostics_functions Diagnostics API (lifecycle)
+<a id="api_options_diagnostics_functions"></a>
+### Diagnostics API (lifecycle)
 
 | Function | Description |
 |----------|-------------|
@@ -943,7 +958,8 @@ strictest and whose third level ("more heuristics") had no defined meaning.
 | `gimg_diagnostics_clear(d)` | Free the entries, set count/capacity to 0. Idempotent if empty. Header and allocator unchanged so append can be used again. A list its initialiser did not make is left untouched. |
 | `gimg_diagnostics_destroy(d)` | Same as clear, then zero the whole struct, header and allocator included. The struct can be discarded, or initialised again to be reused. |
 
-@subsection api_options_error_handling Error handling
+<a id="api_options_error_handling"></a>
+### Error handling
 
 When to return which result code, when to append diagnostics, and how output parameters behave on error.
 
@@ -959,7 +975,7 @@ When to return which result code, when to append diagnostics, and how output par
 | **GIMG_ERR_CORRUPT** | Data is corrupt or invalid for the format (e.g. CRC mismatch, truncated chunk, invalid DEFLATE, invalid filter). Use when the format is correct but the payload is damaged or inconsistent. |
 | **GIMG_ERR_OOM** | Allocation failed. Use when malloc/realloc or allocator callback fails. |
 | **GIMG_ERR_INTERNAL** | The library's own invariant failed: a bug in it. Never a caller's argument, a file's bytes or a limit; no argument a caller can pass produces it. |
-| **GIMG_ERR_INVALID** | A caller-supplied argument is wrong: NULL where a pointer is required, a zero size or one that leaves the object it describes, an index or enum value out of range, an option value its field does not define, two arguments that must agree and do not (rasters of different formats, a stream of the wrong direction), an object in a state the call cannot start from (an item with no raster and nothing coded behind it), or an options, limits, diagnostics or callbacks struct not made by its initialiser (@ref api_options_struct_header). Returned before the call does anything else. Until 2026-11 most of these were GIMG_ERR_INTERNAL. |
+| **GIMG_ERR_INVALID** | A caller-supplied argument is wrong: NULL where a pointer is required, a zero size or one that leaves the object it describes, an index or enum value out of range, an option value its field does not define, two arguments that must agree and do not (rasters of different formats, a stream of the wrong direction), an object in a state the call cannot start from (an item with no raster and nothing coded behind it), or an options, limits, diagnostics or callbacks struct not made by its initialiser ([Initialising options and limits](#api_options_struct_header)). Returned before the call does anything else. Until 2026-11 most of these were GIMG_ERR_INTERNAL. |
 
 Guideline: Prefer the most specific code that fits (e.g. GIMG_ERR_CORRUPT for bad CRC, GIMG_ERR_LIMIT for pixel count overflow) so callers can handle errors appropriately.
 
@@ -1012,7 +1028,8 @@ be handed a mistake that goes unreported:
 
 On any error return, **output (out) parameters** (e.g. `GIMG_Doc ** out_doc`, `GIMG_Raster ** out_raster`) are left **unchanged** unless otherwise documented: the caller’s pointer is not written to, so any previous value remains. The implementation must not leak: if it allocated an object before failing later, it frees that object before returning. Callers should not rely on partial fills; on error they should treat all out parameters as unchanged and not use any partially filled state.
 
-@subsection api_options_animation Animation (item frame API)
+<a id="api_options_animation"></a>
+### Animation (item frame API)
 
 For multi-frame formats (APNG, GIF, WebP), each **GIMG_Item** carries frame
 timing and compositing hints. Defined in `ghoti.io/image/doc.h`:
@@ -1059,7 +1076,7 @@ wants to honour them can:
 - **Pixel aspect ratio:** `gimg_doc_pixel_aspect_ratio()` / `set` / `clear`,
   as a width-over-height ratio; the document's is its first item's, and an
   item may state its own (`gimg_item_pixel_aspect_ratio()`, see
-  \ref api_options_item_meta "Per-item metadata"). This is "is a pixel square", which is not a
+  [Per-item metadata](#api_options_item_meta)). This is "is a pixel square", which is not a
   physical density: GIF states it in its Pixel Aspect Ratio byte and PNG in
   `pHYs` when the unit specifier says "aspect ratio only", and a density from
   either arrives separately through `gimg_meta_common_dpi()`. A ratio of 1/1 is
@@ -1078,11 +1095,13 @@ wants to honour them can:
 
 Codecs that support animation (GIMG_CAP_ANIMATION) set these on load and read them on save.
 
-@subsection api_options_raster_formats_12bit Raster formats (12-bit)
+<a id="api_options_raster_formats_12bit"></a>
+### Raster formats (12-bit)
 
 **GIMG_PIXEL_GRAY12** and **GIMG_PIXEL_RGBA12** (see `ghoti.io/image/raster.h`): 12 bits per channel, stored as **uint16_t per sample** with value in **0..4095** (clamped; no left-shift in the raster). Used for codecs that support 12-bit precision (e.g. JPEG 12-bit). Conversion to/from 8- or 16-bit uses the library bit-depth API (`gimg_bitdepth_*`, `gimg_ops_convert_bit_depth`).
 
-@subsection api_options_raster_formats_float Raster formats (float)
+<a id="api_options_raster_formats_float"></a>
+### Raster formats (float)
 
 **GIMG_PIXEL_RGBAF32** and **GIMG_PIXEL_GRAYF32**: one C `float` per channel, linear light, never clamped - above 1 is brighter than the reference white, below 0 is outside the gamut, and the raster's `GCOL_Color_Info` says what 1 means. They exist for samples no integer can hold. A `GIMG_CHANNEL_FLOAT` format at any width but 32 is refused by `gimg_raster_create()`.
 
@@ -1098,7 +1117,8 @@ What accepts them:
 
 Turning one into an integer raster is a tone-mapping decision, and this library leaves it to the caller. A transform does not make it: a float result keeps values above 1.
 
-@subsection api_options_color_info Color info (GCOL_Color_Info)
+<a id="api_options_color_info"></a>
+### Color info (GCOL_Color_Info)
 
 **GCOL_Color_Info** (see `ghoti.io/image/color.h`) is attached to a raster and describes how to interpret color: the gamut, transfer, rendering intent, optional ICC profile, and (for CMYK rasters) channel polarity. Load and save **describe and carry** colour; they do not remap samples. Remapping is `gimg_ops_transform_color`, which parses `icc_bytes` (or uses stated gamut+transfer) through libs/color. Its refusals keep libs/color's meaning: a destination that does not state a usable space (no profile and no primaries, white and transfer; a CMYK profile with no polarity), or a destination description that cannot be one, is the caller's `GIMG_ERR_INVALID`; `GIMG_ERR_UNSUPPORTED` is kept for what libs/color does not implement (perceptual or saturation intent without the tables) and for a source that states no description, which is refused rather than guessed. Until 2026-11 all of these were `GIMG_ERR_UNSUPPORTED`.
 
@@ -1122,7 +1142,7 @@ A description that cannot be one is the same thing wherever it is judged: a whit
 | `white_luminance` | cd/m² of a full-scale sample, or 0 when unstated. Meaningful when `sample_scale` is absolute. |
 | `intent` | **GCOL_Rendering_Intent** — written into an ICC profile's header and into a BMP V5 header. A value outside the four ICC names is written as perceptual. |
 | `icc_bytes` / `icc_size` | Optional ICC profile; library does not take ownership on the struct. Codecs copy it onto the raster. Carriage leaves it opaque; `gimg_ops_transform_color` parses it when converting samples. |
-| `cmyk_polarity` | **GCOL_CMYK_Polarity** — interpretation of CMYK channel values. Relevant when the raster format is a CMYK one (**GIMG_PIXEL_CMYK8**, **CMYK12**, **CMYK16**). A TIFF separated page whose inks are not CMYK (InkSet 2) decodes to a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink and states `GCOL_CMYK_POLARITY_REFLECTION` there too: every channel is an ink's coverage, 0 for none. A TIFF's DotRange is already applied to such samples, as WhiteIsZero is complemented, so the polarity holds whatever range the file used; see \ref format_tiff "TIFF". |
+| `cmyk_polarity` | **GCOL_CMYK_Polarity** — interpretation of CMYK channel values. Relevant when the raster format is a CMYK one (**GIMG_PIXEL_CMYK8**, **CMYK12**, **CMYK16**). A TIFF separated page whose inks are not CMYK (InkSet 2) decodes to a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink and states `GCOL_CMYK_POLARITY_REFLECTION` there too: every channel is an ink's coverage, 0 for none. A TIFF's DotRange is already applied to such samples, as WhiteIsZero is complemented, so the polarity holds whatever range the file used; see [TIFF](formats/tiff.md). |
 
 ### Naming a gamut
 
@@ -1185,9 +1205,9 @@ back before it is written and is used only when it states the raster's model:
 libs/color writes the sRGB tone curve for BT.709's camera curve, BT.1886, PQ
 and HLG, and until 2026-11-30 such a raster's JPEG said it was sRGB-encoded.
 A model that is stated but gets no profile - any of those, or a gamut
-libs/color builds none for - is reported in the save report (@ref api_options_save_loss), under the ICC profile
+libs/color builds none for - is reported in the save report ([What a save could not carry](#api_options_save_loss)), under the ICC profile
 row; a raster that states no model has nothing to lose and gets no warning. See
-\ref format_jpeg "JPEG"'s *Color on save*.
+[JPEG](formats/jpeg.md)'s *Color on save*.
 
 **GCOL_CMYK_Polarity** (see `ghoti.io/image/color.h`):
 
@@ -1248,7 +1268,8 @@ Setting this together with `jpeg_progressive` or `jpeg_arithmetic` returns
 arithmetic lossless is SOF11, which is not implemented.
 
 
-@subsection api_options_item_meta Per-item metadata
+<a id="api_options_item_meta"></a>
+### Per-item metadata
 
 **A document's metadata is its first item's.** `gimg_doc_meta_common()` and
 `gimg_doc_meta_raw()` are what a caller showing one picture sees, and what a
@@ -1271,14 +1292,13 @@ whatever the document has.
 **Who sets it.** A multi-page TIFF is the one format here whose items each
 carry metadata: every page has its own directory of tags. A later page or
 level whose kept tags are exactly the first page's shares the document's, and
-one that keeps anything else is given metadata of its own (@ref format_tiff
-"TIFF" says which tags are kept). No other reader makes any: a GIF's comments,
+one that keeps anything else is given metadata of its own ([TIFF](formats/tiff.md) says which tags are kept). No other reader makes any: a GIF's comments,
 an APNG's text chunks and a WebP's EXIF and XMP chunks belong to the file, not
 to a frame, and an Exif thumbnail's IFD1 is not kept.
 
 **Who writes it.** The TIFF writer writes each page's. Every other writer
 writes the document's metadata only, so an item's own metadata is reported as
-dropped in the save report (@ref api_options_save_loss, the *Item metadata*
+dropped in the save report ([What a save could not carry](#api_options_save_loss), the *Item metadata*
 row) unless the policy removes it. What a TIFF page cannot carry - another
 format's Exif, InkNames beside a page that is not of inks - is reported under
 its own kind, as for the document's.
@@ -1391,7 +1411,7 @@ The library never opens a file or a socket; it reads from and writes to a
 `gimg_stream_create_callbacks()` wraps anything else: make a
 `GIMG_Stream_Callbacks` with `GIMG_STREAM_CALLBACKS_INIT` or
 `gimg_stream_callbacks_default()` (a struct made any other way is refused with
-`GIMG_ERR_INVALID`, see @ref api_options_struct_header), then fill in a `read`
+`GIMG_ERR_INVALID`, see [Initialising options and limits](#api_options_struct_header)), then fill in a `read`
 (or a `write`) and, if the source can do them, `seek`, `size` and `close`.
 
 A source with no `seek` is read forward only, like a pipe: formats that find

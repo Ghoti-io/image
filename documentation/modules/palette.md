@@ -1,4 +1,6 @@
 @page module_palette Palettes
+<a id="md_documentation_2modules_2palette"></a>
+<a id="md_libs_2image_2documentation_2modules_2palette"></a>
 
 # Palettes
 

@@ -119,7 +119,7 @@ Data flow: **Load** — stream → jpeg_segment (marker + length + payload) → 
 
 ## Error-handling policy
 
-The library uses **GIMG_Result** for all API functions. Policy details (when to return which code, when to append diagnostics, behavior of output parameters on error) are documented in **Error handling** in @ref api_options "API Options and Types".
+The library uses **GIMG_Result** for all API functions. Policy details (when to return which code, when to append diagnostics, behavior of output parameters on error) are documented in **Error handling** in [API Options and Types](api-options.md).
 
 Summary:
 
@@ -288,7 +288,7 @@ Tests under `tests/` include:
 
 **Checklist:** (1) Use the codec allocator for all codec-owned allocations. (2) Enforce **GIMG_Limits** (max_chunk_size, max_decoded_pixels, max_frame_count if applicable). (3) Use `safe_math_internal.h` for size calculations. (4) Set `*out_doc` / `*out_raster` to NULL on error and free any partial state before returning. (5) Never drop a `GIMG_Result`: every function returning one is marked `GIMG_NODISCARD`, and the build is `-Werror`. An allocation refused while copying metadata, a profile or a diagnostic is `GIMG_ERR_OOM` (the call's scope makes it `GIMG_ERR_LIMIT` under a cap), not a smaller document that succeeds; a recovery the format defines is reported, never silent. Report a recovery or a refusal from code that cannot fail on its own account with `gimg_diag_add()`, which marks a diagnostic the list could not take so that the call fails rather than return a short list. See **Codec implementation checklist** below for details and **Codec contract** for the full allocator, limits, diagnostics, and error-cleanup requirements (PNG and JPEG are the reference implementations).
 
-1. **Stub and register:** Create a codec stub (e.g. `gimg_codec_create_stub()` or `gimg_codec_create_stub_with_allocator()`), implement probe (magic bytes / peek), and register with `gimg_codec_register()`. A stub is the caller's until registration succeeds: one that is refused (a name already taken, `GIMG_ERR_OOM`) is freed with `gimg_codec_destroy()`, which leaves a registered codec alone. Probe result `format_name` is used by load/save; document that `format_name` lifetime is only until the next registry-mutating call (see @ref api_options "API Options and Types").
+1. **Stub and register:** Create a codec stub (e.g. `gimg_codec_create_stub()` or `gimg_codec_create_stub_with_allocator()`), implement probe (magic bytes / peek), and register with `gimg_codec_register()`. A stub is the caller's until registration succeeds: one that is refused (a name already taken, `GIMG_ERR_OOM`) is freed with `gimg_codec_destroy()`, which leaves a registered codec alone. Probe result `format_name` is used by load/save; document that `format_name` lifetime is only until the next registry-mutating call (see [API Options and Types](api-options.md)).
 
    **A codec registers itself from a constructor, and a static link will
    throw it away.** `gimg_<format>_register()` is marked
@@ -328,7 +328,7 @@ Tests under `tests/` include:
 
 5. **Tests:** Add decode/encode tests (and round-trip if applicable); use shared test helpers where possible. Add a `tests/data/<format>/` directory with a manifest or generator and a verify script (or equivalent), consistent with PNG and JPEG. Add fuzz coverage for load/decode and, if feasible, save. Ensure limits and failure-path tests cover the new codec. Document round-trip and oracle strategy: at least one round-trip test (save→load→decode) and, if available, an external oracle (e.g. reference decoder) for decode correctness; see the format pages under `documentation/formats/` and tests/data/png/ and tests/data/jpeg/ for reference.
 
-6. **Docs:** Add `documentation/formats/<format>.md` and link it from the table in \ref image_format_references "Format and specification references"; update option docs for format-specific behavior and limits. \ref image_format_adding "Adding a format" is the checklist and the page template.
+6. **Docs:** Add `documentation/formats/<format>.md` and link it from the table in [Format and specification references](formats/formats.md); update option docs for format-specific behavior and limits. [Adding a format](formats/adding-a-format.md) is the checklist and the page template.
 
 ### Where a new format's options go
 
@@ -365,10 +365,10 @@ changes.
 When implementing a new codec (or auditing an existing one), ensure:
 
 - **Allocator:** Use the codec allocator (`codec->allocator`) for all codec-owned allocations (load, decode, save). Document and raster creation use `doc->allocator` (set at load from the codec allocator). Do not use `gimg_allocator_default()` when a codec or document allocator is available; pass the allocator explicitly so tests and embedders can use custom allocators end-to-end.
-- **Limits:** Enforce **GIMG_Limits** at the appropriate points: `max_chunk_size` (or equivalent segment/payload size) before reading large payloads; `max_decoded_pixels` before allocating decode buffers; `max_frame_count` for animated formats. Return **GIMG_ERR_LIMIT** when exceeded; append diagnostics when provided. See @ref api_options "API Options and Types" and the “Limits per codec” subsection in this document.
+- **Limits:** Enforce **GIMG_Limits** at the appropriate points: `max_chunk_size` (or equivalent segment/payload size) before reading large payloads; `max_decoded_pixels` before allocating decode buffers; `max_frame_count` for animated formats. Return **GIMG_ERR_LIMIT** when exceeded; append diagnostics when provided. See [API Options and Types](api-options.md) and the “Limits per codec” subsection in this document.
 - **Safe math:** Use `gimg_safe_pixel_count()` from `safe_math_internal.h`, and the general helpers from `<ghoti.io/cutil/safemath.h>` (`gcu_safe_mul_size()`, `gcu_safe_add_size()`, `gcu_safe_mul_add_size()`), for all size and pixel-count calculations that feed allocations or comparisons to limits. The general ones used to be local `gimg_safe_*` duplicates of the same functions in compress. **Checklist for new codecs:** Validate all length/size fields read from the stream before allocating or indexing; use safe_math for any derived buffer size.
 - **Output parameters and cleanup:** Set `*out_doc` or `*out_raster` to **NULL** before any work in load/decode. On error, free any partially allocated state (e.g. via the codec’s free_doc_state or equivalent) and return without setting the output parameter. The central dispatch in `codec.c` also clears `*out_raster` on decode callback failure.
-- **Spec alignment:** Document implemented parts, conformance scope, and rejected/unsupported features on the format's own page under `documentation/formats/` (see \ref image_format_adding "Adding a format" for the checklist and template; PNG and JPEG are the reference structure).
+- **Spec alignment:** Document implemented parts, conformance scope, and rejected/unsupported features on the format's own page under `documentation/formats/` (see [Adding a format](formats/adding-a-format.md) for the checklist and template; PNG and JPEG are the reference structure).
 
 ### Limits per codec
 
@@ -429,7 +429,7 @@ looking like a debugging facility that works.
 zero-filling a scan whose entropy-coded data runs out, once read from the
 environment variable `GIMG_JPEG_RECOVER_STUFF_ZERO` - is the decode option
 `GIMG_Decode_Options.jpeg_zero_fill_truncated_scans`, reported through the
-decode's diagnostics like every other recovery (see \ref format_jpeg "JPEG").
+decode's diagnostics like every other recovery (see [JPEG](formats/jpeg.md)).
 The library reads no environment variable.
 
 **Other codecs (e.g. PNG):** If adding debug or trace in the future, use
@@ -453,4 +453,4 @@ Build artifacts go to a separate directory (e.g. `build/linux/release-asan/`) so
 
 ## Probe result lifetime
 
-`GIMG_Probe_Result.format_name` is valid only until the next call that mutates the codec registry (e.g. `gimg_codec_register()`). Callers must not store the pointer long-term; copy the string if they need to keep it. See @ref api_options "API Options and Types".
+`GIMG_Probe_Result.format_name` is valid only until the next call that mutates the codec registry (e.g. `gimg_codec_register()`). Callers must not store the pointer long-term; copy the string if they need to keep it. See [API Options and Types](api-options.md).

@@ -349,7 +349,8 @@ typedef struct {
    * 0 (default): where the file breaks a rule the loader has a defined
    * recovery for - bytes before a JPEG marker, a TIFF tag it cannot read, a
    * PNG chunk that does not fit the image, and the rest of the load list in
-   * \ref api_options_decode_diagnostics - it recovers as described there and
+   * \ref api_options_decode_diagnostics
+   * "What a decode or a load recovers from" - it recovers as described there and
    * the load succeeds, appending one GIMG_DIAG_WARNING for each to the
    * diagnostics passed to gimg_doc_load().
    *
@@ -1321,14 +1322,19 @@ typedef struct {
    * frame blending; and one more, not a loss, when a thumbnail had to be
    * written in another form than it came in ("Thumbnail form changed: ...",
    * a JPEG's Exif thumbnail in TIFF TechNote 2's form, which Exif does not
-   * define). @ref api_options_save_loss has the table of what each
+   * define). @ref api_options_save_loss "What a save could not carry"
+   * has the table of what each
    * writer carries, and which limits of a format are reported in the
    * writer's own words. A save that fails appends no warning; a save a
    * writer refuses because the format has no form for what it was given, or
    * for an option value or a pair of options it does not write (the cases
-   * \ref api_options_save_refusals lists), appends one GIMG_DIAG_ERROR
+   * \ref api_options_save_refusals "Why a save was refused" lists), appends one GIMG_DIAG_ERROR
    * saying what, with the writer's codec name, beside the result it returns
    * (GIMG_ERR_UNSUPPORTED for all but the few that section names).
+   *
+   * **Lost transparency is not reported.** The JPEG writer leaves an RGBA
+   * raster's alpha out and stores the color samples as they are, and no
+   * warning says so.
    *
    * A load fills a GIMG_Diagnostics passed to gimg_doc_load() with the rules
    * it found broken and the recoveries it made, and a decode fills
@@ -1376,14 +1382,16 @@ GIMG_API void gimg_save_report_init(
  *   What becomes of the items after it is the format's to say, and they do
  *   not agree. PNG writes them as the frames of an APNG, GIF as the frames
  *   of an animation, and WebP as ANMF frames of the rectangle that
- *   changed; JPEG writes item 1
+ *   changed; TIFF writes each as a page, and a GIMG_ITEM_LEVEL item as a
+ *   reduced-resolution level of its page; ICO writes each GIMG_ITEM_IMAGE and
+ *   GIMG_ITEM_ALTERNATE item as an entry; JPEG writes item 1
  *   as the Exif thumbnail, a JPEG's JFIF and JFXX thumbnails with the APP0
  *   segments that hold them, and ignores the
  *   rest; BMP writes item 0 alone and returns GIMG_OK, because the usual way
  *   to ask for one frame of an animation as a BMP is to hand the whole
  *   animation over, and refusing that would be worse than dropping the frames
- *   the format cannot hold. So saving a document of several items as a BMP is
- *   lossy by design and says so only here.
+ *   the format cannot hold. The save report's diagnostics name the items a
+ *   writer left out (see GIMG_Save_Report).
  * @param stream Destination, opened for output.
  * @param format_name The name of a registered codec, as gimg_codec_name()
  *   reports it: "bmp", "gif", "ico", "jpeg", "png", "tiff" or "webp".
@@ -1600,7 +1608,8 @@ typedef struct {
    * 0 (default): where a decoder meets damage it has a defined way round -
    * entropy-coded data that stops inside the last block of a JPEG scan, a
    * TIFF strip that holds fewer rows than it should, a palette index past the
-   * palette, and the rest of the list in \ref api_options_decode_diagnostics -
+   * palette, and the rest of the list in \ref api_options_decode_diagnostics
+   * "What a decode or a load recovers from" -
    * it recovers as described there and the decode succeeds.  When
    * @ref diagnostics is set, every such recovery appends one
    * GIMG_DIAG_WARNING to it.
@@ -1768,7 +1777,8 @@ typedef struct {
    * refused.  Each names the codec, the item (`item_index`), the part of it
    * (`part_index`: strip, tile, scan, partition), the byte offset in the file
    * where that part starts or where the data ran out, and the chunk, tag or
-   * marker concerned; \ref api_options_decode_diagnostics has the list.
+   * marker concerned; \ref api_options_decode_diagnostics
+   * "What a decode or a load recovers from" has the list.
    * Diagnostics already in the list are kept.  The pixels are the same
    * whether this is set or not.  When the list cannot grow, the decode fails
    * with GIMG_ERR_OOM and returns no raster.

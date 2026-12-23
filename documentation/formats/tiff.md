@@ -1,4 +1,6 @@
 @page format_tiff TIFF
+<a id="md_documentation_2formats_2tiff"></a>
+<a id="md_libs_2image_2documentation_2formats_2tiff"></a>
 
 # TIFF
 
@@ -7,7 +9,7 @@ RGBA and CMYK.
 This page says which parts, how each claim was checked, and - at greater
 length than the other format pages, because the absences outnumber the
 presences today - what is deliberately not here. Back to
-\ref image_format_references "Format and specification references".
+[Format and specification references](formats.md).
 
 ## Normative references
 
@@ -93,7 +95,7 @@ retained-metadata caps) and allocation failures still refuse the whole file.
 **What a load goes on without.** Each of these (and each damaged directory
 above) is refused under `GIMG_Load_Options.strict`, which fails the load at
 the first damage, or at the first of them when there is none, with the result
-its `cause` names (see @ref api_options_decode_diagnostics): damage is
+its `cause` names (see [API options, "What a decode or a load recovers from"](../api-options.md)): damage is
 `GIMG_ERR_CORRUPT`; a pixel aspect ratio whose terms pass 32 bits, and a
 directory in a form this codec does not read, are a valid file the model
 cannot hold, `GIMG_ERR_UNSUPPORTED`; metadata past the built-in size guard
@@ -114,7 +116,7 @@ StoNits, WhitePoint, PrimaryChromaticities or YCbCrSubSampling is read
 use - a y of zero, three primaries on one line, or the two together with no
 inverse, where the primaries go - and an ICCProfile that is not a profile, is
 damaged, or describes nothing usable (left out; see
-@ref api_options_color_info; a Lab page's WhitePoint and a LogLuv page's
+[API options, "Color info"](../api-options.md); a Lab page's WhitePoint and a LogLuv page's
 tags are not judged, as neither is attached), YCbCrCoefficients or ReferenceBlackWhite out of range (their
 defaults used), a YCbCr page whose ImageWidth or ImageLength, or TileWidth
 or TileLength, is not a multiple of the subsampling, which section 21 does
@@ -226,7 +228,7 @@ ImageDescription (270) becomes the description. DocumentName (269), Make
 (271), Model (272), PageName (285), Software (305), DateTime (306), Artist
 (315), HostComputer (316) and Copyright (33432) are kept as raw metadata and
 written back, the same way XMP (700) is; so is InkNames (333), below.
-**Every directory's are kept, as its own** (@ref api_options_item_meta): the
+**Every directory's are kept, as its own** ([API options, "Per-item metadata"](../api-options.md)): the
 first directory's description, resolution, XMP, informational strings and ink
 names are the document's metadata, a later page or level that keeps exactly
 those shares them, and one that keeps anything else - another description, no
@@ -276,14 +278,14 @@ states - a curve that leaves 0 to 1, an absolute scale the table's reader would
 not restore, a gamut or a white with no curve
 beside it (none of the three tags is written), anything on a separated page, where section 20
 uses no TransferFunction - is reported once under the ICC profile row of the
-save report (@ref api_options_save_loss): *"Color description dropped: a TIFF
+save report ([API options, "What a save could not carry"](../api-options.md)): *"Color description dropped: a TIFF
 page states color as an ICC profile ..."*.
 The writer reads raw metadata under the format id `"tiff"` only, so Exif, further
 comments and other formats' blocks are not carried (there is no Exif directory
 to write), and a save with `GIMG_Save_Report.diagnostics` set names each kind
 dropped, along with a loop count or frame delays, a cursor hotspot, and a
 thumbnail or alternate item whose role the page does not keep (only the level
-role is) - see @ref api_options_save_loss.
+role is) - see [API options, "What a save could not carry"](../api-options.md).
 Orientation (274) is applied
 rather than carried. The Exif sub-IFD (34665) is not read: it is an offset
 to another directory, and preserving one by copying bytes would preserve
@@ -455,7 +457,7 @@ the file and `chunk_or_tag_id` 273 (StripOffsets) or 324 (TileOffsets); under
 is refused with `GIMG_ERR_CORRUPT`, each being damage, but for a separated
 sample past its DotRange, which section 16 leaves "application-dependent" in
 a valid file and is refused with `GIMG_ERR_UNSUPPORTED`
-(`GIMG_DIAG_CAUSE_UNREPRESENTABLE`; see @ref api_options_decode_diagnostics).
+(`GIMG_DIAG_CAUSE_UNREPRESENTABLE`; see [API options, "What a decode or a load recovers from"](../api-options.md)).
 The recoveries are:
 
 - a stored, LZW, Deflate or PackBits block, a CCITT block, a ThunderScan block
@@ -598,7 +600,7 @@ default (TIFF's own convention, and how Pillow and ImageMagick hold CMYK), so
 it is written as it stands, and the JPEG writer complements it into Adobe's;
 `GIMG_Save_Options.cmyk_unstated` = `GIMG_CMYK_UNSTATED_FULL_INK` reads it as
 0 for full ink, and this writer then complements it. Either way one raster is
-one picture as TIFF and as JPEG (see \ref api_options_color_info). Until
+one picture as TIFF and as JPEG (see [API options, "Color info"](../api-options.md)). Until
 2026-11-30 each writer took an unstated raster to be its own file's
 convention, and the JPEG writer wrote the negative of this one's picture.
 Refusing it would make every CMYK raster built without colour info
@@ -666,7 +668,7 @@ the fields, and a save with `GIMG_Save_Report.diagnostics` set reports it. The
 reader turns neither form back into a resolution, and reads the ratio back
 (see "Pixel aspect ratio" above).
 
-Five options, all in @ref api_options "API options": `tiff_compression`
+Five options, all in [API options](../api-options.md): `tiff_compression`
 (none, PackBits, LZW or Deflate), `tiff_predictor` (horizontal differencing),
 `tiff_big_endian`, `tiff_rows_per_strip`, and `tiff_bigtiff`. The default is
 an uncompressed little-endian classic TIFF, which is the format's own
@@ -682,7 +684,7 @@ picture. Forcing classic when an offset does not fit returns
 `GIMG_ERR_LIMIT` and writes nothing, with an error in the save report saying
 so. So does every option value the writer refuses: a `tiff_compression`
 above 3, a `tiff_predictor` above 2, Predictor 2 with none or PackBits, and a
-`tiff_bigtiff` above 2 (see @ref api_options_save_refusals).
+`tiff_bigtiff` above 2 (see [API options, "Why a save was refused"](../api-options.md)).
 
 The file is laid out in one pass over a plan rather than written and patched.
 Everything in a TIFF is found by absolute offset, so a writer either computes
@@ -715,7 +717,7 @@ memory was counted nowhere, and a refusal while the LZW options were set was
 | ThunderScan | Compression 32809, four-bit greyscale | Any other depth or sample count &rarr; `GIMG_ERR_CORRUPT`, named |
 | FillOrder | 1 and 2, read by the CCITT decoder | Ignored for every other compression, which is defined on whole bytes; libtiff does the same |
 | T4Options / T6Options | Two-dimensional coding, end-of-line codes present or absent, fill bits | Uncompressed mode (bit 1 of either) &rarr; `GIMG_ERR_UNSUPPORTED`, named |
-| Compression (write) | none, PackBits, LZW, Deflate; Predictor 2 with LZW and Deflate | Predictor 2 with none or PackBits &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report: readers undo it under LZW and Deflate only (see the table of differences from libtiff). A `tiff_compression` above 3 or a `tiff_predictor` above 2 &rarr; `GIMG_ERR_INVALID` for every format, with its own error (see @ref api_options_values) |
+| Compression (write) | none, PackBits, LZW, Deflate; Predictor 2 with LZW and Deflate | Predictor 2 with none or PackBits &rarr; `GIMG_ERR_UNSUPPORTED`, with an error in the save report: readers undo it under LZW and Deflate only (see the table of differences from libtiff). A `tiff_compression` above 3 or a `tiff_predictor` above 2 &rarr; `GIMG_ERR_INVALID` for every format, with its own error (see [API options, "Every option value is one its field defines"](../api-options.md)) |
 | Predictor | Under LZW (5) and Deflate (8, 32946): 1, and 2 (horizontal differencing) at every depth the decoder reads: section 14 defines it for any depth, its worked case being four-bit samples, and the sum wraps at the sample width; under YCbCr at 1x1, where a data unit is one pixel. Under every other compression any value is ignored and the samples are read as stored, as libtiff reads them: 2 and 3 with nothing reported, any value no specification defines with a load warning (tag 317, at its entry); so is an entry that cannot be read (an unknown type, values outside the file, a value past 16 bits), with a warning that says so | Under LZW and Deflate: 3 (Technical Note 3's floating-point predictor) on floating-point samples &rarr; `GIMG_ERR_UNSUPPORTED`, a valid file this codec does not undo; 3 on any other samples, which contradicts the SampleFormat, and any value no specification defines (0, 4 and above) &rarr; `GIMG_ERR_CORRUPT`, damage, named (both were `GIMG_ERR_UNSUPPORTED` until 2026-11-30; libtiff 4.7.0 refuses all of them, measured as a black box); 2 under subsampled YCbCr &rarr; `GIMG_ERR_UNSUPPORTED`, named, because section 14 differences rows of pixels and section 21's data units are not that (see the table of differences from libtiff). Under LZW and Deflate, an entry that cannot be read &rarr; `GIMG_ERR_CORRUPT`, as for any damaged tag that decides how the samples are read. It is judged after the whole directory has been read, since the Compression may come after it, so a refusal the directory makes on its own - another damaged tag that decides how the samples are read, a value past a limit - is the one reported, wherever its entry is, and the warnings of the entries read on the way come first. Under any other compression, a strict load refuses a Predictor no specification defines (not 1, 2 or 3), and one that cannot be read |
 | Photometric | 0, 1, 2, 3, 5 (separated: CMYK8/16 for InkSet 1, a `GIMG_CHANNEL_UNKNOWN` raster of one channel per ink for InkSet 2), 6 (YCbCr, any subsampling up to 4x4; one taller than wide, or with a 3, which section 21 does not allow, with a load warning and refused by a strict load; a 0 or a value past 4 &rarr; `GIMG_ERR_CORRUPT`), 8 (CIELab) and 9 (ICCLab), both as RGBA8; 32844 (LogL) as GRAYF32 and 32845 (LogLuv) as RGBAF32 | 4 (mask), 10 (ITU Lab) and the rest &rarr; `GIMG_ERR_UNSUPPORTED`, named |
 | BitsPerSample | Any depth from 1 to 32. A depth that divides eight exactly - 1, 2, 4, 8 - comes back in an 8-bit raster, where the full-range map is exact; every other depth comes back in a 16-bit one, for the same reason. Lab is the exception: both 8- and 16-bit Lab come back as RGBA8 | Above 32 &rarr; `GIMG_ERR_UNSUPPORTED`; samples that differ from each other are refused as that, separately; a palette above 16 bits, a separated image at a depth other than 8 or 16, and Lab at a depth other than 8 or 16, are each refused by name |

@@ -427,7 +427,7 @@ GIMG_API const GCOL_Color_Info * gimg_raster_color_info_const(
  *
  * **A description that cannot be one is refused**, by the rule every
  * operation reads a raster's description with (see ::gimg_ops_transform_color
- * and \ref api_options_color_info): a chromaticity with y not above zero or
+ * and \ref api_options_color_info "Color info"): a chromaticity with y not above zero or
  * not finite, three primaries on one line, a white on the line through two, a
  * GAMMA or PARAMETRIC exponent outside 0.01 to 100, any number that is not
  * finite, an enum past its values, an `icc_size` with no `icc_bytes` or bytes

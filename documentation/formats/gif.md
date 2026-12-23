@@ -1,11 +1,13 @@
 @page format_gif GIF
+<a id="md_documentation_2formats_2gif"></a>
+<a id="md_libs_2image_2documentation_2formats_2gif"></a>
 
 # GIF
 
 What this codec implements of the Graphics Interchange Format, where it
 deliberately differs from other decoders, and how each claim was checked. The
 library's format index is the
-\ref image_format_references "format and specification references".
+[format and specification references](formats.md).
 
 GIF is one of the few formats here with a single, short, freely available
 specification that says what it means. Nearly everything below cites a section
@@ -159,7 +161,7 @@ Until 2026-11-30 such a frame was written under the first one's profile
 without a word. A GIF read back carries its profile on every frame, so it
 saves again with nothing reported.
 
-**What a GIF cannot carry.** The comment extensions are the only metadata a GIF holds, written from the raw block under the format id `"gif"` (every comment) or from the description. Exif, XMP, the resolution, text fields and the other formats' blocks have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped (@ref api_options_save_loss). The loop count and the frame delays are written for any document. A thumbnail, level or alternate item is written as a frame, which is reported as its role being dropped. The background color and the pixel aspect ratio are written under every policy; a background the Global Color Table has no room for (or no table to hold), and a ratio outside the byte's 16/64 to 270/64, are reported. The writer chooses each frame's disposal for the rectangles it writes, so an item whose own disposal is not the one written is reported, and GIF has no blend operation.
+**What a GIF cannot carry.** The comment extensions are the only metadata a GIF holds, written from the raw block under the format id `"gif"` (every comment) or from the description. Exif, XMP, the resolution, text fields and the other formats' blocks have no place, and a save with `GIMG_Save_Report.diagnostics` set names each kind dropped ([API options, "What a save could not carry"](../api-options.md)). The loop count and the frame delays are written for any document. A thumbnail, level or alternate item is written as a frame, which is reported as its role being dropped. The background color and the pixel aspect ratio are written under every policy; a background the Global Color Table has no room for (or no table to hold), and a ratio outside the byte's 16/64 to 270/64, are reported. The writer chooses each frame's disposal for the rectangles it writes, so an item whose own disposal is not the one written is reported, and GIF has no blend operation.
 
 ### How many times to play
 
@@ -366,7 +368,7 @@ or many".
   which colours to discard is an image-processing decision and not a codec's.
   The PNG writer in this library draws the line in the same place. A caller
   who wants a photograph as a GIF reduces it first with `gimg_ops_quantize()`
-  - see \ref module_palette "Palettes and colour reduction" - which hands back
+  - see [Palettes and colour reduction](../modules/palette.md) - which hands back
   an ordinary raster that this writer then accepts through the path above,
   having been told nothing.
 - **Transparency is the same argument one bit down.** GIF designates a single
@@ -568,7 +570,7 @@ Each of these is reported, when the caller supplies diagnostics, as one
 `GIMG_DIAG_WARNING` with codec `"gif"`, and each fails a decode under
 `GIMG_Decode_Options.strict`, or a load under `GIMG_Load_Options.strict`,
 with the result its `cause` names (see
-@ref api_options_decode_diagnostics): `GIMG_ERR_CORRUPT`, each being damage,
+[API options, "What a decode or a load recovers from"](../api-options.md)): `GIMG_ERR_CORRUPT`, each being damage,
 but for a comment extension past the built-in size guard, which a valid file
 may hold and is left out for the default of `max_metadata_size`
 (`GIMG_DIAG_CAUSE_LIMIT`, `GIMG_ERR_LIMIT`). `chunk_or_tag_id` names the block:
@@ -854,8 +856,7 @@ which is a different kind of thing and does not belong behind a decode flag.
 - The caller has somewhere to do it. `gimg_ops_resize()` exists now, and
   takes the filter as a parameter, so applying the ratio is one call made with
   the filter the caller's situation wants rather than one this codec guessed
-  at. See \ref module_geometry "Geometry: cropping, resizing and
-  compositing".
+  at. See [Geometry: cropping, resizing and compositing](../modules/geometry.md).
 
 Reporting the ratio is what lets a caller do it themselves, at the moment they
 know what they want: a viewer scales its window, a converter scales the raster,
@@ -1153,7 +1154,7 @@ and refused correctly.
   is still refused here, and deliberately: which colours to discard is a
   judgement about the picture, not a fact about the format. It is available
   one call away, in `gimg_ops_quantize()` - see
-  \ref module_palette "Palettes and colour reduction" - which hands back an
+  [Palettes and colour reduction](../modules/palette.md) - which hands back an
   ordinary raster this writer accepts. GIF save needed no change at all for
   that, which was the point of putting it there.
 - **Plain Text rendering** (89a 25). The block is walked past. No decoder in
@@ -1165,7 +1166,7 @@ and refused correctly.
   dimensions out from under everything that assumes `gimg_item_decode()`
   returns the logical screen the file describes. Every other decoder measured
   leaves it alone too. See "The pixel aspect ratio" for the whole argument, and
-  \ref module_geometry "Geometry" for the call.
+  [Geometry](../modules/geometry.md) for the call.
 - **The background colour is not painted by default**, and disposal 2 restores
   to transparent rather than to it. Both are deliberate and both are available:
   `GIMG_Decode_Options.gif_background` = `GIMG_GIF_BACKGROUND_PAINT` gives the
@@ -1176,4 +1177,4 @@ and refused correctly.
 
 ---
 
-Back to the \ref image_format_references "format and specification references".
+Back to the [format and specification references](formats.md).

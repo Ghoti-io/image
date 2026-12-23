@@ -1,12 +1,14 @@
 @page image_functions_index Function index
+<a id="md_documentation_2functions-index"></a>
+<a id="md_libs_2image_2documentation_2functions-index"></a>
 
 
-The complete API reference is generated from the header files. Below is a categorized index of the main public APIs; see the headers and \ref api_options "API Options and Types" for details.
+The complete API reference is generated from the header files. Below is a categorized index of the main public APIs; see the headers and [API Options and Types](api-options.md) for details.
 
 ## Codec (load, save, decode, probe)
 
 - **Registry:** `gimg_codec_create_stub`, `gimg_codec_create_stub_with_allocator`, `gimg_codec_register`, `gimg_codec_destroy`, `gimg_codec_count`, `gimg_codec_by_index`, `gimg_codec_by_name`, `gimg_codec_name`, `gimg_codec_capabilities` — see `ghoti.io/image/codec.h`.
-- **Probe and dispatch:** `gimg_probe`, `gimg_doc_load`, `gimg_doc_save`, `gimg_item_decode`, `gimg_item_ensure_decoded` — see `ghoti.io/image/codec.h`. Options and types (e.g. **GIMG_Load_Options**, **GIMG_Save_Options**, **GIMG_Decode_Options**, **GIMG_Save_Report**) are documented in \ref api_options "API Options and Types".
+- **Probe and dispatch:** `gimg_probe`, `gimg_doc_load`, `gimg_doc_save`, `gimg_item_decode`, `gimg_item_ensure_decoded` — see `ghoti.io/image/codec.h`. Options and types (e.g. **GIMG_Load_Options**, **GIMG_Save_Options**, **GIMG_Decode_Options**, **GIMG_Save_Report**) are documented in [API Options and Types](api-options.md).
 
 ## Document and item
 
@@ -16,13 +18,13 @@ The complete API reference is generated from the header files. Below is a catego
 - **Item pixel aspect ratio:** `gimg_item_pixel_aspect_ratio`, `gimg_item_has_own_pixel_aspect_ratio`, `gimg_item_set_pixel_aspect_ratio`, `gimg_item_clear_pixel_aspect_ratio`, `gimg_item_share_doc_pixel_aspect_ratio` — an item shares the document's ratio or states its own (a ratio, or none), as a TIFF page does; see `ghoti.io/image/doc.h`.
 - **Document animation (how many times to play):** `gimg_doc_loop_count`, `gimg_doc_set_loop_count`, `gimg_doc_clear_loop_count` — GIF's NETSCAPE2.0 count, APNG's `acTL` `num_plays`, and WebP's ANIM loop count under one accessor; 0 means forever, and a file may declare nothing at all. See `ghoti.io/image/doc.h`.
 - **Item:** `gimg_item_raster`, `gimg_item_set_raster`, `gimg_item_copy` — see `ghoti.io/image/doc.h`.
-- **Item metadata:** `gimg_item_meta_raw`, `gimg_item_meta_common`, `gimg_item_has_own_meta`, `gimg_item_ensure_own_meta`, `gimg_item_share_doc_meta` — an item shares the document's metadata (which is its first item's) or has its own, which replaces the document's for that item; see \ref api_options_item_meta "Per-item metadata" and `ghoti.io/image/doc.h`.
-- **Item animation (frame delay, dispose, blend):** `gimg_item_frame_delay`, `gimg_item_set_frame_delay`, `gimg_item_dispose_op`, `gimg_item_set_dispose_op`, `gimg_item_blend_op`, `gimg_item_set_blend_op` — see `ghoti.io/image/doc.h` and \ref api_options_animation "Animation (item frame API)".
+- **Item metadata:** `gimg_item_meta_raw`, `gimg_item_meta_common`, `gimg_item_has_own_meta`, `gimg_item_ensure_own_meta`, `gimg_item_share_doc_meta` — an item shares the document's metadata (which is its first item's) or has its own, which replaces the document's for that item; see [API options, "Per-item metadata"](api-options.md) and `ghoti.io/image/doc.h`.
+- **Item animation (frame delay, dispose, blend):** `gimg_item_frame_delay`, `gimg_item_set_frame_delay`, `gimg_item_dispose_op`, `gimg_item_set_dispose_op`, `gimg_item_blend_op`, `gimg_item_set_blend_op` — see `ghoti.io/image/doc.h` and [API options, "Animation (item frame API)"](api-options.md).
 
 ## Core and diagnostics
 
 - **Result and diagnostics:** `gimg_result_string`, **GIMG_Result**, **GIMG_Diagnostics**, **GIMG_Diagnostic** — see `ghoti.io/image/core.h`.
-- **Diagnostics lifecycle:** `GIMG_DIAGNOSTICS_INIT`, `gimg_diagnostics_default`, `gimg_diagnostics_init`, `gimg_diagnostics_append`, `gimg_diagnostics_clear`, `gimg_diagnostics_destroy` — see `ghoti.io/image/core.h` and \ref api_options_diagnostics_functions "Diagnostics API (lifecycle)".
+- **Diagnostics lifecycle:** `GIMG_DIAGNOSTICS_INIT`, `gimg_diagnostics_default`, `gimg_diagnostics_init`, `gimg_diagnostics_append`, `gimg_diagnostics_clear`, `gimg_diagnostics_destroy` — see `ghoti.io/image/core.h` and [API options, "Diagnostics API (lifecycle)"](api-options.md).
 
 ## Raster copy and comparison
 
@@ -31,7 +33,7 @@ The complete API reference is generated from the header files. Below is a catego
 
 ## Geometry: cropping, resizing, compositing, turning
 
-See \ref module_geometry "Geometry: cropping, resizing and compositing" for what the resize filters mean and which to ask for.
+See [Geometry: cropping, resizing and compositing](modules/geometry.md) for what the resize filters mean and which to ask for.
 
 - **Crop:** `gimg_ops_crop` — cut a rectangle out of a raster. The rectangle must lie wholly inside the source; one that leaves it is refused rather than clamped, because a silently smaller result hides an off-by-one in the caller. Works for any format whose pixel is a whole number of bytes, which is wider than the resampler reaches. See `ghoti.io/image/ops.h`.
 - **Resize:** `gimg_ops_resize`, `gimg_resize_options_default` (or `GIMG_RESIZE_OPTIONS_INIT`) — one separable resampler with five kernels. `GIMG_FILTER_AUTO` is the zero value and a **pinned** alias for `CATMULL_ROM`; it never selects `NEAREST`, because nothing about a raster says whether its samples are colours or labels. `GIMG_FILTER_NEAREST` is the one that returns a value which was in the source. RGBA is filtered premultiplied. `GIMG_RESAMPLE_SPACE_LINEAR` averages light rather than encoded values: the curve comes from the raster's `GCOL_Color_Info` via libs/color, and an unstated transfer is the caller's assertion of sRGB.
@@ -51,7 +53,7 @@ See \ref module_geometry "Geometry: cropping, resizing and compositing" for what
 - **Choose a palette:** `gimg_ops_palette_build` — median cut over one raster or several. Several, because the frames of an animation must share a table or the animation shimmers.
 - **Apply a palette:** `gimg_ops_palette_apply` — map a raster onto a table, optionally with Floyd-Steinberg dithering. Also takes a table the caller already has.
 - **Both at once:** `gimg_ops_quantize` — reduce one raster to at most **GIMG_Quantize_Options**`.max_colors`. The result is a raster in the source's own pixel format, so the GIF, PNG and BMP writers accept it through the palette path they already had. An image already within budget comes back untouched.
-- Types: **GIMG_Palette**, **GIMG_Quantize_Options**, **GIMG_Quantize_Method**, **GIMG_Dither**. Background and the measurements behind the choices: \ref module_palette "Palettes and colour reduction".
+- Types: **GIMG_Palette**, **GIMG_Quantize_Options**, **GIMG_Quantize_Method**, **GIMG_Dither**. Background and the measurements behind the choices: [Palettes and colour reduction](modules/palette.md).
 
 ## Copy and convenience helpers
 
@@ -68,4 +70,4 @@ Ownership: caller owns rasters and documents returned from `gimg_raster_copy`, `
 
 - **Metadata:** `gimg_meta_common_*`, `gimg_meta_common_copy`, `gimg_meta_common_copy_with_allocator`, `gimg_meta_raw_*`, `gimg_meta_raw_remove`, `gimg_meta_raw_copy`, `gimg_meta_raw_copy_with_allocator`; **GIMG_Meta_Policy**, **GIMG_Orientation** — see `ghoti.io/image/meta.h`.
 - **Stream and limits:** `gimg_stream_*`, `gimg_limits_default` (or `GIMG_LIMITS_INIT`); **GIMG_Limits** — see `ghoti.io/image/stream.h`.
-- **Initialising options:** every options and limits struct is made by its `GIMG_..._INIT` macro or `gimg_..._default()` (`gimg_load_options_default`, `gimg_decode_options_default`, `gimg_save_options_default`, `gimg_save_report_default`, `gimg_quantize_options_default` and the three above); a struct made any other way is refused with `GIMG_ERR_INVALID`. See \ref api_options_struct_header "Initialising options and limits".
+- **Initialising options:** every options and limits struct is made by its `GIMG_..._INIT` macro or `gimg_..._default()` (`gimg_load_options_default`, `gimg_decode_options_default`, `gimg_save_options_default`, `gimg_save_report_default`, `gimg_quantize_options_default` and the three above); a struct made any other way is refused with `GIMG_ERR_INVALID`. See [API options, "Initialising options and limits"](api-options.md).
