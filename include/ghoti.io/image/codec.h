@@ -1319,7 +1319,8 @@ typedef struct {
    * resolution, description, additional comments, text fields,
    * format-specific metadata, loop count, frame delays, cursor hotspot, item
    * roles, items, background color, pixel aspect ratio, frame disposal and
-   * frame blending; and one more, not a loss, when a thumbnail had to be
+   * frame blending, and the alpha channel of a picture saved to a format without
+   * one (below); and one more, not a loss, when a thumbnail had to be
    * written in another form than it came in ("Thumbnail form changed: ...",
    * a JPEG's Exif thumbnail in TIFF TechNote 2's form, which Exif does not
    * define). @ref api_options_save_loss "What a save could not carry"
@@ -1332,9 +1333,12 @@ typedef struct {
    * saying what, with the writer's codec name, beside the result it returns
    * (GIMG_ERR_UNSUPPORTED for all but the few that section names).
    *
-   * **Lost transparency is not reported.** The JPEG writer leaves an RGBA
-   * raster's alpha out and stores the color samples as they are, and no
-   * warning says so.
+   * One more warning is not metadata: "Alpha dropped: ..." when the writer's
+   * format has no alpha channel (JPEG, and the BI_JPEG payload of a BMP) and
+   * some pixel of the picture written is not fully opaque; an RGBA raster
+   * whose every pixel is opaque loses nothing and says nothing. No metadata
+   * policy removes it. Like every warning here it is informational and the
+   * save still succeeds with the same result.
    *
    * A load fills a GIMG_Diagnostics passed to gimg_doc_load() with the rules
    * it found broken and the recoveries it made, and a decode fills

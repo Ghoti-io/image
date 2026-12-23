@@ -3993,6 +3993,13 @@ GIMG_NODISCARD static GIMG_Result jpeg_save_body(GIMG_Codec * codec, const GIMG_
     raster_owned = 1;
   }
 
+  // A JPEG has no alpha channel (T.81 describes none; JFIF has one gray or
+  // three YCbCr components), so every writer below stores the color samples
+  // and leaves the transparency out. Said here, on the raster as given, before
+  // any narrowing could round an alpha of 65534 up to opaque; a picture with
+  // no pixel to see through loses nothing and says nothing.
+  gimg_save_loss_note_alpha(raster);
+
   // T.81 B.2.2: a frame's X and Y are sixteen bits, so 65535 is the widest
   // and tallest picture any process can write. Refused here, once, with the
   // reason, rather than by each process's own check (which stand behind it).

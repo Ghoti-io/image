@@ -358,6 +358,7 @@ appear.
 | Pixel aspect ratio | the document's (in the JFIF header, without a resolution) | the document's (without a resolution) | each page's (without a resolution) | no | the document's (16/64 to 270/64) | no | no |
 | Frame disposal | no | animation | no | animation | the writer's own | no | no |
 | Frame blending | no | no | no | no | no | no | no |
+| Alpha (transparency) | no (reported) | yes | yes | yes | one bit, by `gif_alpha_threshold` | yes (not as a `BI_JPEG` wrapper, which is reported) | yes |
 
 *yes*: written from the document's common metadata or the raster, whatever
 format it came from. *own*: written only when it arrived in that format's own
@@ -419,11 +420,33 @@ reported under Items ("Items dropped: the Exif thumbnail was in TIFF
 TechNote 2's form ...").
 See [JPEG](formats/jpeg.md), Saving thumbnails.
 
-**Lost transparency is not reported.** JPEG has no alpha channel, so the JPEG
-writer leaves an RGBA raster's alpha out and stores the color samples as they
-are, a fully transparent pixel's included. The save returns `GIMG_OK` and no
-warning says so. To choose what shows through, composite the picture over a
-background with `gimg_ops_composite()` before saving it.
+**Lost transparency is reported when there is some to lose.** JPEG has no
+alpha channel, so the JPEG writer leaves an RGBA raster's alpha out and stores
+the color samples as they are, a fully transparent pixel's included. The save
+still returns `GIMG_OK`, and appends one warning, "Alpha dropped: the JPEG
+format has no alpha channel, ...", to `GIMG_Save_Report.diagnostics`. The BMP
+writer's `BI_JPEG` wrapper, whose payload is a JPEG, says the same in its own
+words. No metadata policy removes it: alpha is part of the picture, so
+`GIMG_META_DROP_ALL` does not silence it. Nothing is
+warned when every pixel is opaque, so an RGBA raster that merely has the
+channel saves quietly. A pixel is opaque when its alpha sample is the largest
+the channel holds: 255, 4095 or 65535 at 8, 12 or 16 bits (an alpha of 254, or
+of 65534, is not opaque), and the largest positive value for a signed integer
+channel. A 32-bit or float raster is refused by the JPEG writer
+(`GIMG_ERR_UNSUPPORTED`), and a refused save appends no warning. Whether the color samples are straight
+or premultiplied makes no difference; a premultiplied raster is saved from a straight copy. Only the picture that is
+written is judged: a JPEG writes the first item, so the alpha of an item the
+save leaves out is reported under Items and not here, and the alpha of an
+embedded thumbnail, which is a preview of the picture and is stored without
+alpha in every form the format has, is not reported. The warning is
+informational, like every other in the report: it never changes the result of
+the save, and the library has no option that turns a save warning into an
+error. To choose what shows through, composite the picture over a background
+with `gimg_ops_composite()` before saving it. The other writers keep alpha: PNG,
+TIFF, WebP and ICO store it, a BMP stores it as 32-bit `BI_BITFIELDS` with an
+alpha mask, and a GIF stores one bit of it, the pixels it cannot state being
+refused (`GIMG_ERR_UNSUPPORTED`) unless the caller chose a threshold with
+`gif_alpha_threshold`, which is that choice and so is not a loss to warn of.
 
 Two things are deliberately not reported. **Orientation** is applied to the
 pixels when an item is decoded, so no writer has a loss to report; every one
@@ -941,7 +964,7 @@ strictest and whose third level ("more heuristics") had no defined meaning.
 
 ## Save report
 
-**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see [Initialising options and limits](#api_options_struct_header)); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not (see [What a save could not carry](#api_options_save_loss)) - and one, not a loss, when a thumbnail had to be written in another form than it came in - or, from a save a writer refused for something its format cannot hold, the one error that says what (see [Why a save was refused](#api_options_save_refusals)).
+**GIMG_Save_Report** (see `ghoti.io/image/codec.h`): Output of `gimg_doc_save()`, which every writer accepts as NULL when the caller wants nothing back (the file is the same either way). Made by `GIMG_SAVE_REPORT_INIT` or `gimg_save_report_default()` (see [Initialising options and limits](#api_options_struct_header)); a report made any other way is refused with `GIMG_ERR_INVALID` before anything in it is read or written. Contains `bytes_written`, filled by every save that accepts the report, and `diagnostics`: NULL asks for nothing, and a pointer to an initialized **GIMG_Diagnostics** receives one warning for each kind of metadata the document holds that the file does not, and one when the file has no alpha channel and the picture has transparency to lose (see [What a save could not carry](#api_options_save_loss)) - and one, not a loss, when a thumbnail had to be written in another form than it came in - or, from a save a writer refused for something its format cannot hold, the one error that says what (see [Why a save was refused](#api_options_save_refusals)).
 
 ## Result and diagnostics
 

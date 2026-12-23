@@ -93,6 +93,13 @@ void gimg_save_loss_end(gimg_save_loss_t * scope) {
   // writer's JPEG or PNG payload), so the colour that raster states and the
   // nested writer could not carry is the enclosing save's loss too. It used
   // to stay in the nested save's report, which the wrapper discards.
+  const uint32_t alpha = UINT32_C(1) << (unsigned)GIMG_LOSS_ALPHA;
+  if (scope->outer && (scope->noted & alpha)) {
+    // The same holds for transparency: the nested JPEG of a BI_JPEG BMP
+    // wrapper cannot store the alpha of the raster it was handed, and the
+    // sentence the enclosing writer's table gives is the one for its file.
+    scope->outer->noted |= alpha;
+  }
   const uint32_t icc = UINT32_C(1) << (unsigned)GIMG_LOSS_ICC;
   if (scope->outer && (scope->noted & icc)) {
     scope->outer->noted |= icc;
@@ -123,6 +130,67 @@ void gimg_save_loss_note_reason(gimg_loss_kind_t kind, const char * reason) {
 
 void gimg_save_loss_note(gimg_loss_kind_t kind) {
   gimg_save_loss_note_reason(kind, NULL);
+}
+
+/** Whether the alpha sample at @p px (channel 3 of an RGBA pixel of @p fmt,
+ * whose samples are @p width bytes of one or two) is the fullest the channel
+ * holds. See gimg_save_loss_note_alpha(). */
+static bool alpha_sample_is_opaque(
+    const GIMG_Pixel_Format * fmt, const unsigned char * px, size_t width) {
+  const unsigned char * a = px + 3u * width;
+  const bool is_signed = fmt->channel_type == GIMG_CHANNEL_SNORM ||
+      fmt->channel_type == GIMG_CHANNEL_SINT;
+  if (width == 1u) {
+    if (is_signed) {
+      int8_t v;
+      memcpy(&v, a, sizeof v);
+      return v >= INT8_MAX;
+    }
+    return *a == UINT8_MAX;
+  }
+  const bool twelve = fmt->bits_per_channel[3] == 12u ||
+      (fmt->bits_per_channel[3] == 0u && fmt->bits_per_channel[0] == 12u);
+  if (is_signed) {
+    int16_t v;
+    memcpy(&v, a, sizeof v);
+    return v >= (twelve ? 2047 : INT16_MAX);
+  }
+  uint16_t v;
+  memcpy(&v, a, sizeof v);
+  return v >= (twelve ? UINT16_C(4095) : UINT16_MAX);
+}
+
+void gimg_save_loss_note_alpha(const GIMG_Raster * raster) {
+  if (!gimg_loss_scope || !raster) {
+    return;
+  }
+  const GIMG_Pixel_Format * fmt = gimg_raster_format(raster);
+  if (!fmt || fmt->channel_model != GIMG_CHANNEL_RGBA ||
+      fmt->channel_count != 4u || fmt->layout != GIMG_LAYOUT_INTERLEAVED) {
+    return; // No alpha channel to lose (or a format no writer takes).
+  }
+  const unsigned bits = fmt->bits_per_channel[0];
+  // 8, 12 and 16 bits are what a writer without alpha takes; the JPEG writer
+  // refuses a wider sample (GIMG_ERR_UNSUPPORTED), and a refused save reports
+  // nothing, so there is no alpha of a float or 32-bit raster to judge.
+  const size_t width = bits == 8u ? 1u : bits == 12u || bits == 16u ? 2u : 0u;
+  const unsigned char * pixels =
+      (const unsigned char *)gimg_raster_pixels_const(raster);
+  if (width == 0u || !pixels) {
+    return;
+  }
+  const uint32_t w = gimg_raster_width(raster);
+  const uint32_t h = gimg_raster_height(raster);
+  const size_t stride = gimg_raster_stride_bytes(raster);
+  for (uint32_t y = 0; y < h; y++) {
+    const unsigned char * row = pixels + (size_t)y * stride;
+    for (uint32_t x = 0; x < w; x++) {
+      if (!alpha_sample_is_opaque(fmt, row + (size_t)x * 4u * width, width)) {
+        gimg_save_loss_note(GIMG_LOSS_ALPHA);
+        return;
+      }
+    }
+  }
 }
 
 void gimg_save_refuse_color_model(const GIMG_Pixel_Format * fmt) {
@@ -202,7 +270,7 @@ static const char * const writer_codec_name[W_COUNT] = {
 #define STRUCTURAL_KINDS \
   (K(GIMG_LOSS_LOOP_COUNT) | K(GIMG_LOSS_FRAME_DELAY) | K(GIMG_LOSS_HOTSPOT) | \
       K(GIMG_LOSS_ITEM_ROLES) | K(GIMG_LOSS_ITEMS) | K(GIMG_LOSS_DISPOSE) | \
-      K(GIMG_LOSS_BLEND) | K(GIMG_LOSS_THUMBNAIL_FORM))
+      K(GIMG_LOSS_BLEND) | K(GIMG_LOSS_THUMBNAIL_FORM) | K(GIMG_LOSS_ALPHA))
 
 /**
  * Document fields that say how to show the picture rather than what it is: a
@@ -631,6 +699,21 @@ static const message_t messages[GIMG_LOSS_COUNT][W_COUNT] = {
         [W_GIF] = {NO_PLACE("Frame blending", "frame blending", "GIF"), NULL},
         [W_BMP] = {NO_PLACE("Frame blending", "frame blending", "BMP"), NULL},
         [W_ICO] = {NO_PLACE("Frame blending", "frame blending", "ICO"), NULL},
+    },
+    [GIMG_LOSS_ALPHA] = {
+        [W_JPEG] = {"Alpha dropped: the JPEG format has no alpha channel, so "
+                    "the picture's transparency is not stored and every "
+                    "pixel keeps its color samples as they are; composite "
+                    "the picture over a background with gimg_ops_composite "
+                    "before saving it",
+            NULL},
+        [W_BMP] = {"Alpha dropped: the BMP writer's BI_JPEG payload is a "
+                   "JPEG, which has no alpha channel, so the picture's "
+                   "transparency is not stored and every pixel keeps its "
+                   "color samples as they are; write the BMP without the "
+                   "wrapper, or composite the picture over a background "
+                   "with gimg_ops_composite before saving it",
+            NULL},
     },
 };
 

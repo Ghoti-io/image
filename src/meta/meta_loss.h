@@ -70,6 +70,12 @@ typedef enum {
   GIMG_LOSS_ASPECT,      ///< A pixel aspect ratio other than square.
   GIMG_LOSS_DISPOSE,     ///< An item's dispose operation.
   GIMG_LOSS_BLEND,       ///< An item's blend operation.
+  /** The raster's alpha channel, when some pixel is not opaque and the
+   * writer's format has no alpha (JPEG, and a BMP's BI_JPEG payload). Only
+   * ever noted by a writer, which alone sees the raster it is given
+   * (gimg_save_loss_note_alpha()); the metadata policy has no say, because
+   * transparency is part of the picture and not of its metadata. */
+  GIMG_LOSS_ALPHA,
   /** Not a loss: a thumbnail the writer had to write in another form than
    * it came in (an Exif one in TIFF TechNote 2's Compression 7, which Exif
    * does not define), reported so the change is not silent. Only ever
@@ -146,6 +152,25 @@ void gimg_save_loss_note(gimg_loss_kind_t kind);
  * whoever noted it.
  */
 void gimg_save_loss_note_reason(gimg_loss_kind_t kind, const char * reason);
+
+/**
+ * A writer whose format has no alpha channel reports that @p raster, the
+ * picture it is about to write, has transparency to lose: GIMG_LOSS_ALPHA is
+ * noted when some pixel of an alpha-bearing raster is not fully opaque, and
+ * nothing is noted when every pixel is (nothing is lost) or when the raster
+ * has no alpha channel. Call it with the raster as the caller gave it, before
+ * any conversion that could round an alpha of 65534/65535 to opaque.
+ *
+ * A pixel is opaque when its alpha sample is the largest the channel holds:
+ * 255, 4095 or 65535 for 8, 12 or 16 bits (unsigned integer samples,
+ * normalized or not), and the largest positive value (127, 2047, 32767) for a
+ * signed one. Only those depths are judged: a wider sample, a 32-bit float
+ * included, is one the JPEG writer refuses, and a refused save reports
+ * nothing. Whether the color samples are straight or premultiplied does not
+ * matter: the alpha sample is the same.
+ * A no-op outside a scope.
+ */
+void gimg_save_loss_note_alpha(const GIMG_Raster * raster);
 
 /**
  * Append one warning to @p report->diagnostics (when the caller supplied

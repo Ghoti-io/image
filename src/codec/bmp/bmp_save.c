@@ -849,6 +849,15 @@ GIMG_NODISCARD GIMG_Result gimg_bmp_save(GIMG_Codec * codec, const GIMG_Doc * do
     }
   }
 
+  // The BI_JPEG payload is a JPEG, which has no alpha channel, and the plain
+  // forms below all carry it (a raster that is not opaque is written as 32-bit
+  // BI_BITFIELDS with an alpha mask).  Judged here, before the narrowing that
+  // could round an alpha of 65534 up to opaque; the nested JPEG save notes it
+  // as well, and only one warning is made.
+  if (options && options->bmp_wrapper == GIMG_BMP_WRAPPER_JPEG) {
+    gimg_save_loss_note_alpha(raster);
+  }
+
   // A deeper raster than this format can hold is restated at 8 bits rather
   // than refused; the conversion carries the color info across with it.
   if (bmp_format_narrowable(gimg_raster_format(raster))) {
