@@ -1837,15 +1837,17 @@ TEST_TOOL_DIR ?= $(APP_DIR)
 # then every verifier.
 define run-test-programs
 @mkdir -p $(TEST_OUT_PNG) $(TEST_OUT_JPEG) $(TEST_OUT_BMP) $(TEST_OUT_GIF) $(TEST_OUT_ICO) $(TEST_OUT_WEBP)
-@for test_exe in $(TEST_EXECUTABLES); do \
+@failed=""; \
+for test_exe in $(TEST_EXECUTABLES); do \
 	test_name=$$(basename $$test_exe $(EXE_EXTENSION)); \
 	printf "\033[0;30;43m\n"; \
 	printf "############################\n"; \
 	printf "### Running %s tests ###\n" "$$test_name"; \
 	printf "############################"; \
 	printf "\033[0m\n\n"; \
-	GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(TEST_LAUNCHER) $$test_exe --gtest_brief=1 || exit 1; \
-done
+	GIMG_IMAGE_ROOT="$(IMAGE_ROOT)" LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(TEST_LAUNCHER) $$test_exe --gtest_brief=1 || failed="$$failed $$test_name"; \
+done; \
+if [ -n "$$failed" ]; then printf '\n### Failing suites:%s ###\n' "$$failed" >&2; exit 1; fi
 $(call run-examples,)
 endef
 
@@ -1948,8 +1950,17 @@ $(run-test-programs)
 $(run-verifiers)
 endef
 
+# The programs are a target beside the gates, not the recipe of `test`: make does not run the recipe of a target one of
+# whose prerequisites failed, with -k either, so one failing gate used to leave every test program unrun. With `make -k
+# test` the programs now run whatever a gate does, and `test` fails if either does. .WAIT keeps them after the gates under
+# -j; a make older than 4.4 takes it for the empty target it is here.
+.PHONY: run-tests .WAIT
+.WAIT:
+
 test: ## Make and run the Unit tests, then verify written output against outside decoders
-test: test-inputs test-build
+test: test-inputs test-build .WAIT run-tests
+
+run-tests: test-inputs $(TEST_RUN_ARTIFACTS)
 	$(run-tests)
 
 test-build: ## Build everything make test runs, and run the gates that need no container engine
